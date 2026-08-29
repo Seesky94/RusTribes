@@ -87,12 +87,20 @@ async def main():
     assert any(r["x"] == 50 and r["y"] == 52 for r in pending)
     print("4. набег из лагеря: OK")
 
-    # 5. Поход на лагерь: всё войско, бой при прибытии, лагерь исчезает.
+    # 5. Карточка лагеря: интерактивный объект с радиусом угрозы.
+    out = await send(vk, "🔥 Лагерь 50 52")
+    assert "Лагерь ватаги" in out and "Радиус угрозы: 30 клеток" in out and "городов в зоне" in out, out
+    assert "Охрана" in out and "Добыча при разорении" in out, out
+    p = await db.get_player(vk)
+    assert p["menu"] == "camp:50:52", p["menu"]
+    print("5. карточка лагеря с радиусом угрозы: OK")
+
+    # 6. Поход на лагерь кнопкой с карточки: всё войско, бой, лагерь исчезает.
     # Десятина с добычи уходит в казну братчины и видна в отчёте.
     await db.create_clan(vk, "Дружина")
     army = {"melee": 60, "carrier": 40}
     await db.set_army(vk, army)
-    out = await send(vk, "разорить лагерь 50 52")
+    out = await send(vk, "⚔ Разорить лагерь 50 52")
     assert "выступило к лагерю" in out, out
     march = await db.get_march(vk)
     assert march and march["kind"] == "camp_destroy", march
@@ -106,14 +114,14 @@ async def main():
     notes = await db.get_notifications(vk)
     assert any("разорён" in n["text"] for n in notes), notes
     assert any("Десятина" in n["text"] for n in notes), [n["text"] for n in notes]
-    print("5. уничтожение лагеря и добыча (с десятиной): OK")
+    print("6. уничтожение лагеря и добыча (с десятиной): OK")
 
-    # 6. Поход на пустое место лагеря возвращает войско.
+    # 7. Поход на пустое место лагеря возвращает войско.
     await db.start_march(vk, 50, 52, {"melee": 10}, int(time.time()) - 1, kind="camp_destroy")
     await m.resolve_camp_destroy(await db.get_march(vk))
     army_after = await db.get_army(vk)
     assert army_after.get("melee", 0) >= 10
-    print("6. возврат войска, если лагерь уже разорён: OK")
+    print("7. возврат войска, если лагерь уже разорён: OK")
 
     await reset([vk, nb])
     print("\nТЕСТ ЛАГЕРЕЙ ВАТАГ ПРОЙДЕН")

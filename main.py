@@ -1251,6 +1251,9 @@ async def handle_navigation_command(message, player, command):
                 await send_map(message, player, int(mpart[0]) + 5, int(mpart[1]) + 5)
             else:
                 await send_map(message, player)
+        elif menu.startswith("camp:"):
+            # Карточка лагеря: назад на карту (тот же кадр).
+            await _back_to_map(message, player, menu, prefix="camp:")
         elif menu.startswith("estatecap:"):
             # Планировщик захвата владения: назад к карточке владения.
             rest = menu[len("estatecap:"):].split(":map=", 1)[0]
@@ -1498,7 +1501,13 @@ async def route_message(message):
         except (ValueError, IndexError):
             await message.answer("Формат кнопки города не распознан.")
         return
-    if command.startswith("🔥 лагерь ") or command.startswith("разорить лагерь "):
+    if command.startswith("🔥 лагерь "):
+        try:
+            await show_camp_card(message, player, int(parts[-2]), int(parts[-1]))
+        except (ValueError, IndexError):
+            await message.answer("Формат: «лагерь X Y».")
+        return
+    if command.startswith("разорить лагерь ") or command.startswith("⚔ разорить лагерь "):
         try:
             await try_destroy_camp(message, player, int(parts[-2]), int(parts[-1]))
         except (ValueError, IndexError):
@@ -1882,6 +1891,31 @@ def split_army_local(army):
 def ru_name(code, nation_units=None):
     from game.units import ru_name as _ru_name
     return _ru_name(code, nation_units)
+
+
+async def show_camp_card(message, player, x, y):
+    """Карточка лагеря ватаги: охрана, добыча и радиус угрозы."""
+    from game import raids as raid_mod
+    camp = await db.get_camp_at(int(x), int(y))
+    if not camp:
+        await message.answer("Здесь нет лагеря ватаги.")
+        return
+    guards = raid_mod.camp_guards(camp["power"])
+    loot = raid_mod.camp_loot(camp["power"])
+    threatened = await _raid_candidates(int(x), int(y))
+    lines = [
+        "🔥 Лагерь ватаги ({},{})".format(x, y),
+        "Разбойники осели надолго: грабят караваны и города вокруг.",
+        "🛡 Охрана: ~{} воинов".format(guards),
+        "💰 Добыча при разорении: {}".format(", ".join("{} {}".format(RES_TITLES[r], v) for r, v in loot.items())),
+        "⚠ Радиус угрозы: {} клеток · городов в зоне: {}".format(raid_mod.RAID_RADIUS, len(threatened)),
+    ]
+    kb = Keyboard()
+    kb.row().add(Text("⚔ Разорить лагерь {} {}".format(x, y)))
+    kb.row().add(Text("Назад"))
+    await message.answer("\n".join(lines), keyboard=kb.get_json())
+    vp = _menu_map_viewport(player)
+    await db.set_menu(player["vk_id"], "camp:{}:{}{}".format(x, y, ":map={}:{}".format(*vp) if vp else ""))
 
 
 async def try_destroy_camp(message, player, x, y):
