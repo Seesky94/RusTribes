@@ -28,22 +28,22 @@ UNITS = [
     ),
     UnitSlot(
         "melee", "Пехота", "Основная сила любого ополчения.",
-        {"gold": 60, "wood": 15, "iron": 10, "grain": 10}, {"gold": 0.2, "grain": 0.2},
+        {"gold": 52, "wood": 13, "iron": 9, "grain": 9}, {"gold": 0.2, "grain": 0.2},
         train_sec=30, req_building="dvor_druzhiny", attack=(2, 3), health=10,
     ),
     UnitSlot(
         "cavalry", "Конница", "Быстрые и тяжёлые удары с седла.",
-        {"gold": 85, "grain": 15, "iron": 13}, {"gold": 0.4, "grain": 0.4},
+        {"gold": 119, "grain": 21, "iron": 18}, {"gold": 0.4, "grain": 0.4},
         train_sec=45, req_building="konushnya", attack=(3, 4), health=15,
     ),
     UnitSlot(
         "ranged", "Стрелки", "Не подпускают врага на шаг.",
-        {"gold": 120, "wood": 40, "iron": 10}, {"gold": 0.3, "grain": 0.3},
+        {"gold": 106, "wood": 35, "iron": 9}, {"gold": 0.3, "grain": 0.3},
         train_sec=40, req_building="strelkovy_dvor", attack=(5, 8), health=7,
     ),
     UnitSlot(
         "flying", "Ловчие птицы", "Глаза князя: быстры и не знают засек.",
-        {"gold": 118, "wood": 20, "grain": 20}, {"gold": 0.5, "grain": 0.3},
+        {"gold": 174, "wood": 29, "grain": 29}, {"gold": 0.5, "grain": 0.3},
         train_sec=60, req_building="ptichy_dvor", attack=(4, 6), health=14,
     ),
     UnitSlot(
@@ -58,13 +58,13 @@ UNITS = [
     ),
     UnitSlot(
         "mercenary", "Наёмники", "Служат тому, кто платит.",
-        {"gold": 300}, {"gold": 3.0, "grain": 1.0},
+        {"gold": 343}, {"gold": 3.0, "grain": 1.0},
         train_sec=60, req_building="torgovye_ryady", req_level=3,
         attack=(6, 9), health=16,
     ),
     UnitSlot(
         "unique", "Уникальное войско", "Гордость народа.",
-        {"gold": 500, "iron": 100, "stone": 100}, {"gold": 5.0, "grain": 5.0},
+        {"gold": 368, "iron": 74, "stone": 74}, {"gold": 5.0, "grain": 5.0},
         train_sec=180, req_building="gorodishe", req_level=3,
         attack=(6, 8), health=25,
     ),
