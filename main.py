@@ -191,10 +191,10 @@ INFO_TEXT = (
     "владение гарнизон X Y; владение гарнизон возврат; отряд X Y пехота 10 обозники 2; "
     "строить здание; нанять юнит N; продать N ресурс; купить N ресурс; дань X Y ресурс N\n\n"
     "📜 Племена Руси\n"
-    "Развивай городище, исследуй земли и отправляй войско в походы.\n\n"
-    "🗺 Карта: «карта X Y», «исследовать», «курганы».\n"
+    "Развивай городище, исследуй земли и бросай вызов диким племенам, стерегущим древние курганы.\n\n"
+    "🗺 Карта: «карта X Y», «исследовать», «патруль X Y», «курганы».\n"
     "⚔ Войско: «строить <здание>», «нанять <юнит> N», «атака X Y», «налёт X Y», «осада X Y».\n"
-    "🏞 Владения: «владения», «владение X Y», «владение захват X Y», «владение гарнизон X Y».\n"
+    "🏞 Владения: «владения», «владение X Y», «владение захват X Y пехота 10 обозники 2», «владение гарнизон X Y».\n"
     "📚 Остальное: «исследования», «рынок», «вести», «списки», «братчина», «текущие дела»."
 )
 
@@ -825,7 +825,7 @@ async def show_kurgan_card(message, player, x, y, back="map"):
     storage = storage_cap(levels.get("kleti", {}).get("level", 0))
     rec = recommend_expedition_army(army, tier, storage)
     rec_txt = ", ".join("{} ×{}".format(UNIT_BY_CODE[k].title, v) for k, v in rec.items()) if rec else "нет доступного войска"
-    text = ["⛏ {} ({},{})".format(tier.title, x, y), tier.desc, "Минимум воинов: {}".format(tier.min_army), "Рекомендуемый отряд: {}".format(rec_txt), "Грузоподъёмность: {}".format(carry_capacity(rec))]
+    text = ["⛏ {} ({},{})".format(tier.title, x, y), tier.desc, "🛡 Охрана: дикое племя", "Минимум воинов: {}".format(tier.min_army), "Рекомендуемый отряд: {}".format(rec_txt), "Грузоподъёмность: {}".format(carry_capacity(rec))]
     keyboard = Keyboard().row().add(Text("🚩 Отправить отряд {} {}".format(x, y))).add(Text("⚔ Всей армией {} {}".format(x, y))).row().add(Text("Назад"))
     await message.answer("\n".join(text), keyboard=keyboard.get_json())
     # Источник открытия карточки: список курганов или карта.
@@ -875,7 +875,8 @@ async def handle_estate_card(message, player, x, y):
     garrisons = await db.get_garrisons_at(int(x), int(y))
     total_g = sum(sum(g.get("army", {}).values()) for g in garrisons)
     owner = estate.get("vk_id")
-    lines = ["🏞 {} · уровень {}".format(typ.title, estate.get("tier", 1)), "📍 Координаты: ({}; {})".format(x, y), typ.desc, "💰 Доход: {} +{}/ч".format(RES_TITLES.get(typ.resource, typ.resource), typ.prod_per_tier * estate.get("tier", 1)), "🛡 Гарнизон: {} воинов".format(total_g)]
+    guard_txt = "🛡 Охрана: дикая ватага ({} воинов)".format(total_g) if not owner else "🛡 Гарнизон: {} воинов".format(total_g)
+    lines = ["🏞 {} · уровень {}".format(typ.title, estate.get("tier", 1)), "📍 Координаты: ({}; {})".format(x, y), typ.desc, "💰 Доход: {} +{}/ч".format(RES_TITLES.get(typ.resource, typ.resource), typ.prod_per_tier * estate.get("tier", 1)), guard_txt]
     if owner: lines.append("👑 Владелец: {}".format("ты" if int(owner) == int(player["vk_id"]) else "другой игрок"))
     else: lines.append("👑 Владелец: никто")
     kb = Keyboard()

@@ -38,8 +38,8 @@ class CaptureTier:
 
 
 CAPTURE_TIERS = [
-    CaptureTier(1, "Сторожевой стан", 240, 4, (40, 80), (1, 2), (2, 3)),
-    CaptureTier(2, "Укреплённый острог", 420, 8, (90, 160), (1, 3), (3, 5)),
+    CaptureTier(1, "Дикое становище", 240, 4, (40, 80), (1, 2), (2, 3)),
+    CaptureTier(2, "Племенной острог", 420, 8, (90, 160), (1, 3), (3, 5)),
     CaptureTier(3, "Разбойничье гнездо", 600, 14, (180, 320), (2, 4), (4, 7)),
 ]
 
@@ -116,7 +116,7 @@ def format_capture(report: dict, estate_title: str | None) -> str:
     verdict = (
         f"⚔ Ватага разбита! «{title}» теперь работает на тебя."
         if report["won"]
-        else f"⚔ Оборона владения оказалась крепче ({report['power']} против {report['guard']}). Отряд отступил."
+        else f"⚔ Дикое племя отбилось (их сила {report['guard']} против твоих {report['power']}). Отряд отступил."
     )
     lines = [f"Поход на «{title}»:", f"  {verdict}"]
     if report["losses"]:

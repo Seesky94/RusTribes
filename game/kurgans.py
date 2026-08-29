@@ -23,17 +23,17 @@ class KurganTier:
 
 TIERS = [
     KurganTier(
-        1, "Мелкий курган", "Потревоженный холм у дороги.",
+        1, "Мелкий курган", "Потревоженный холм у дороги: дикие племена стерегут чужую могилу.",
         300, 3, (0, 1), ("wood", "grain", "stone", "gold"), 60, 160,
         0.12, 0.18, 1,
     ),
     KurganTier(
-        2, "Старое городище", "Валы забытого племени хранят богатство.",
+        2, "Старое городище", "Валы забытого племени хранят богатство, а их старейшины — злобу.",
         600, 6, (1, 2), ("wood", "grain", "stone", "iron", "gold"), 120, 320,
         0.22, 0.30, 2,
     ),
     KurganTier(
-        3, "Царский курган", "Под ними спят князья с золотыми гривнами.",
+        3, "Царский курган", "Под ним спит князь с золотыми гривнами, и дикие племена берегут его покой.",
         900, 10, (1, 3), ("wood", "grain", "stone", "iron", "gold"), 220, 550,
         0.35, 0.42, 3,
     ),
@@ -124,7 +124,7 @@ def format_report(report: dict, ru_names: dict | None = None) -> str:
         lines.append(f"  🧿 Найден «{a.title}»! ({a.desc}, навсегда)")
     if report["losses"]:
         lost = ", ".join(f"{names.get(code, code)} -{v}" for code, v in report["losses"].items())
-        lines.append(f"  ⚰ Потери в стычке со сторожами: {lost}")
+        lines.append(f"  ⚰ Полегло в стычке с диким племенем: {lost}")
     if not report["silver"] and not report["resources"]:
         lines.append("  Курган оказался пустым...")
     return "\n".join(lines)
