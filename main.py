@@ -821,7 +821,40 @@ async def handle_estate_card(message, player, x, y):
     await db.set_menu(player["vk_id"], "estate:{}:{}".format(x, y))
 
 
-async def handle_estate_capture(message, player, x, y):
+async def show_estate_capture_planner(message, player, x, y):
+    """Экран выбора состава для захвата владения."""
+    estate = await db.get_estate_at(int(x), int(y))
+    if not estate:
+        await message.answer("Владение исчезло или уже захвачено.")
+        return
+    from game.estates import TYPE_BY_CODE
+    typ = TYPE_BY_CODE.get(estate.get("type"))
+    if not typ:
+        await message.answer("Это владение имеет неизвестный тип.")
+        return
+    owner = estate.get("vk_id")
+    if owner and int(owner) == int(player["vk_id"]):
+        await message.answer("Это уже твоё владение.")
+        return
+    garrisons = await db.get_garrisons_at(int(x), int(y))
+    total_g = sum(sum(g.get("army", {}).values()) for g in garrisons)
+    owner_txt = "никто" if not owner else "другой игрок"
+    lines = [
+        "⚔ Захват владения — {} · ур.{}".format(typ.title, estate.get("tier", 1)),
+        "📍 Координаты: ({}; {})".format(x, y),
+        "💰 Доход: {} +{}/ч".format(RES_TITLES.get(typ.resource, typ.resource), typ.prod_per_tier * estate.get("tier", 1)),
+        "🛡 Гарнизон: {} воинов · 👑 Владелец: {}".format(total_g, owner_txt),
+        "",
+        "Выбери состав похода:",
+        "• «владение захват {} {} пехота 10 обозники 2» — выбранный отряд".format(x, y),
+        "• «владение захват {} {} всей армией» — вся армия".format(x, y),
+    ]
+    kb = Keyboard().row().add(Text("⚔ Захватить всей армией {} {}".format(x, y))).row().add(Text("Назад"))
+    await message.answer("\n".join(lines), keyboard=kb.get_json())
+    await db.set_menu(player["vk_id"], "estate:{}:{}".format(x, y))
+
+
+async def handle_estate_capture(message, player, x, y, full=False, selected=None):
     estate = await db.get_estate_at(int(x), int(y))
     if not estate:
         await message.answer("Владение исчезло или уже захвачено.")
@@ -832,20 +865,17 @@ async def handle_estate_capture(message, player, x, y):
     if await db.get_march(player["vk_id"]):
         await message.answer("Войско уже в походе. Дождись возвращения.")
         return
-    army = await db.get_army(player["vk_id"])
-    combat = {k: v for k, v in army.items() if k != "carrier" and v > 0}
-    if not combat:
-        await message.answer("В городе нет боевых воинов.")
+    if not full and selected is None:
+        await show_estate_capture_planner(message, player, x, y)
         return
-    sent = {}
-    remaining = max(4, min(sum(combat.values()), 20))
-    for code, count in combat.items():
-        take = min(count, remaining)
-        if take: sent[code] = take; remaining -= take
-        if remaining <= 0: break
+    army = await db.get_army(player["vk_id"])
+    sent = dict(army) if full else select_army(army, selected or {}, True)
+    combat = {k: v for k, v in sent.items() if k != "carrier" and v > 0}
+    if not combat:
+        await message.answer("В городе нет боевых воинов для захвата.")
+        return
     for slot, count in sent.items(): await db.add_army(player["vk_id"], slot, -count)
     from game.worldmap import distance, travel_seconds
-    from game.military import march_type
     dist = distance(player["map_x"], player["map_y"], x, y)
     dur = travel_seconds(player["map_x"], player["map_y"], x, y, config.MARCH_BASE_ATTACK, config.MARCH_PER_DIST_ATTACK)
     try:
@@ -854,7 +884,12 @@ async def handle_estate_capture(message, player, x, y):
         for slot, count in sent.items(): await db.add_army(player["vk_id"], slot, count)
         await message.answer("Не удалось отправить поход: войско возвращено.")
         return
-    await message.answer("⚔ Отряд выступил на захват владения «{}» ({}, {}). В пути {}. Владение захвачено после прибытия и боя.".format(estate.get("type", "владение"), x, y, fmt_duration(dur)))
+    from game.estates import TYPE_BY_CODE as _TBC
+    _t = _TBC.get(estate.get("type"))
+    _title = _t.title if _t else estate.get("type", "владение")
+    remain = {code: army.get(code, 0) - sent.get(code, 0) for code in army}
+    remain_txt = ", ".join("{} ×{}".format(UNIT_BY_CODE[k].title, v) for k, v in remain.items() if v > 0) if any(remain.values()) else "город остался без войска"
+    await message.answer("⚔ Отряд выступил на захват владения «{}» ({}, {}).\nСостав: {}.\n🏠 В городе осталось: {}.\nВ пути {}. Владение захвачено после прибытия и боя.".format(_title, x, y, ", ".join("{} ×{}".format(UNIT_BY_CODE[k].title, v) for k, v in sent.items()), remain_txt, fmt_duration(dur)))
 
 
 async def handle_estate_garrison(message, player, x, y, full=False, selected=None):
@@ -1161,9 +1196,13 @@ async def route_message(message):
             return
         await show_attack_planner(message, player, int(parts[-2]), int(parts[-1]))
         return
-    if raw.startswith("⚔ захватить владение "):
-        try: await handle_estate_capture(message, fresh, int(parts[-2]), int(parts[-1]))
+    if raw.startswith("⚔ захватить владение ") or raw.startswith("⚔ атаковать владение "):
+        try: await handle_estate_capture(message, player, int(parts[-2]), int(parts[-1]))
         except (ValueError, IndexError): await message.answer("Формат: «захватить владение X Y».")
+        return
+    if raw.startswith("⚔ захватить всей армией "):
+        try: await handle_estate_capture(message, player, int(parts[-2]), int(parts[-1]), full=True)
+        except (ValueError, IndexError): await message.answer("Формат: «владение захват X Y всей армией».")
         return
     if raw.startswith("🛡 подмога "):
         try: await try_reinforce(message, player, int(parts[-2]), int(parts[-1]))
@@ -1258,7 +1297,24 @@ async def route_message(message):
         elif len(parts) >= 3: await try_reinforce(message, player, int(parts[1]), int(parts[2]))
         return
     if parts[0] == "владение":
-        if len(parts) >= 4 and parts[1] == "захват": await handle_estate_capture(message, player, int(parts[-2]), int(parts[-1]))
+        if len(parts) >= 4 and parts[1] == "захват":
+            try:
+                x, y = int(parts[2]), int(parts[3])
+                rest = parts[4:]
+                if "всей" in rest or "армией" in rest:
+                    await handle_estate_capture(message, player, x, y, full=True)
+                elif rest:
+                    requested = {}
+                    for i in range(0, len(rest) - 1, 2):
+                        unit = __import__("game.units", fromlist=["resolve_unit"]).resolve_unit(rest[i])
+                        if unit and rest[i + 1].isdigit():
+                            requested[unit.code] = int(rest[i + 1])
+                    await handle_estate_capture(message, player, x, y, selected=requested)
+                else:
+                    await handle_estate_capture(message, player, x, y)
+            except (ValueError, IndexError):
+                await message.answer("Формат: «владение захват X Y пехота 10 обозники 2».")
+            return
         elif len(parts) >= 4 and parts[1] == "гарнизон": await handle_estate_garrison(message, player, int(parts[-2]), int(parts[-1]))
         elif len(parts) >= 3: await handle_estate_card(message, player, int(parts[-2]), int(parts[-1]))
         return
