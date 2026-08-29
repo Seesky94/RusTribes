@@ -90,6 +90,22 @@ async def main():
     assert await db.get_member_clan(va) is None, "не распущено"
     print("6. запрет выхода главе и роспуск с подтверждением: OK")
 
+    # 7. «Назад» из экрана братчины ведёт в «📋 Меню», а не зацикливается.
+    out = await send(va, "братчина")
+    assert "не в братчине" in out, out
+    out = await send(va, "Назад")
+    assert "не в братчине" not in out, "«Назад» зациклил братчину: " + out
+    assert "Меню" in out, "«Назад» не вернул в меню: " + out
+    print("7. «Назад» из братчины ведёт в меню: OK")
+
+    # 8. «Назад» из подменю братчины ведёт к меню братчины.
+    await db.create_clan(vb, "Вторая")
+    out = await send(vb, "братчина казна")
+    assert "Казна" in out, out
+    out = await send(vb, "Назад")
+    assert "Братчина" in out and "Казна" not in out.split("\n")[0], "«Назад» из казны: " + out
+    print("8. «Назад» из казны ведёт к меню братчины: OK")
+
     await reset([va, vb])
     print("\nТЕСТЫ БРАТЧИНЫ ПРОЙДЕНЫ")
 

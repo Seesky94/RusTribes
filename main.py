@@ -1195,7 +1195,14 @@ async def handle_navigation_command(message, player, command):
         elif menu == "menu":
             await show_main_menu(message, player)
         elif menu.startswith("clan"):
-            await send_clan_menu(message, player)
+            if menu == "clan:main":
+                # Главное меню братчины: назад в «📋 Меню».
+                await message.answer("📋 Меню", keyboard=kb_menu())
+                await db.set_menu(player["vk_id"], "menu")
+            else:
+                # Подменю братчины (казна, участники, дипломатия, сбор):
+                # назад в главное меню братчины.
+                await send_clan_menu(message, player)
         else:
             await message.answer("📋 Меню", keyboard=kb_menu())
             await db.set_menu(player["vk_id"], "menu")
