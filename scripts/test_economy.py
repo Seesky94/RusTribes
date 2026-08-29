@@ -1,4 +1,6 @@
 import asyncio
+import tempfile
+import os
 import sys
 import time
 from pathlib import Path
@@ -17,6 +19,7 @@ from game.buildings import (
 
 
 async def main():
+    db.DB_PATH = os.path.join(tempfile.mkdtemp(), "test_economy.db")
     await db.init_db()
     vk = 999001
 
@@ -112,3 +115,4 @@ async def main():
 
 
 asyncio.run(main())
+

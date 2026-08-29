@@ -1,4 +1,6 @@
 import asyncio
+import tempfile
+import os
 import random
 import sys
 import time
@@ -22,6 +24,7 @@ async def reset(vks):
 
 
 async def main():
+    db.DB_PATH = os.path.join(tempfile.mkdtemp(), "test_pvp.db")
     await db.init_db()
     vk_a, vk_b = 999010, 999011
     await reset([vk_a, vk_b])
@@ -116,3 +119,4 @@ async def main():
 
 
 asyncio.run(main())
+

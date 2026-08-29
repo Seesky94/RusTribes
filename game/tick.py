@@ -217,6 +217,9 @@ async def collect(player):
     sciences_now = await db.get_sciences(vk_id)
     estates_count = len(await db.get_estates(vk_id))
     player_now = await db.get_player(vk_id)
+    if player_now is None:
+        # Игрок удалён между вызовами — тик нечего крутить.
+        return None, {}
     exped_done_cnt = player_now["expeditions_done"] or 0
     new_step, quests_completed = await quest_mod.advance(
         player_now, levels, army_now, sciences_now,

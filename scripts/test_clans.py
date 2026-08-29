@@ -1,4 +1,6 @@
 import asyncio
+import tempfile
+import os
 import sys
 from pathlib import Path
 
@@ -21,6 +23,7 @@ async def reset(vks):
 
 
 async def main():
+    db.DB_PATH = os.path.join(tempfile.mkdtemp(), "test_clans.db")
     await db.init_db()
     va, vb = 999030, 999031
     await reset([va, vb])
@@ -81,3 +84,4 @@ async def main():
 
 
 asyncio.run(main())
+

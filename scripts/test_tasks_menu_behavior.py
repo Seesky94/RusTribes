@@ -1,5 +1,7 @@
 import asyncio
+import os
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -22,6 +24,7 @@ class Msg:
 
 
 async def main():
+    db.DB_PATH = os.path.join(tempfile.mkdtemp(), "test_tasks_menu.db")
     await db.init_db()
     vk = 999041
     async with aiosqlite.connect(db.DB_PATH) as d:
