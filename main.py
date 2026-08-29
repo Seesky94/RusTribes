@@ -37,21 +37,49 @@ INSTANCE_LOCK_PATH = Path("logs/my_rpg.lock")
 BOT_PID_PATH = Path("logs/bot.pid")
 
 
-def acquire_instance_lock():
-    INSTANCE_LOCK_PATH.parent.mkdir(parents=True, exist_ok=True)
+def _pid_alive(pid: int) -> bool:
+    """Жив ли процесс с данным PID (кросс-платформенно)."""
+    if os.name == "nt":
+        import ctypes
+        PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+        h = ctypes.windll.kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+        if not h:
+            return False
+        ctypes.windll.kernel32.CloseHandle(h)
+        return True
     try:
-        fd = os.open(str(INSTANCE_LOCK_PATH), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-        os.write(fd, str(os.getpid()).encode("ascii"))
-        os.close(fd)
-    except FileExistsError:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def acquire_instance_lock():
+    """Блокирует запуск второй копии; сам лечит битые замки после жёсткого kill."""
+    INSTANCE_LOCK_PATH.parent.mkdir(parents=True, exist_ok=True)
+    for _ in range(2):
+        try:
+            fd = os.open(str(INSTANCE_LOCK_PATH), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            os.write(fd, str(os.getpid()).encode("ascii"))
+            os.close(fd)
+            return
+        except FileExistsError:
+            pass
         try:
             old_pid = int(INSTANCE_LOCK_PATH.read_text(encoding="ascii").strip())
         except (OSError, ValueError):
             old_pid = None
-        if old_pid and old_pid != os.getpid():
+        if old_pid and old_pid != os.getpid() and _pid_alive(old_pid):
             log.warning("Another instance running (PID %s).", old_pid)
             raise SystemExit(1)
-        INSTANCE_LOCK_PATH.write_text(str(os.getpid()).encode("ascii"))
+        log.warning("Removing stale instance lock (PID %s).", old_pid)
+        try:
+            INSTANCE_LOCK_PATH.unlink(missing_ok=True)
+        except OSError:
+            raise SystemExit(1)
+    raise SystemExit(1)
 
 
 def release_instance_lock():
@@ -195,6 +223,7 @@ INFO_TEXT = (
     "🗺 Карта: «карта X Y», «исследовать», «патруль X Y», «курганы».\n"
     "⚔ Войско: «строить <здание>», «нанять <юнит> N», «атака X Y», «налёт X Y», «осада X Y».\n"
     "🏞 Владения: «владения», «владение X Y», «владение захват X Y пехота 10 обозники 2», «владение гарнизон X Y».\n"
+    "🛒 Торговля: «продать 100 дерево» — сбыть по бросовой цене; «купить 100 дерево»; «дань X Y ресурс N» — отправить караван.\n"
     "📚 Остальное: «исследования», «рынок», «вести», «списки», «братчина», «текущие дела»."
 )
 
@@ -1410,6 +1439,12 @@ async def route_message(message):
     if command.startswith("рынок купить "):
         await handle_market_buy(message, player, parts[2:])
         return
+    if parts[0] == "продать":
+        await try_sell_dump(message, player, parts[1:]); return
+    if parts[0] == "купить":
+        await try_buy_fixed(message, player, parts[1:]); return
+    if parts[0] == "дань":
+        await try_transfer(message, player, parts); return
     if parts[0] == "братчина":
         await handle_clan(message, player, command)
         return
@@ -1490,6 +1525,95 @@ async def handle_market_buy(message, player, args):
         return
     await message.answer("✅ Куплено: {} единиц. Списано {} золота.".format(amount, total))
     await send_market_menu(message, player)
+
+
+async def try_sell_dump(message, player, args):
+    """«продать 100 дерево» — сбыть ресурс по бросовой цене."""
+    from game.market import RESOURCE_NAMES, sell_gain
+    aliases = {v: k for k, v in RESOURCE_NAMES.items()}
+    if len(args) != 2:
+        await message.answer("Формат: «продать 100 дерево».")
+        return
+    num, word = (args[0], args[1]) if args[0].isdigit() else (args[1], args[0])
+    if not num.isdigit():
+        await message.answer("Формат: «продать 100 дерево».")
+        return
+    resource = aliases.get(word, word)
+    amount = int(num)
+    if amount <= 0:
+        await message.answer("Количество должно быть положительным.")
+        return
+    gain = sell_gain(resource, amount)
+    if gain < 0:
+        await message.answer("По бросовой цене скупают дерево, еду, камень и железо.")
+        return
+    if not await db.spend_resources(player["vk_id"], {resource: amount}):
+        await message.answer("Не хватает {}.".format(RES_TITLES.get(resource, resource).lower()))
+        return
+    await db.add_gold(player["vk_id"], gain)
+    await message.answer("🛒 Продано {} {} за {} золота.".format(
+        amount, RES_TITLES.get(resource, resource).lower(), gain))
+
+
+async def try_buy_fixed(message, player, args):
+    """«купить 100 дерево» — купить ресурс по фиксированной цене лавки."""
+    from game.market import RESOURCE_NAMES, buy_cost
+    aliases = {v: k for k, v in RESOURCE_NAMES.items()}
+    if len(args) != 2:
+        await message.answer("Формат: «купить 100 дерево».")
+        return
+    num, word = (args[0], args[1]) if args[0].isdigit() else (args[1], args[0])
+    if not num.isdigit():
+        await message.answer("Формат: «купить 100 дерево».")
+        return
+    resource = aliases.get(word, word)
+    amount = int(num)
+    if amount <= 0:
+        await message.answer("Количество должно быть положительным.")
+        return
+    cost = buy_cost(resource, amount)
+    if cost < 0:
+        await message.answer("В лавке есть дерево, еда, камень и железо.")
+        return
+    if not await db.spend_resources(player["vk_id"], {"gold": cost}):
+        await message.answer("Не хватает {} золота.".format(cost))
+        return
+    await db.apply_loot(player["vk_id"], {resource: amount})
+    await message.answer("🛒 Куплено {} {} за {} золота.".format(
+        amount, RES_TITLES.get(resource, resource).lower(), cost))
+
+
+async def try_transfer(message, player, parts):
+    """«дань X Y ресурс N» — отправить караван игроку на координатах."""
+    from game.market import RESOURCE_NAMES
+    aliases = {v: k for k, v in RESOURCE_NAMES.items()}
+    if len(parts) < 5 or not parts[1].isdigit() or not parts[2].isdigit():
+        await message.answer("Формат: «дань X Y ресурс N», например: дань 30 111 дерево 100.")
+        return
+    x, y = int(parts[1]), int(parts[2])
+    resource = aliases.get(parts[3], parts[3])
+    if resource not in RES_TITLES or not parts[4].isdigit():
+        await message.answer("Формат: «дань X Y ресурс N», например: дань 30 111 дерево 100.")
+        return
+    amount = int(parts[4])
+    if amount <= 0:
+        await message.answer("Количество должно быть положительным.")
+        return
+    target = await db.get_city_at(x, y)
+    if not target:
+        await message.answer("На ({},{}) нет города — каравану некому доставить дань.".format(x, y))
+        return
+    if int(target["vk_id"]) == int(player["vk_id"]):
+        await message.answer("Самому себе караван не шлют.")
+        return
+    if not await db.spend_resources(player["vk_id"], {resource: amount}):
+        await message.answer("Не хватает {}.".format(RES_TITLES.get(resource, resource).lower()))
+        return
+    dur = worldmap.travel_seconds(player["map_x"], player["map_y"], x, y,
+                                  config.MARCH_BASE_REINFORCE, config.MARCH_PER_DIST_REINFORCE)
+    await db.schedule_transfer(player["vk_id"], x, y, {resource: amount}, int(time.time()) + dur)
+    await message.answer("🐎 Караван отправлен: {} {} → «{}» ({},{}). В пути {}.".format(
+        amount, RES_TITLES.get(resource, resource).lower(), target["city_name"], x, y, fmt_duration(dur)))
 
 
 async def send_scrolls_menu(message, player):

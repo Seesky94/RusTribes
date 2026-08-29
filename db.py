@@ -1809,6 +1809,17 @@ async def apply_loot(vk_id: int, loot: dict) -> None:
         await db.commit()
 
 
+async def add_gold(vk_id: int, amount: int) -> None:
+    """Начисляет золото напрямую, без учёта вместимости амбаров."""
+    if not amount:
+        return
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            "UPDATE players SET gold = gold + ? WHERE vk_id = ?", (amount, vk_id)
+        )
+        await db.commit()
+
+
 async def deduct_resources(vk_id: int, costs: dict) -> None:
     if not costs:
         return
