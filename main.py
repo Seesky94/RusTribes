@@ -590,7 +590,19 @@ async def send_unit_card(message, player, code):
     if not u:
         await message.answer("Не знаю такого войска.")
         return
-    await message.answer("{}\n{}\nЦена: {}\nЖалование: {}".format(u.title, u.desc, fmt_cost(unit_cost(u, player["nation"])), fmt_cost(u.salary)), keyboard=kb_hire())
+    cost = unit_cost(u, player["nation"])
+    # Сколько войск этого рода потянет текущая казна (по узкому ресурсу).
+    affordable = None
+    for res, amount in cost.items():
+        can = int(player.get(res, 0)) // amount if amount else 10 ** 9
+        affordable = can if affordable is None else min(affordable, can)
+    affordable = affordable or 0
+    if affordable >= 1:
+        pocket = "\n💰 Казна позволяет нанять ещё: {}".format(affordable)
+    else:
+        pocket = "\n💰 В казне не хватает даже на одного."
+    await message.answer("{}\n{}\nЦена: {}\nЖалование: {}{}".format(
+        u.title, u.desc, fmt_cost(cost), fmt_cost(u.salary), pocket), keyboard=kb_hire())
     await db.set_menu(player["vk_id"], "unit:{}".format(code))
 
 

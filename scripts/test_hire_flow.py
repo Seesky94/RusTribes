@@ -15,6 +15,16 @@ import main as game_main
 from game.units import resolve_unit, UNIT_BY_CODE
 
 
+class Msg:
+    def __init__(self, vk_id, text=""):
+        self.from_id = str(vk_id)
+        self.text = text
+        self.answers = []
+
+    async def answer(self, text, **kwargs):
+        self.answers.append(text)
+
+
 async def reset(vk):
     async with aiosqlite.connect(db.DB_PATH) as d:
         for t in ("players", "buildings", "armies", "sciences", "trainings"):
@@ -59,6 +69,28 @@ async def main():
     training = await db.get_training(vk)
     assert training and training["slot"] == "ranged" and training["count"] == 10
     print(f"3. «нанять стрелки 10» → {training['slot']} ×{training['count']}: OK")
+
+    # 4. Карточка юнита показывает, сколько потянет казна.
+    await reset(vk)
+    await db.create_player(vk, "Богач", "polyane")
+    await db.start_construction(vk, "strelkovy_dvor", 1, int(time.time()) - 1)
+    await db.finish_constructions(vk, int(time.time()))
+    await db.save_resources(vk, {"gold": 5000, "wood": 10000, "grain": 10000,
+                                 "stone": 10000, "iron": 10000})
+    await db.set_menu(vk, "unit:ranged")
+    p = await db.get_player(vk)
+    m = Msg(vk)
+    await game_main.send_unit_card(m, dict(p), "ranged")
+    text = " ".join(m.answers)
+    # стрелок: 106 золота → 5000//106 = 47
+    assert "Казна позволяет нанять ещё: 47" in text, text
+    await db.save_resources(vk, {"gold": 50, "wood": 0, "grain": 0, "stone": 0, "iron": 0})
+    p = await db.get_player(vk)
+    m = Msg(vk)
+    await game_main.send_unit_card(m, dict(p), "ranged")
+    text = " ".join(m.answers)
+    assert "не хватает даже на одного" in text, text
+    print("4. карточка юнита показывает доступное число найма: OK")
 
     await reset(vk)
     print("\nТЕСТ НАЙМА ПРОЙДЕН")
