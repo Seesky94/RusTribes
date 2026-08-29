@@ -110,6 +110,36 @@ async def main():
     assert g_after <= 10, f"гарнизон должен нести потери: {g_after}"
     print(f"4. гарнизон {g_before} → {g_after} воинов после боя: OK")
 
+    # --- 5. Подмога реально усиливает оборону города ---
+    # Без гарнизона атака проходит и казна страдает...
+    await reset([va, vb, vc])
+    await make_player(va, "Атакующий", 20, 20)
+    await make_player(vb, "Защитник", 22, 22)
+    await make_player(vc, "Союзник", 24, 22)
+    await db.add_army(va, "melee", 40)
+    await db.add_army(vb, "melee", 5)
+    await db.save_resources(vb, {"gold": 1000, "wood": 0, "grain": 0,
+                                 "stone": 0, "iron": 0})
+    gold_no_help = (await db.get_player(vb))["gold"]
+    await do_march(va, 22, 22, {"melee": 40}, "attack")
+    gold_after = (await db.get_player(vb))["gold"]
+    assert gold_after < gold_no_help, "без подмоги город должен быть разграблен"
+    # ...а с большим гарнизоном подмоги — отбивается.
+    await reset([va, vb, vc])
+    await make_player(va, "Атакующий", 20, 20)
+    await make_player(vb, "Защитник", 22, 22)
+    await make_player(vc, "Союзник", 24, 22)
+    await db.add_army(va, "melee", 40)
+    await db.add_army(vb, "melee", 5)
+    await db.save_resources(vb, {"gold": 1000, "wood": 0, "grain": 0,
+                                 "stone": 0, "iron": 0})
+    await db.add_garrison(vc, 22, 22, {"melee": 60})
+    gold_with_help = (await db.get_player(vb))["gold"]
+    await do_march(va, 22, 22, {"melee": 40}, "attack")
+    assert (await db.get_player(vb))["gold"] == gold_with_help, \
+        "с подмогой город должен устоять"
+    print(f"5. подмога: без гарнизона −{gold_no_help - gold_after}, с гарнизоном −0: OK")
+
     await reset([va, vb, vc])
     print("\nТЕСТЫ ВИДОВ ПОХОДА ПРОЙДЕНЫ")
 

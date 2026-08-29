@@ -2395,6 +2395,53 @@ async def transfer_sweeper():
         except asyncio.CancelledError: raise
         except Exception as exc: log.exception("transfer_sweeper: %s",exc)
 
+async def _raid_tick():
+    """Один проход набегов: назначить новые ватаги и разрешить созревшие."""
+    from game import raids as raid_mod
+    from game.scrolls import is_active as scroll_active
+    # Новые набеги: шанс на каждую цель, кроме тех, кто под оберегом.
+    for vk_id in await db.get_players_ids(raid_mod.MIN_PLAYER_AGE_HOURS):
+        player = await db.get_player(vk_id)
+        if not player or await scroll_active(vk_id, "shield"):
+            continue
+        if random.random() >= raid_mod.RAID_CHANCE_PER_CHECK:
+            continue
+        levels = await db.get_levels(vk_id)
+        total = sum(d.get("level", 0) for d in levels.values())
+        power = raid_mod.roll_raid_power(total)
+        arrive_at = int(time.time()) + random.randint(*raid_mod.TRAVEL_SEC)
+        await db.schedule_raid(vk_id, power, arrive_at)
+    # Созревшие набеги: оборона города против ватаги.
+    for _rid, vk_id, power in await db.pop_due_raids(int(time.time())):
+        player = await db.get_player(vk_id)
+        if not player:
+            continue
+        levels = await db.get_levels(vk_id)
+        army = await db.get_army(vk_id)
+        learned = await db.get_sciences(vk_id)
+        defense = raid_mod.defense_power(
+            army,
+            levels.get("chastokol", {}).get("level", 0),
+            detinets_level=levels.get("detinets", {}).get("level", 0),
+            learned=learned,
+        )
+        report = raid_mod.resolve_raid(power, defense)
+        fresh = await db.apply_raid_result(vk_id, report)
+        await notify(vk_id, raid_mod.format_raid(report, player["city_name"]))
+        if fresh.get("lost_estate"):
+            await notify(vk_id, "🏞 Ватага разорила одно из твоих внешних владений.")
+
+
+async def raid_sweeper():
+    from game import raids as raid_mod
+    while True:
+        try:
+            await asyncio.sleep(raid_mod.RAID_CHECK_INTERVAL_SEC)
+            await _raid_tick()
+        except asyncio.CancelledError: raise
+        except Exception as exc: log.exception("raid_sweeper: %s", exc)
+
+
 async def backup_sweeper():
     while True:
         try:
@@ -2456,7 +2503,7 @@ async def main():
     tasks = []
     try:
         await db.init_db()
-        workers = [build_sweeper, training_sweeper, research_sweeper, expedition_sweeper, scout_sweeper, patrol_sweeper, estate_expiry_sweeper, march_sweeper, transfer_sweeper, backup_sweeper]
+        workers = [build_sweeper, training_sweeper, research_sweeper, expedition_sweeper, scout_sweeper, patrol_sweeper, estate_expiry_sweeper, march_sweeper, raid_sweeper, transfer_sweeper, backup_sweeper]
         tasks = [asyncio.create_task(worker(), name=worker.__name__) for worker in workers]
         log.info("Бот запущен, слушаю события...")
         await poll_loop()

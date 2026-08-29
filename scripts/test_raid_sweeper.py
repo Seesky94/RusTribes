@@ -1,0 +1,101 @@
+"""Набеги диких ватаг: raid_sweeper назначает набеги и разрешает созревшие."""
+import asyncio
+import random
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import aiosqlite
+
+import db
+import main as game_main
+from game import raids as raid_mod
+
+
+async def _pending_raids(vk_id):
+    async with aiosqlite.connect(db.DB_PATH) as d:
+        d.row_factory = aiosqlite.Row
+        cur = await d.execute("SELECT power, arrive_at FROM raids WHERE vk_id=?", (vk_id,))
+        return [dict(r) for r in await cur.fetchall()]
+
+
+async def reset(vks):
+    async with aiosqlite.connect(db.DB_PATH) as d:
+        for t in ("players", "buildings", "armies", "sciences", "transfers",
+                  "scouts", "patrols", "spies", "trainings", "researches",
+                  "expeditions", "marches", "garrisons", "estates", "raid_log",
+                  "market_orders", "raids", "notifications", "buffs"):
+            col = {"market_orders": "seller_vk_id", "transfers": "vk_from",
+                   "garrisons": "owner_vk_id"}.get(t, "vk_id")
+            for vk in vks:
+                await d.execute(f"DELETE FROM {t} WHERE {col}=?", (vk,))
+        await d.commit()
+
+
+async def main():
+    await db.init_db()
+    va, vb = 999061, 999062
+    # Форс: каждый проход назначает набег каждому игроку без возрастного фильтра.
+    raid_mod.RAID_CHANCE_PER_CHECK = 1.0
+    raid_mod.MIN_PLAYER_AGE_HOURS = 0
+    await reset([va, vb])
+
+    # --- 1. Назначение: незащищённый игрок получает набег ---
+    await db.create_player(va, "Селянин", "polyane")
+    await db.set_coords(va, 30, 30)
+    await db.add_army(va, "melee", 50)
+    await game_main._raid_tick()
+    scheduled = await _pending_raids(va)
+    assert scheduled, "незащищённый игрок должен получить набег"
+    print(f"1. назначение набега: сила {scheduled}: OK")
+
+    # --- 2. Оберег мира защищает от набегов ---
+    await reset([va, vb])
+    await db.create_player(vb, "Мирный", "polyane")
+    await db.set_coords(vb, 31, 31)
+    await db.set_buff(vb, "shield", int(time.time()) + 3600)
+    await game_main._raid_tick()
+    scheduled = await _pending_raids(vb)
+    assert not scheduled, "под оберегом набеги не приходят"
+    print("2. оберег мира: ватаги обходят стороной: OK")
+
+    # --- 3. Разрешение: слабая оборона -> грабёж и потери ---
+    await reset([va, vb])
+    await db.create_player(va, "Селянин", "polyane")
+    await db.set_coords(va, 30, 30)
+    await db.add_army(va, "melee", 2)  # слишком слабо против ватаги
+    await db.save_resources(va, {"gold": 500, "wood": 500, "grain": 500,
+                                 "stone": 500, "iron": 500})
+    await db.schedule_raid(va, 500, int(time.time()) - 1)  # ватага уже у стен
+    gold_before = (await db.get_player(va))["gold"]
+    army_before = await db.get_army(va)
+    await game_main._raid_tick()
+    fresh = await db.get_player(va)
+    army_after = await db.get_army(va)
+    assert fresh["gold"] < gold_before, "при провале обороны казна должна пострадать"
+    assert sum(army_after.values()) <= sum(army_before.values()), "ватага должна нанести потери"
+    assert (await db.pop_due_raids(int(time.time()))) == [], "созревший набег должен быть снят"
+    print(f"3. разграбление: казна {gold_before} → {fresh['gold']}, войско "
+          f"{sum(army_before.values())} → {sum(army_after.values())}: OK")
+
+    # --- 4. Крепкая оборона отбивает ватагу ---
+    await reset([va, vb])
+    await db.create_player(va, "Селянин", "polyane")
+    await db.set_coords(va, 30, 30)
+    await db.add_army(va, "melee", 300)
+    await db.save_resources(va, {"gold": 500, "wood": 500, "grain": 500,
+                                 "stone": 500, "iron": 500})
+    await db.schedule_raid(va, 200, int(time.time()) - 1)
+    gold_before = (await db.get_player(va))["gold"]
+    await game_main._raid_tick()
+    fresh = await db.get_player(va)
+    assert fresh["gold"] == gold_before, "при отражении набега казна не страдает"
+    print(f"4. отражение: оборона сильнее ватаги, казна цела ({fresh['gold']}): OK")
+
+    await reset([va, vb])
+    print("\nТЕСТ НАБЕГОВ ВАТАГ ПРОЙДЕН")
+
+
+asyncio.run(main())
