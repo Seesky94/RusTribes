@@ -1,5 +1,7 @@
 import asyncio
+import os
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -10,6 +12,8 @@ import aiosqlite
 import config
 import db
 import main as game_main
+
+db.DB_PATH = os.path.join(tempfile.mkdtemp(), "test_attack_kinds.db")
 
 
 async def reset(vks):

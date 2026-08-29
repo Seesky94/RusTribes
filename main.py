@@ -425,6 +425,9 @@ async def send_profile(message, player):
     ]
     income = tick.production_per_hour(levels, player["nation"], learned)
     expense = tick.upkeep_per_hour(army)
+    pop_food = tick.pop_food_per_hour(levels, player.get("population_debt", 0) or 0)
+    if pop_food:
+        expense["grain"] = round(expense.get("grain", 0) + pop_food, 1)
     for res in RES_ORDER:
         inc = income.get(res, 0)
         out = expense.get(res, 0)
@@ -435,7 +438,7 @@ async def send_profile(message, player):
     lines.append("💰 Налог: +{}/ч".format(round(tick.tax_gold_per_hour(levels, player.get("population_debt", 0) or 0), 1)))
     lines.append("──────────────────────")
     lines.append("⚔ Войско: {} | 🛡 Оборона: {} | 🏞 Владений: {}".format(sum(army.values()), round(defense), len(estates)))
-    lines.append("👥 Население: {} | 🌾 Амбары: {}".format(pop, capacity))
+    lines.append("👥 Население: {}/{} | 🌾 Амбары: {}".format(pop, tick.population_capacity(levels), capacity))
     lines.append("📖 Знаний: {}/{}".format(len(learned), len(SCIENCES)))
     if artefacts:
         lines.append("🧿 Артефакты:")
@@ -529,7 +532,9 @@ def building_parameter_text(b, level, nation):
     if b.prod_resource == "storage":
         return "Параметр: вместимость амбаров {}".format(storage_cap(level))
     if b.prod_resource == "people":
-        return "Параметр: население +{}".format(level * 8)
+        per_house = BUILDING_BY_CODE["izby"].prod_per_level
+        return "Параметр: население +{} (корм — {} еды/ч)".format(
+            level * per_house, round(level * per_house * config.POP_FOOD_PER_HOUR, 1))
     if b.prod_resource:
         return "Параметр: {} +{}/ч".format(RES_TITLES.get(b.prod_resource, b.prod_resource), round(prod_for(b, level, nation), 1))
     if b.code == "chastokol":
@@ -2180,6 +2185,8 @@ async def expedition_sweeper():
                         await notify(vk_id, __import__("game.kurgans", fromlist=["format_report"]).format_report(ev["expedition"]))
                     if ev.get("deserted"):
                         await notify(vk_id, "⚠ Не хватило жалования: часть войска дезертировала.")
+                    if ev.get("hunger"):
+                        await notify(vk_id, "🍞 В городе голод: часть жителей ушла в другие земли.")
         except asyncio.CancelledError:
             raise
         except Exception as exc:

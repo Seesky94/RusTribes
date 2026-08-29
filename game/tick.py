@@ -1,5 +1,6 @@
 import time
 
+import config
 import db
 from game import quests as quest_mod
 from game.artefacts import artefact_bonuses
@@ -17,19 +18,26 @@ DESERTION_SHARE = 0.1
 OBEREG_BONUS = 0.02
 
 
-def population(levels: dict, debt: int = 0) -> int:
-    """Жители городища: посад, дворы изаб и стены городища.
-
-    Раньше город с пятью избами насчитывал 35 человек — теперь это
-    полноценное поселение: базовый посад плюс дворы и горожане.
-    Угнанные в полон жители (population_debt) временно не работают,
-    но постепенно возвращаются.
-    """
+def population_capacity(levels: dict) -> int:
+    """Сколько жителей вмещают избы: посад, дворы и стены городища."""
     izby = levels.get("izby", {}).get("level", 0)
     gorodishe = levels.get("gorodishe", {}).get("level", 0)
     per_house = BUILDING_BY_CODE["izby"].prod_per_level
-    base = 120 + int(izby * per_house) + gorodishe * 20
-    return max(5, base - max(0, debt))
+    return config.POPULATION_BASE + int(izby * per_house) + gorodishe * config.POPULATION_GORODISHE_BONUS
+
+
+def population(levels: dict, debt: int = 0) -> int:
+    """Жители городища: посад, дворы изб и стены городища.
+
+    Угнанные в полон или умершие с голоду (population_debt) временно
+    не работают и не едят, но постепенно возвращаются.
+    """
+    return max(5, population_capacity(levels) - max(0, debt))
+
+
+def pop_food_per_hour(levels: dict, debt: int = 0) -> float:
+    """Еда на пропитание населения в час."""
+    return round(population(levels, debt) * config.POP_FOOD_PER_HOUR, 1)
 
 
 def tax_gold_per_hour(levels: dict, debt: int = 0) -> float:
@@ -103,6 +111,7 @@ async def collect(player):
     last_tick = player["last_tick"] or now
     delta_h = min((now - last_tick) / 3600.0, MAX_OFFLINE_HOURS)
     deserted = False
+    hungry = False
 
     if delta_h > 0:
         cap = storage_cap(levels.get("kleti", {}).get("level", 0))
@@ -162,6 +171,17 @@ async def collect(player):
 
         for r, v in salary.items():
             res[r] = res.get(r, 0) - v * delta_h
+
+        # Пропитание: каждый житель ест; при нехватке еды люди уходят.
+        hungry = False
+        pop_food = pop_food_per_hour(levels, player["population_debt"] or 0) * delta_h
+        if pop_food > 0:
+            res["grain"] = res.get("grain", 0) - pop_food
+        if res.get("grain", 0) < 0:
+            hungry = True
+            leavers = max(1, int(delta_h * config.HUNGER_DESERTION_PER_HOUR))
+            await db.add_population_debt(vk_id, leavers)
+            res["grain"] = 0
 
         if any(v < 0 for v in res.values()):
             deserted = True
@@ -228,6 +248,7 @@ async def collect(player):
     return fresh, {
         "builds": done_builds,
         "deserted": deserted,
+        "hunger": hungry,
         "research": [code for _, code in done_research],
         "expedition": exp_report,
         "nation": nation,

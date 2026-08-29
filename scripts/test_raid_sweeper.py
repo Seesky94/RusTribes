@@ -1,7 +1,9 @@
 """Набеги диких ватаг: raid_sweeper назначает набеги и разрешает созревшие."""
 import asyncio
+import os
 import random
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -12,6 +14,8 @@ import aiosqlite
 import db
 import main as game_main
 from game import raids as raid_mod
+
+db.DB_PATH = os.path.join(tempfile.mkdtemp(), "test_raid_sweeper.db")
 
 
 async def _pending_raids(vk_id):

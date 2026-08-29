@@ -17,27 +17,27 @@ class Building:
     prod_resource: str | None
     prod_per_level: float
     base_cost: dict
-    cost_mult: float = 1.6
+    cost_mult: float = 1.42
     max_level: int = 10
     build_sec_base: int = 60
-    build_sec_mult: float = 1.7
+    build_sec_mult: float = 1.5
 
 
 BUILDINGS = [
     Building(
         "gorodishe", "Городище", "🏰", "Княж двор. Чем выше, тем выше потолок уровней прочих зданий.",
         None, 0,
-        {"wood": 200, "stone": 150}, cost_mult=2.0, max_level=5, build_sec_base=90,
+        {"wood": 200, "stone": 150}, cost_mult=1.85, max_level=5, build_sec_base=90,
     ),
     Building(
-        "izby", "Избы", "🏠", "Дворы дают население: рабочих и ополчение.",
+        "izby", "Избы", "🏠", "Дворы дают население: рабочие и ополчение. Каждый житель ест 0.08 еды в час.",
         "people", 80,
-        {"wood": 120, "gold": 30}, cost_mult=1.5, max_level=15, build_sec_base=45,
+        {"wood": 120, "gold": 30}, cost_mult=1.4, max_level=15, build_sec_base=45,
     ),
     Building(
         "kleti", "Клети", "📦", "Амбары хранят богатства от сырости и воров.",
         "storage", 2500,
-        {"wood": 100, "stone": 60}, cost_mult=1.55, max_level=15, build_sec_base=40,
+        {"wood": 100, "stone": 60}, cost_mult=1.4, max_level=15, build_sec_base=40,
     ),
     Building(
         "dvor_drovoseka", "Двор дровосека", "🪵", "Рубит и возит лес.",
@@ -156,8 +156,19 @@ def buildings_by_category(cat: str):
 BASE_STORAGE_CAP = 3000
 
 
+def _soft_growth(mult: float, n: int) -> float:
+    """Рост за уровень: до 8-го шага обычный, дальше вдвое медленнее.
+
+    Иначе 12-й уровень добывающего здания стоит ~1.4^11 ≈ 58× базы
+    и становится недостижимым: при добыче 144/ч его не окупить.
+    """
+    if n > 8:
+        n = 8 + (n - 8) / 2
+    return mult ** n
+
+
 def cost_for(b: Building, level: int) -> dict:
-    mult = b.cost_mult ** (level - 1)
+    mult = _soft_growth(b.cost_mult, level - 1)
     return {res: int(amount * mult) for res, amount in b.base_cost.items()}
 
 
@@ -169,7 +180,7 @@ def prod_for(b: Building, level: int, nation: str) -> float:
 
 
 def build_time_sec(b: Building, target_level: int) -> int:
-    return int(b.build_sec_base * b.build_sec_mult ** (target_level - 1))
+    return int(b.build_sec_base * _soft_growth(b.build_sec_mult, target_level - 1))
 
 
 def storage_cap(kleti_level: int) -> int:

@@ -71,6 +71,35 @@ async def main():
     print("7. лимит амбаров:", cap)
     assert cap == 3000 + 2500 * levels["kleti"]["level"]
 
+    # 8. Высокие уровни смягчены: 12-й уровень дровосека не стоит как целый город.
+    b12 = BUILDING_BY_CODE["dvor_drovoseka"]
+    cost12 = cost_for(b12, 12)
+    time12 = build_time_sec(b12, 12)
+    print(f"8. дровосек 12 ур: {cost12}, время {time12}с (было ~10500 дерева / 8 ч)")
+    assert cost12["wood"] < 3500, cost12  # раньше 60×1.6^11 ≈ 10555
+    assert time12 < 3600, time12  # раньше 60×1.7^11 ≈ 8.4 ч
+    assert cost_for(b12, 11)["wood"] <= cost12["wood"]
+
+    # 9. Население ест еду; при нехватке — голод и уход жителей.
+    levels = await db.get_levels(vk)
+    pop = tick.population(levels)
+    food = tick.pop_food_per_hour(levels)
+    print(f"9. население {pop}, корм {food}/ч")
+    assert food == round(pop * 0.08, 1)
+    await db.save_resources(vk, {"gold": 100, "wood": 100, "grain": 0,
+                                 "stone": 100, "iron": 100})
+    past = int(time.time()) - 3600
+    async with __import__("aiosqlite").connect(db.DB_PATH) as d:
+        await d.execute("UPDATE players SET grain=0, last_tick=? WHERE vk_id=?", (past, vk))
+        await d.commit()
+    p = await db.get_player(vk)
+    fresh, ev = await tick.collect(p)
+    debt = fresh["population_debt"] or 0
+    print(f"10. голод: долг населения {debt}, еда {fresh['grain']}, событие hunger={ev.get('hunger')}")
+    assert debt > 0, "голод должен выгонять жителей"
+    assert fresh["grain"] >= 0, "еда не уходит в минус"
+    assert ev.get("hunger") is True
+
     async with __import__("aiosqlite").connect(db.DB_PATH) as d:
         await d.execute("DELETE FROM buildings WHERE vk_id=?", (vk,))
         await d.execute("DELETE FROM players WHERE vk_id=?", (vk,))
