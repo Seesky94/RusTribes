@@ -1829,6 +1829,7 @@ async def get_rally(clan_id: int):
         if row is None:
             return None
         row = dict(row)
+        row["initiator"] = row["initiator_vk_id"]
         row["contributions"] = json.loads(row.pop("contributions_json"))
         return row
 
