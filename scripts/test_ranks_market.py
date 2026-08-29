@@ -57,9 +57,7 @@ async def main():
     await db.finish_constructions(vk, int(time.time()))
     gain = market.sell_gain("wood", 100)
     assert gain == 40, gain
-    cost = market.buy_cost("iron", 10)
-    assert cost == 45, cost
-    print(f"4. рынок: продать 100 дерева = +{gain}з; купить 10 железа = {cost}з")
+    print(f"4. рынок: продать 100 дерева = +{gain}з")
 
     ok = await db.spend_resources(vk, {"wood": 100})
     assert ok

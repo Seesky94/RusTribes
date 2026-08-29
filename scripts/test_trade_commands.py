@@ -38,7 +38,7 @@ async def main():
     await db.create_player(vk_b, "Сосед", "slovene")
     await db.set_coords(vk_a, 20, 20)
     await db.set_coords(vk_b, 22, 22)
-    await db.save_resources(vk_a, {"gold": 5000, "wood": 500, "grain": 300, "iron": 100})
+    await db.save_resources(vk_a, {"gold": 5000, "wood": 500, "grain": 300})
     await db.save_resources(vk_b, {"gold": 100, "wood": 10})
 
     # 1. Продажа по бросовой цене: 100 дерева = 40 золота.
@@ -51,16 +51,7 @@ async def main():
     assert pa["wood"] <= 500 - 100 + 1, pa["wood"]
     print("1. продать 100 дерево -> +40 золота: OK")
 
-    # 2. Покупка по фиксированной цене: 10 железа = 45 золота.
-    m = Msg(vk_a, "купить 10 железо")
-    await game_main.route_message(m)
-    joined = " ".join(m.answers)
-    assert "Куплено 10 железо за 45 золота" in joined, joined
-    pa = await db.get_player(vk_a)
-    assert pa["iron"] >= 100 + 10 - 1, pa["iron"]
-    print("2. купить 10 железо -> -45 золота: OK")
-
-    # 3. Караван-дань соседу.
+    # 2. Караван-дань соседу.
     m = Msg(vk_a, "дань 22 22 дерево 100")
     await game_main.route_message(m)
     joined = " ".join(m.answers)
@@ -69,23 +60,23 @@ async def main():
     assert pa["wood"] <= 400 - 100 + 1, pa["wood"]
     transfers = await db.get_transfers(vk_a)
     assert len(transfers) == 1 and transfers[0]["res"] == {"wood": 100}, transfers
-    print("3. дань 22 22 дерево 100 -> караван создан: OK")
+    print("2. дань 22 22 дерево 100 -> караван создан: OK")
 
-    # 4. Караван в пустоту — ошибка, ресурсы не списываются.
+    # 3. Караван в пустоту — ошибка, ресурсы не списываются.
     m = Msg(vk_a, "дань 5 5 дерево 100")
     await game_main.route_message(m)
     joined = " ".join(m.answers)
     assert "нет города" in joined, joined
     pa = await db.get_player(vk_a)
     assert pa["wood"] >= 300 - 1, pa["wood"]
-    print("4. дань в пустоту -> отказ без списания: OK")
+    print("3. дань в пустоту -> отказ без списания: OK")
 
-    # 5. Недостаточно ресурса — отказ.
+    # 4. Недостаточно ресурса — отказ.
     m = Msg(vk_a, "продать 99999 дерево")
     await game_main.route_message(m)
     joined = " ".join(m.answers)
     assert "Не хватает" in joined, joined
-    print("5. продажа сверх запасов -> отказ: OK")
+    print("4. продажа сверх запасов -> отказ: OK")
 
     await reset([vk_a, vk_b])
     print("\nТЕСТЫ ТОРГОВЫХ КОМАНД ПРОЙДЕНЫ")

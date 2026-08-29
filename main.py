@@ -217,13 +217,13 @@ RES_ORDER = ["gold", "wood", "grain", "stone", "iron", "silver"]
 INFO_TEXT = (
     "карта X Y; разведка X Y; исследовать; патруль X Y; атака X Y; курган X Y; владение захват X Y; "
     "владение гарнизон X Y; владение гарнизон возврат; отряд X Y пехота 10 обозники 2; "
-    "строить здание; нанять юнит N; продать N ресурс; купить N ресурс; дань X Y ресурс N\n\n"
+    "строить здание; нанять юнит N; продать N ресурс; дань X Y ресурс N\n\n"
     "📜 Племена Руси\n"
     "Развивай городище, исследуй земли и бросай вызов диким племенам, стерегущим древние курганы.\n\n"
     "🗺 Карта: «карта X Y», «исследовать», «патруль X Y», «курганы».\n"
     "⚔ Войско: «строить <здание>», «нанять <юнит> N», «атака X Y», «налёт X Y», «осада X Y».\n"
     "🏞 Владения: «владения», «владение X Y», «владение захват X Y пехота 10 обозники 2», «владение гарнизон X Y».\n"
-    "🛒 Торговля: «продать 100 дерево» — сбыть по бросовой цене; «купить 100 дерево»; «дань X Y ресурс N» — отправить караван.\n"
+    "🛒 Торговля: «продать 100 дерево» — сбыть по бросовой цене; «дань X Y ресурс N» — отправить караван.\n"
     "📚 Остальное: «исследования», «рынок», «вести», «списки», «братчина», «текущие дела»."
 )
 
@@ -1441,8 +1441,6 @@ async def route_message(message):
         return
     if parts[0] == "продать":
         await try_sell_dump(message, player, parts[1:]); return
-    if parts[0] == "купить":
-        await try_buy_fixed(message, player, parts[1:]); return
     if parts[0] == "дань":
         await try_transfer(message, player, parts); return
     if parts[0] == "братчина":
@@ -1553,34 +1551,6 @@ async def try_sell_dump(message, player, args):
     await db.add_gold(player["vk_id"], gain)
     await message.answer("🛒 Продано {} {} за {} золота.".format(
         amount, RES_TITLES.get(resource, resource).lower(), gain))
-
-
-async def try_buy_fixed(message, player, args):
-    """«купить 100 дерево» — купить ресурс по фиксированной цене лавки."""
-    from game.market import RESOURCE_NAMES, buy_cost
-    aliases = {v: k for k, v in RESOURCE_NAMES.items()}
-    if len(args) != 2:
-        await message.answer("Формат: «купить 100 дерево».")
-        return
-    num, word = (args[0], args[1]) if args[0].isdigit() else (args[1], args[0])
-    if not num.isdigit():
-        await message.answer("Формат: «купить 100 дерево».")
-        return
-    resource = aliases.get(word, word)
-    amount = int(num)
-    if amount <= 0:
-        await message.answer("Количество должно быть положительным.")
-        return
-    cost = buy_cost(resource, amount)
-    if cost < 0:
-        await message.answer("В лавке есть дерево, еда, камень и железо.")
-        return
-    if not await db.spend_resources(player["vk_id"], {"gold": cost}):
-        await message.answer("Не хватает {} золота.".format(cost))
-        return
-    await db.apply_loot(player["vk_id"], {resource: amount})
-    await message.answer("🛒 Куплено {} {} за {} золота.".format(
-        amount, RES_TITLES.get(resource, resource).lower(), cost))
 
 
 async def try_transfer(message, player, parts):
