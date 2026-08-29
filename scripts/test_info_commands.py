@@ -10,5 +10,5 @@ required = (
 )
 for item in required:
     assert item in text, item
-assert 'await message.answer(INFO_TEXT, keyboard=kb_main())' in text
+assert 'await message.answer(INFO_TEXT, keyboard=kb_menu())' in text
 print('Инфо и команды: OK')

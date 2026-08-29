@@ -19,5 +19,5 @@ for source, expected in {
 }.items():
     assert norm(source) == expected, (source, norm(source), expected)
 assert 'parts = menu.split(":")' in text
-assert 'len(parts) != 3' in text
+assert 'len(parts) == 3' in text
 print('Нормализация клавиатуры: OK')
