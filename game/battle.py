@@ -91,11 +91,12 @@ def resolve_pvp(
     def_extra_power: float = 0,
     def_learned: set | None = None,
     loot_share: float = WIN_LOOT_SHARE,
+    atk_power_mult: float = 1.0,
 ) -> dict:
     from game.estates import attack_power
     from game.raids import defense_power
 
-    power_a = attack_power(atk_combat, atk_learned, artefact_attack=atk_art_attack)
+    power_a = attack_power(atk_combat, atk_learned, artefact_attack=atk_art_attack) * atk_power_mult
     power_d = (
         defense_power(def_army, chastokol_level, artefact_defense=def_art_defense,
                       detinets_level=def_detinets, learned=def_learned) + def_extra_power
@@ -161,6 +162,10 @@ def format_for_attacker(report: dict, city_name: str, owner: str) -> str:
         lines.append(f"  📦 Добыча: {loot}")
     elif report["won"]:
         lines.append("  📦 Амбары почти пусты — унести нечего.")
+    if report.get("slaves"):
+        lines.append(f"  ⛓ В полон уведено: {report['slaves']} — {report['slave_gold']} золота.")
+    if report.get("demolished"):
+        lines.append(f"  🔥 Сломано: {', '.join(report['demolished'])}.")
     lines.append("  🧭 Расстановка: наши — " + report.get("formation_a", "нет") + "; противник — " + report.get("formation_d", "нет"))
     for row in report.get("turns", []):
         lines.append(f"  Ход {row['turn']}: наши {row['attackers']}, противник {row['defenders']}")
@@ -175,6 +180,10 @@ def format_for_defender(report: dict, city_name: str) -> str:
             lines.append(f"  📦 Утрачено: {loot}")
     else:
         lines = [f"🛡 Ты отбил нападение на «{city_name}»!", f"  Сила врага: {report['power_a']}."]
+    if report.get("slaves"):
+        lines.append(f"  ⛓ Уведено в полон: {report['slaves']} жителей.")
+    if report.get("demolished"):
+        lines.append(f"  🔥 Сломано зданий: {', '.join(report['demolished'])}.")
     lines.append("  🧭 Расстановка: наши — " + report.get("formation_d", "нет") + "; враг — " + report.get("formation_a", "нет"))
     for row in report.get("turns", []):
         lines.append(f"  Ход {row['turn']}: наши {row['attackers']}, противник {row['defenders']}")

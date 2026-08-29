@@ -12,11 +12,21 @@ from main import two_column_block, _visual_width
 
 def test_map_emoji_buttons_have_routes():
     text = Path("main.py").read_text(encoding="utf-8")
-    for prefix in ("👁 Разведать город ", "⚔ Атаковать город ", "🛡 Отправить подмогу "):
+    assert 'command.startswith("🏰 ")' in text  # кнопка города на карте -> карточка
+    assert "await show_city_card(message, player, x, y)" in text
+    for prefix in ("⚔ поход ", "💰 грабёж ", "⛓ рабы ", "🔥 разрушение "):
         assert prefix in text, f"нет префикса {prefix}"
     assert 'parts[0] == "👁"' in text
     assert 'parts[0] == "🛡"' in text
-    assert "await try_reinforce(message, player, int(parts[-2]), int(parts[-1]))" in text
+    assert "await try_reinforce(message, player, int(parts[-2]), int(parts[-1]), full=full)" in text
+
+
+def test_attack_kinds_reach_resolution():
+    text = Path("main.py").read_text(encoding="utf-8")
+    assert 'kind == "slaves"' in text
+    assert 'kind == "demolish"' in text
+    assert "loot_share=share" in text
+    assert "atk_power_mult=mt.attack_multiplier" in text
 
 
 def test_scout_works_with_scout_guild():
@@ -26,8 +36,9 @@ def test_scout_works_with_scout_guild():
 
 def test_reinforce_deducts_only_sent_units():
     text = Path("main.py").read_text(encoding="utf-8")
-    # В try_reinforce списывается ровно боевой состав, а не вся армия.
-    assert "for slot, cnt in combat.items():" in text
+    # В try_reinforce списывается ровно выбранный состав, а не вся армия.
+    assert "selected is None and not full" in text
+    assert "select_army(army, selected or {}, True)" in text
     assert 'kind="reinforce"' in text
 
 
@@ -76,6 +87,7 @@ def test_visual_width_counts_emoji_as_two():
 
 if __name__ == "__main__":
     test_map_emoji_buttons_have_routes()
+    test_attack_kinds_reach_resolution()
     test_scout_works_with_scout_guild()
     test_reinforce_deducts_only_sent_units()
     test_estate_capture_report_has_no_title_crash()

@@ -1583,6 +1583,39 @@ async def delete_garrison(garrison_id: int) -> None:
         await db.commit()
 
 
+async def update_garrison_army(garrison_id: int, army: dict) -> None:
+    """Перезаписывает состав гарнизона (после потерь в бою)."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            "UPDATE garrisons SET army_json = ? WHERE id = ?",
+            (json.dumps(army), garrison_id),
+        )
+        await db.commit()
+
+
+async def damage_random_buildings(vk_id: int, count: int) -> list:
+    """Снижает уровень до N случайных зданий (кроме городища) на 1. Возвращает коды."""
+    import random
+
+    damaged = []
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "SELECT code FROM buildings WHERE vk_id = ? AND code != 'gorodishe' AND level > 0",
+            (vk_id,),
+        )
+        rows = await cur.fetchall()
+        random.shuffle(rows)
+        for r in rows[:count]:
+            await db.execute(
+                "UPDATE buildings SET level = level - 1 WHERE vk_id = ? AND code = ?",
+                (vk_id, r["code"]),
+            )
+            damaged.append(r["code"])
+        await db.commit()
+    return damaged
+
+
 async def expire_estates(now: int) -> list:
     """Удаляет истёкшие владения и возвращает гарнизоны их владельцам."""
     expired = []
