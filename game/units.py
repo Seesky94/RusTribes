@@ -109,6 +109,9 @@ UNIT_ALIASES = {
 
 
 def resolve_unit(query: str):
+    query = (query or "").strip().lower()
+    if not query:
+        return None
     if query in UNIT_ALIASES:
         return UNIT_BY_CODE[UNIT_ALIASES[query]]
     for u in UNITS:

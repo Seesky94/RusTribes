@@ -1432,8 +1432,15 @@ async def route_message(message):
         return
     if parts[0] in ("нанять", "найм") and len(parts) >= 2:
         from game.units import resolve_unit
-        u = resolve_unit(" ".join(parts[1:-1]) if parts[-1].isdigit() else " ".join(parts[1:]))
-        if u: await try_hire(message, player, u, int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else 1)
+        count = int(parts[-1]) if parts[-1].isdigit() else 1
+        query = " ".join(parts[1:-1]) if parts[-1].isdigit() else " ".join(parts[1:])
+        u = resolve_unit(query) if query else None
+        if not u:
+            # «Нанять 50» после выбора юнита в «Армии» — нанимаем выбранный род.
+            menu = player.get("menu") or ""
+            if menu.startswith("unit:"):
+                u = UNIT_BY_CODE.get(menu.split(":", 1)[1])
+        if u: await try_hire(message, player, u, count)
         else: await message.answer("Кого нанять? Открой «Армию».")
         return
     if parts[0] == "исследование" and len(parts) >= 2: await try_research(message, player, parts[1]); return
