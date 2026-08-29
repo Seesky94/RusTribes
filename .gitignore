@@ -7,3 +7,5 @@ data/reference/ml_wiki_raw/
 data/*.db*
 logs/boot_test.log
 logs/my_rpg.stderr.log
+backups/snapshots/
+__pycache__/
