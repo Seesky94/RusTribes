@@ -1,0 +1,104 @@
+"""Короткие команды без явной цели работают: карточка здания → улучшить/
+снести, свиток N, исследования цифрой, цифровая навигация строительства."""
+import asyncio
+import os
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import aiosqlite
+
+import db
+import main as game_main
+from game.buildings import BUILDING_BY_CODE
+
+
+class Msg:
+    def __init__(self, vk_id, text=""):
+        self.from_id = str(vk_id)
+        self.text = text
+        self.answers = []
+
+    async def answer(self, text, **kwargs):
+        self.answers.append(text)
+
+
+async def send(vk, text):
+    m = Msg(vk, text)
+    await game_main.route_message(m)
+    return " ".join(m.answers)
+
+
+async def reset(vk):
+    async with aiosqlite.connect(db.DB_PATH) as d:
+        for t in ("players", "buildings", "armies", "sciences", "researches", "buffs"):
+            await d.execute(f"DELETE FROM {t} WHERE vk_id=?", (vk,))
+        await d.commit()
+
+
+async def main():
+    db.DB_PATH = os.path.join(tempfile.mkdtemp(), "test_short.db")
+    await db.init_db()
+    vk = 999401
+    await reset(vk)
+    await db.create_player(vk, "Тест", "polyane")
+    await db.set_coords(vk, 60, 60)
+    await db.save_resources(vk, {"gold": 50000, "wood": 50000, "grain": 50000,
+                                 "stone": 50000, "iron": 50000, "silver": 100})
+    for code, lvl in (("dvor_druzhiny", 1), ("kapishche", 1), ("chastokol", 1)):
+        await db.start_construction(vk, code, lvl, int(time.time()) - 1)
+    await db.finish_constructions(vk, int(time.time()))
+    await db.save_resources(vk, {"gold": 50000, "wood": 50000, "grain": 50000,
+                                 "stone": 50000, "iron": 50000, "silver": 100})
+
+    # 1. Цифровая навигация строительства: раздел → здание.
+    out = await send(vk, "Строительство")
+    assert "выбери раздел" in out, out
+    out = await send(vk, "2")  # добывающие
+    assert "Добывающие" in out, out
+    out = await send(vk, "1")  # двор дровосека
+    assert "Двор дровосека" in out and "Уровень: 0/12" in out, out
+    print("1. строительство → раздел → здание цифрой: OK")
+
+    # 2. «Улучшить <название>» из карточки здания строит.
+    out = await send(vk, "🏗 Улучшить Двор дровосека")
+    assert "строится до ур. 1" in out, out
+    print("2. «🏗 Улучшить Двор дровосека» запускает стройку: OK")
+
+    # 3. «🧱 Снести <название>» из карточки здания сносит с возвратом.
+    await db.start_construction(vk, "dvor_drovoseka", 1, int(time.time()) - 1)
+    await db.finish_constructions(vk, int(time.time()))
+    out = await send(vk, "🧱 Снести Двор дровосека")
+    assert "снесено" in out, out
+    levels = await db.get_levels(vk)
+    assert levels["dvor_drovoseka"]["level"] == 0
+    print("3. «🧱 Снести Двор дровосека» сносит здание: OK")
+
+    # 4. «свиток N» покупает свиток по номеру.
+    out = await send(vk, "📜 Свитки")
+    assert "Лавка свитков" in out, out
+    out = await send(vk, "1")
+    assert "Активирован" in out, out
+    print("4. «свиток 1» активирует первый свиток: OK")
+
+    # 5. Исследования цифрой: открыть меню → цифра → исследование.
+    out = await send(vk, "Исследования")
+    assert "Доступные технологии" in out, out
+    out = await send(vk, "1")
+    assert "исследование" in out.lower(), out
+    print("5. исследования → цифра начинает исследование: OK")
+
+    # 6. Вне диапазона — понятный ответ, а не тишина.
+    out = await send(vk, "📜 Свитки")
+    out = await send(vk, "99")
+    assert "от 1 до" in out, out
+    print("6. свиток вне диапазона даёт подсказку: OK")
+
+    await reset(vk)
+    print("\nТЕСТ КОРОТКИХ КОМАНД ПРОЙДЕН")
+
+
+asyncio.run(main())

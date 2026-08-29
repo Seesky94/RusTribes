@@ -732,7 +732,8 @@ async def try_build(message, player, b):
         cat = next((name for name, data in CATEGORIES.items() if b.code in data.get("codes", [])), "")
         cap = min(b.max_level, town_level * 2) if cat in ("dobyva", "obshie") else town_level
         if target > cap:
-            await message.answer("Сначала подними Городище до ур. {} — потолок здания {}.".format((target + 1) // 2 if cat in ("dobyva", "obshie") else target, cap))
+            needed = (target + 1) // 2 if cat in ("dobyva", "obshie") else target
+            await message.answer("Сначала подними Городище до ур. {} — тогда «{}» можно будет поднять до ур. {}.".format(needed, b.title, target))
             return
     current = levels.get(b.code, {}).get("target_level")
     if current:
@@ -1271,6 +1272,7 @@ async def menu_select(message, player, n):
     if menu == "scrolls":
         from game.scrolls import SCROLLS
         if 1 <= n <= len(SCROLLS): await try_buy_scroll(message, player, SCROLLS[n - 1])
+        else: await message.answer("Выбери свиток цифрой от 1 до {}.".format(len(SCROLLS)))
         return
 
 
