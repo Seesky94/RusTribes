@@ -1,0 +1,71 @@
+"""Профиль предупреждает о надвигающемся голоде и дезертирстве."""
+import asyncio
+import os
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import aiosqlite
+
+import db
+import main as game_main
+
+
+class Msg:
+    def __init__(self, vk_id):
+        self.from_id = str(vk_id)
+        self.answers = []
+
+    async def answer(self, text, **kwargs):
+        self.answers.append(text)
+
+
+async def reset(vk):
+    async with aiosqlite.connect(db.DB_PATH) as d:
+        for t in ("players", "buildings", "armies", "sciences"):
+            await d.execute(f"DELETE FROM {t} WHERE vk_id=?", (vk,))
+        await d.commit()
+
+
+async def profile_text(vk):
+    p = await db.get_player(vk)
+    m = Msg(vk)
+    await game_main.send_profile(m, dict(p))
+    return " ".join(m.answers)
+
+
+async def main():
+    db.DB_PATH = os.path.join(tempfile.mkdtemp(), "test_profile_warnings.db")
+    await db.init_db()
+    va, vb = 999201, 999202
+    await reset(va)
+    await reset(vb)
+
+    # 1. Огромная армия без добычи: предупреждения о еде и жаловании.
+    await db.create_player(va, "Голодный", "polyane")
+    await db.set_coords(va, 40, 40)
+    await db.add_army(va, "cavalry", 100)  # −40 еды/ч, −40 золота/ч
+    text = await profile_text(va)
+    assert "🍞 Еды не хватает" in text, text
+    assert "Жалование не покрывается" in text, text
+    print("1. профиль предупреждает о голоде и дезертирстве: OK")
+
+    # 2. С мельницей и без армии предупреждений нет.
+    await db.create_player(vb, "Сытый", "polyane")
+    await db.set_coords(vb, 41, 41)
+    await db.start_construction(vb, "melnica", 2, int(time.time()) - 1)
+    await db.finish_constructions(vb, int(time.time()))
+    text = await profile_text(vb)
+    assert "Еды не хватает" not in text, text
+    assert "Жалование не покрывается" not in text, text
+    print("2. с мельницей и без армии предупреждений нет: OK")
+
+    await reset(va)
+    await reset(vb)
+    print("\nТЕСТ ПРЕДУПРЕЖДЕНИЙ ПРОФИЛЯ ПРОЙДЕН")
+
+
+asyncio.run(main())

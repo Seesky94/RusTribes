@@ -438,6 +438,17 @@ async def send_profile(message, player):
     science_rate = tick.science_per_hour(levels, learned)
     lines.append("🧠 Наука: {} (+{}/ч)".format(player.get("science_points", 0), round(science_rate, 2)))
     lines.append("💰 Налог: +{}/ч".format(round(tick.tax_gold_per_hour(levels, player.get("population_debt", 0) or 0), 1)))
+    # Предупреждения о надвигающемся голоде и дезертирстве.
+    warnings = []
+    grain_deficit = round(expense.get("grain", 0) - income.get("grain", 0), 1)
+    if grain_deficit > 0:
+        warnings.append("🍞 Еды не хватает (−{}/ч): жители начнут уходить. Улучши Мельницу или распусти лишнее войско.".format(grain_deficit))
+    gold_inc = income.get("gold", 0) + tick.tax_gold_per_hour(levels, player.get("population_debt", 0) or 0)
+    gold_deficit = round(expense.get("gold", 0) - gold_inc, 1)
+    if gold_deficit > 0:
+        warnings.append("💰 Жалование не покрывается (−{}/ч): войско начнёт дезертировать. Открой Золотой прииск или распусти лишнее войско.".format(gold_deficit))
+    if warnings:
+        lines.append("⚠ " + "\n⚠ ".join(warnings))
     lines.append("──────────────────────")
     lines.append("⚔ Войско: {} | 🛡 Оборона: {} | 🏞 Владений: {}".format(sum(army.values()), round(defense), len(estates)))
     lines.append("👥 Население: {}/{} | 🌾 Амбары: {}".format(pop, tick.population_capacity(levels), capacity))
