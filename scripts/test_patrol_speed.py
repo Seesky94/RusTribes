@@ -88,7 +88,20 @@ async def main():
     assert patrol and patrol["ready_at"] - int(time.time()) <= 1800, patrol
     print("3. патруль 5 ур. (радиус 30) ≤30 мин:", out[-80:])
 
-    # 5. Находки патруля: максимум 3 за вылазку, добыча начисляется.
+    # 5. Курганы: 30×30 (49 локаций) — 6–12 штук, потолок 20 (было 126).
+    random.seed(5)
+    locs30 = [(lx, ly) for lx in range(20, 90, 10) for ly in range(20, 90, 10)]
+    n = await m._patrol_kurgans(vk, locs30, 50, 50)
+    assert 6 <= n <= 20, n
+    assert (await db.get_discoveries(vk)).__len__() == n
+    print("5. курганов за 30×30:", n, "(цель 6–12, потолок 20): OK")
+    await clear_field(vk)
+    random.seed(5)
+    n2 = await m._patrol_kurgans(vk, [(45, 45), (55, 55), (45, 55), (55, 45)], 50, 50)
+    assert n2 <= 2, n2
+    print("6. курганов за радиус 5 (4 локации):", n2, "(1–2): OK")
+
+    # 7. Находки патруля: максимум 3 за вылазку, добыча начисляется.
     await clear_field(vk)
     p = dict(await db.get_player(vk))
     before = sum(int(p.get(r) or 0) for r in ("gold", "wood", "stone", "iron", "silver"))
@@ -101,7 +114,7 @@ async def main():
     p = dict(await db.get_player(vk))
     after = sum(int(p.get(r) or 0) for r in ("gold", "wood", "stone", "iron", "silver"))
     assert after > before, (before, after)
-    print("4. находки патруля (≤3, добыча начислена):", finds)
+    print("7. находки патруля (≤3, добыча начислена):", finds)
 
     await reset(vk)
     print("\nТЕСТ СКОРОСТИ РАЗВЕДКИ ПРОЙДЕН")

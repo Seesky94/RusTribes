@@ -2846,6 +2846,32 @@ async def scout_sweeper():
         except Exception as exc: log.exception("scout_sweeper: %s", exc)
 
 
+async def _patrol_kurgans(vk_id, locations, cx, cy) -> int:
+    """Сколько курганов принесёт патруль: доля локаций 10×10 (0.13–0.25),
+    потолок KURGAN_PATROL_MAX. Для 30×30 (49 локаций) это 6–12 курганов,
+    а не 2–4 с каждой локации."""
+    existing = await db.get_discoveries(vk_id)
+    occupied = {(int(d["x"]), int(d["y"])) for d in existing}
+    target = max(1, min(config.KURGAN_PATROL_MAX,
+                        int(len(locations) * random.uniform(config.KURGAN_PATROL_MIN_RATE,
+                                                            config.KURGAN_PATROL_MAX_RATE))))
+    found = 0
+    loc_list = list(locations)
+    for _ in range(target):
+        lx, ly = random.choice(loc_list)
+        for _attempt in range(20):
+            nx = random.randint(lx, min(worldmap.SIZE - 1, lx + worldmap.LOCATION_SIZE - 1))
+            ny = random.randint(ly, min(worldmap.SIZE - 1, ly + worldmap.LOCATION_SIZE - 1))
+            if (nx, ny) not in occupied and (nx, ny) != (cx, cy):
+                break
+        else:
+            continue
+        await db.add_discovery(vk_id, nx, ny, random.choices([1, 2, 3], weights=[6, 3, 1])[0])
+        occupied.add((nx, ny))
+        found += 1
+    return found
+
+
 async def _patrol_finds(vk_id, locations) -> list:
     """Случайные находки патруля: клад, припасы или серебро (максимум 3).
 
@@ -2895,21 +2921,7 @@ async def patrol_sweeper():
                     for lx in range(x0, x1 + 1, worldmap.LOCATION_SIZE)
                     for ly in range(y0, y1 + 1, worldmap.LOCATION_SIZE)
                 }
-                existing = await db.get_discoveries(vk_id)
-                occupied = {(int(d["x"]), int(d["y"])) for d in existing}
-                found = 0
-                for lx, ly in locations:
-                    for _ in range(random.randint(2, 4)):
-                        for _attempt in range(20):
-                            nx = random.randint(lx, min(worldmap.SIZE - 1, lx + worldmap.LOCATION_SIZE - 1))
-                            ny = random.randint(ly, min(worldmap.SIZE - 1, ly + worldmap.LOCATION_SIZE - 1))
-                            if (nx, ny) not in occupied and (nx, ny) != (x, y):
-                                break
-                        else:
-                            continue
-                        await db.add_discovery(vk_id, nx, ny, random.choices([1, 2, 3], weights=[6, 3, 1])[0])
-                        occupied.add((nx, ny))
-                        found += 1
+                found = await _patrol_kurgans(vk_id, locations, x, y)
                 finds = await _patrol_finds(vk_id, locations)
                 msg = "🔍 Разведка завершена: найдено новых курганов: {}. Новые точки нанесены на карту.".format(found)
                 if finds:

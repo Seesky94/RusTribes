@@ -33,6 +33,9 @@ DEMOLISH_SHARE_PER_BUILDING = 0.20  # 20% прорыва — 1 здание
 # --- Курганы ---
 KURGAN_BASE_CARRY = 350        # базовая вместимость обоза
 KURGAN_CARRY_PER_CARRIER = 120 # вместимость за обозника
+KURGAN_PATROL_MIN_RATE = 0.13  # мин. доля локаций 10×10 с курганом при патруле
+KURGAN_PATROL_MAX_RATE = 0.25  # макс. доля локаций 10×10 с курганом при патруле
+KURGAN_PATROL_MAX = 20         # потолок курганов за один патруль
 
 # --- Владения ---
 ESTATE_SPAWN_CHANCE = 0.05     # шанс появления владения при патруле

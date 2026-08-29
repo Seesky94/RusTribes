@@ -1,4 +1,5 @@
-"""Регрессия: каждая исследованная локация даёт 2–4 кургана."""
+"""Регрессия: количество курганов за патруль ограничено — доля локаций
+10×10 с потолком, а не 2–4 с каждой локации (на 30×30 было 126 штук)."""
 import ast
 from pathlib import Path
 
@@ -7,7 +8,12 @@ source = Path(__file__).resolve().parents[1].joinpath("main.py").read_text(encod
 tree = ast.parse(source)
 patrol = next(node for node in tree.body if isinstance(node, ast.AsyncFunctionDef) and node.name == "patrol_sweeper")
 text = ast.unparse(patrol)
-assert "random.randint(2, 4)" in text
+assert "await _patrol_kurgans(vk_id, locations, x, y)" in text
 assert "worldmap.LOCATION_SIZE" in text
 assert "найдено новых курганов" in text
+gen = next(node for node in tree.body if isinstance(node, ast.AsyncFunctionDef) and node.name == "_patrol_kurgans")
+gen_text = ast.unparse(gen)
+assert "random.uniform(config.KURGAN_PATROL_MIN_RATE" in gen_text
+assert "min(config.KURGAN_PATROL_MAX" in gen_text
+assert "random.randint(2, 4)" not in gen_text
 print("ТЕСТ КОЛИЧЕСТВА КУРГАНОВ: OK")
