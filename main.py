@@ -1438,6 +1438,10 @@ async def route_message(message):
     player = _as_dict(fresh)
     if command in TOP_LEVEL_COMMANDS or command in MENU_ALIASES or command.startswith("⛏ ") or command in ("исследовать", "курганы"):
         if player and await handle_navigation_command(message, player, raw): return
+    # Имя братчины вводится отдельным сообщением после кнопки «Создать братчину».
+    if player.get("menu") == "clan:create":
+        await _try_create_clan(message, player, raw)
+        return
     if command.startswith("🏗 улучшить ") or command.startswith("🧱 снести "):
         parts = command.split()
         action = parts[1] if len(parts) > 1 else ""
@@ -2755,6 +2759,32 @@ async def handle_clan_disband(message, player, clan, sub):
     await send_clan_menu(message, player)
 
 
+async def _try_create_clan(message, player, name):
+    name = (name or "").strip()
+    if not name or len(name) > 40:
+        kb = Keyboard(inline=True)
+        kb.row().add(Text("Назад"))
+        await message.answer("📝 Название должно быть 1–40 символов.", keyboard=kb.get_json())
+        await db.set_menu(player["vk_id"], "clan:create")
+        return
+    if await db.get_clan_by_name(name):
+        await message.answer("Такая братчина уже существует.")
+        return
+    try:
+        await db.create_clan(player["vk_id"], name)
+        await send_clan_menu(message, player)
+    except Exception:
+        log.exception("clan create failed")
+        await message.answer("Не удалось создать братчину.")
+
+
+async def prompt_clan_name(message, player):
+    kb = Keyboard(inline=True)
+    kb.row().add(Text("Назад"))
+    await message.answer("📝 Напиши название братчины: «братчина создать <название>» (1–40 символов).", keyboard=kb.get_json())
+    await db.set_menu(player["vk_id"], "clan:create")
+
+
 async def handle_clan(message, player, raw):
     raw = (message.text or "").strip()
     command = norm(raw)
@@ -2764,20 +2794,10 @@ async def handle_clan(message, player, raw):
         if sub.startswith("создать"):
             m = re.match(r"^\s*(?:братчина\s+)?создать\s+(.+?)\s*$", raw, flags=re.IGNORECASE)
             name = m.group(1).strip() if m else ""
-            if not name or len(name) > 40:
-                kb = Keyboard(inline=True)
-                kb.row().add(Text("Назад"))
-                await message.answer("📝 Напиши название братчины: «братчина создать <название>» (1–40 символов).", keyboard=kb.get_json())
+            if not name:
+                await prompt_clan_name(message, player)
                 return
-            if await db.get_clan_by_name(name):
-                await message.answer("Такая братчина уже существует.")
-                return
-            try:
-                await db.create_clan(player["vk_id"], name)
-                await send_clan_menu(message, player)
-            except Exception:
-                log.exception("clan create failed")
-                await message.answer("Не удалось создать братчину.")
+            await _try_create_clan(message, player, name)
         else:
             await send_clan_menu(message, player)
         return
