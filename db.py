@@ -46,7 +46,8 @@ CREATE TABLE IF NOT EXISTS armies (
 
 _CREATE_TRAININGS = """
 CREATE TABLE IF NOT EXISTS trainings (
-    vk_id INTEGER PRIMARY KEY,
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    vk_id INTEGER NOT NULL,
     slot TEXT NOT NULL,
     count INTEGER NOT NULL,
     ready_at INTEGER NOT NULL
@@ -346,6 +347,7 @@ async def init_db() -> None:
         await db.execute(_CREATE_NOTIFICATIONS)
         await _cleanup_estate_location_overflow(db)
         await _thin_wild_estates(db)
+        await _migrate_trainings(db)
         cur = await db.execute("PRAGMA table_info(players)")
         cols = {row[1] for row in await cur.fetchall()}
         if "last_tick" not in cols:
@@ -436,6 +438,27 @@ async def init_db() -> None:
             await db.execute(
                 "ALTER TABLE clans ADD COLUMN detinets_level INTEGER NOT NULL DEFAULT 0"
             )
+        await db.commit()
+
+
+async def _migrate_trainings(db) -> None:
+    """Раньше у игрока была одна очередь найма (vk_id PRIMARY KEY).
+    Пересобираем таблицу, чтобы хранить несколько одновременных наймов."""
+    cur = await db.execute("PRAGMA table_info(trainings)")
+    cols = await cur.fetchall()
+    if not cols:
+        return
+    has_pk = any(bool(row[5]) for row in cols)
+    if has_pk:
+        await db.execute(
+            "CREATE TABLE IF NOT EXISTS trainings_old AS "
+            "SELECT vk_id, slot, count, ready_at FROM trainings")
+        await db.execute("DROP TABLE trainings")
+        await db.execute(_CREATE_TRAININGS)
+        await db.execute(
+            "INSERT INTO trainings (vk_id, slot, count, ready_at) "
+            "SELECT vk_id, slot, count, ready_at FROM trainings_old")
+        await db.execute("DROP TABLE trainings_old")
         await db.commit()
 
 
@@ -724,19 +747,34 @@ async def set_army(vk_id: int, army: dict) -> None:
 
 
 async def get_training(vk_id: int):
+    """Самый ранний активный найм (для обратной совместимости)."""
+    rows = await get_trainings(vk_id)
+    return rows[0] if rows else None
+
+
+async def get_trainings(vk_id: int) -> list:
+    """Все активные наймы игрока, по порядку готовности."""
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
-        cur = await db.execute("SELECT * FROM trainings WHERE vk_id = ?", (vk_id,))
+        cur = await db.execute(
+            "SELECT * FROM trainings WHERE vk_id = ? ORDER BY ready_at", (vk_id,))
+        rows = await cur.fetchall()
+        return [dict(r) for r in rows]
+
+
+async def count_active_trainings(vk_id: int) -> int:
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute(
+            "SELECT COUNT(*) AS c FROM trainings WHERE vk_id = ?", (vk_id,))
         row = await cur.fetchone()
-        return dict(row) if row else None
+        return int(row[0])
 
 
 async def start_training(vk_id: int, slot: str, count: int, ready_at: int) -> None:
     async with aiosqlite.connect(DB_PATH) as db:
         await db.execute(
-            "INSERT INTO trainings (vk_id, slot, count, ready_at) VALUES (?, ?, ?, ?)"
-            " ON CONFLICT(vk_id) DO UPDATE SET slot = ?, count = ?, ready_at = ?",
-            (vk_id, slot, count, ready_at, slot, count, ready_at),
+            "INSERT INTO trainings (vk_id, slot, count, ready_at) VALUES (?, ?, ?, ?)",
+            (vk_id, slot, count, ready_at),
         )
         await db.commit()
 
@@ -754,7 +792,7 @@ async def finish_trainings_due(now: int) -> list:
                 " ON CONFLICT(vk_id, slot) DO UPDATE SET count = count + ?",
                 (r["vk_id"], r["slot"], r["count"], r["count"]),
             )
-            await db.execute("DELETE FROM trainings WHERE vk_id = ?", (r["vk_id"],))
+            await db.execute("DELETE FROM trainings WHERE id = ?", (r["id"],))
             out.append((r["vk_id"], r["slot"], r["count"]))
         await db.commit()
     return out

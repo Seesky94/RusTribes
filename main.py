@@ -608,20 +608,22 @@ def counter_hint(code: str) -> str:
 
 async def send_army_menu(message, player):
     army = await db.get_army(player["vk_id"])
-    training = await db.get_training(player["vk_id"])
     levels = await db.get_levels(player["vk_id"])
     learned = await db.get_sciences(player["vk_id"])
     from game.estates import attack_power
     from game.raids import defense_power
     total = sum(army.values())
     lines = ["⚔ Армия — {}".format(city_of(player)), "⚔ Сила атаки: {} | 🛡 Оборона: {} | 👥 Воинов: {}".format(attack_power(army, learned), round(defense_power(army, levels.get("chastokol", {}).get("level", 0), learned=learned)), total), "Выбери род войск:"]
+    now = int(time.time())
     for i, u in enumerate(UNITS, 1):
         count = army.get(u.code, 0)
         lines.append("{}. {} — в наличии: {}. ✅{}".format(i, u.title, count, counter_hint(u.code)))
     salary = tick.upkeep_per_hour(army)
     if salary: lines.append("\nЖалование всего: {}".format(", ".join("{} -{}/ч".format(RES_TITLES[r], round(v, 1)) for r, v in salary.items())))
-    if training: lines.append("⏳ Найм: {} ×{}".format(ru_name(training["slot"]), training["count"]))
-    lines.append("\nВыбери юнит цифрой для найма:")
+    for training in await db.get_trainings(player["vk_id"]):
+        lines.append("⏳ Найм: {} ×{} — {}".format(ru_name(training["slot"]), training["count"], fmt_duration(max(0, training["ready_at"] - now))))
+    limit = await training_queue_limit(player["vk_id"])
+    lines.append("\n📋 Очереди найма: {}/{} · Выбери юнит цифрой для найма:".format(len(await db.get_trainings(player["vk_id"])), limit))
     await message.answer("\n".join(lines), keyboard=kb_numbers(len(UNITS)))
     await db.set_menu(player["vk_id"], "army")
 
@@ -691,8 +693,7 @@ async def send_tasks_menu(message, player):
             sci.title if sci else research["code"],
             fmt_duration(max(0, research["ready_at"] - now))))
 
-    training = await db.get_training(player["vk_id"])
-    if training:
+    for training in await db.get_trainings(player["vk_id"]):
         lines.append("⚔ Найм: {} ×{} — {}".format(
             ru_name(training["slot"]), training["count"],
             fmt_duration(max(0, training["ready_at"] - now))))
@@ -801,6 +802,12 @@ async def try_build(message, player, b):
     await message.answer("🏗 {} строится до ур. {}. Готово через {}.".format(b.title, target, fmt_duration(build_time_sec(b, target))))
 
 
+async def training_queue_limit(vk_id: int) -> int:
+    """Число одновременных очередей найма: 1 + уровень «Войсковой выучки»."""
+    learned = await db.get_sciences(vk_id)
+    return 1 + sum(1 for c in learned if c.startswith("voysko"))
+
+
 async def try_hire(message, player, u, count):
     levels = await db.get_levels(player["vk_id"])
     req = levels.get(u.req_building, {}).get("level", 0)
@@ -808,8 +815,10 @@ async def try_hire(message, player, u, count):
         b = BUILDING_BY_CODE.get(u.req_building)
         await message.answer("Нужно здание «{}» ур. {}.".format(b.title if b else u.req_building, u.req_level))
         return
-    if await db.get_training(player["vk_id"]):
-        await message.answer("⏳ Найм уже идёт. Дождись завершения.")
+    limit = await training_queue_limit(player["vk_id"])
+    active = await db.count_active_trainings(player["vk_id"])
+    if active >= limit:
+        await message.answer("Все очереди найма заняты ({} из {}). Изучи «Войсковую выучку», чтобы открыть ещё.".format(active, limit))
         return
     count = max(1, min(100, int(count)))
     costs = {k: v * count for k, v in unit_cost(u, player["nation"]).items()}
