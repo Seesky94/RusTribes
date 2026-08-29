@@ -15,6 +15,13 @@ DEFEAT_TROOP_SHARE = 0.15
 VICTORY_TROOP_SHARE = 0.08
 SILVER_TROPHY_CHANCE = 0.30
 
+# Лагеря ватаг: постоянные точки на карте, которые можно найти разведкой
+# и уничтожить войском. Пока лагерь жив, он регулярно шлёт набеги.
+MAX_CAMPS = 3
+CAMP_RAID_CHANCE_PER_CHECK = 0.30
+CAMP_GUARD_DIV = 10          # охрана = power // 10 пехотинцев (минимум 5)
+CAMP_LOOT_GOLD_MULT = 1.5    # золото в казне лагеря = power × множитель
+
 
 def roll_raid_power(building_levels_total: int) -> int:
     """Сила ватаги в шкале обороны (health × (1 + атака/10)).
@@ -49,6 +56,16 @@ def avg_attack(u) -> float:
     if u.attack is None:
         return 0
     return (u.attack[0] + u.attack[1]) / 2
+
+
+def camp_guards(power: int) -> int:
+    """Охрана лагеря в пехотинцах: оборона ≈ power × 1.25."""
+    return max(5, round(power / CAMP_GUARD_DIV))
+
+
+def camp_loot(power: int) -> dict:
+    """Казённая добыча лагеря при разорении."""
+    return {"gold": max(200, round(power * CAMP_LOOT_GOLD_MULT))}
 
 
 def resolve_raid(raid_power: float, defense: float) -> dict:

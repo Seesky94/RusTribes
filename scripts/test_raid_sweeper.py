@@ -42,6 +42,10 @@ async def main():
     await db.init_db()
     va, vb, vc = 999061, 999062, 999063
     raid_mod.MIN_PLAYER_AGE_HOURS = 0
+    # Этот тест про разрешение набегов: спавн лагерей отключаем (он покрыт
+    # отдельным test_camp_raids), чтобы _raid_tick был детерминированным.
+    raid_mod.RAID_SPAWN_CHANCE_PER_CHECK = 0
+    raid_mod.CAMP_RAID_CHANCE_PER_CHECK = 0
     await reset([va, vb, vc])
 
     # --- 0. Калибровка силы ватаги под шкалу обороны ---

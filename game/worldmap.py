@@ -126,6 +126,7 @@ def render_viewport(
     enemy_xy: tuple | None = None,
     kurgans: dict | None = None,
     estates: dict | None = None,
+    camps: dict | None = None,
 ) -> str:
     """Рисует область 10×10 вокруг центра (cx-5..cx+4) в рамке."""
     xs = [x for x in range(cx - 5, cx + 5) if 0 <= x < SIZE] or [cx]
@@ -150,6 +151,8 @@ def render_viewport(
                 ch = KURGAN_MARK
             elif estates and estates.get((i, j)):
                 ch = "🏞"
+            elif camps and camps.get((i, j)):
+                ch = "🔥"
             else:
                 base = terrain_base(terrain_at(i, j))
                 if base == "🟩":

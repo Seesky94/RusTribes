@@ -114,6 +114,16 @@ CREATE TABLE IF NOT EXISTS raids (
 );
 """
 
+_CREATE_CAMPS = """
+CREATE TABLE IF NOT EXISTS camps (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    x INTEGER NOT NULL,
+    y INTEGER NOT NULL,
+    power INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+);
+"""
+
 _CREATE_SCOUTS = """
 CREATE TABLE IF NOT EXISTS scouts (
     vk_id INTEGER PRIMARY KEY,
@@ -332,6 +342,7 @@ async def init_db() -> None:
         await db.execute(_CREATE_DISCOVERIES)
         await db.execute(_CREATE_MARKET_ORDERS)
         await db.execute(_CREATE_RAID_LOG)
+        await db.execute(_CREATE_CAMPS)
         await db.execute(_CREATE_NOTIFICATIONS)
         await _cleanup_estate_location_overflow(db)
         await _thin_wild_estates(db)
@@ -1132,6 +1143,54 @@ async def schedule_raid(vk_id: int, power: int, arrive_at: int,
             "INSERT INTO raids (vk_id, power, arrive_at, x, y) VALUES (?, ?, ?, ?, ?)",
             (vk_id, power, arrive_at, x, y),
         )
+        await db.commit()
+
+
+async def get_camp_at(x: int, y: int):
+    """Лагерь ватаги в точке или None."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute("SELECT * FROM camps WHERE x = ? AND y = ?", (x, y))
+        row = await cur.fetchone()
+        return dict(row) if row else None
+
+
+async def get_camps() -> list:
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute("SELECT * FROM camps")
+        return [dict(r) for r in await cur.fetchall()]
+
+
+async def get_camps_in_area(x0: int, y0: int, x1: int, y1: int) -> list:
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "SELECT * FROM camps WHERE x BETWEEN ? AND ? AND y BETWEEN ? AND ?",
+            (x0, x1, y0, y1),
+        )
+        return [dict(r) for r in await cur.fetchall()]
+
+
+async def camps_count() -> int:
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute("SELECT COUNT(*) FROM camps")
+        return (await cur.fetchone())[0]
+
+
+async def spawn_camp(x: int, y: int, power: int) -> int:
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute(
+            "INSERT INTO camps (x, y, power, created_at) VALUES (?, ?, ?, ?)",
+            (x, y, power, int(time.time())),
+        )
+        await db.commit()
+        return cur.lastrowid
+
+
+async def remove_camp(camp_id: int) -> None:
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute("DELETE FROM camps WHERE id = ?", (camp_id,))
         await db.commit()
 
 

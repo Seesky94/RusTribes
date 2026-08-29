@@ -326,16 +326,18 @@ async def send_map(message, player, cx=None, cy=None):
     foreign = [c for c in await db.get_cities_in_area(bx0, by0, bx1, by1) if int(c['vk_id']) != int(player['vk_id'])]
     await db.cleanup_estates_in_area(bx0, by0, bx1, by1)
     estates = await db.get_estates_in_area(bx0, by0, bx1, by1)
+    camps = await db.get_camps_in_area(bx0, by0, bx1, by1)
     discoveries = await db.get_discoveries(player['vk_id'])
     my_x = player.get('map_x') or 100
     my_y = player.get('map_y') or 100
     cities = {(c['map_x'], c['map_y']): True for c in foreign}
     kurgans = {(d['x'], d['y']): True for d in discoveries if bx0 <= d['x'] <= bx1 and by0 <= d['y'] <= by1}
     estate_marks = {(e['x'], e['y']): True for e in estates if bx0 <= e['x'] <= bx1 and by0 <= e['y'] <= by1}
-    viewport = render_viewport(bx0 + 5, by0 + 5, cities, home_xy=(my_x, my_y), kurgans=kurgans, estates=estate_marks)
+    camp_marks = {(c['x'], c['y']): True for c in camps}
+    viewport = render_viewport(bx0 + 5, by0 + 5, cities, home_xy=(my_x, my_y), kurgans=kurgans, estates=estate_marks, camps=camp_marks)
     visible_discoveries = [d for d in discoveries if bx0 <= d['x'] <= bx1 and by0 <= d['y'] <= by1]
     visible_estates = [e for e in estates if bx0 <= e['x'] <= bx1 and by0 <= e['y'] <= by1]
-    kb = kb_map_keyboard(foreign, visible_discoveries, visible_estates)
+    kb = kb_map_keyboard(foreign, visible_discoveries, visible_estates, camps)
     header = '🗺 Карта мира — участок {}–{} × {}–{}\n'.format(bx0, bx1, by0, by1)
 
     coords = '📍 Центр: ({};{}) · биом: {} {}\n\n'.format(my_x, my_y, biome_name(my_y), biome_square(my_y))
@@ -365,6 +367,12 @@ async def try_scout(message, player, x, y):
 async def build_scout_report(vk_id, x, y):
     terrain = worldmap.terrain_at(x, y)
     lines = [f"👁 Птицы вернулись с ({x};{y}):", f"Местность: {terrain} — {worldmap.terrain_name(terrain)}"]
+    camp = await db.get_camp_at(x, y)
+    if camp:
+        from game.raids import camp_guards
+        lines.append("🔥 Лагерь ватаги! Охрана: ~{} воинов.".format(camp_guards(camp["power"])))
+        lines.append("Уничтожь его: «разорить лагерь {} {}».".format(x, y))
+        return "\n".join(lines)
     city = await db.get_city_at(x, y)
     if city is None:
         lines.append("Жилья не видно — глушь.")
@@ -382,7 +390,7 @@ async def build_scout_report(vk_id, x, y):
 
 
 # --- Common UI and screens ---
-def kb_map_keyboard(foreign, kurgans, estates):
+def kb_map_keyboard(foreign, kurgans, estates, camps=None):
     kb = Keyboard()
     kb.row().add(Text("⬅")).add(Text("⬆")).add(Text("➡"))
     kb.row().add(Text("⬇")).add(Text("🏠 домой"))
@@ -398,6 +406,8 @@ def kb_map_keyboard(foreign, kurgans, estates):
         from game.estates import TYPE_BY_CODE
         typ = TYPE_BY_CODE.get(row.get("type"))
         kb.row().add(Text("🏞 {} ур.{} {} {}".format(typ.title if typ else "Владение", row.get("tier", 1), row["x"], row["y"])))
+    for row in camps or []:
+        kb.row().add(Text("🔥 Лагерь {} {}".format(row["x"], row["y"])))
     kb.row().add(Text("Назад"))
     return kb.get_json()
 
@@ -1412,6 +1422,12 @@ async def route_message(message):
         except (ValueError, IndexError):
             await message.answer("Формат кнопки города не распознан.")
         return
+    if command.startswith("🔥 лагерь ") or command.startswith("разорить лагерь "):
+        try:
+            await try_destroy_camp(message, player, int(parts[-2]), int(parts[-1]))
+        except (ValueError, IndexError):
+            await message.answer("Формат: «разорить лагерь X Y».")
+        return
     for prefix, kind in (("💰 грабёж всей армией ", "rob"), ("⛓ рабы всей армией ", "slaves"),
                          ("🔥 разрушение всей армией ", "demolish"), ("⚔ поход всей армией ", "attack")):
         if command.startswith(prefix):
@@ -1790,6 +1806,38 @@ def split_army_local(army):
 def ru_name(code, nation_units=None):
     from game.units import ru_name as _ru_name
     return _ru_name(code, nation_units)
+
+
+async def try_destroy_camp(message, player, x, y):
+    """Поход на лагерь ватаги: всё войско, на прибытии бой с охраной."""
+    from game import raids as raid_mod
+    camp = await db.get_camp_at(int(x), int(y))
+    if not camp:
+        await message.answer("Здесь нет лагеря ватаги.")
+        return
+    army = await db.get_army(player["vk_id"])
+    if not army:
+        await message.answer("Нет войска для похода.")
+        return
+    if await db.get_march(player["vk_id"]):
+        await message.answer("Войско уже в походе.")
+        return
+    sent = dict(army)
+    for slot, cnt in sent.items():
+        await db.add_army(player["vk_id"], slot, -cnt)
+    dist = worldmap.distance(player["map_x"], player["map_y"], x, y)
+    dur = worldmap.travel_seconds(player["map_x"], player["map_y"], x, y,
+                                 config.MARCH_BASE_ATTACK, config.MARCH_PER_DIST_ATTACK)
+    try:
+        await db.start_march(player["vk_id"], int(x), int(y), sent, int(time.time()) + dur, kind="camp_destroy")
+    except Exception:
+        for slot, cnt in sent.items():
+            await db.add_army(player["vk_id"], slot, cnt)
+        await message.answer("Не удалось отправить поход: войско сохранено.")
+        return
+    guards = raid_mod.camp_guards(camp["power"])
+    await message.answer("🔥 Войско выступило к лагерю ватаги ({},{}). Охрана лагеря ~{} воинов. Путь {}.".format(
+        x, y, guards, fmt_duration(dur)))
 
 
 async def try_attack(message, player, x, y, requested=None, march_kind="attack", full=False):
@@ -2875,7 +2923,54 @@ async def station_garrison(march):
         await notify(march["vk_id"], "🛡 Город исчез; войско вернулось домой.")
 
 
+async def resolve_camp_destroy(march):
+    """Прибытие к лагерю: бой с охраной, при победе лагерь исчезает."""
+    from game.battle import split_army, resolve_pvp
+    from game.raids import camp_guards, camp_loot
+    camp = await db.get_camp_at(march["x"], march["y"])
+    player = await db.get_player(march["vk_id"])
+    if not player:
+        return
+    if not camp:
+        for slot, count in march["army"].items():
+            await db.add_army(march["vk_id"], slot, count)
+        await notify(march["vk_id"], "🔥 Лагерь ({},{}) уже разорён — войско вернулось домой.".format(march["x"], march["y"]))
+        return
+    combat, support = split_army(march["army"])
+    guards = camp_guards(camp["power"])
+    learned = await db.get_sciences(march["vk_id"])
+    report = resolve_pvp(
+        combat, support, {"melee": guards}, 0,
+        atk_learned=learned,
+        def_resources=camp_loot(camp["power"]),
+        loot_share=1.0,
+    )
+    for slot, loss in report["losses_a"].items():
+        march["army"][slot] = max(0, march["army"].get(slot, 0) - loss)
+    for slot, count in march["army"].items():
+        if count:
+            await db.add_army(march["vk_id"], slot, count)
+    if report["won"]:
+        await db.remove_camp(camp["id"])
+        loot = camp_loot(camp["power"])
+        await db.apply_robbery_loot(march["vk_id"], loot)
+        lines = ["🔥 Лагерь ватаги ({},{}) разорён!".format(march["x"], march["y"]),
+                 "  Наши: {} против охраны {}.".format(report["power_a"], report["power_d"])]
+        if report["losses_a"]:
+            lines.append("  ⚰ Потери: {}.".format(", ".join(
+                "{} -{}".format(UNIT_BY_CODE[c].title, n) for c, n in report["losses_a"].items())))
+        lines.append("  📦 Добыча: {}.".format(", ".join(
+            "{} +{}".format(RES_TITLES.get(r, r), v) for r, v in loot.items())))
+        await notify(march["vk_id"], "\n".join(lines))
+    else:
+        await notify(march["vk_id"], "🔥 Лагерь ватаги ({},{}) устоял: охрана {} против наших {}. Войско отступило с потерями.".format(
+            march["x"], march["y"], report["power_d"], report["power_a"]))
+
+
 async def resolve_march(march):
+    if march.get("kind") == "camp_destroy":
+        await resolve_camp_destroy(march)
+        return
     target = await db.get_city_at(march["x"], march["y"])
     player = await db.get_player(march["vk_id"])
     if not player:
@@ -3069,10 +3164,8 @@ async def transfer_sweeper():
         except asyncio.CancelledError: raise
         except Exception as exc: log.exception("transfer_sweeper: %s",exc)
 
-async def _camp_raid(ox: int, oy: int, now: int) -> tuple | None:
-    """Ватага из лагеря (ox,oy): выбирает случайный город в радиусе
-    и возвращает параметры похода (vk_id, power, arrive_at, ox, oy)
-    или None, если в радиусе никого нет."""
+async def _raid_candidates(ox: int, oy: int) -> list:
+    """Города в радиусе RAID_RADIUS от точки, доступные для набега."""
     from game import raids as raid_mod
     from game.scrolls import is_active as scroll_active
     candidates = []
@@ -3084,6 +3177,15 @@ async def _camp_raid(ox: int, oy: int, now: int) -> tuple | None:
             continue
         if worldmap.distance(ox, oy, player["map_x"], player["map_y"]) <= raid_mod.RAID_RADIUS:
             candidates.append((vk_id, player))
+    return candidates
+
+
+async def _camp_raid(ox: int, oy: int, now: int) -> tuple | None:
+    """Ватага из лагеря (ox,oy): выбирает случайный город в радиусе
+    и возвращает параметры похода (vk_id, power, arrive_at, ox, oy)
+    или None, если в радиусе никого нет."""
+    from game import raids as raid_mod
+    candidates = await _raid_candidates(ox, oy)
     if not candidates:
         return None
     vk_id, player = random.choice(candidates)
@@ -3097,15 +3199,22 @@ async def _camp_raid(ox: int, oy: int, now: int) -> tuple | None:
 
 
 async def _raid_tick():
-    """Один проход набегов: лагерь ватаги в случайной точке + созревшие."""
+    """Один проход набегов: лагеря ватаг (спавн и набеги) + созревшие."""
     from game import raids as raid_mod
-    # Новые набеги: лагерь появляется в случайной точке мира и грабит
-    # только города в радиусе RAID_RADIUS от неё.
-    if random.random() < raid_mod.RAID_SPAWN_CHANCE_PER_CHECK:
+    # Новые лагеря: не больше MAX_CAMPS и только там, где есть города в радиусе.
+    if (await db.camps_count()) < raid_mod.MAX_CAMPS and random.random() < raid_mod.RAID_SPAWN_CHANCE_PER_CHECK:
         ox, oy = random.randint(0, worldmap.SIZE - 1), random.randint(0, worldmap.SIZE - 1)
-        raid = await _camp_raid(ox, oy, int(time.time()))
-        if raid:
-            await db.schedule_raid(*raid)
+        candidates = await _raid_candidates(ox, oy)
+        if candidates:
+            totals = [sum(d.get("level", 0) for d in (await db.get_levels(vk)).values())
+                      for vk, _ in candidates]
+            await db.spawn_camp(ox, oy, raid_mod.roll_raid_power(max(totals)))
+    # Набеги из живых лагерей: каждый лагерь может выслать ватагу.
+    for camp in await db.get_camps():
+        if random.random() < raid_mod.CAMP_RAID_CHANCE_PER_CHECK:
+            raid = await _camp_raid(camp["x"], camp["y"], int(time.time()))
+            if raid:
+                await db.schedule_raid(*raid)
     # Созревшие набеги: оборона города против ватаги.
     for _rid, vk_id, power in await db.pop_due_raids(int(time.time())):
         player = await db.get_player(vk_id)
