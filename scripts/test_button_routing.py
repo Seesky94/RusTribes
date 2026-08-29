@@ -1,0 +1,194 @@
+# -*- coding: utf-8 -*-
+"""Гарантия маршрутизации кнопок.
+
+Каждая Text()-кнопка в main.py обязана нормализоваться в команду, которую
+понимает роутер (handle_navigation_command или ветки route_message).
+Вариативные символы эмодзи (✍️/✍, ✉️/✉) не должны ломать резолв.
+Любая новая кнопка без маршрутизации — падение этого теста.
+"""
+import ast
+import os
+import re
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import main as m
+import aiosqlite
+import db
+
+# Префиксы веток route_message (в нормализованном виде, как их видит роутер).
+ROUTER_PREFIXES = [
+    "карта ", "разведка ", "атака ", "курган ", "патруль ", "шпионаж ",
+    "подмога ", "владение ", "отряд ", "сбор ", "братчина ", "рынок ",
+    "продать ", "дань ", "снести ", "строить ", "улучшить ", "нанять ", "найм ",
+    "исследование ", "свиток ", "гарнизон ", "дальше ", "налёт ", "осада ",
+    "грабёж ", "рабы ", "разрушение ", "⛏ ", "🏰 ", "👁 ", "🛡 ", "🚩 ",
+    "переименовать ", "перенести ",
+    "🏗 улучшить ", "🧱 снести ", "⏳ текущие дела",
+    "🏠 вернуть гарнизон", "⚔ всей армией ",
+    "⚔ атака ", "⚔ атаковать город ", "⚔ поход ", "⚔ поход всей армией ",
+    "⚔ захватить владение ", "⚔ атаковать владение ", "⚔ захватить всей армией ",
+    "💰 грабёж ", "💰 грабёж всей армией ",
+    "⛓ рабы ", "⛓ рабы всей армией ",
+    "🔥 разрушение ", "🔥 разрушение всей армией ",
+    "🛡 подмога ", "🛡 гарнизон всей армией ", "🛡 отправить гарнизон ",
+    "рынок выставить ", "рынок купить ",
+]
+
+SPECIAL = {"назад", "домой", "исследовать", "курганы", "меню", "главная"}
+# Команды, которые handle_navigation_command обрабатывает, но нет в TOP_LEVEL_COMMANDS.
+HANDLED_EXTRA = {"рынок", "здания", "экспансия", "переименовать", "перенести"}
+
+
+def _extract_buttons(src: str) -> list:
+    """Все строковые литералы Text("...") из main.py (включая динамические)."""
+    tree = ast.parse(src)
+    labels = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "Text":
+            if node.args and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str):
+                labels.append(node.args[0].value)
+    return labels
+
+
+def _subst(label: str) -> str:
+    """Заменяет плейсхолдеры динамических кнопок примерами."""
+    s = label
+    for _ in range(20):
+        if "{}" not in s:
+            break
+        s = s.replace("{}", "10", 1)
+    s = re.sub(r"\{[a-z_]+\}", "10", s)
+    return s
+
+
+def is_routable(label: str) -> bool:
+    raw = label
+    n = m.norm(_subst(label))
+    if n in m.TOP_LEVEL_COMMANDS or n in m.MENU_ALIASES or n in SPECIAL or n in HANDLED_EXTRA:
+        return True
+    if re.fullmatch(r"\d+", n):  # цифровая навигация через menu_select
+        return True
+    if re.match(r"^\d+ ⛏ ", n):  # пункт списка курганов → menu_select(kurgans)
+        return True
+    if raw.startswith("🏞 "):  # владение на карте → карточка
+        return True
+    return any(n.startswith(p) for p in ROUTER_PREFIXES)
+
+
+class Msg:
+    def __init__(self, vk_id, text):
+        self.from_id = str(vk_id)
+        self.text = text
+        self.answers = []
+
+    async def answer(self, text, **kwargs):
+        self.answers.append(text)
+
+
+async def send(vk, text):
+    msg = Msg(vk, text)
+    await m.route_message(msg)
+    return " ".join(msg.answers)
+
+
+async def check_behavioral() -> int:
+    db.DB_PATH = os.path.join(tempfile.mkdtemp(), "test_buttons.db")
+    await db.init_db()
+    va, vb = 999801, 999802
+    for vk, name in ((va, "Глава"), (vb, "Воин")):
+        await db.create_player(vk, name, "polyane")
+        await db.set_coords(vk, 20, 20)
+    async with aiosqlite.connect(db.DB_PATH) as d:
+        await d.execute("UPDATE players SET silver = 30 WHERE vk_id=?", (va,))
+        await d.commit()
+
+    # Кнопка «✍️ Создать братчину» (экран «не в братчине») работает.
+    out = await send(va, "✍️ Создать братчину")
+    assert "название братчины" in out or "братчина создать" in out, out
+    print("1. ✍️ Создать братчину (эмодзи-вариант) — работает: OK")
+
+    await send(va, "братчина создать Дружина")
+    await send(va, "братчина пригласить {}".format(vb))
+    await send(va, "братчина назначить {} старшина".format(vb))
+
+    # Кнопки главы/старшины в братчине работают (дают подсказки, не «Не понял»).
+    out = await send(va, "📤 Выдать")
+    assert "братчина выдать" in out, out
+    print("2. 📤 Выдать — подсказка формата: OK")
+    out = await send(vb, "📜 Свиток для всех")
+    assert "братчина свиток" in out, out
+    print("3. 📜 Свиток для всех — подсказка формата: OK")
+    out = await send(va, "🤝 Дипломатия")
+    assert "Дипломатия" in out, out
+    print("4. 🤝 Дипломатия — экран дипломатии: OK")
+    out = await send(va, "⚔ Объявить войну")
+    assert "братчина война" in out, out
+    print("5. ⚔ Объявить войну — подсказка: OK")
+    out = await send(va, "🕊 Мир")
+    assert "братчина мир" in out, out
+    print("6. 🕊 Мир — подсказка: OK")
+
+    # Кнопки настроек и сами команды.
+    out = await send(va, "✏ Переименовать город")
+    assert "переименовать" in out, out
+    print("7. ✏ Переименовать город — подсказка: OK")
+    out = await send(va, "📍 Перенести город — 15 серебра")
+    assert "перенести" in out, out
+    print("8. 📍 Перенести город — подсказка: OK")
+    out = await send(va, "переименовать Новый град")
+    assert "Новый град" in out, out
+    p = await db.get_player(va)
+    assert p["city_name"] == "Новый град", p["city_name"]
+    print("9. «переименовать Новый град» — работает: OK")
+    out = await send(va, "перенести 90 90")
+    assert "перенесено" in out, out
+    p = await db.get_player(va)
+    assert (p["map_x"], p["map_y"]) == (90, 90), (p["map_x"], p["map_y"])
+    print("10. «перенести 90 90» за 15 серебра — работает: OK")
+    return 0
+
+
+def main() -> int:
+    src = Path("main.py").read_text(encoding="utf-8")
+    labels = _extract_buttons(src)
+    assert labels, "не нашлось ни одной Text()-кнопки"
+    print("Кнопок Text():", len(labels))
+
+    broken = []
+    seen = set()
+    for label in labels:
+        key = _subst(label)
+        if key in seen:
+            continue
+        seen.add(key)
+        if not is_routable(key):
+            broken.append(label)
+    if broken:
+        print("Мёртвые кнопки (нет маршрутизации):")
+        for b in sorted(broken):
+            print("  ", repr(b), "=> norm:", repr(m.norm(_subst(b))))
+        return 1
+
+    # Инварианты алиасов: ключи каноничны, norm(ключ) == значение.
+    bad_keys = [k for k in m.MENU_ALIASES if m._btn_key(k) != k]
+    bad_vals = [k for k, v in m.MENU_ALIASES.items() if m.norm(k) != v]
+    if bad_keys or bad_vals:
+        print("Сломанные алиасы:", bad_keys, bad_vals)
+        return 1
+
+    # Вариативные эмодзи резолвятся так же, как базовые.
+    for k, v in m.MENU_ALIASES.items():
+        assert m.norm(k) == v
+
+    print("Все кнопки маршрутизируются; алиасы каноничны. OK")
+    import asyncio
+    rc = asyncio.run(check_behavioral())
+    print("Поведенческие проверки: OK")
+    return rc
+
+
+if __name__ == "__main__":
+    sys.exit(main())

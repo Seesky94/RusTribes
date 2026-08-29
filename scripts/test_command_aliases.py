@@ -7,7 +7,7 @@ ns = {'re': __import__('re')}
 for node in module.body:
     if isinstance(node, ast.Assign) and any(getattr(t, 'id', None) == 'MENU_ALIASES' for t in node.targets):
         exec(compile(ast.Module([node], []), '<test>', 'exec'), ns)
-    if isinstance(node, ast.FunctionDef) and node.name == 'norm':
+    if isinstance(node, ast.FunctionDef) and node.name in ('_btn_key', 'norm'):
         exec(compile(ast.Module([node], []), '<test>', 'exec'), ns)
 assert ns['norm']('🏠 домой') == 'домой'
 assert ns['norm']('↩ Назад') == 'назад'

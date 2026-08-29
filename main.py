@@ -159,7 +159,16 @@ def kb_hire():
         .add(Text("\u041d\u0430\u0437\u0430\u0434")).get_json())
 
 # --- Utilities ---
-MENU_ALIASES = {
+
+def _btn_key(text):
+    """Канонический ключ кнопки: без вариативных символов (VK присылает эмодзи
+    в разной форме: ✍️/✍, ✉️/✉), нижний регистр, один пробел."""
+    t = (text or "").strip().lower()
+    t = re.sub(r"[\ufe0f\u200b\u200c\u200d\x1b\x00]", "", t)
+    return re.sub(r"\s+", " ", t).rstrip()
+
+
+MENU_ALIASES = {_btn_key(k): v for k, v in {
     "\U0001f3d7 \u0441\u0442\u0440\u043e\u0438\u0442\u0435\u043b\u044c\u0441\u0442\u0432\u043e": "\u0441\u0442\u0440\u043e\u0438\u0442\u0435\u043b\u044c\u0441\u0442\u0432\u043e",
     "\U0001f3df \u0432\u043b\u0430\u0434\u0435\u043d\u0438\u044f": "\u0432\u043b\u0430\u0434\u0435\u043d\u0438\u044f", "\U0001f3de \u0432\u043b\u0430\u0434\u0435\u043d\u0438\u044f": "\u0432\u043b\u0430\u0434\u0435\u043d\u0438\u044f",
     "\u2694 \u0430\u0440\u043c\u0438\u044f": "\u0430\u0440\u043c\u0438\u044f",
@@ -190,7 +199,15 @@ MENU_ALIASES = {
     "⚔ вступить войском": "сбор в бой", "⚔ создать сбор": "сбор создать",
     "🚫 отменить сбор": "сбор отмена",
     "📜 история": "братчина история",
-}
+    "🤝 дипломатия": "братчина дипломатия",
+    "🤝 предложить союз": "братчина предложить союз",
+    "⚔ объявить войну": "братчина объявить войну",
+    "🕊 мир": "братчина мир",
+    "📤 выдать": "братчина выдать",
+    "📜 свиток для всех": "братчина свиток",
+    "✏ переименовать город": "переименовать",
+    "📍 перенести город — 15 серебра": "перенести",
+}.items()}
 
 TOP_LEVEL_COMMANDS = frozenset({
     "\u043a\u0430\u0440\u0442\u0430", "\u043c\u0435\u043d\u044e", "\u0433\u043b\u0430\u0432\u043d\u0430\u044f",
@@ -239,9 +256,7 @@ def command_name(text):
     return norm(text).split(" ", 1)[0] if norm(text) else ""
 
 def norm(text):
-    t = (text or "").strip().lower()
-    t = re.sub(r"[\ufe0f\u200b\u200c\u200d\x1b\x00]", "", t)
-    t = re.sub(r"\s+", " ", t).rstrip()
+    t = _btn_key(text)
     if t.startswith("⛏ курган ур.") and len(t.split()) >= 4: return t.rstrip("!.,?:")
     t = re.sub(r"[!.,?:]+$", "", t).rstrip()
     if t in ("⬅", "⬆", "➡", "⬇"): return {"⬅":"влево", "⬆":"вверх", "➡":"вправо", "⬇":"вниз"}[t]
@@ -1378,7 +1393,7 @@ async def route_message(message):
         try: await try_scout(message, player, int(parts[-2]), int(parts[-1]))
         except (ValueError, IndexError): await message.answer("Формат: «разведка X Y».")
         return
-    if parts and parts[0] == "🛡":
+    if parts and parts[0] == "🛡" and not command.startswith(("🛡 отправить гарнизон", "🛡 гарнизон всей армией")):
         full = "всей армией" in command
         try: await try_reinforce(message, player, int(parts[-2]), int(parts[-1]), full=full)
         except (ValueError, IndexError): await message.answer("Формат: «подмога X Y».")
@@ -1598,6 +1613,33 @@ async def route_message(message):
             await try_attack(message, player, x, y, requested=requested)
         except (ValueError, IndexError):
             await message.answer("Формат: «отряд X Y пехота 10 обозники 2».")
+        return
+    if parts[0] == "переименовать":
+        if len(parts) < 2:
+            await message.answer("Формат: «переименовать <название>».")
+            return
+        # Имя берём из исходного текста: norm() приводит к нижнему регистру.
+        name = " ".join(raw.split()[1:]).strip()
+        await db.set_city_name(vk_id, name[:40])
+        await message.answer("✏ Городище переименовано в «{}».".format(name[:40]), keyboard=kb_main())
+        return
+    if parts[0] == "перенести":
+        if len(parts) < 3 or not parts[1].isdigit() or not parts[2].isdigit():
+            await message.answer("Формат: «перенести X Y» — 15 серебра.")
+            return
+        x, y = int(parts[1]), int(parts[2])
+        from game import worldmap
+        if not (0 <= x < worldmap.SIZE and 0 <= y < worldmap.SIZE):
+            await message.answer("Координаты вне карты (0–199).")
+            return
+        if await db.get_city_at(x, y):
+            await message.answer("Там уже чужое городище — выбери другую точку.")
+            return
+        if not await db.spend_resources(vk_id, {"silver": 15}):
+            await message.answer("Не хватает серебра: перенос стоит 15.")
+            return
+        await db.set_coords(vk_id, x, y)
+        await message.answer("🏰 Городище перенесено на ({}, {}).".format(x, y), keyboard=kb_main())
         return
     await message.answer("Не понял команду. Открой «Меню» или напиши «инфо».")
 
@@ -1885,7 +1927,7 @@ async def show_attack_compose(message, player, x, y, kind):
         return
     emoji, title, cmd = KIND_LABELS.get(kind, KIND_LABELS["attack"])
     kb = Keyboard()
-    kb.row().add(Text("{} Всей армией {} {}".format(emoji, x, y)))
+    kb.row().add(Text("{} {} всей армией {} {}".format(emoji, cmd.capitalize(), x, y)))
     kb.row().add(Text("Назад"))
     await message.answer(
         "{} {} «{}» ({},{})\n\nСостав текстом:\n«{} {} {} пехота 10 обозники 2»\nили кнопкой «всей армией».".format(
