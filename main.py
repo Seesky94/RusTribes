@@ -923,7 +923,8 @@ async def show_kurgan_card(message, player, x, y, back="map"):
     keyboard = Keyboard().row().add(Text("🚩 Отправить отряд {} {}".format(x, y))).add(Text("⚔ Всей армией {} {}".format(x, y))).row().add(Text("Назад"))
     await message.answer("\n".join(text), keyboard=keyboard.get_json())
     # Источник открытия карточки: список курганов или карта.
-    await db.set_menu(player["vk_id"], "kurgan:{}:{}:{}".format(x, y, back if back == "kurgans" else "map"))
+    vp = _menu_map_viewport(player)
+    await db.set_menu(player["vk_id"], "kurgan:{}:{}:{}{}".format(x, y, back if back == "kurgans" else "map", ":map={}:{}".format(*vp) if vp else ""))
 
 
 async def send_kurgans_menu(message, player):
@@ -984,7 +985,8 @@ async def handle_estate_card(message, player, x, y):
         kb.row().add(Text("⚔ Атаковать владение {} {}".format(x, y)))
     kb.row().add(Text("Назад"))
     await message.answer("\n".join(lines), keyboard=kb.get_json())
-    await db.set_menu(player["vk_id"], "estate:{}:{}".format(x, y))
+    vp = _menu_map_viewport(player)
+    await db.set_menu(player["vk_id"], "estate:{}:{}{}".format(x, y, ":map={}:{}".format(*vp) if vp else ""))
 
 
 async def show_estate_capture_planner(message, player, x, y):
@@ -1017,7 +1019,8 @@ async def show_estate_capture_planner(message, player, x, y):
     ]
     kb = Keyboard().row().add(Text("⚔ Захватить всей армией {} {}".format(x, y))).row().add(Text("Назад"))
     await message.answer("\n".join(lines), keyboard=kb.get_json())
-    await db.set_menu(player["vk_id"], "estate:{}:{}".format(x, y))
+    vp = _menu_map_viewport(player)
+    await db.set_menu(player["vk_id"], "estatecap:{}:{}{}".format(x, y, ":map={}:{}".format(*vp) if vp else ""))
 
 
 async def handle_estate_capture(message, player, x, y, full=False, selected=None):
@@ -1162,6 +1165,37 @@ async def try_research(message, player, code):
 
 
 # --- Navigation and command routing ---
+def _menu_map_viewport(player):
+    """Вернуть (bx0, by0) открытого кадра карты, если он известен из меню."""
+    menu = player.get("menu") or ""
+    if ":map=" in menu:
+        mpart = menu.split(":map=", 1)[1].split(":")
+        if len(mpart) == 2 and mpart[0].isdigit() and mpart[1].isdigit():
+            return (int(mpart[0]), int(mpart[1]))
+    if menu.startswith("map:"):
+        parts = menu.split(":")
+        if len(parts) == 3 and parts[1].isdigit() and parts[2].isdigit():
+            return (int(parts[1]), int(parts[2]))
+    return None
+
+
+async def _back_to_map(message, player, menu, prefix):
+    """«Назад» с карточки объекта — вернуть тот же кадр карты, откуда открыли."""
+    rest = menu[len(prefix):]
+    vp = None
+    if ":map=" in rest:
+        try:
+            _, mpart = rest.split(":map=", 1)
+            bx, by = (int(v) for v in mpart.split(":"))
+            vp = (bx, by)
+        except ValueError:
+            vp = None
+    if vp:
+        await send_map(message, player, vp[0] + 5, vp[1] + 5)
+    else:
+        await send_map(message, player)
+
+
 async def show_main_menu(message, player):
     player = _as_dict(player)
     await db.set_menu(message.from_id, "main")
@@ -1185,17 +1219,32 @@ async def handle_navigation_command(message, player, command):
             # Карточка кургана: вернуться туда, откуда она открыта.
             if ":kurgans" in menu:
                 await send_kurgans_menu(message, player)
+            elif ":map=" in menu:
+                mpart = menu.split(":map=", 1)[1].split(":")
+                await send_map(message, player, int(mpart[0]) + 5, int(mpart[1]) + 5)
             else:
                 await send_map(message, player)
+        elif menu.startswith("estatecap:"):
+            # Планировщик захвата владения: назад к карточке владения.
+            rest = menu[len("estatecap:"):].split(":map=", 1)[0]
+            x, y = (int(v) for v in rest.split(":"))
+            await handle_estate_card(message, player, x, y)
         elif menu.startswith("estate:"):
-            await send_map(message, player)
+            # Карточка владения: назад на карту (тот же кадр).
+            await _back_to_map(message, player, menu, prefix="estate:")
         elif menu.startswith("city:"):
-            _m = menu.split(":")
-            await show_city_card(message, player, int(_m[1]), int(_m[2]))
-        elif menu.startswith("attackplan:") or menu.startswith("attackcompose:"):
+            # Карточка города: назад на карту (тот же кадр), а не в себя же.
+            await _back_to_map(message, player, menu, prefix="city:")
+        elif menu.startswith("attackcompose:"):
+            # Состав похода: назад к выбору вида похода.
             _m = menu.split(":")
             await show_attack_planner(message, player, int(_m[1]), int(_m[2]))
+        elif menu.startswith("attackplan:"):
+            # Выбор вида похода: назад к карточке города.
+            _m = menu.split(":")
+            await show_city_card(message, player, int(_m[1]), int(_m[2]))
         elif menu.startswith("reinforce:"):
+            # Состав подмоги: назад к карточке города.
             _m = menu.split(":")
             await show_city_card(message, player, int(_m[1]), int(_m[2]))
         elif menu == "kurgans":
@@ -1408,7 +1457,7 @@ async def route_message(message):
         try: await try_reinforce(message, player, int(parts[-2]), int(parts[-1]), full=full)
         except (ValueError, IndexError): await message.answer("Формат: «подмога X Y».")
         return
-    if command.startswith("⚔ атака ") or command.startswith("⚔ атаковать город "):
+    if command.startswith(("⚔ атака ", "⚔ атаковать город ", "⚔ атаковать ")) and not command.startswith("⚔ атаковать владение "):
         if len(parts) < 3 or not parts[-2].isdigit() or not parts[-1].isdigit():
             await message.answer("Формат: «атака X Y».")
             return
@@ -1934,7 +1983,8 @@ async def show_city_card(message, player, x, y):
     kb.row().add(Text("🛡 Подмога {} {}".format(x, y)))
     kb.row().add(Text("Назад"))
     await message.answer(text, keyboard=kb.get_json())
-    await db.set_menu(player["vk_id"], "city:{}:{}".format(x, y))
+    vp = _menu_map_viewport(player)
+    await db.set_menu(player["vk_id"], "city:{}:{}{}".format(x, y, ":map={}:{}".format(*vp) if vp else ""))
 
 
 async def show_attack_planner(message, player, x, y):
@@ -1965,7 +2015,8 @@ async def show_attack_planner(message, player, x, y):
     kb.row().add(Text("👁 Разведать {} {}".format(x, y)))
     kb.row().add(Text("Назад"))
     await message.answer(text, keyboard=kb.get_json())
-    await db.set_menu(player["vk_id"], "attackplan:{}:{}".format(x, y))
+    vp = _menu_map_viewport(player)
+    await db.set_menu(player["vk_id"], "attackplan:{}:{}{}".format(x, y, ":map={}:{}".format(*vp) if vp else ""))
 
 
 async def show_attack_compose(message, player, x, y, kind):
@@ -1981,7 +2032,8 @@ async def show_attack_compose(message, player, x, y, kind):
         "{} {} «{}» ({},{})\n\nСостав текстом:\n«{} {} {} пехота 10 обозники 2»\nили кнопкой «всей армией».".format(
             emoji, title, target["city_name"], x, y, cmd, x, y),
         keyboard=kb.get_json())
-    await db.set_menu(player["vk_id"], "attackcompose:{}:{}:{}".format(x, y, kind))
+    vp = _menu_map_viewport(player)
+    await db.set_menu(player["vk_id"], "attackcompose:{}:{}:{}{}".format(x, y, kind, ":map={}:{}".format(*vp) if vp else ""))
 
 
 async def show_reinforce_compose(message, player, x, y):
@@ -1996,7 +2048,8 @@ async def show_reinforce_compose(message, player, x, y):
         "🛡 Подмога «{}» ({},{})\nСостав: «подмога {} {} пехота 10 обозники 2»\nили всей армией:".format(
             target["city_name"], x, y, x, y),
         keyboard=kb.get_json())
-    await db.set_menu(player["vk_id"], "reinforce:{}:{}".format(x, y))
+    vp = _menu_map_viewport(player)
+    await db.set_menu(player["vk_id"], "reinforce:{}:{}{}".format(x, y, ":map={}:{}".format(*vp) if vp else ""))
 
 
 async def try_reinforce(message, player, x, y, full=False, selected=None):

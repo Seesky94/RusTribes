@@ -1,28 +1,120 @@
+"""«Назад» из объектов карты возвращает на предыдущий экран (тот же кадр),
+а не зацикливается: город → карта, планировщик → город, состав → планировщик,
+владение → карта, захват → карточка владения, курган → карта."""
+import asyncio
+import os
+import sys
+import tempfile
+import time
 from pathlib import Path
 
-text = Path("main.py").read_text(encoding="utf-8")
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-# Карточка кургана из списка курганов возвращает в список, а не на карту.
-assert "if \":kurgans\" in menu:" in text
-assert "await send_kurgans_menu(message, player)" in text
+import aiosqlite
 
-# Карточка юнита возвращает в армию, а не в строительство.
-assert "elif menu.startswith(\"unit:\"):" in text
-assert "await send_army_menu(message, player)" in text
+import db
+import main as game_main
 
-# Здание возвращает в свою категорию строительства.
-assert "elif menu.startswith(\"building:\"):" in text
-assert "menu.split(\":cat=\", 1)[1] if \":cat=\" in menu else None" in text
-assert "await send_build_category(message, player, cat)" in text
 
-# Экраны, открытые с главной, возвращают на главную.
-assert "elif menu in (\"army\", \"research\", \"market\", \"estates\", \"tasks\"):" in text
-assert "await show_main_menu(message, player)" in text
+class Msg:
+    def __init__(self, vk_id, text=""):
+        self.from_id = str(vk_id)
+        self.text = text
+        self.answers = []
 
-# Список курганов возвращает на карту.
-assert "elif menu == \"kurgans\":" in text
+    async def answer(self, text, **kwargs):
+        self.answers.append(text)
 
-# show_kurgan_card запоминает источник: :kurgans из списка, иначе :map.
-assert "\"kurgan:{}:{}:{}\".format(x, y, back if back == \"kurgans\" else \"map\")" in text
 
-print("ИЕРАРХИЯ КНОПКИ НАЗАД: OK")
+async def send(vk, text):
+    m = Msg(vk, text)
+    await game_main.route_message(m)
+    return " ".join(m.answers)
+
+
+async def reset(vk):
+    async with aiosqlite.connect(db.DB_PATH) as d:
+        for t in ("players", "buildings", "armies", "sciences", "researches",
+                  "discoveries", "estates", "buffs"):
+            await d.execute(f"DELETE FROM {t} WHERE vk_id=?", (vk,))
+        await d.execute("DELETE FROM garrisons WHERE owner_vk_id=?", (vk,))
+        await d.commit()
+
+
+async def menu_of(vk):
+    p = await db.get_player(vk)
+    return p["menu"] if p else None
+
+
+async def main():
+    db.DB_PATH = os.path.join(tempfile.mkdtemp(), "test_back.db")
+    await db.init_db()
+    vk, tvk = 999601, 999602
+    await reset(vk)
+    await reset(tvk)
+    await db.create_player(vk, "Тест", "polyane")
+    await db.create_player(tvk, "Враг", "krivichi")
+    await db.set_coords(vk, 60, 60)
+    await db.set_coords(tvk, 62, 62)
+    await db.add_estate(tvk, "kop", 1, 64, 64, int(time.time()) + 86400)
+    await db.add_discovery(vk, 66, 66, 1)
+
+    # --- A. Карта → карточка города → «Назад» → тот же кадр карты.
+    out = await send(vk, "Карта")
+    assert "Карта мира" in out and "участок 60–69" in out, out
+    assert (await menu_of(vk)) == "map:60:60", await menu_of(vk)
+    out = await send(vk, "🏰 Город (62;62)")
+    assert "Выбери действие" in out, out
+    assert (await menu_of(vk)) == "city:62:62:map=60:60", await menu_of(vk)
+    out = await send(vk, "Назад")
+    assert "Карта мира" in out and "участок 60–69" in out and "Выбери действие" not in out, out
+    print("A. город → «Назад» → карта (тот же кадр): OK")
+
+    # --- B. Карточка города → планировщик атаки → «Назад» → карточка города.
+    out = await send(vk, "🏰 Город (62;62)")
+    out = await send(vk, "⚔ Атаковать 62 62")
+    assert "Выбери вид похода" in out, out
+    assert (await menu_of(vk)) == "attackplan:62:62:map=60:60", await menu_of(vk)
+    out = await send(vk, "Назад")
+    assert "Выбери действие" in out, out
+    assert (await menu_of(vk)) == "city:62:62:map=60:60", await menu_of(vk)
+    print("B. планировщик → «Назад» → карточка города: OK")
+
+    # --- C. Планировщик → состав похода → «Назад» → планировщик → город → карта.
+    out = await send(vk, "⚔ Атаковать 62 62")
+    out = await send(vk, "💰 Грабёж 62 62")
+    assert "всей армией" in out, out
+    assert (await menu_of(vk)).startswith("attackcompose:62:62:rob"), await menu_of(vk)
+    out = await send(vk, "Назад")
+    assert "Выбери вид похода" in out, out
+    out = await send(vk, "Назад")
+    assert "Выбери действие" in out, out
+    out = await send(vk, "Назад")
+    assert "Карта мира" in out and "участок 60–69" in out, out
+    print("C. состав → планировщик → город → карта: OK")
+
+    # --- D. Владение: карточка → захват → «Назад» → карточка → «Назад» → карта.
+    out = await send(vk, "🏞 Копь ур.1 64 64")
+    assert "Копь · уровень 1" in out, out
+    assert (await menu_of(vk)) == "estate:64:64:map=60:60", await menu_of(vk)
+    out = await send(vk, "⚔ Атаковать владение 64 64")
+    assert "Захват владения" in out, out
+    assert (await menu_of(vk)) == "estatecap:64:64:map=60:60", await menu_of(vk)
+    out = await send(vk, "Назад")
+    assert "Копь · уровень 1" in out, out
+    out = await send(vk, "Назад")
+    assert "Карта мира" in out and "участок 60–69" in out, out
+    print("D. владение → захват → «Назад» → карточка → карта: OK")
+
+    # --- E. Курган: карточка → «Назад» → тот же кадр карты.
+    out = await send(vk, "⛏ Курган ур.1 66 66")
+    assert "Мелкий курган" in out and "Охрана" in out, out
+    assert (await menu_of(vk)) == "kurgan:66:66:map:map=60:60", await menu_of(vk)
+    out = await send(vk, "Назад")
+    assert "Карта мира" in out and "участок 60–69" in out, out
+    print("E. курган → «Назад» → карта (тот же кадр): OK")
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+    print("Все проверки «Назад» зелёные.")
