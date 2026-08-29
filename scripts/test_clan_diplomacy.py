@@ -87,6 +87,13 @@ async def main():
     assert await db.get_march(va) is None, "поход на союзника не должен стартовать"
     print("3. нападение на союзника заблокировано: OK")
 
+    # 3a. Карточка города союзника показывает статус.
+    m = Msg(va, "")
+    await game_main.show_city_card(m, game_main._as_dict(await db.get_player(va)), 22, 22)
+    text = " ".join(m.answers)
+    assert "🤝 Союзная братчина «Волки» — нападать нельзя!" in text, text
+    print("3a. карточка города союзника показывает союз: OK")
+
     # 4. Война: поход разрешён, атака усилена (+15%).
     out = await send(vb, "братчина война Медведи")
     assert "Война с «Медведи»" in out, out
@@ -102,6 +109,17 @@ async def main():
     assert "Наши: 287.5" in texts, texts  # 250 × 1.15 (WAR_ATTACK_BONUS)
     assert config.WAR_ATTACK_BONUS == 1.15
     print("4. война: поход идёт, атака 250 → 287.5 (+15%): OK")
+
+    # 4a. Карточка города врага показывает войну и бонус атаки.
+    m = Msg(va, "")
+    await game_main.show_city_card(m, game_main._as_dict(await db.get_player(va)), 22, 22)
+    text = " ".join(m.answers)
+    assert "🔥 Война с братчиной «Волки» — атака усилена на +15%!" in text, text
+    m = Msg(va, "")
+    await game_main.show_attack_planner(m, game_main._as_dict(await db.get_player(va)), 22, 22)
+    text = " ".join(m.answers)
+    assert "🔥 Война с братчиной: сила атаки ×1.15" in text, text
+    print("4a. карточка врага показывает войну и бонус: OK")
 
     # 5. Мир снимает отношения.
     out = await send(va, "братчина мир Волки")

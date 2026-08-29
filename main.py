@@ -1777,8 +1777,24 @@ KIND_LABELS = {
 }
 
 
+async def _clan_relation(player, target):
+    """(статус, название братчины): статус отношений братчин игрока и цели."""
+    pclan = await db.get_member_clan(player["vk_id"])
+    tclan = await db.get_member_clan(target["vk_id"])
+    if not pclan or not tclan:
+        return (None, None)
+    if int(pclan["id"]) == int(tclan["id"]):
+        return ("same", tclan["name"])
+    rel = await db.get_diplomacy(pclan["id"], tclan["id"])
+    if rel and rel["kind"] == "alliance":
+        return ("alliance", tclan["name"])
+    if rel and rel["kind"] == "war":
+        return ("war", tclan["name"])
+    return (None, None)
+
+
 async def show_city_card(message, player, x, y):
-    target = await db.get_city_at(int(x), int(y))
+    target = _as_dict(await db.get_city_at(int(x), int(y)))
     if not target:
         await message.answer("На ({},{}) больше нет города.".format(x, y))
         return
@@ -1790,13 +1806,21 @@ async def show_city_card(message, player, x, y):
     nation = NATIONS.get(target["nation"], {})
     wealth = sum(target.get(k, 0) for k in ("gold", "wood", "grain", "stone", "iron"))
     tier = "богато" if wealth >= 6000 else ("средне" if wealth >= 1500 else "бедно")
+    rel, clan_name = await _clan_relation(player, target)
+    rel_line = ""
+    if rel == "alliance":
+        rel_line = "\n🤝 Союзная братчина «{}» — нападать нельзя!".format(clan_name)
+    elif rel == "war":
+        rel_line = "\n🔥 Война с братчиной «{}» — атака усилена на +{}%!".format(clan_name, round((config.WAR_ATTACK_BONUS - 1) * 100))
+    elif rel == "same":
+        rel_line = "\n🛡 Своя братчина «{}».".format(clan_name)
     text = (
         "🏰 «{}» ({},{})\n"
-        "👑 {}, племя «{}»\n"
+        "👑 {}, племя «{}»{}\n"
         "⚔ Войско на глаз: ~{}\n"
         "💰 Амбары: {} (оценка)\n\n"
         "Выбери действие:"
-    ).format(target["city_name"], x, y, target["name"], nation.get("title", "народ"), approx, tier)
+    ).format(target["city_name"], x, y, target["name"], nation.get("title", "народ"), rel_line, approx, tier)
     kb = Keyboard()
     kb.row().add(Text("⚔ Атаковать {} {}".format(x, y)))
     kb.row().add(Text("👁 Разведать {} {}".format(x, y)))
@@ -1811,15 +1835,21 @@ async def show_attack_planner(message, player, x, y):
     if not target:
         await message.answer("Там глушь — некого атаковать.")
         return
+    war_hint = ""
+    rel, _ = await _clan_relation(player, target)
+    if rel == "alliance":
+        war_hint = "\n🤝 Это союзная братчина — атака запрещена!"
+    elif rel == "war":
+        war_hint = "\n🔥 Война с братчиной: сила атаки ×{}".format(config.WAR_ATTACK_BONUS)
     text = (
-        "⚔ Цель: «{}» ({},{})\n"
+        "⚔ Цель: «{}» ({},{}){}\n"
         "Выбери вид похода:\n"
         "• ⚔ Поход — обычная атака (20% добычи)\n"
         "• 💰 Грабёж — до 50% казны, не чаще 2 раз в день\n"
         "• ⛓ Захват рабов — до 30% жителей в полон (золото по возвращении)\n"
         "• 🔥 Разрушение — ломает 1–5 зданий по % прорыва\n\n"
         "После выбора вида укажешь состав: «поход {} {} пехота 10 обозники 2» или всей армией."
-    ).format(target["city_name"], x, y)
+    ).format(target["city_name"], x, y, war_hint, x, y)
     kb = Keyboard()
     kb.row().add(Text("⚔ Поход {} {}".format(x, y)))
     kb.row().add(Text("💰 Грабёж {} {}".format(x, y)))
