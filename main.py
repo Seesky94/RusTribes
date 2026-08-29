@@ -592,6 +592,20 @@ async def send_buildings_list(message, player):
     await message.answer("\n".join(lines) if len(lines) > 1 else "Пока ничего не построено. Открой «Строительство».", keyboard=kb_main())
 
 
+def counter_hint(code: str) -> str:
+    """Эффективность юнита против контр-типов: «контрит X (+N% атаки)»."""
+    from game.battle import COUNTERS
+    accusative = {
+        "melee": "пехоту", "cavalry": "конницу", "ranged": "стрелков",
+        "flying": "ловчих птиц", "healer": "целителей", "caster": "жрецов",
+        "mercenary": "наёмников", "unique": "уникальное войско", "carrier": "обозников",
+    }
+    parts = []
+    for dst, mult in COUNTERS.get(code, {}).items():
+        parts.append("контрит {} (+{}% атаки)".format(accusative.get(dst, dst), int(mult * 100)))
+    return " — " + ", ".join(parts) if parts else ""
+
+
 async def send_army_menu(message, player):
     army = await db.get_army(player["vk_id"])
     training = await db.get_training(player["vk_id"])
@@ -603,7 +617,7 @@ async def send_army_menu(message, player):
     lines = ["⚔ Армия — {}".format(city_of(player)), "⚔ Сила атаки: {} | 🛡 Оборона: {} | 👥 Воинов: {}".format(attack_power(army, learned), round(defense_power(army, levels.get("chastokol", {}).get("level", 0), learned=learned)), total), "Выбери род войск:"]
     for i, u in enumerate(UNITS, 1):
         count = army.get(u.code, 0)
-        lines.append("{}. {} — в наличии: {}. ✅".format(i, u.title, count))
+        lines.append("{}. {} — в наличии: {}. ✅{}".format(i, u.title, count, counter_hint(u.code)))
     salary = tick.upkeep_per_hour(army)
     if salary: lines.append("\nЖалование всего: {}".format(", ".join("{} -{}/ч".format(RES_TITLES[r], round(v, 1)) for r, v in salary.items())))
     if training: lines.append("⏳ Найм: {} ×{}".format(ru_name(training["slot"]), training["count"]))
