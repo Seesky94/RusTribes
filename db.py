@@ -2072,6 +2072,22 @@ async def delete_discovery(discovery_id: int) -> None:
         await db.commit()
 
 
+async def trim_discoveries(vk_id: int, max_count: int) -> int:
+    """Удаляет самые старые разведанные курганы сверх лимита.
+    Возвращает число удалённых."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute(
+            "SELECT id FROM discoveries WHERE vk_id = ? ORDER BY id", (vk_id,))
+        ids = [row[0] for row in await cur.fetchall()]
+        if len(ids) <= max_count:
+            return 0
+        stale = ids[:-max_count]
+        for did in stale:
+            await db.execute("DELETE FROM discoveries WHERE id = ?", (did,))
+        await db.commit()
+        return len(stale)
+
+
 async def add_science_points(vk_id: int, delta: float) -> None:
     async with aiosqlite.connect(DB_PATH) as db:
         await db.execute(

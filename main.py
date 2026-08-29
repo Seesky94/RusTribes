@@ -2915,6 +2915,10 @@ async def _patrol_kurgans(vk_id, locations, cx, cy) -> int:
     target = max(1, min(config.KURGAN_PATROL_MAX,
                         int(len(locations) * random.uniform(config.KURGAN_PATROL_MIN_RATE,
                                                             config.KURGAN_PATROL_MAX_RATE))))
+    # Лимит активных курганов: генерируем только свободные слоты и
+    # срезаем переполнение старых находок (на случай уже накопленного хвоста).
+    slots = max(0, config.MAX_ACTIVE_KURGANS - len(existing))
+    target = min(target, slots)
     found = 0
     loc_list = list(locations)
     for _ in range(target):
@@ -2929,6 +2933,7 @@ async def _patrol_kurgans(vk_id, locations, cx, cy) -> int:
         await db.add_discovery(vk_id, nx, ny, random.choices([1, 2, 3], weights=[6, 3, 1])[0])
         occupied.add((nx, ny))
         found += 1
+    await db.trim_discoveries(vk_id, config.MAX_ACTIVE_KURGANS)
     return found
 
 

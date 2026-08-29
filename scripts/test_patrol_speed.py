@@ -116,6 +116,19 @@ async def main():
     assert after > before, (before, after)
     print("7. находки патруля (≤3, добыча начислена):", finds)
 
+    # 8. Лимит активных курганов: старые находки сверх лимита срезаются.
+    async with aiosqlite.connect(db.DB_PATH) as d:
+        for i in range(45):
+            await d.execute(
+                "INSERT INTO discoveries (vk_id, x, y, tier) VALUES (?,?,?,?)",
+                (vk, 300 + i % 50, 300 + (i // 50), 1))
+        await d.commit()
+    random.seed(2)
+    await m._patrol_kurgans(vk, [(i * 10, i * 10) for i in range(5)], 50, 50)
+    total = len(await db.get_discoveries(vk))
+    assert total == m.config.MAX_ACTIVE_KURGANS, total
+    print("8. лимит курганов:", total, "(старые находки срезаны до 40): OK")
+
     await reset(vk)
     print("\nТЕСТ СКОРОСТИ РАЗВЕДКИ ПРОЙДЕН")
 
