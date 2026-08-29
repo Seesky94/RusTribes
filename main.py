@@ -1930,6 +1930,7 @@ async def send_clan_menu(message, player, clan=None):
 
 
 async def send_clan_treasury(message, player, clan):
+    role = _clan_role(clan)
     lines = ["💰 Казна братчины «{}»".format(clan["name"])]
     treas = {r: clan[r] or 0 for r in RES_ORDER}
     if not any(treas.values()):
@@ -1939,9 +1940,14 @@ async def send_clan_treasury(message, player, clan):
             if treas[r]:
                 lines.append("  {} {}: {}".format(EMOJI.get(r, "•"), RES_TITLES[r], int(treas[r])))
     lines.append("\nВзнос: «братчина взнос дерево 100»")
+    if role in ("leader", "officer"):
+        lines.append("Выдать участнику: «братчина выдать <ID> дерево 100»")
+        lines.append("Свиток для всех: «братчина свиток <название>»")
     kb = Keyboard(inline=True)
     kb.row().add(Text("братчина взнос дерево 100")).add(Text("братчина взнос еда 100"))
     kb.row().add(Text("братчина взнос золото 50")).add(Text("братчина взнос камень 100"))
+    if role in ("leader", "officer"):
+        kb.row().add(Text("📤 Выдать")).add(Text("📜 Свиток для всех"))
     kb.row().add(Text("Назад"))
     await message.answer("\n".join(lines), keyboard=kb.get_json())
     await db.set_menu(player["vk_id"], "clan:treasury")
@@ -2112,14 +2118,85 @@ async def handle_clan_donate(message, player, clan, sub):
     aliases = {v: k for k, v in RESOURCE_NAMES.items()}
     resource = aliases.get(args[1], args[1])
     amount = int(args[2])
-    if resource not in RES_ORDER or resource == "silver" or amount <= 0:
-        await message.answer("В казну вносится золото, дерево, еда, камень или железо.")
+    if resource not in RES_ORDER or amount <= 0:
+        await message.answer("В казну вносится золото, дерево, еда, камень, железо или серебро.")
         return
     if not await db.donate_to_clan(player["vk_id"], clan["id"], {resource: amount}):
         await message.answer("Не хватает {}.".format(RES_TITLES.get(resource, resource).lower()))
         return
     await notify_clan_members(clan["id"], "📦 {} внёс {} {} в казну братчины.".format(
         player.get("name", "Кто-то"), amount, RES_TITLES.get(resource, resource).lower()))
+    fresh = await db.get_clan(clan["id"])
+    await send_clan_treasury(message, player, fresh)
+
+
+async def handle_clan_payout(message, player, clan, sub):
+    role = _clan_role(clan)
+    if role not in ("leader", "officer"):
+        await message.answer("Только глава и старшины распоряжаются казной.")
+        return
+    args = sub.split()
+    if len(args) < 4 or not args[1].isdigit() or not args[3].isdigit():
+        await message.answer("Формат: «братчина выдать <ID игрока> <ресурс> <количество>»,\nнапример: «братчина выдать 123456789 дерево 100».")
+        return
+    member_id = int(args[1])
+    amount = int(args[3])
+    from game.market import RESOURCE_NAMES
+    aliases = {v: k for k, v in RESOURCE_NAMES.items()}
+    resource = aliases.get(args[2], args[2])
+    if resource not in RES_ORDER or amount <= 0:
+        await message.answer("Не знаю такого ресурса.")
+        return
+    member_clan = await db.get_member_clan(member_id)
+    if not member_clan or int(member_clan["id"]) != int(clan["id"]):
+        await message.answer("Этот игрок не в твоей братчине.")
+        return
+    if not await db.clan_payout(clan["id"], member_id, {resource: amount}):
+        await message.answer("В казне не хватает {}.".format(RES_TITLES.get(resource, resource).lower()))
+        return
+    await notify_clan_members(clan["id"], "📤 {} выдал {} {} из казны братчины.".format(
+        player.get("name", "Кто-то"), amount, RES_TITLES.get(resource, resource).lower()))
+    await notify(member_id, "📦 Тебе выдано из казны: {} {}.".format(
+        amount, RES_TITLES.get(resource, resource).lower()))
+    fresh = await db.get_clan(clan["id"])
+    await send_clan_treasury(message, player, fresh)
+
+
+async def handle_clan_scroll(message, player, clan, sub):
+    role = _clan_role(clan)
+    if role not in ("leader", "officer"):
+        await message.answer("Только глава и старшины покупают свитки братчине.")
+        return
+    from game.scrolls import SCROLLS
+    args = sub.split()
+    if len(args) < 2:
+        await message.answer("Напиши: «братчина свиток <название или номер>».\nДоступны: {}".format(
+            ", ".join(s.title for s in SCROLLS)))
+        return
+    query = " ".join(args[1:])
+    s = None
+    if query.isdigit() and 1 <= int(query) <= len(SCROLLS):
+        s = SCROLLS[int(query) - 1]
+    else:
+        q = query.lower()
+        s = next((x for x in SCROLLS if x.title.lower() == q or x.title.lower().startswith(q)), None)
+    if not s:
+        await message.answer("Нет такого свитка: {}".format(", ".join(x.title for x in SCROLLS)))
+        return
+    now = int(time.time())
+    need = [vk for vk in await db.clan_member_ids(clan["id"])
+            if not (await db.get_buff_until(vk, s.code) or 0) > now]
+    if not need:
+        await message.answer("У всех участников «{}» уже действует.".format(s.title))
+        return
+    if not await db.clan_spend_silver(clan["id"], s.cost):
+        await message.answer("В казне не хватает серебра (нужно {}).".format(s.cost))
+        return
+    until = now + s.hours * 3600
+    for vk in need:
+        await db.set_buff(vk, s.code, until)
+    await notify_clan_members(clan["id"], "📜 Братчина активировала свиток «{}» ({} ч) для всех!".format(s.title, s.hours))
+    await message.answer("📜 «{}» активирован для {} участников.".format(s.title, len(need)))
     fresh = await db.get_clan(clan["id"])
     await send_clan_treasury(message, player, fresh)
 
@@ -2262,6 +2339,10 @@ async def handle_clan(message, player, raw):
         await send_clan_members(message, player, clan)
     elif sub.startswith("взнос"):
         await handle_clan_donate(message, player, clan, sub)
+    elif sub.startswith("выдать"):
+        await handle_clan_payout(message, player, clan, sub)
+    elif sub.startswith("свиток"):
+        await handle_clan_scroll(message, player, clan, sub)
     elif sub.startswith("выйти"):
         await handle_clan_leave(message, player, clan)
     elif sub.startswith("пригласить"):

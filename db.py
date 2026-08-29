@@ -1469,6 +1469,30 @@ async def donate_to_clan(vk_id: int, clan_id: int, res: dict) -> bool:
     return True
 
 
+async def clan_payout(clan_id: int, vk_id: int, res: dict) -> bool:
+    """Выдаёт ресурсы из казны участнику. Возвращает False, если не хватает."""
+    clan = await get_clan(clan_id)
+    if not clan or not all((clan[r] or 0) >= v for r, v in res.items()):
+        return False
+    sets = ", ".join(f"{r} = {r} - ?" for r in res)
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(f"UPDATE clans SET {sets} WHERE id = ?", [*res.values(), clan_id])
+        await db.commit()
+    await apply_loot(vk_id, res)
+    return True
+
+
+async def clan_spend_silver(clan_id: int, amount: int) -> bool:
+    """Списывает серебро из казны (свитки для всей братчины)."""
+    clan = await get_clan(clan_id)
+    if not clan or (clan["silver"] or 0) < amount:
+        return False
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute("UPDATE clans SET silver = silver - ? WHERE id = ?", (amount, clan_id))
+        await db.commit()
+    return True
+
+
 async def disband_clan(clan_id: int) -> None:
     async with aiosqlite.connect(DB_PATH) as db:
         await db.execute("DELETE FROM clan_members WHERE clan_id = ?", (clan_id,))
