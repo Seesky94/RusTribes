@@ -7,5 +7,5 @@ assert 'elif False:' not in text
 assert 'if player and await handle_navigation_command(message, player, raw):' in text
 assert 'parts = menu.split(":")' in text
 assert 'command == "домой"' in text  # «🏠 домой» центрирует карту на городе
-assert 'elif raw == "шпионаж":' in text
+assert 'elif command == "шпионаж":' in text
 print('Состояния и навигация: OK')

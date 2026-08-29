@@ -1260,8 +1260,8 @@ async def route_message(message):
         elif parts[0] == "атака": await show_attack_planner(message, player, x, y)
         else: await show_kurgan_card(message, player, x, y)
         return
-    if raw.startswith("⏳ текущие дела"): await send_tasks_menu(message, player); return
-    if raw.startswith("⛏ курган") or (player.get("menu") == "kurgans" and "⛏" in raw):
+    if command.startswith("⏳ текущие дела"): await send_tasks_menu(message, player); return
+    if command.startswith("⛏ курган") or (player.get("menu") == "kurgans" and "⛏" in command):
         try:
             coord = parts[-1].strip("()") if ";" in parts[-1] else "{};{}".format(parts[-2], parts[-1])
             x, y = (int(v.strip("(;")) for v in coord.split(";"))
@@ -1281,21 +1281,21 @@ async def route_message(message):
         try: await try_reinforce(message, player, int(parts[-2]), int(parts[-1]))
         except (ValueError, IndexError): await message.answer("Формат: «подмога X Y».")
         return
-    if raw.startswith("⚔ атака "):
+    if command.startswith("⚔ атака ") or command.startswith("⚔ атаковать город "):
         if len(parts) < 3 or not parts[-2].isdigit() or not parts[-1].isdigit():
             await message.answer("Формат: «атака X Y».")
             return
         await show_attack_planner(message, player, int(parts[-2]), int(parts[-1]))
         return
-    if raw.startswith("⚔ захватить владение ") or raw.startswith("⚔ атаковать владение "):
+    if command.startswith("⚔ захватить владение ") or command.startswith("⚔ атаковать владение "):
         try: await handle_estate_capture(message, player, int(parts[-2]), int(parts[-1]))
         except (ValueError, IndexError): await message.answer("Формат: «захватить владение X Y».")
         return
-    if raw.startswith("⚔ захватить всей армией "):
+    if command.startswith("⚔ захватить всей армией "):
         try: await handle_estate_capture(message, player, int(parts[-2]), int(parts[-1]), full=True)
         except (ValueError, IndexError): await message.answer("Формат: «владение захват X Y всей армией».")
         return
-    if raw.startswith("🛡 подмога "):
+    if command.startswith("🛡 подмога "):
         try: await try_reinforce(message, player, int(parts[-2]), int(parts[-1]))
         except (ValueError, IndexError): await message.answer("Формат: «подмога X Y».")
         return
@@ -1321,7 +1321,7 @@ async def route_message(message):
 
         except (ValueError, IndexError): await message.answer("Формат армии не распознан.")
         return
-    if raw.startswith("🛡 отправить гарнизон "):
+    if command.startswith("🛡 отправить гарнизон "):
         try: await handle_estate_garrison(message, fresh, int(parts[-2]), int(parts[-1]))
         except (ValueError, IndexError): await message.answer("Формат: «отправить гарнизон X Y».")
         return
@@ -1345,17 +1345,12 @@ async def route_message(message):
         else:
             await message.answer("Подтверди снос: «снести {} подтвердить».".format(building.title))
         return
-    if raw.startswith("гарнизон всей армией "):
+    if command.startswith("🛡 гарнизон всей армией ") or command.startswith("гарнизон всей армией "):
         try: await handle_estate_garrison(message, player, int(parts[-2]), int(parts[-1]), full=True)
         except (ValueError, IndexError): await message.answer("Формат: «гарнизон всей армией X Y».")
         return
-    if raw == "🏠 вернуть гарнизон": await handle_estate_garrison_return(message, player); return
-    if raw.startswith("📜 свиток "):
-        from game.scrolls import SCROLLS
-        try: await try_buy_scroll(message, player, SCROLLS[int(parts[-1]) - 1])
-        except (ValueError, IndexError): await message.answer("Выбери свиток цифрой.")
-        return
-    if raw.startswith("свиток "):
+    if command == "🏠 вернуть гарнизон": await handle_estate_garrison_return(message, player); return
+    if command.startswith("📜 свиток ") or command.startswith("свиток "):
         from game.scrolls import SCROLLS
         try: await try_buy_scroll(message, player, SCROLLS[int(parts[-1]) - 1])
         except (ValueError, IndexError): await message.answer("Выбери свиток цифрой.")
@@ -1379,7 +1374,7 @@ async def route_message(message):
             return
         x, y = int(parts[1]), int(parts[2])
         await try_patrol(message, player, x, y); return
-    elif raw == "шпионаж":
+    elif command == "шпионаж":
         await message.answer("Формат: «шпионаж X Y».")
         return
     if parts[0] == "шпионаж" and len(parts) >= 3: await try_spy(message, player, int(parts[1]), int(parts[2])); return
@@ -1409,10 +1404,10 @@ async def route_message(message):
         elif len(parts) >= 4 and parts[1] == "гарнизон": await handle_estate_garrison(message, player, int(parts[-2]), int(parts[-1]))
         elif len(parts) >= 3: await handle_estate_card(message, player, int(parts[-2]), int(parts[-1]))
         return
-    if raw.startswith("рынок выставить "):
+    if command.startswith("рынок выставить "):
         await handle_market_sell(message, player, parts[2:])
         return
-    if raw.startswith("рынок купить "):
+    if command.startswith("рынок купить "):
         await handle_market_buy(message, player, parts[2:])
         return
     if parts[0] == "братчина":
