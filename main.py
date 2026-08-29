@@ -1903,12 +1903,16 @@ async def show_camp_card(message, player, x, y):
     guards = raid_mod.camp_guards(camp["power"])
     loot = raid_mod.camp_loot(camp["power"])
     threatened = await _raid_candidates(int(x), int(y))
+    density = len(threatened)
+    chance = raid_mod.camp_raid_chance(density)
+    avg_gap = int(raid_mod.RAID_CHECK_INTERVAL_SEC / max(chance, 0.01))
     lines = [
         "🔥 Лагерь ватаги ({},{})".format(x, y),
         "Разбойники осели надолго: грабят караваны и города вокруг.",
         "🛡 Охрана: ~{} воинов".format(guards),
         "💰 Добыча при разорении: {}".format(", ".join("{} {}".format(RES_TITLES[r], v) for r, v in loot.items())),
-        "⚠ Радиус угрозы: {} клеток · городов в зоне: {}".format(raid_mod.RAID_RADIUS, len(threatened)),
+        "⚠ Радиус угрозы: {} клеток · городов в зоне: {}".format(raid_mod.RAID_RADIUS, density),
+        "⚔ Набег в среднем: каждые ~{}".format(fmt_duration(avg_gap)),
     ]
     kb = Keyboard()
     kb.row().add(Text("⚔ Разорить лагерь {} {}".format(x, y)))
@@ -3368,9 +3372,10 @@ async def _raid_tick():
             totals = [sum(d.get("level", 0) for d in (await db.get_levels(vk)).values())
                       for vk, _ in candidates]
             await db.spawn_camp(ox, oy, raid_mod.roll_raid_power(max(totals)))
-    # Набеги из живых лагерей: каждый лагерь может выслать ватагу.
+    # Набеги из живых лагерей: гуще население вокруг лагеря — тем чаще он грабит.
     for camp in await db.get_camps():
-        if random.random() < raid_mod.CAMP_RAID_CHANCE_PER_CHECK:
+        density = len(await _raid_candidates(camp["x"], camp["y"]))
+        if random.random() < raid_mod.camp_raid_chance(density):
             raid = await _camp_raid(camp["x"], camp["y"], int(time.time()))
             if raid:
                 await db.schedule_raid(*raid)

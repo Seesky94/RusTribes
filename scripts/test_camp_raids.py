@@ -63,7 +63,12 @@ async def main():
     assert raid_mod.camp_guards(300) == 30, raid_mod.camp_guards(300)
     assert raid_mod.camp_guards(10) >= 5  # минимум
     assert raid_mod.camp_loot(300)["gold"] >= 200
-    print("1. охрана и добыча лагеря: OK")
+    # Частота набегов растёт с плотностью городов вокруг.
+    assert round(raid_mod.camp_raid_chance(1), 2) == 0.30
+    assert round(raid_mod.camp_raid_chance(2), 2) == 0.45
+    assert round(raid_mod.camp_raid_chance(3), 2) == 0.60
+    assert raid_mod.camp_raid_chance(5) == 0.75  # потолок
+    print("1. охрана, добыча и плотность набегов: OK")
 
     # 2. Спавн лагеря рядом с городом; в глуши лагерь не появляется (нет целей).
     await db.spawn_camp(50, 52, 300)
@@ -91,6 +96,7 @@ async def main():
     out = await send(vk, "🔥 Лагерь 50 52")
     assert "Лагерь ватаги" in out and "Радиус угрозы: 30 клеток" in out and "городов в зоне" in out, out
     assert "Охрана" in out and "Добыча при разорении" in out, out
+    assert "Набег в среднем: каждые ~" in out, out
     p = await db.get_player(vk)
     assert p["menu"] == "camp:50:52", p["menu"]
     print("5. карточка лагеря с радиусом угрозы: OK")

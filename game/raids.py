@@ -18,9 +18,21 @@ SILVER_TROPHY_CHANCE = 0.30
 # Лагеря ватаг: постоянные точки на карте, которые можно найти разведкой
 # и уничтожить войском. Пока лагерь жив, он регулярно шлёт набеги.
 MAX_CAMPS = 3
-CAMP_RAID_CHANCE_PER_CHECK = 0.30
+CAMP_RAID_CHANCE_PER_CHECK = 0.30   # базовый шанс набега за проход (1 город в зоне)
+CAMP_RAID_DENSITY_EXTRA = 0.15       # прибавка шанса за каждый дополнительный город в зоне
+CAMP_RAID_CHANCE_CAP = 0.75          # потолок шанса набега за проход
 CAMP_GUARD_DIV = 10          # охрана = power // 10 пехотинцев (минимум 5)
 CAMP_LOOT_GOLD_MULT = 1.5    # золото в казне лагеря = power × множитель
+
+
+def camp_raid_chance(density: int) -> float:
+    """Шанс набега лагеря за один проход: гуще население вокруг — чаще набеги.
+
+    За базу берётся 1 город в зоне (0.30), каждый дополнительный город
+    добавляет CAMP_RAID_DENSITY_EXTRA, потолок — CAMP_RAID_CHANCE_CAP.
+    """
+    return min(CAMP_RAID_CHANCE_CAP,
+               CAMP_RAID_CHANCE_PER_CHECK + CAMP_RAID_DENSITY_EXTRA * max(0, density - 1))
 
 
 def roll_raid_power(building_levels_total: int) -> int:
