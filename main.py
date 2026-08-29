@@ -1699,6 +1699,13 @@ async def try_attack(message, player, x, y, requested=None, march_kind="attack",
     target = await db.get_city_at(int(x), int(y))
     if not target: await message.answer("Там глушь — некого атаковать."); return
     if int(target["vk_id"]) == int(player["vk_id"]): await message.answer("Себя пугать походом?"); return
+    pclan = await db.get_member_clan(player["vk_id"])
+    tclan = await db.get_member_clan(target["vk_id"])
+    if pclan and tclan and int(pclan["id"]) != int(tclan["id"]):
+        rel = await db.get_diplomacy(pclan["id"], tclan["id"])
+        if rel and rel["kind"] == "alliance":
+            await message.answer("🤝 «{}» — союзная братчина. Нельзя нападать на союзников.".format(tclan["name"]))
+            return
     if march_kind == "rob" and await db.count_recent_raids(player["vk_id"], x, y, 24 * 3600) >= config.ROB_MAX_PER_DAY:
         await message.answer("На этот город уже было {} грабежа за сутки.".format(config.ROB_MAX_PER_DAY))
         return
@@ -1884,7 +1891,7 @@ async def notify_clan_members(clan_id, text):
 def kb_clan_main(role):
     kb = Keyboard(inline=True)
     kb.row().add(Text("💰 Казна")).add(Text("📦 Взнос")).add(Text("👥 Участники"))
-    kb.row().add(Text("🚪 Выйти")).add(Text("⚔ Ратный сбор"))
+    kb.row().add(Text("🚪 Выйти")).add(Text("⚔ Ратный сбор")).add(Text("🤝 Дипломатия"))
     if role in ("leader", "officer"):
         kb.row().add(Text("✉️ Пригласить")).add(Text("🛡 Назначить")).add(Text("🚫 Исключить"))
     if role == "leader":
@@ -1950,6 +1957,150 @@ async def send_clan_members(message, player, clan):
     kb.row().add(Text("💰 Казна")).add(Text("Назад"))
     await message.answer("\n".join(lines), keyboard=kb.get_json())
     await db.set_menu(player["vk_id"], "clan:members")
+
+
+async def send_clan_diplomacy(message, player, clan):
+    role = _clan_role(clan)
+    lines = ["🤝 Дипломатия — братчина «{}»".format(clan["name"])]
+    rels = await db.diplomacy_list(clan["id"])
+    if not rels:
+        lines.append("Пока нет ни союзов, ни войн.")
+    for r in rels:
+        if r["kind"] == "war":
+            lines.append("⚔ Война с «{}» — атака против неё +{}%".format(
+                r["name"], int((config.WAR_ATTACK_BONUS - 1) * 100)))
+        elif r["kind"] == "alliance":
+            lines.append("🤝 Союз с «{}» — нападать друг на друга нельзя".format(r["name"]))
+        else:
+            lines.append("✉️ «{}» предлагает союз".format(r["name"]))
+    lines.append("\nКоманды главы:")
+    lines.append("• «братчина союз <название>» — предложить союз")
+    lines.append("• «братчина война <название>» — объявить войну")
+    lines.append("• «братчина мир <название>» — заключить мир")
+    kb = Keyboard(inline=True)
+    if role == "leader":
+        kb.row().add(Text("🤝 Предложить союз")).add(Text("⚔ Объявить войну")).add(Text("🕊 Мир"))
+        for r in rels:
+            if r["kind"] == "alliance_request" and int(r["requested_by"]) != int(clan["id"]):
+                kb.row().add(Text("🤝 Принять союз {}".format(r["name"])))
+                kb.row().add(Text("🚫 Отклонить {}".format(r["name"])))
+    kb.row().add(Text("Назад"))
+    await message.answer("\n".join(lines), keyboard=kb.get_json())
+    await db.set_menu(player["vk_id"], "clan:diplomacy")
+
+
+async def handle_clan_alliance(message, player, clan, sub):
+    role = _clan_role(clan)
+    if role != "leader":
+        await message.answer("Только глава братчины ведёт дипломатию.")
+        return
+    args = sub.split()
+    action = args[1] if len(args) > 1 else "предложить"
+    if action in ("принять", "отклонить"):
+        name = " ".join(args[2:]) if len(args) > 2 else ""
+    else:
+        action = "предложить"
+        name = " ".join(args[1:])
+    if not name:
+        await message.answer("Напиши «братчина союз <название>» — предложить,\n«братчина союз принять <название>» — принять.")
+        return
+    target = await db.get_clan_by_name_ci(name)
+    if not target:
+        await message.answer("Нет такой братчины.")
+        return
+    tid = int(target["id"])
+    if tid == int(clan["id"]):
+        await message.answer("С самими собой союз не заключают.")
+        return
+    existing = await db.get_diplomacy(clan["id"], tid)
+    if action == "принять":
+        if not existing or existing["kind"] != "alliance_request" or int(existing["requested_by"]) != tid:
+            await message.answer("«{}» не предлагала тебе союз.".format(target["name"]))
+            return
+        await db.set_diplomacy(clan["id"], tid, "alliance")
+        await notify_clan_members(clan["id"], "🤝 Союз с братчиной «{}» заключён!".format(target["name"]))
+        await notify_clan_members(tid, "🤝 Братчина «{}» приняла твой союз!".format(clan["name"]))
+        await send_clan_diplomacy(message, player, clan)
+        return
+    if action == "отклонить":
+        if not existing or existing["kind"] != "alliance_request" or int(existing["requested_by"]) != tid:
+            await message.answer("«{}» не предлагала тебе союз.".format(target["name"]))
+            return
+        await db.remove_diplomacy(clan["id"], tid)
+        await notify_clan_members(tid, "🚫 Братчина «{}» отклонила предложение союза.".format(clan["name"]))
+        await send_clan_diplomacy(message, player, clan)
+        return
+    # Предложение союза.
+    if existing:
+        if existing["kind"] == "alliance":
+            await message.answer("С «{}» уже союз.".format(target["name"]))
+        elif existing["kind"] == "war":
+            await message.answer("Сначала заключи мир: «братчина мир {}».".format(target["name"]))
+        elif int(existing["requested_by"]) == int(clan["id"]):
+            await message.answer("Ты уже предлагал союз «{}» — жди ответа.".format(target["name"]))
+        else:
+            await message.answer("«{}» сама предложила союз — прими: «братчина союз принять {}».".format(
+                target["name"], target["name"]))
+        return
+    await db.set_diplomacy(clan["id"], tid, "alliance_request", requested_by=int(clan["id"]))
+    await notify(int(target["leader_vk_id"]), "🤝 Глава «{}» предлагает союз братчине «{}».\nПринять: «братчина союз принять {}».".format(
+        clan["name"], target["name"], clan["name"]))
+    await message.answer("✉️ Предложение союза отправлено главе «{}».".format(target["name"]))
+    await send_clan_diplomacy(message, player, clan)
+
+
+async def handle_clan_war(message, player, clan, sub):
+    role = _clan_role(clan)
+    if role != "leader":
+        await message.answer("Только глава братчины объявляет войну.")
+        return
+    args = sub.split()
+    name = " ".join(args[1:])
+    if not name:
+        await message.answer("Напиши «братчина война <название>».")
+        return
+    target = await db.get_clan_by_name_ci(name)
+    if not target:
+        await message.answer("Нет такой братчины.")
+        return
+    tid = int(target["id"])
+    if tid == int(clan["id"]):
+        await message.answer("Воевать с самими собой — так себе затея.")
+        return
+    existing = await db.get_diplomacy(clan["id"], tid)
+    if existing and existing["kind"] == "war":
+        await message.answer("С «{}» уже идёт война.".format(target["name"]))
+        return
+    await db.set_diplomacy(clan["id"], tid, "war")
+    await notify_clan_members(clan["id"], "⚔ Война с братчиной «{}» объявлена! Атака против неё +{}%.".format(
+        target["name"], int((config.WAR_ATTACK_BONUS - 1) * 100)))
+    await notify_clan_members(tid, "🔥 Братчина «{}» объявила вам войну!".format(clan["name"]))
+    await send_clan_diplomacy(message, player, clan)
+
+
+async def handle_clan_peace(message, player, clan, sub):
+    role = _clan_role(clan)
+    if role != "leader":
+        await message.answer("Только глава братчины заключает мир.")
+        return
+    args = sub.split()
+    name = " ".join(args[1:])
+    if not name:
+        await message.answer("Напиши «братчина мир <название>».")
+        return
+    target = await db.get_clan_by_name_ci(name)
+    if not target:
+        await message.answer("Нет такой братчины.")
+        return
+    tid = int(target["id"])
+    existing = await db.get_diplomacy(clan["id"], tid)
+    if not existing:
+        await message.answer("С «{}» нет ни войны, ни союза.".format(target["name"]))
+        return
+    await db.remove_diplomacy(clan["id"], tid)
+    await notify_clan_members(clan["id"], "🕊 Мир с братчиной «{}» заключён.".format(target["name"]))
+    await notify_clan_members(tid, "🕊 Братчина «{}» заключила мир.".format(clan["name"]))
+    await send_clan_diplomacy(message, player, clan)
 
 
 async def handle_clan_donate(message, player, clan, sub):
@@ -2123,6 +2274,20 @@ async def handle_clan(message, player, raw):
         await handle_clan_disband(message, player, clan, sub)
     elif sub.startswith("сбор"):
         await handle_rally(message, player, command)
+    elif sub in ("предложить союз",):
+        await message.answer("Напиши: «братчина союз <название братчины>».")
+    elif sub == "объявить войну":
+        await message.answer("Напиши: «братчина война <название братчины>».")
+    elif sub == "мир":
+        await message.answer("Напиши: «братчина мир <название братчины>».")
+    elif sub.startswith("дипломатия"):
+        await send_clan_diplomacy(message, player, clan)
+    elif sub.startswith("союз"):
+        await handle_clan_alliance(message, player, clan, sub)
+    elif sub.startswith("война"):
+        await handle_clan_war(message, player, clan, sub)
+    elif sub.startswith("мир"):
+        await handle_clan_peace(message, player, clan, sub)
     else:
         await send_clan_menu(message, player, clan)
 
@@ -2337,6 +2502,14 @@ async def resolve_march(march):
     tlevels = await db.get_levels(target["vk_id"])
     atk_learned = await db.get_sciences(march["vk_id"])
     def_learned = await db.get_sciences(target["vk_id"])
+    # Война братчин: атака против воюющей братчины усилена.
+    war_bonus = 1.0
+    pclan = await db.get_member_clan(march["vk_id"])
+    tclan = await db.get_member_clan(target["vk_id"])
+    if pclan and tclan and int(pclan["id"]) != int(tclan["id"]):
+        rel = await db.get_diplomacy(pclan["id"], tclan["id"])
+        if rel and rel["kind"] == "war":
+            war_bonus = config.WAR_ATTACK_BONUS
     share = min(0.5, mt.loot_share + (0.10 if "osadnoe" in atk_learned else 0.0))
     tgt_dict = dict(target)
     report = resolve_pvp(
@@ -2347,7 +2520,7 @@ async def resolve_march(march):
         def_detinets=tlevels.get("detinets", {}).get("level", 0),
         def_learned=def_learned,
         loot_share=share,
-        atk_power_mult=mt.attack_multiplier,
+        atk_power_mult=mt.attack_multiplier * war_bonus,
     )
     for slot, loss in report["losses_a"].items():
         march["army"][slot] = max(0, march["army"].get(slot, 0) - loss)

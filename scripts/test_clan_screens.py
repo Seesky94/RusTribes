@@ -26,6 +26,7 @@ async def reset(vks):
             for vk in vks:
                 await d.execute(f"DELETE FROM {t} WHERE vk_id=?", (vk,))
         await d.execute("DELETE FROM clans")
+        await d.execute("DELETE FROM clan_diplomacy")
         await d.commit()
 
 

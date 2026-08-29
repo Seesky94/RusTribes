@@ -1,5 +1,7 @@
 import asyncio
+import os
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -11,6 +13,8 @@ import db
 from game import tick
 from game.buildings import cost_for
 from game.sciences import SCIENCES, prod_multiplier
+
+db.DB_PATH = os.path.join(tempfile.mkdtemp(), "test_science.db")
 
 
 async def reset(vk):

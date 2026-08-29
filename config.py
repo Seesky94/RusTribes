@@ -27,6 +27,7 @@ MARCH_PER_DIST_REINFORCE = 75  # секунд за клетку (подмога)
 ROB_MAX_PER_DAY = 2            # максимум грабежей одного города в сутки
 ROB_LOOT_SHARE = 0.50          # доля казны при грабеже
 ROB_ATTACK_MULT = 0.95         # множитель атаки при грабеже
+WAR_ATTACK_BONUS = 1.15        # бонус атаки против воюющей братчины
 SLAVE_SHARE = 0.30             # доля населения при захвате рабов
 SLAVE_GOLD_PER = 12            # золото за раба при продаже
 DEMOLISH_SHARE_PER_BUILDING = 0.20  # 20% прорыва — 1 здание

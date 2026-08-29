@@ -162,7 +162,19 @@ _CREATE_CLAN_MEMBERS = """
 CREATE TABLE IF NOT EXISTS clan_members (
     vk_id INTEGER PRIMARY KEY,
     clan_id INTEGER NOT NULL,
+    role TEXT NOT NULL DEFAULT 'member',
     joined_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+"""
+
+_CREATE_DIPLOMACY = """
+CREATE TABLE IF NOT EXISTS clan_diplomacy (
+    clan_a INTEGER NOT NULL,
+    clan_b INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    requested_by INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (clan_a, clan_b)
 );
 """
 
@@ -293,6 +305,7 @@ async def init_db() -> None:
         await db.execute(_CREATE_TRANSFERS)
         await db.execute(_CREATE_CLANS)
         await db.execute(_CREATE_CLAN_MEMBERS)
+        await db.execute(_CREATE_DIPLOMACY)
         await db.execute(_CREATE_BUFFS)
         await db.execute(_CREATE_ACHIEVEMENTS)
         await db.execute(_CREATE_GARRISONS)
@@ -1459,8 +1472,78 @@ async def donate_to_clan(vk_id: int, clan_id: int, res: dict) -> bool:
 async def disband_clan(clan_id: int) -> None:
     async with aiosqlite.connect(DB_PATH) as db:
         await db.execute("DELETE FROM clan_members WHERE clan_id = ?", (clan_id,))
+        await db.execute("DELETE FROM clan_diplomacy WHERE clan_a = ? OR clan_b = ?", (clan_id, clan_id))
         await db.execute("DELETE FROM clans WHERE id = ?", (clan_id,))
         await db.commit()
+
+
+# --- Дипломатия братчин ---
+
+
+def _diplo_pair(a: int, b: int) -> tuple:
+    return (min(int(a), int(b)), max(int(a), int(b)))
+
+
+async def get_clan_by_name_ci(name: str):
+    """Поиск братчины без учёта регистра (SQLite LOWER не умеет кириллицу)."""
+    name = (name or "").strip().lower()
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute("SELECT * FROM clans")
+        rows = await cur.fetchall()
+    for r in rows:
+        if (r["name"] or "").lower() == name:
+            return r
+    return None
+
+
+async def get_diplomacy(clan_a: int, clan_b: int):
+    """Отношения между братчинами: строка с kind или None."""
+    a, b = _diplo_pair(clan_a, clan_b)
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "SELECT * FROM clan_diplomacy WHERE clan_a = ? AND clan_b = ?", (a, b))
+        row = await cur.fetchone()
+        return dict(row) if row else None
+
+
+async def set_diplomacy(clan_a: int, clan_b: int, kind: str, requested_by: int = 0) -> None:
+    """Записывает отношения (alliance_request/alliance/war); война снимает союз."""
+    a, b = _diplo_pair(clan_a, clan_b)
+    if kind == "war":
+        async with aiosqlite.connect(DB_PATH) as db:
+            await db.execute(
+                "DELETE FROM clan_diplomacy WHERE clan_a = ? AND clan_b = ?", (a, b))
+            await db.commit()
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            "INSERT OR REPLACE INTO clan_diplomacy (clan_a, clan_b, kind, requested_by, created_at)"
+            " VALUES (?, ?, ?, ?, ?)",
+            (a, b, kind, requested_by, int(time.time())))
+        await db.commit()
+
+
+async def remove_diplomacy(clan_a: int, clan_b: int) -> None:
+    a, b = _diplo_pair(clan_a, clan_b)
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            "DELETE FROM clan_diplomacy WHERE clan_a = ? AND clan_b = ?", (a, b))
+        await db.commit()
+
+
+async def diplomacy_list(clan_id: int) -> list:
+    """Связи братчины: [{other_id, name, kind, requested_by}] (войны и союзы первыми)."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "SELECT d.kind, d.requested_by, c.id AS other_id, c.name"
+            " FROM clan_diplomacy d JOIN clans c ON c.id = CASE"
+            " WHEN d.clan_a = ? THEN d.clan_b ELSE d.clan_a END"
+            " WHERE d.clan_a = ? OR d.clan_b = ?"
+            " ORDER BY CASE d.kind WHEN 'war' THEN 0 WHEN 'alliance' THEN 1 ELSE 2 END, c.name",
+            (clan_id, clan_id, clan_id))
+        return [dict(r) for r in await cur.fetchall()]
 
 
 async def get_buff_until(vk_id: int, code: str) -> int | None:
