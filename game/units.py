@@ -39,12 +39,12 @@ UNITS = [
     UnitSlot(
         "ranged", "Стрелки", "Не подпускают врага на шаг.",
         {"gold": 120, "wood": 40, "iron": 10}, {"gold": 0.3, "grain": 0.3},
-        train_sec=40, req_building="strelkovy_dvor", attack=(25, 35), health=6,
+        train_sec=40, req_building="strelkovy_dvor", attack=(5, 8), health=7,
     ),
     UnitSlot(
         "flying", "Ловчие птицы", "Глаза князя: быстры и не знают засек.",
         {"gold": 118, "wood": 20, "grain": 20}, {"gold": 0.5, "grain": 0.3},
-        train_sec=60, req_building="ptichy_dvor", attack=(4, 6), health=20,
+        train_sec=60, req_building="ptichy_dvor", attack=(4, 6), health=14,
     ),
     UnitSlot(
         "healer", "Целители", "Возвращают раненых в строй.",
@@ -54,13 +54,13 @@ UNITS = [
     UnitSlot(
         "caster", "Жрецы", "Волхвы и камы: духи слушаются немногих.",
         {"gold": 107, "stone": 80}, {"gold": 2.1, "grain": 2.0},
-        train_sec=120, req_building="kapishche", attack=(3, 3), health=5,
+        train_sec=120, req_building="kapishche", attack=(4, 6), health=6,
     ),
     UnitSlot(
         "mercenary", "Наёмники", "Служат тому, кто платит.",
         {"gold": 300}, {"gold": 3.0, "grain": 1.0},
         train_sec=60, req_building="torgovye_ryady", req_level=3,
-        attack=(3, 5), health=1,
+        attack=(6, 9), health=16,
     ),
     UnitSlot(
         "unique", "Уникальное войско", "Гордость народа.",

@@ -29,10 +29,12 @@ def carry_capacity(marched: dict, carry_mult: float = 1.0) -> int:
 
 
 def _roll_losses(army: dict, share: float) -> dict:
+    """Итоговые потери: доля от каждого рода, но хрупкие гибнут первыми."""
     out = {}
-    for code, cnt in army.items():
-        if cnt <= 0:
-            continue
+    codes = [c for c, cnt in army.items() if cnt > 0]
+    codes.sort(key=lambda c: UNIT_BY_CODE[c].health)
+    for code in codes:
+        cnt = army[code]
         lost = max(1, round(cnt * share)) if random.random() < 0.85 else 0
         if lost > 0:
             out[code] = min(cnt, lost)
@@ -40,11 +42,42 @@ def _roll_losses(army: dict, share: float) -> dict:
 
 
 COUNTERS = {
-    "melee": {"cavalry": 0.85},
-    "cavalry": {"ranged": 0.85},
-    "ranged": {"melee": 0.85},
-    "flying": {"ranged": 0.9},
+    "melee": {"cavalry": 0.20},
+    "cavalry": {"ranged": 0.20},
+    "ranged": {"melee": 0.20},
+    "flying": {"ranged": 0.25},
 }
+
+
+def counter_bonus(own: dict, enemy: dict) -> float:
+    """Бонус контр-типов: чем больше контрюнитов против целей, тем сильнее."""
+    bonus = 0.0
+    for src, targets in COUNTERS.items():
+        own_n = own.get(src, 0)
+        if own_n <= 0:
+            continue
+        for dst, mult in targets.items():
+            enemy_n = enemy.get(dst, 0)
+            if enemy_n > 0:
+                bonus += min(1.0, own_n / enemy_n) * mult
+    return min(0.5, bonus)
+
+
+def _hp_pool(army: dict) -> float:
+    return sum(UNIT_BY_CODE[c].health * n for c, n in army.items() if n > 0)
+
+
+def _kill_by_health(army: dict, damage: float) -> None:
+    """Урон идёт по здоровью: хрупкие роды гибнут первыми."""
+    codes = [c for c, n in army.items() if n > 0]
+    codes.sort(key=lambda c: UNIT_BY_CODE[c].health)
+    for code in codes:
+        if damage <= 0:
+            break
+        hp = UNIT_BY_CODE[code].health
+        die = min(army[code], max(1, int(damage / hp)))
+        army[code] -= die
+        damage -= die * hp
 
 
 def formation(army: dict) -> str:
@@ -53,7 +86,7 @@ def formation(army: dict) -> str:
 
 
 def turn_battle(atk: dict, deff: dict, atk_power: float, def_power: float, turns: int = 3) -> dict:
-    """Детерминированная пошаговая сводка: контр-типы меняют вклад сторон."""
+    """Пошаговая сводка: урон по здоровью, контр-типы усиливают наносимый урон."""
     a = dict(atk)
     d = dict(deff)
     rows = []
@@ -62,17 +95,15 @@ def turn_battle(atk: dict, deff: dict, atk_power: float, def_power: float, turns
         d_alive = sum(d.values())
         if not a_alive or not d_alive:
             break
-        a_bonus = sum(min(a.get(src, 0), d.get(dst, 0)) for src, targets in COUNTERS.items() for dst, mult in targets.items()) * 0.03
-        d_bonus = sum(min(d.get(src, 0), a.get(dst, 0)) for src, targets in COUNTERS.items() for dst, mult in targets.items()) * 0.03
-        a_loss = max(1, round(d_alive * (def_power / max(atk_power + def_power, 1)) * 0.08 * (1 + d_bonus)))
-        d_loss = max(1, round(a_alive * (atk_power / max(atk_power + def_power, 1)) * 0.08 * (1 + a_bonus)))
-        for code in list(a):
-            if a_loss <= 0: break
-            lost = min(a[code], a_loss); a[code] -= lost; a_loss -= lost
-        for code in list(d):
-            if d_loss <= 0: break
-            lost = min(d[code], d_loss); d[code] -= lost; d_loss -= lost
-        rows.append({"turn": turn, "attackers": sum(a.values()), "defenders": sum(d.values()), "formation_a": formation(a), "formation_d": formation(d)})
+        a_bonus = counter_bonus(a, d)
+        d_bonus = counter_bonus(d, a)
+        # Урон в единицах «здоровья»: чем крепче войско, тем больше держит.
+        dmg_a = max(1, round(_hp_pool(d) * (def_power / max(atk_power + def_power, 1)) * 0.08 * (1 + d_bonus)))
+        dmg_d = max(1, round(_hp_pool(a) * (atk_power / max(atk_power + def_power, 1)) * 0.08 * (1 + a_bonus)))
+        _kill_by_health(a, dmg_a)
+        _kill_by_health(d, dmg_d)
+        rows.append({"turn": turn, "attackers": sum(a.values()), "defenders": sum(d.values()),
+                     "formation_a": formation(a), "formation_d": formation(d)})
     return {"turns": rows, "attackers_left": sum(a.values()), "defenders_left": sum(d.values())}
 
 
@@ -96,7 +127,13 @@ def resolve_pvp(
     from game.estates import attack_power
     from game.raids import defense_power
 
+    healers = atk_support.get("healer", 0)
+    casters = atk_support.get("caster", 0)
     power_a = attack_power(atk_combat, atk_learned, artefact_attack=atk_art_attack) * atk_power_mult
+    if casters:
+        # Жрецы благословляют войско: +1% силы атаки за каждого, до +15%.
+        power_a *= 1.0 + min(0.15, casters * 0.01)
+    heal_mult = 1.0 - min(0.35, healers * 0.02)
     power_d = (
         defense_power(def_army, chastokol_level, artefact_defense=def_art_defense,
                       detinets_level=def_detinets, learned=def_learned) + def_extra_power
@@ -122,7 +159,7 @@ def resolve_pvp(
         report["won"] = False
 
     if report["won"]:
-        report["losses_a"] = _roll_losses(atk_combat, WINNER_TROOP_SHARE)
+        report["losses_a"] = _roll_losses(atk_combat, WINNER_TROOP_SHARE * heal_mult)
         report["losses_d"] = _roll_losses(def_army, LOSER_TROOP_SHARE) if defender_alive else {}
         room = report["carry"]
         for res_name, amount in (def_resources or {}).items():
@@ -133,7 +170,7 @@ def resolve_pvp(
             if take > 0:
                 report["loot"][res_name] = take
     else:
-        report["losses_a"] = _roll_losses(atk_combat, LOSER_TROOP_SHARE * 1.2)
+        report["losses_a"] = _roll_losses(atk_combat, LOSER_TROOP_SHARE * 1.2 * heal_mult)
         report["losses_d"] = _roll_losses(def_army, WINNER_TROOP_SHARE) if defender_alive else {}
     return report
 
