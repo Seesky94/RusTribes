@@ -60,7 +60,7 @@ async def main():
     out = await send(vk, "2")  # добывающие
     assert "Добывающие" in out, out
     out = await send(vk, "1")  # двор дровосека
-    assert "Двор дровосека" in out and "Уровень: 0/12" in out, out
+    assert "Двор дровосека" in out and "Уровень: 0/10" in out, out
     print("1. строительство → раздел → здание цифрой: OK")
 
     # 2. «Улучшить <название>» из карточки здания строит.

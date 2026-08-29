@@ -17,107 +17,108 @@ class Building:
     prod_resource: str | None
     prod_per_level: float
     base_cost: dict
-    cost_mult: float = 1.42
+    cost_mult: float = 1.5
     max_level: int = 10
     build_sec_base: int = 60
-    build_sec_mult: float = 1.5
+    build_sec_mult: float = 1.6
 
 
 BUILDINGS = [
     Building(
         "gorodishe", "Городище", "🏰", "Княж двор. Чем выше, тем выше потолок уровней прочих зданий.",
         None, 0,
-        {"wood": 200, "stone": 150}, cost_mult=1.85, max_level=5, build_sec_base=90,
+        {"wood": 200, "stone": 150}, cost_mult=2.0, max_level=5,
+        build_sec_base=90, build_sec_mult=2.0,
     ),
     Building(
         "izby", "Избы", "🏠", "Дворы дают население: рабочие и ополчение. Каждый житель ест 0.08 еды в час.",
         "people", 80,
-        {"wood": 120, "gold": 30}, cost_mult=1.4, max_level=15, build_sec_base=45,
+        {"wood": 120, "gold": 30}, build_sec_base=45,
     ),
     Building(
         "kleti", "Клети", "📦", "Амбары хранят богатства от сырости и воров.",
         "storage", 2500,
-        {"wood": 100, "stone": 60}, cost_mult=1.4, max_level=15, build_sec_base=40,
+        {"wood": 100, "stone": 60}, build_sec_base=40,
     ),
     Building(
         "dvor_drovoseka", "Двор дровосека", "🪵", "Рубит и возит лес.",
         "wood", 12,
-        {"wood": 60, "gold": 40}, max_level=12,
+        {"wood": 60, "gold": 40},
     ),
     Building(
         "melnica", "Мельница", "🌾", "Молет зерно, кормит людей и коней.",
         "grain", 10,
-        {"wood": 90, "stone": 30}, max_level=12,
+        {"wood": 90, "stone": 30},
     ),
     Building(
         "kamenolomnya", "Каменоломня", "🪨", "Ломает дикий камень.",
         "stone", 8,
-        {"wood": 110, "gold": 50}, max_level=12,
+        {"wood": 110, "gold": 50},
     ),
     Building(
         "rudnik", "Рудник", "⛏", "Копает болотную руду на железо.",
         "iron", 6,
-        {"wood": 130, "stone": 80, "gold": 60}, max_level=12,
+        {"wood": 130, "stone": 80, "gold": 60},
     ),
     Building(
         "torgovye_ryady", "Торговые ряды", "🛒", "Гостинец купцов: золото течёт рекой.",
         "gold", 7,
-        {"wood": 100, "stone": 70, "gold": 30}, max_level=12,
+        {"wood": 100, "stone": 70, "gold": 30},
     ),
     Building(
         "dvor_druzhiny", "Дружинный двор", "⚔", "Здесь встают под знамя отроки и дружинники.",
         None, 0,
-        {"wood": 150, "stone": 50}, max_level=12,
+        {"wood": 150, "stone": 50},
     ),
     Building(
         "konushnya", "Конюшня", "🐎", "Конные витязи и степные наездники.",
         None, 0,
-        {"wood": 160, "stone": 80, "gold": 60}, max_level=12,
+        {"wood": 160, "stone": 80, "gold": 60},
     ),
     Building(
         "strelkovy_dvor", "Стрелковый двор", "🏹", "Лучники тешатся меткостью.",
         None, 0,
-        {"wood": 170, "stone": 60}, max_level=12,
+        {"wood": 170, "stone": 60},
     ),
     Building(
         "ptichy_dvor", "Птичий двор", "🦅", "Сокольничьи выучивают ловчих птиц.",
         None, 0,
-        {"wood": 140, "gold": 90}, max_level=12,
+        {"wood": 140, "gold": 90},
     ),
     Building(
         "izba_znaharya", "Изба знахаря", "🧪", "Травы, заговоры и вправленные кости.",
         None, 0,
-        {"wood": 130, "grain": 60}, max_level=12,
+        {"wood": 130, "grain": 60},
     ),
     Building(
         "kapishche", "Капище", "🔮", "Идолы молчат, но волхвы слышат их.",
         None, 0,
-        {"wood": 200, "stone": 150, "gold": 100}, max_level=12,
+        {"wood": 200, "stone": 150, "gold": 100},
     ),
     Building(
         "chastokol", "Частокол", "🛡", "Заострённые брёвна по краю городища.",
         "defense", 6,
-        {"wood": 120, "stone": 100}, max_level=12,
+        {"wood": 120, "stone": 100},
     ),
     Building(
         "spy_guild", "Гильдия лазутчиков", "🕵", "Тихие люди знают всё раньше всех.",
         None, 0,
-        {"wood": 160, "gold": 120}, max_level=12,
+        {"wood": 160, "gold": 120},
     ),
     Building(
         "scout_guild", "Гильдия разведчиков", "🔍", "Выслеживают дикие племена и отыскивают древние курганы.",
         None, 0,
-        {"wood": 140, "grain": 80}, max_level=5,
+        {"wood": 140, "grain": 80},
     ),
     Building(
         "antispy_guild", "Тайная служба", "🗝", "Ловит шпионов противника. Чем выше, тем больше лазутчиков гибнет.",
         None, 0,
-        {"wood": 150, "stone": 120}, max_level=12,
+        {"wood": 150, "stone": 120},
     ),
     Building(
         "zolotoy_priisk", "Золотой прииск", "💰", "Моет золото из речных песков. Главный источник золота.",
         "gold", 8,
-        {"wood": 140, "stone": 90, "grain": 40}, max_level=12,
+        {"wood": 140, "stone": 90, "grain": 40},
     ),
 ]
 
@@ -185,3 +186,60 @@ def build_time_sec(b: Building, target_level: int) -> int:
 
 def storage_cap(kleti_level: int) -> int:
     return BASE_STORAGE_CAP + kleti_level * 2500
+
+
+# --- Дополнительные бонусы зданий без прямой добычи ---
+
+# Военные дворы ускоряют найм своего рода войск на TRAIN_BONUS_PCT % за уровень.
+TRAIN_BONUS_UNITS = {
+    "dvor_druzhiny": "Пехота",
+    "konushnya": "Конница",
+    "strelkovy_dvor": "Стрелки",
+    "ptichy_dvor": "Ловчие птицы",
+    "izba_znaharya": "Целители",
+    "kapishche": "Жрецы",
+}
+TRAIN_BONUS_PCT = 3
+SPY_BONUS_PCT = 5
+ANTISPY_CATCH_PCT = 4
+
+# Радиус патруля Гильдии разведчиков по уровням (уровни 6–10 — продолжение шкалы).
+PATROL_RADII = {1: 5, 2: 10, 3: 15, 4: 20, 5: 30,
+                6: 40, 7: 50, 8: 65, 9: 80, 10: 100}
+
+
+def patrol_radius(guild_level: int) -> int:
+    return PATROL_RADII.get(int(guild_level or 0), 5)
+
+
+def extra_bonus_text(b, level: int) -> str | None:
+    """Описание бонуса за уровень для зданий без прямой добычи."""
+    if level <= 0:
+        return None
+    if b.code in TRAIN_BONUS_UNITS:
+        return "Найм {} на {}% быстрее".format(TRAIN_BONUS_UNITS[b.code], level * TRAIN_BONUS_PCT)
+    if b.code == "scout_guild":
+        return "Патруль радиусом {} клеток".format(patrol_radius(level))
+    if b.code == "spy_guild":
+        return "Шпионаж на {}% быстрее".format(level * SPY_BONUS_PCT)
+    if b.code == "antispy_guild":
+        return "Ловит лазутчиков с шансом {}%".format(level * ANTISPY_CATCH_PCT)
+    return None
+
+
+def train_bonus(levels, unit_code: str) -> float:
+    """Множитель времени найма: 1.0 — без бонуса, меньше — быстрее."""
+    from game.units import UNIT_BY_CODE
+    u = UNIT_BY_CODE.get(unit_code)
+    if u and u.req_building in TRAIN_BONUS_UNITS:
+        lvl = levels.get(u.req_building, {}).get("level", 0)
+        return max(0.55, 1.0 - lvl * TRAIN_BONUS_PCT / 100.0)
+    return 1.0
+
+
+def spy_speed_mult(spy_guild_level: int) -> float:
+    return max(0.5, 1.0 - int(spy_guild_level or 0) * SPY_BONUS_PCT / 100.0)
+
+
+def antispy_catch_chance(antispy_level: int) -> float:
+    return min(0.9, int(antispy_level or 0) * ANTISPY_CATCH_PCT / 100.0)

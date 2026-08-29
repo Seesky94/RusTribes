@@ -20,6 +20,8 @@ from game.buildings import (
     BUILDING_BY_CODE, BUILDINGS, BUILDING_BY_TITLE,
     build_time_sec, cost_for, prod_for, storage_cap,
     CATEGORIES, buildings_by_category,
+    PATROL_RADII, patrol_radius, extra_bonus_text, train_bonus,
+    spy_speed_mult, antispy_catch_chance,
 )
 from game.nations import NATIONS, START_RESOURCES
 from game.sciences import SCIENCES, SCIENCE_BY_CODE
@@ -231,7 +233,6 @@ TOP_BY_EMOJI = {
     "\u23f3 \u0442\u0435\u043a\u0443\u0449\u0438\u0435 \u0434\u0435\u043b\u0430": "\u0442\u0435\u043a\u0443\u0449\u0438\u0435 \u0434\u0435\u043b\u0430",
 }
 
-PATROL_RADII = {1: 5, 2: 10, 3: 15, 4: 20, 5: 30}
 RES_TITLES = {
     "gold": "\u0417\u043e\u043b\u043e\u0442\u043e", "wood": "\u0414\u0435\u0440\u0435\u0432\u043e",
     "grain": "\u0415\u0434\u0430", "stone": "\u041a\u0430\u043c\u0435\u043d\u044c",
@@ -564,6 +565,9 @@ def building_parameter_text(b, level, nation):
         return "Параметр: {} +{}/ч".format(RES_TITLES.get(b.prod_resource, b.prod_resource), round(prod_for(b, level, nation), 1))
     if b.code == "chastokol":
         return "Параметр: оборона +{}".format(level * 100)
+    bonus = extra_bonus_text(b, level)
+    if bonus:
+        return "Параметр: {}".format(bonus)
     return "Параметр: уровень {}".format(level)
 
 
@@ -753,10 +757,10 @@ async def try_build(message, player, b):
         return
     town_level = levels.get("gorodishe", {}).get("level", 1)
     if b.code != "gorodishe":
-        cat = next((name for name, data in CATEGORIES.items() if b.code in data.get("codes", [])), "")
-        cap = min(b.max_level, town_level * 2) if cat in ("dobyva", "obshie") else town_level
+        # Каждый уровень Городища открывает +2 уровня всем остальным постройкам.
+        cap = min(b.max_level, town_level * 2)
         if target > cap:
-            needed = (target + 1) // 2 if cat in ("dobyva", "obshie") else target
+            needed = (target + 1) // 2
             await message.answer("Сначала подними Городище до ур. {} — тогда «{}» можно будет поднять до ур. {}.".format(needed, b.title, target))
             return
     current = levels.get(b.code, {}).get("target_level")
@@ -787,15 +791,11 @@ async def try_hire(message, player, u, count):
     if not await db.spend_resources(player["vk_id"], costs):
         await message.answer("Не хватает ресурсов: {}.".format(fmt_cost(costs)))
         return
-    speed = training_speed_mult(levels)
+    speed = train_bonus(levels, u.code)
     ready_at = int(time.time()) + max(1, int(u.train_sec * count * speed))
     await db.start_training(player["vk_id"], u.code, count, ready_at)
     await message.answer("⚔ Найм начат: {} ×{}. Готово через {}.".format(u.title, count, fmt_duration(max(1, ready_at - int(time.time())))))
 
-
-def training_speed_mult(levels):
-    military = max(levels.get(code, {}).get("level", 0) for code in ("dvor_druzhiny", "konushnya", "strelkovy_dvor", "ptichy_dvor") if code in levels)
-    return max(0.55, 1.0 - military * 0.05)
 
 
 async def try_patrol(message, player, cx, cy):
@@ -807,7 +807,7 @@ async def try_patrol(message, player, cx, cy):
     if await db.get_patrol(player["vk_id"]):
         await message.answer("Разведчики уже в поле.")
         return
-    radius = PATROL_RADII[guild]
+    radius = patrol_radius(guild)
     cx = max(0, min(worldmap.SIZE - 1, int(cx)))
     cy = max(0, min(worldmap.SIZE - 1, int(cy)))
     dist = worldmap.distance(player["map_x"], player["map_y"], cx, cy)
@@ -1970,6 +1970,7 @@ async def try_spy(message, player, x, y):
     if await db.get_spy_mission(player["vk_id"]): await message.answer("Лазутчики уже в поле."); return
     dist = worldmap.distance(player["map_x"], player["map_y"], x, y)
     dur = worldmap.travel_seconds(player["map_x"], player["map_y"], x, y, 30, 60)
+    dur = max(30, int(dur * spy_speed_mult(levels.get("spy_guild", {}).get("level", 0))))
     await db.start_spy_mission(player["vk_id"], x, y, int(time.time()) + dur)
     await message.answer("🕵 Лазутчики отправлены к ({},{}), вернутся через {}.".format(x, y, fmt_duration(dur)))
 
@@ -2741,7 +2742,7 @@ async def patrol_sweeper():
             await asyncio.sleep(5)
             for vk_id, x, y in await db.finish_patrols_due(int(time.time())):
                 levels = await db.get_levels(vk_id)
-                radius = PATROL_RADII.get(levels.get("scout_guild", {}).get("level", 1), 5)
+                radius = patrol_radius(levels.get("scout_guild", {}).get("level", 1))
                 # Охват разбит на непересекающиеся локации 10×10:
                 # каждая полностью исследованная локация даёт 2–4 кургана.
                 x0 = max(0, x - radius)
@@ -2771,6 +2772,41 @@ async def patrol_sweeper():
                 await notify(vk_id, "🔍 Разведка завершена: найдено новых курганов: {}. Новые точки нанесены на карту.".format(found))
         except asyncio.CancelledError: raise
         except Exception as exc: log.exception("patrol_sweeper: %s", exc)
+
+
+async def spy_sweeper():
+    """Лазутчики возвращаются: доклад о цели или гибель от Тайной службы."""
+    while True:
+        try:
+            await asyncio.sleep(5)
+            for vk_id, x, y in await db.finish_spy_missions_due(int(time.time())):
+                target = await db.get_city_at(x, y)
+                if not target:
+                    await notify(vk_id, "🕵 Лазутчики вернулись с ({},{}): там глушь — жилья нет.".format(x, y))
+                    continue
+                tlevels = await db.get_levels(target["vk_id"])
+                anti = tlevels.get("antispy_guild", {}).get("level", 0)
+                if anti and random.random() < antispy_catch_chance(anti):
+                    await notify(vk_id, "🕵 Лазутчики не вернулись с ({},{}): их перехватила Тайная служба противника.".format(x, y))
+                    await notify(target["vk_id"], "🗝 Твоя Тайная служба поймала чужих лазутчиков у ({},{}).".format(x, y))
+                    continue
+                army = await db.get_army(target["vk_id"])
+                learned = await db.get_sciences(target["vk_id"])
+                from game.estates import attack_power
+                from game.raids import defense_power
+                atk = attack_power(army, learned)
+                defense = defense_power(army, tlevels.get("chastokol", {}).get("level", 0), learned=learned)
+                lines = ["🕵 Лазутчики вернулись с ({},{}):".format(x, y),
+                         "🏰 «{}» — {}: {}".format(target["city_name"] or "Городище",
+                                                    target["name"], target["nation"]),
+                         "⚔ Войско: {} воинов (атака ~{}, оборона ~{})".format(sum(army.values()), atk, round(defense))]
+                if anti:
+                    lines.append("🗝 Тайная служба противника настороже (ур. {}) — отчёт примерный.".format(anti))
+                await notify(vk_id, "\n".join(lines))
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log.exception("spy_sweeper: %s", exc)
 
 
 async def estate_expiry_sweeper():
@@ -3162,7 +3198,7 @@ async def main():
     tasks = []
     try:
         await db.init_db()
-        workers = [build_sweeper, training_sweeper, research_sweeper, expedition_sweeper, scout_sweeper, patrol_sweeper, estate_expiry_sweeper, march_sweeper, rally_sweeper, raid_sweeper, transfer_sweeper, backup_sweeper]
+        workers = [build_sweeper, training_sweeper, research_sweeper, expedition_sweeper, scout_sweeper, patrol_sweeper, spy_sweeper, estate_expiry_sweeper, march_sweeper, rally_sweeper, raid_sweeper, transfer_sweeper, backup_sweeper]
         tasks = [asyncio.create_task(worker(), name=worker.__name__) for worker in workers]
         log.info("Бот запущен, слушаю события...")
         await poll_loop()

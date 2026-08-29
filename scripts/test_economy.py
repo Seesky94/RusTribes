@@ -71,14 +71,18 @@ async def main():
     print("7. лимит амбаров:", cap)
     assert cap == 3000 + 2500 * levels["kleti"]["level"]
 
-    # 8. Высокие уровни смягчены: 12-й уровень дровосека не стоит как целый город.
-    b12 = BUILDING_BY_CODE["dvor_drovoseka"]
-    cost12 = cost_for(b12, 12)
-    time12 = build_time_sec(b12, 12)
-    print(f"8. дровосек 12 ур: {cost12}, время {time12}с (было ~10500 дерева / 8 ч)")
-    assert cost12["wood"] < 3500, cost12  # раньше 60×1.6^11 ≈ 10555
-    assert time12 < 3600, time12  # раньше 60×1.7^11 ≈ 8.4 ч
-    assert cost_for(b12, 11)["wood"] <= cost12["wood"]
+    # 8. Высокие уровни смягчены: 10-й уровень дровосека не стоит как целый город,
+    # но каждый следующий уровень дороже и дольше предыдущего.
+    b10 = BUILDING_BY_CODE["dvor_drovoseka"]
+    assert b10.max_level == 10, b10.max_level
+    cost10 = cost_for(b10, 10)
+    time10 = build_time_sec(b10, 10)
+    print(f"8. дровосек 10 ур: {cost10}, время {time10}с")
+    assert cost10["wood"] < 3500, cost10
+    assert time10 < 7200, time10  # максимум ~2 часа на 10-й уровень
+    for lvl in range(2, 11):
+        assert cost_for(b10, lvl - 1)["wood"] <= cost_for(b10, lvl)["wood"]
+        assert build_time_sec(b10, lvl - 1) <= build_time_sec(b10, lvl)
 
     # 9. Население ест еду; при нехватке — голод и уход жителей.
     levels = await db.get_levels(vk)
