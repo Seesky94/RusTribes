@@ -12,10 +12,11 @@ from main import two_column_block, _visual_width
 
 def test_map_emoji_buttons_have_routes():
     text = Path("main.py").read_text(encoding="utf-8")
-    for prefix in ("👁 разведка ", "⚔ атака ", "🛡 подмога "):
+    for prefix in ("👁 Разведать город ", "⚔ Атаковать город ", "🛡 Отправить подмогу "):
         assert prefix in text, f"нет префикса {prefix}"
-    assert 'parts[0] in ("👁", "🛡")' in text
-    assert "await try_reinforce(message, fresh, x, y)" in text
+    assert 'parts[0] == "👁"' in text
+    assert 'parts[0] == "🛡"' in text
+    assert "await try_reinforce(message, player, int(parts[-2]), int(parts[-1]))" in text
 
 
 def test_scout_works_with_scout_guild():
