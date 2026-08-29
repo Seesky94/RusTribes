@@ -135,7 +135,7 @@ async def main():
     tithe_gold = [r for r in log if r["kind"] == "tithe" and r["resource"] == "gold"][0]
     assert tithe_gold["amount"] == 10, tithe_gold
     out = await send(va, "братчина история")
-    assert "Журнал казны" in out and "внёс" in out and "выдал" in out and "десятина" in out, out[:400]
+    assert "Журнал казны" in out and "внёс" in out and "выдал" in out and "десятин" in out, out[:400]
     print("9. журнал казны: взносы, выдачи, свитки и десятина с именами: OK")
 
     await reset([va, vb, vc, vd])

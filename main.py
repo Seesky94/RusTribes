@@ -2338,15 +2338,14 @@ async def send_clan_treasury_log(message, player, clan):
         amount = r.get("amount")
         res_name = RES_TITLES.get(r.get("resource"), (r.get("resource") or "").lower())
         if r["kind"] == "donate":
-            lines.append("• 📦 {} внёс {} {} — {}".format(actor, amount, res_name, when))
+            lines.append("• 📦 {} внёс +{} {} — {}".format(actor, amount, res_name, when))
         elif r["kind"] == "payout":
             target = r.get("target_name") or "участнику"
-            lines.append("• 📤 {} выдал {} {} — {}".format(actor, amount, res_name, when))
-            lines[-1] += " (кому: {})".format(target)
+            lines.append("• 📤 {} выдал {} {} (кому: {}) — {}".format(actor, amount, res_name, target, when))
         elif r["kind"] == "scroll":
             lines.append("• 📜 {} купил свиток «{}» за {} серебра — {}".format(actor, r.get("note") or "?", amount, when))
         elif r["kind"] == "tithe":
-            lines.append("• 💰 десятина от {}: +{} {} — {}".format(actor, amount, res_name, when))
+            lines.append("• 💰 {} принёс десятину: +{} {} — {}".format(actor, amount, res_name, when))
         else:
             lines.append("• {}".format(r.get("note") or r["kind"]))
     kb = Keyboard(inline=True)

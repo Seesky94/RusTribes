@@ -1591,7 +1591,7 @@ async def log_treasury(clan_id: int, kind: str, vk_id: int | None = None,
         await db.commit()
 
 
-async def get_treasury_log(clan_id: int, limit: int = 20) -> list:
+async def get_treasury_log(clan_id: int, limit: int = 30) -> list:
     """Последние операции казны с именами участников, новые первыми."""
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
