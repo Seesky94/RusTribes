@@ -46,6 +46,20 @@ async def main():
     raid_mod.MIN_PLAYER_AGE_HOURS = 0
     await reset([va, vb])
 
+    # --- 0. Калибровка силы ватаги под шкалу обороны ---
+    for L in (5, 20, 50, 80):
+        lo = 10 + 8 * L
+        hi = 30 + 14 * L
+        assert 0 < lo <= hi, (L, lo, hi)
+        # Гарнизон 1.5 мечника на уровень зданий отбивает даже худший набег.
+        garrison = max(1, int(L * 1.5 + 0.999))
+        guard = raid_mod.defense_power({"melee": garrison}, 0)
+        assert guard >= hi, (L, guard, hi)
+        # Половина такого гарнизона — ещё не гарантия: набег может пройти.
+        half = raid_mod.defense_power({"melee": max(1, garrison // 2)}, 0)
+        assert half < hi, (L, half, hi)
+    print("0. калибровка: гарнизон 1.5 мечника/ур. отбивает ватагу, половина — нет: OK")
+
     # --- 1. Назначение: незащищённый игрок получает набег ---
     await db.create_player(va, "Селянин", "polyane")
     await db.set_coords(va, 30, 30)

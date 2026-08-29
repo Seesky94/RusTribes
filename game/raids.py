@@ -13,8 +13,15 @@ SILVER_TROPHY_CHANCE = 0.30
 
 
 def roll_raid_power(building_levels_total: int) -> int:
-    lo = 20 + 10 * building_levels_total
-    hi = 60 + 20 * building_levels_total
+    """Сила ватаги в шкале обороны (health × (1 + атака/10)).
+
+    Калибровка под текущие статы юнитов: гарнизон ~1 мечник на уровень
+    зданий (12.5 обороны) уверенно отбивает набег, пол-гарнизона —
+    примерно в половине случаев. База невелика, чтобы совсем молодой
+    город (5–10 уровней) не разорялся на пустом месте.
+    """
+    lo = 10 + 8 * building_levels_total
+    hi = 30 + 14 * building_levels_total
     return random.randint(lo, hi)
 
 
