@@ -21,7 +21,6 @@ from game.buildings import (
     build_time_sec, cost_for, prod_for, storage_cap,
     CATEGORIES, buildings_by_category,
 )
-from game import season as season_mod
 from game.nations import NATIONS, START_RESOURCES
 from game.sciences import SCIENCES, SCIENCE_BY_CODE
 from game.units import UNIT_BY_CODE, UNITS, unit_cost
@@ -417,7 +416,6 @@ async def send_profile(message, player):
     city_level = levels.get("gorodishe", {}).get("level", 0)
     capacity = storage_cap(levels.get("kleti", {}).get("level", 0))
     estates = await db.get_estates(player["vk_id"])
-    achievements = await db.get_achievements(player["vk_id"])
     artefacts = await db.get_artefacts(player["vk_id"])
     lines = [
         "🌾 🏰 {} — координаты ({};{})".format(city_of(player), player.get("map_x", "?"), player.get("map_y", "?")),
@@ -462,10 +460,8 @@ async def send_profile(message, player):
     else:
         lines.append("🧿 Артефакты:")
     lines.append("⭐ Рейтинг: {} ({})".format(rating, progress_line(rating)))
-    lines.append("🍂 Пора года: {}".format(season_mod.describe()))
-    lines.append("🏛 Городище: ур. {} • луга 🟩".format(city_level))
+    lines.append("🏛 Городище: ур. {}".format(city_level))
     lines.append("📜 Свитки: {}".format("нет"))
-    lines.append("🏅 Достижения: {}/{}".format(len(achievements), max(10, len(achievements))))
     lines.append("──────────────────────")
     await message.answer("\n".join(lines), keyboard=kb_main())
 
