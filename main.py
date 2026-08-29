@@ -596,6 +596,32 @@ async def send_buildings_list(message, player):
     await message.answer("\n".join(lines) if len(lines) > 1 else "Пока ничего не построено. Открой «Строительство».", keyboard=kb_main())
 
 
+_UNIT_NOM = {
+    "melee": "пехота", "cavalry": "конница", "ranged": "стрелки",
+    "flying": "ловчие птицы", "healer": "целители", "caster": "жрецы",
+    "mercenary": "наёмники", "unique": "уникальное войско", "carrier": "обозники",
+}
+
+
+def counter_matchup(code: str) -> str:
+    """Обе стороны контр-таблицы юнита: кого бьёт («Сильна против»)
+    и кто бьёт его («Уязвима к»). Пустая строка, если отношений нет."""
+    from game.battle import COUNTERS
+    strong = []
+    for dst, mult in COUNTERS.get(code, {}).items():
+        strong.append("{} +{}%".format(_UNIT_NOM.get(dst, dst), int(mult * 100)))
+    weak = []
+    for attacker, targets in COUNTERS.items():
+        if attacker != code and code in targets:
+            weak.append("{} +{}%".format(_UNIT_NOM.get(attacker, attacker), int(targets[code] * 100)))
+    parts = []
+    if strong:
+        parts.append("⚔ Сильна против: {}".format(", ".join(strong)))
+    if weak:
+        parts.append("🛡 Уязвима к: {}".format(", ".join(weak)))
+    return "\n".join(parts)
+
+
 def counter_hint(code: str) -> str:
     """Эффективность юнита против контр-типов: «контрит X (+N% атаки)»."""
     from game.battle import COUNTERS
@@ -648,8 +674,11 @@ async def send_unit_card(message, player, code):
         pocket = "\n💰 Казна позволяет нанять ещё: {}".format(affordable)
     else:
         pocket = "\n💰 В казне не хватает даже на одного."
-    await message.answer("{}\n{}\nЦена: {}\nЖалование: {}{}".format(
-        u.title, u.desc, fmt_cost(cost), fmt_cost(u.salary), pocket), keyboard=kb_hire())
+    matchup = counter_matchup(code)
+    if matchup:
+        matchup = "\n" + matchup
+    await message.answer("{}\n{}\nЦена: {}\nЖалование: {}{}{}".format(
+        u.title, u.desc, fmt_cost(cost), fmt_cost(u.salary), pocket, matchup), keyboard=kb_hire())
     await db.set_menu(player["vk_id"], "unit:{}".format(code))
 
 

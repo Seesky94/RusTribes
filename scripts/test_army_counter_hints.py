@@ -56,5 +56,15 @@ async def main():
     assert "6. Целители — в наличии: 0. ✅\n" in out, out
     print("Контр-эффективность в экране армии: OK")
 
+    # Карточка найма: обе стороны контр-таблицы.
+    assert m.counter_matchup("melee") == "⚔ Сильна против: конница +20%\n🛡 Уязвима к: стрелки +20%"
+    assert "ловчие птицы +25%" in m.counter_matchup("ranged"), \
+        "стрелки уязвимы к птицам +25%"
+    assert m.counter_matchup("healer") == "", "юнит без отношений не даёт строку"
+    out_card = await send(vk, "2")
+    assert "Сильна против: конница +20%" in out_card, out_card
+    assert "Уязвима к: стрелки +20%" in out_card, out_card
+    print("Карточка найма: «Сильна против / уязвима к» — обе стороны: OK")
+
 
 asyncio.run(main())
