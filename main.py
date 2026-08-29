@@ -456,7 +456,7 @@ async def send_build_category(message, player, cat):
     await db.set_menu(player["vk_id"], "constr_cat:{}:{}".format(cat, len(data.get("codes", []))))
 
 
-async def send_building_detail(message, player, code):
+async def send_building_detail(message, player, code, cat=None):
     b = BUILDING_BY_CODE.get(code)
     if not b:
         await message.answer("Нет такого здания.")
@@ -464,6 +464,8 @@ async def send_building_detail(message, player, code):
     levels = await db.get_levels(player["vk_id"])
     lvl = levels.get(code, {}).get("level", 0)
     target = min(b.max_level, lvl + 1)
+    if cat is None:
+        cat = next((c for c, data in CATEGORIES.items() if code in data.get("codes", [])), "")
     upgrade_txt = ""
     current_value = lvl
     next_value = target
@@ -485,7 +487,7 @@ async def send_building_detail(message, player, code):
         keyboard.add(Text("🧱 Снести {}".format(b.title)))
     keyboard.row().add(Text("Назад"))
     await message.answer("\n".join(text), keyboard=keyboard.get_json())
-    await db.set_menu(player["vk_id"], "building:{}".format(code))
+    await db.set_menu(player["vk_id"], "building:{}:cat={}".format(code, cat) if cat else "building:{}".format(code))
 
 
 def building_parameter_text(b, level, nation):
@@ -742,7 +744,7 @@ async def try_expedition(message, player, tier, dx=None, dy=None, discovery_id=N
     await message.answer("🚩 Отряд выступил к кургану ({},{}): {}.\n🏠 В городе осталось: {}.\nПуть займёт {}.".format(x, y, ", ".join("{} ×{}".format(UNIT_BY_CODE[k].title, v) for k, v in sent.items()), remain_txt, fmt_duration(dur)))
 
 
-async def show_kurgan_card(message, player, x, y):
+async def show_kurgan_card(message, player, x, y, back="map"):
     discoveries = await db.get_discoveries(player["vk_id"])
     d = next((row for row in discoveries if row["x"] == int(x) and row["y"] == int(y)), None)
     if not d:
@@ -758,7 +760,8 @@ async def show_kurgan_card(message, player, x, y):
     text = ["⛏ {} ({},{})".format(tier.title, x, y), tier.desc, "Минимум воинов: {}".format(tier.min_army), "Рекомендуемый отряд: {}".format(rec_txt), "Грузоподъёмность: {}".format(carry_capacity(rec))]
     keyboard = Keyboard().row().add(Text("🚩 Отправить отряд {} {}".format(x, y))).add(Text("⚔ Всей армией {} {}".format(x, y))).row().add(Text("Назад"))
     await message.answer("\n".join(text), keyboard=keyboard.get_json())
-    await db.set_menu(player["vk_id"], "kurgan:{}:{}".format(x, y))
+    # Источник открытия карточки: список курганов или карта.
+    await db.set_menu(player["vk_id"], "kurgan:{}:{}:{}".format(x, y, back if back == "kurgans" else "map"))
 
 
 async def send_kurgans_menu(message, player):
@@ -1004,12 +1007,31 @@ async def handle_navigation_command(message, player, command):
         return True
     if command == "назад":
         menu = player.get("menu") or "main"
-        if menu.startswith("kurgan:") or menu.startswith("estate:"):
-            await send_map(message, player)
-        elif menu.startswith("map:"):
+        if menu == "main" or menu.startswith("map:"):
             await show_main_menu(message, player)
-        elif menu.startswith("constr_cat") or menu.startswith("building:") or menu.startswith("unit:"):
+        elif menu.startswith("kurgan:"):
+            # Карточка кургана: вернуться туда, откуда она открыта.
+            if ":kurgans" in menu:
+                await send_kurgans_menu(message, player)
+            else:
+                await send_map(message, player)
+        elif menu.startswith("estate:"):
+            await send_map(message, player)
+        elif menu == "kurgans":
+            await send_map(message, player)
+        elif menu.startswith("unit:"):
+            await send_army_menu(message, player)
+        elif menu.startswith("building:"):
+            # Вернуться в категорию строительства, из которой открыто здание.
+            cat = menu.split(":cat=", 1)[1] if ":cat=" in menu else None
+            if cat:
+                await send_build_category(message, player, cat)
+            else:
+                await send_construction_categories(message, player)
+        elif menu.startswith("constr_cat") or menu == "build":
             await send_construction_categories(message, player)
+        elif menu in ("army", "research", "market", "estates", "tasks"):
+            await show_main_menu(message, player)
         elif menu == "menu":
             await show_main_menu(message, player)
         else:
@@ -1083,7 +1105,7 @@ async def menu_select(message, player, n):
     if menu.startswith("constr_cat:"):
         cat = menu.split(":", 2)[1]
         codes = CATEGORIES.get(cat, {}).get("codes", [])
-        if 1 <= n <= len(codes): await send_building_detail(message, player, codes[n - 1])
+        if 1 <= n <= len(codes): await send_building_detail(message, player, codes[n - 1], cat=cat)
         else: await message.answer("Выбери здание цифрой от 1 до {}.".format(len(codes)))
         return
     if menu == "army":
@@ -1104,7 +1126,7 @@ async def menu_select(message, player, n):
         return
     if menu == "kurgans":
         ds = await db.get_discoveries(player["vk_id"])
-        if 1 <= n <= len(ds): await show_kurgan_card(message, player, ds[n - 1]["x"], ds[n - 1]["y"])
+        if 1 <= n <= len(ds): await show_kurgan_card(message, player, ds[n - 1]["x"], ds[n - 1]["y"], back="kurgans")
         else: await message.answer("Выбери номер кургана из списка.")
         return
     if menu == "scrolls":
@@ -1156,7 +1178,7 @@ async def route_message(message):
             button_parts = command.split()
             coords = button_parts[-1].strip("()") if ";" in button_parts[-1] else "{};{}".format(button_parts[-2], button_parts[-1])
             bx, by = (int(v.strip("(;")) for v in coords.split(";"))
-            await show_kurgan_card(message, player, bx, by)
+            await show_kurgan_card(message, player, bx, by, back="kurgans")
         except (ValueError, IndexError):
             await message.answer("Формат кнопки кургана не распознан.")
         return
@@ -1174,7 +1196,7 @@ async def route_message(message):
         try:
             coord = parts[-1].strip("()") if ";" in parts[-1] else "{};{}".format(parts[-2], parts[-1])
             x, y = (int(v.strip("(;")) for v in coord.split(";"))
-            await show_kurgan_card(message, player, x, y)
+            await show_kurgan_card(message, player, x, y, back="kurgans" if player.get("menu") == "kurgans" else "map")
         except (ValueError, IndexError):
             await message.answer("Формат кнопки кургана не распознан.")
         return
