@@ -1184,8 +1184,12 @@ async def handle_navigation_command(message, player, command):
                 await send_build_category(message, player, cat)
             else:
                 await send_construction_categories(message, player)
-        elif menu.startswith("constr_cat") or menu == "build":
+        elif menu.startswith("constr_cat"):
+            # Список зданий категории: назад к разделам строительства.
             await send_construction_categories(message, player)
+        elif menu == "build":
+            # Разделы строительства: назад на главный экран.
+            await show_main_menu(message, player)
         elif menu in ("army", "research", "market", "estates", "tasks"):
             await show_main_menu(message, player)
         elif menu == "menu":
