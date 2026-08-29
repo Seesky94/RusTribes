@@ -25,11 +25,22 @@ async def main():
     await db.init_db()
 
     # 1. Новые типы походов существуют и дают правильные доли добычи.
-    for code in ("rob", "slaves", "demolish"):
+    for code in ("rob", "slaves", "demolish", "raid", "siege"):
         assert code in military.MARCH_TYPES, code
     assert military.march_type("rob").loot_share == 0.5
     assert military.march_type("slaves").title == "Захват рабов"
-    print("1. Типы походов rob/slaves/demolish зарегистрированы: OK")
+    assert military.march_type("raid").loot_share == 0.30
+    assert military.march_type("raid").attack_multiplier == 0.85
+    assert military.march_type("siege").loot_share == 0.10
+    assert military.march_type("siege").attack_multiplier == 1.15
+    print("1. Типы походов rob/slaves/demolish/raid/siege зарегистрированы: OK")
+
+    # 1a. Роутер: «налёт» ведёт на kind="raid" (а не на грабёж), «осада» — на "siege".
+    src = Path("main.py").read_text(encoding="utf-8")
+    assert '"налёт": "raid"' in src, "налёт должен создавать kind=raid"
+    assert '"осада": "siege"' in src
+    assert '"raid": ("⚡", "Налёт", "налёт")' in src, "KIND_LABELS без налёта"
+    print("1a. Роутер налёт→raid, осада→siege, ярлык налёта: OK")
 
     # 2. Доля добычи: грабёж капится на 50%, обычный поход получает бонус науки.
     assert db and military.demolition_count(0.2) == 1

@@ -1502,14 +1502,9 @@ async def route_message(message):
         x, y = worldmap.random_free_coords(await db.get_all_city_coords())
         await db.set_coords(vk_id, x, y)
         await message.answer("📍 Место подобрано: ({}, {})".format(x, y), keyboard=kb_main()); return
-    if parts and parts[0] == "налёт" and len(parts) >= 3:
-        await try_attack(message, player, int(parts[1]), int(parts[2]), march_kind="rob")
-        return
-    if parts and parts[0] == "осада" and len(parts) >= 3:
-        await try_attack(message, player, int(parts[1]), int(parts[2]), march_kind="siege")
-        return
-    if parts and parts[0] in ("грабёж", "рабы", "разрушение") and len(parts) >= 3 and parts[1].isdigit() and parts[2].isdigit():
-        kind = {"грабёж": "rob", "рабы": "slaves", "разрушение": "demolish"}[parts[0]]
+    if parts and parts[0] in ("грабёж", "рабы", "разрушение", "налёт", "осада") and len(parts) >= 3 and parts[1].isdigit() and parts[2].isdigit():
+        kind = {"грабёж": "rob", "рабы": "slaves", "разрушение": "demolish",
+                "налёт": "raid", "осада": "siege"}[parts[0]]
         x, y = int(parts[1]), int(parts[2])
         rest = parts[3:]
         if not rest:
@@ -1716,6 +1711,7 @@ async def try_attack(message, player, x, y, requested=None, march_kind="attack",
 
 KIND_LABELS = {
     "attack": ("⚔", "Поход", "поход"),
+    "raid": ("⚡", "Налёт", "налёт"),
     "rob": ("💰", "Грабёж", "грабёж"),
     "slaves": ("⛓", "Захват рабов", "рабы"),
     "demolish": ("🔥", "Разрушение", "разрушение"),
