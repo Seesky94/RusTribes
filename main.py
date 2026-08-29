@@ -3078,7 +3078,7 @@ async def _patrol_finds(vk_id, locations) -> list:
             continue
         roll = random.random()
         if roll < 0.45:
-            gold = random.randint(80, 220) + 20 * len(locations)
+            gold = random.randint(80, 220)
             await db.apply_loot(vk_id, {"gold": gold})
             finds.append("🗺 Клад разбойников: золото +{}".format(gold))
         elif roll < 0.80:

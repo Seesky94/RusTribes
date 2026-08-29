@@ -111,6 +111,10 @@ async def main():
     assert finds, "при 30 локациях патруль почти наверняка что-то находит"
     for line in finds:
         assert " +" in line, line
+    for line in finds:
+        if "золото +" in line:
+            amount = int(line.rsplit("+", 1)[1])
+            assert 80 <= amount <= 220, line
     p = dict(await db.get_player(vk))
     after = sum(int(p.get(r) or 0) for r in ("gold", "wood", "stone", "iron", "silver"))
     assert after > before, (before, after)
