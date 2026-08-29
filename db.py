@@ -1319,7 +1319,7 @@ async def create_clan(leader_vk_id: int, name: str) -> int:
             (name, leader_vk_id),
         )
         await db.execute(
-            "INSERT INTO clan_members (vk_id, clan_id) VALUES (?, ?)",
+            "INSERT INTO clan_members (vk_id, clan_id, role) VALUES (?, ?, 'leader')",
             (leader_vk_id, cur.lastrowid),
         )
         await db.commit()
@@ -1427,6 +1427,19 @@ async def clan_member_ids(clan_id: int) -> list:
             "SELECT vk_id FROM clan_members WHERE clan_id = ?", (clan_id,)
         )
         return [r[0] for r in await cur.fetchall()]
+
+
+async def clan_members_info(clan_id: int) -> list:
+    """Участники братчины: [{vk_id, name, city_name, role}] (глава первым)."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "SELECT m.vk_id, m.role, p.name, p.city_name FROM clan_members m"
+            " JOIN players p ON p.vk_id = m.vk_id WHERE m.clan_id = ?"
+            " ORDER BY CASE m.role WHEN 'leader' THEN 0 WHEN 'officer' THEN 1 ELSE 2 END, m.vk_id",
+            (clan_id,),
+        )
+        return [dict(r) for r in await cur.fetchall()]
 
 
 async def donate_to_clan(vk_id: int, clan_id: int, res: dict) -> bool:

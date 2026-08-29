@@ -183,6 +183,11 @@ MENU_ALIASES = {
     "\u2b06 \u0432\u0432\u0435\u0440\u0445": "\u0432\u0432\u0435\u0440\u0445", "\u27a1 \u0432\u043f\u0440\u0430\u0432\u043e": "\u0432\u043f\u0440\u0430\u0432\u043e",
     "\u2b07 \u0432\u043d\u0438\u0437": "\u0432\u043d\u0438\u0437", "\u2b05 \u0432\u043b\u0435\u0432\u043e": "\u0432\u043b\u0435\u0432\u043e",
     "\u26cf \u043a\u0443\u0440\u0433\u0430\u043d\u044b": "\u043a\u0443\u0440\u0433\u0430\u043d\u044b", "🏞 владения": "владения",
+    "💰 казна": "братчина казна", "📦 взнос": "братчина взнос",
+    "👥 участники": "братчина участники", "✉️ пригласить": "братчина пригласить",
+    "🛡 назначить": "братчина назначить", "🚫 исключить": "братчина исключить",
+    "💥 распустить": "братчина распустить", "🚪 выйти": "братчина выйти",
+    "⚔ ратный сбор": "братчина сбор", "✍️ создать братчину": "братчина создать",
 }
 
 TOP_LEVEL_COMMANDS = frozenset({
@@ -1140,6 +1145,8 @@ async def handle_navigation_command(message, player, command):
             await show_main_menu(message, player)
         elif menu == "menu":
             await show_main_menu(message, player)
+        elif menu.startswith("clan"):
+            await send_clan_menu(message, player)
         else:
             await message.answer("📋 Меню", keyboard=kb_menu())
             await db.set_menu(player["vk_id"], "menu")
@@ -1854,32 +1861,262 @@ async def join_rally(message, player):
         return
     await message.answer("⚔ Войско присоединилось к ратному сбору.")
 
+ROLE_TITLES = {"leader": "глава", "officer": "старшина", "member": "дружинник"}
+
+
+def _clan_role(clan):
+    return clan["member_role"] if "member_role" in clan.keys() else "member"
+
+
+async def notify_clan_members(clan_id, text):
+    for vk_id in await db.clan_member_ids(clan_id):
+        await notify(vk_id, text)
+
+
+def kb_clan_main(role):
+    kb = Keyboard(inline=True)
+    kb.row().add(Text("💰 Казна")).add(Text("📦 Взнос")).add(Text("👥 Участники"))
+    kb.row().add(Text("🚪 Выйти")).add(Text("⚔ Ратный сбор"))
+    if role in ("leader", "officer"):
+        kb.row().add(Text("✉️ Пригласить")).add(Text("🛡 Назначить")).add(Text("🚫 Исключить"))
+    if role == "leader":
+        kb.row().add(Text("💥 Распустить"))
+    kb.row().add(Text("Назад"))
+    return kb
+
+
+async def send_clan_menu(message, player, clan=None):
+    clan = clan or await db.get_member_clan(player["vk_id"])
+    if not clan:
+        kb = Keyboard(inline=True)
+        kb.row().add(Text("✍️ Создать братчину"))
+        await message.answer(
+            "🤝 Ты пока не в братчине.\n\n"
+            "Создай свою: нажми кнопку или напиши «братчина создать <название>».",
+            keyboard=kb.get_json())
+        await db.set_menu(player["vk_id"], "clan:main")
+        return
+    role = _clan_role(clan)
+    members = await db.clan_members_info(clan["id"])
+    leader = next((m for m in members if m["role"] == "leader"), None)
+    lines = [
+        "🤝 Братчина «{}»".format(clan["name"]),
+        "👑 Глава: {}".format(leader["name"] if leader else "—"),
+        "🛡 Участников: {}".format(len(members)),
+        "👤 Твоя роль: {}".format(ROLE_TITLES.get(role, "дружинник")),
+        "",
+        "Участники:",
+    ]
+    for m in members:
+        mark = "👑" if m["role"] == "leader" else ("🛡" if m["role"] == "officer" else "•")
+        lines.append("{} {} — {}".format(mark, m["name"], ROLE_TITLES.get(m["role"], "дружинник")))
+    await message.answer("\n".join(lines), keyboard=kb_clan_main(role).get_json())
+    await db.set_menu(player["vk_id"], "clan:main")
+
+
+async def send_clan_treasury(message, player, clan):
+    lines = ["💰 Казна братчины «{}»".format(clan["name"])]
+    treas = {r: clan[r] or 0 for r in RES_ORDER}
+    if not any(treas.values()):
+        lines.append("Казна пуста — пополни её взносом.")
+    else:
+        for r in RES_ORDER:
+            if treas[r]:
+                lines.append("  {} {}: {}".format(EMOJI.get(r, "•"), RES_TITLES[r], int(treas[r])))
+    lines.append("\nВзнос: «братчина взнос дерево 100»")
+    kb = Keyboard(inline=True)
+    kb.row().add(Text("братчина взнос дерево 100")).add(Text("братчина взнос еда 100"))
+    kb.row().add(Text("братчина взнос золото 50")).add(Text("братчина взнос камень 100"))
+    kb.row().add(Text("Назад"))
+    await message.answer("\n".join(lines), keyboard=kb.get_json())
+    await db.set_menu(player["vk_id"], "clan:treasury")
+
+
+async def send_clan_members(message, player, clan):
+    members = await db.clan_members_info(clan["id"])
+    lines = ["👥 Участники братчины «{}»:".format(clan["name"])]
+    for m in members:
+        lines.append("• {} — {} ({})".format(
+            m["name"], ROLE_TITLES.get(m["role"], "дружинник"), m["city_name"] or "—"))
+    kb = Keyboard(inline=True)
+    kb.row().add(Text("💰 Казна")).add(Text("Назад"))
+    await message.answer("\n".join(lines), keyboard=kb.get_json())
+    await db.set_menu(player["vk_id"], "clan:members")
+
+
+async def handle_clan_donate(message, player, clan, sub):
+    args = sub.split()
+    if len(args) < 3 or not args[2].isdigit():
+        await send_clan_treasury(message, player, clan)
+        return
+    from game.market import RESOURCE_NAMES
+    aliases = {v: k for k, v in RESOURCE_NAMES.items()}
+    resource = aliases.get(args[1], args[1])
+    amount = int(args[2])
+    if resource not in RES_ORDER or resource == "silver" or amount <= 0:
+        await message.answer("В казну вносится золото, дерево, еда, камень или железо.")
+        return
+    if not await db.donate_to_clan(player["vk_id"], clan["id"], {resource: amount}):
+        await message.answer("Не хватает {}.".format(RES_TITLES.get(resource, resource).lower()))
+        return
+    await notify_clan_members(clan["id"], "📦 {} внёс {} {} в казну братчины.".format(
+        player.get("name", "Кто-то"), amount, RES_TITLES.get(resource, resource).lower()))
+    fresh = await db.get_clan(clan["id"])
+    await send_clan_treasury(message, player, fresh)
+
+
+async def handle_clan_invite(message, player, clan, sub):
+    args = sub.split()
+    if len(args) < 2 or not args[1].isdigit():
+        kb = Keyboard(inline=True)
+        kb.row().add(Text("Назад"))
+        await message.answer(
+            "✉️ Приглашение\nНапиши: «братчина пригласить <ID игрока>» — игрок сразу вступит.",
+            keyboard=kb.get_json())
+        await db.set_menu(player["vk_id"], "clan:invite")
+        return
+    invitee = int(args[1])
+    if invitee == int(player["vk_id"]):
+        await message.answer("Себя приглашать не нужно — ты уже здесь.")
+        return
+    if await db.get_member_clan(invitee):
+        await message.answer("Этот игрок уже в братчине.")
+        return
+    await db.join_clan(invitee, clan["id"])
+    await notify_clan_members(clan["id"], "✉️ В братчину вступил новый участник!")
+    await notify(invitee, "🤝 Тебя пригласили в братчину «{}». Напиши «братчина».".format(clan["name"]))
+    await send_clan_menu(message, player, clan)
+
+
+async def handle_clan_promote(message, player, clan, sub):
+    args = sub.split()
+    if len(args) < 3 or not args[1].isdigit():
+        kb = Keyboard(inline=True)
+        kb.row().add(Text("Назад"))
+        await message.answer(
+            "🛡 Назначение\n«братчина назначить <ID> старшина» — повысить,\n«братчина назначить <ID> дружинник» — понизить.",
+            keyboard=kb.get_json())
+        await db.set_menu(player["vk_id"], "clan:promote")
+        return
+    target = int(args[1])
+    new_role = "officer" if args[2].startswith("старшин") else ("member" if args[2].startswith("дружинн") else None)
+    if new_role is None:
+        await message.answer("Роль: «старшина» или «дружинник».")
+        return
+    if target == int(player["vk_id"]):
+        await message.answer("Себе роль менять не нужно.")
+        return
+    members = await db.clan_members_info(clan["id"])
+    target_info = next((m for m in members if m["vk_id"] == target), None)
+    if not target_info:
+        await message.answer("Этот игрок не в твоей братчине.")
+        return
+    if target_info["role"] == "leader":
+        await message.answer("Главу братчины менять нельзя.")
+        return
+    await db.set_clan_role(target, new_role)
+    await notify(target, "🛡 Твоя роль в братчине: {}.".format(ROLE_TITLES[new_role]))
+    await send_clan_menu(message, player, clan)
+
+
+async def handle_clan_kick(message, player, clan, sub):
+    args = sub.split()
+    if len(args) < 2 or not args[1].isdigit():
+        kb = Keyboard(inline=True)
+        kb.row().add(Text("Назад"))
+        await message.answer("🚫 Исключение\nНапиши: «братчина исключить <ID игрока>».", keyboard=kb.get_json())
+        await db.set_menu(player["vk_id"], "clan:kick")
+        return
+    target = int(args[1])
+    if target == int(player["vk_id"]):
+        await message.answer("Сам себя не исключают — выйди через «братчина выйти».")
+        return
+    members = await db.clan_members_info(clan["id"])
+    target_info = next((m for m in members if m["vk_id"] == target), None)
+    if not target_info or target_info["role"] == "leader":
+        await message.answer("Такого участника нельзя исключить.")
+        return
+    await db.leave_clan(target)
+    await notify(target, "🚫 Тебя исключили из братчины «{}».".format(clan["name"]))
+    await notify_clan_members(clan["id"], "🚫 Из братчины исключили {}".format(target_info["name"]))
+    await send_clan_menu(message, player, clan)
+
+
+async def handle_clan_leave(message, player, clan):
+    if _clan_role(clan) == "leader":
+        await message.answer("Глава не может выйти: передай власть или распусти братчину.")
+        return
+    await db.leave_clan(player["vk_id"])
+    await notify_clan_members(clan["id"], "🚪 Из братчины вышел {}".format(player.get("name", "участник")))
+    await send_clan_menu(message, player)
+
+
+async def handle_clan_disband(message, player, clan, sub):
+    if _clan_role(clan) != "leader":
+        await message.answer("Распустить братчину может только глава.")
+        return
+    if "подтвердить" not in sub:
+        kb = Keyboard(inline=True)
+        kb.row().add(Text("братчина распустить подтвердить"))
+        kb.row().add(Text("Назад"))
+        await message.answer("💥 Распустить братчину «{}»? Все участники потеряют братчину. Подтверди:".format(clan["name"]), keyboard=kb.get_json())
+        await db.set_menu(player["vk_id"], "clan:disband")
+        return
+    name = clan["name"]
+    await db.disband_clan(clan["id"])
+    await notify_clan_members(clan["id"], "💥 Братчина «{}» распущена.".format(name))
+    await send_clan_menu(message, player)
+
+
 async def handle_clan(message, player, raw):
+    raw = (message.text or "").strip()
+    command = norm(raw)
+    sub = command[len("братчина"):].strip() if command.startswith("братчина") else command
     clan = await db.get_member_clan(player["vk_id"])
     if not clan:
-        if raw.startswith("братчина создать "):
-            name = raw[len("братчина создать "):].strip()
+        if sub.startswith("создать"):
+            m = re.match(r"^\s*(?:братчина\s+)?создать\s+(.+?)\s*$", raw, flags=re.IGNORECASE)
+            name = m.group(1).strip() if m else ""
             if not name or len(name) > 40:
-                await message.answer("Название братчины: от 1 до 40 символов.")
+                kb = Keyboard(inline=True)
+                kb.row().add(Text("Назад"))
+                await message.answer("📝 Напиши название братчины: «братчина создать <название>» (1–40 символов).", keyboard=kb.get_json())
                 return
             if await db.get_clan_by_name(name):
                 await message.answer("Такая братчина уже существует.")
                 return
             try:
                 await db.create_clan(player["vk_id"], name)
-                await message.answer("🤝 Братчина «{}» создана. Ты её глава.".format(name), keyboard=kb_menu())
+                await send_clan_menu(message, player)
             except Exception:
                 log.exception("clan create failed")
                 await message.answer("Не удалось создать братчину.")
         else:
-            await message.answer("🤝 Ты не состоишь в братчине.\nСоздать: «братчина создать <название>».")
+            await send_clan_menu(message, player)
         return
-    role = clan["member_role"] if "member_role" in clan.keys() else "member"
-    members = await db.clan_member_ids(clan["id"])
-    lines = ["🤝 Братчина «{}»".format(clan["name"]), "Участников: {}".format(len(members)), "Твоя роль: {}".format({"leader":"глава", "officer":"старшина"}.get(role, "дружинник")), "", "Команды:", "• братчина казна — общая казна", "• братчина взнос дерево 100", "• братчина выйти"]
-    if role in ("leader", "officer"):
-        lines += ["", "Управление главы и старшин:", "• братчина назначить VK_ID officer", "• братчина распустить"]
-    await message.answer("\n".join(lines), keyboard=kb_menu())
+    role = _clan_role(clan)
+    if sub == "" or sub == "меню":
+        await send_clan_menu(message, player, clan)
+    elif sub.startswith("казна"):
+        await send_clan_treasury(message, player, clan)
+    elif sub.startswith("участники"):
+        await send_clan_members(message, player, clan)
+    elif sub.startswith("взнос"):
+        await handle_clan_donate(message, player, clan, sub)
+    elif sub.startswith("выйти"):
+        await handle_clan_leave(message, player, clan)
+    elif sub.startswith("пригласить"):
+        await handle_clan_invite(message, player, clan, sub)
+    elif sub.startswith("назначить"):
+        await handle_clan_promote(message, player, clan, sub)
+    elif sub.startswith("исключить"):
+        await handle_clan_kick(message, player, clan, sub)
+    elif sub.startswith("распустить"):
+        await handle_clan_disband(message, player, clan, sub)
+    elif sub.startswith("сбор"):
+        await handle_rally(message, player, command)
+    else:
+        await send_clan_menu(message, player, clan)
 
 
 async def top_players(limit=10):

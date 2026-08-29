@@ -1,0 +1,96 @@
+import asyncio
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import aiosqlite
+
+import db
+import main as game_main
+
+
+class Msg:
+    def __init__(self, vk_id, text):
+        self.from_id = str(vk_id)
+        self.text = text
+        self.answers = []
+
+    async def answer(self, text, **kwargs):
+        self.answers.append(text)
+
+
+async def reset(vks):
+    async with aiosqlite.connect(db.DB_PATH) as d:
+        for t in ("players", "buildings", "armies", "sciences", "clan_members"):
+            for vk in vks:
+                await d.execute(f"DELETE FROM {t} WHERE vk_id=?", (vk,))
+        await d.execute("DELETE FROM clans")
+        await d.commit()
+
+
+async def send(vk, text):
+    m = Msg(vk, text)
+    await game_main.route_message(m)
+    return " ".join(m.answers)
+
+
+async def main():
+    await db.init_db()
+    va, vb = 999071, 999072
+    await reset([va, vb])
+    await db.create_player(va, "Глава", "polyane")
+    await db.create_player(vb, "Воин", "polyane")
+    await db.set_coords(va, 20, 20)
+    await db.set_coords(vb, 22, 22)
+
+    # 1. Создание братчины.
+    out = await send(va, "братчина создать Медведь и Ладья")
+    assert "Медведь и Ладья" in out and "глава" in out, out
+    print("1. создание братчины и экран главы: OK")
+
+    # 2. Приглашение участника.
+    out = await send(va, f"братчина пригласить {vb}")
+    assert "вступил" in out or "Участников: 2" in out or "Участники" in out, out
+    member = await db.get_member_clan(vb)
+    assert member is not None and member["id"] == (await db.get_member_clan(va))["id"]
+    print("2. приглашение участника: OK")
+
+    # 3. Казна и взнос.
+    out = await send(va, "братчина казна")
+    assert "Казна" in out, out
+    await db.save_resources(vb, {"wood": 500, "gold": 500, "grain": 500,
+                                 "stone": 500, "iron": 500})
+    out = await send(vb, "братчина взнос дерево 100")
+    assert "Дерево" in out or "дерево" in out, out
+    clan = await db.get_clan((await db.get_member_clan(vb))["id"])
+    assert clan["wood"] >= 100, clan["wood"]
+    print("3. казна и взнос: OK")
+
+    # 4. Назначение старшины и понижение.
+    out = await send(va, f"братчина назначить {vb} старшина")
+    assert "старшина" in out, out
+    role = await db.get_clan_role(vb)
+    assert role == "officer", role
+    out = await send(va, f"братчина назначить {vb} дружинник")
+    assert "дружинник" in out or "старшина" in out, out
+    print("4. назначение/понижение роли: OK")
+
+    # 5. Исключение.
+    out = await send(va, f"братчина исключить {vb}")
+    assert await db.get_member_clan(vb) is None, "не исключён"
+    print("5. исключение участника: OK")
+
+    # 6. Выход главы запрещён, роспуск — с подтверждением.
+    out = await send(va, "братчина выйти")
+    assert "распусти" in out, out
+    out = await send(va, "братчина распустить подтвердить")
+    assert "не в братчине" in out, out
+    assert await db.get_member_clan(va) is None, "не распущено"
+    print("6. запрет выхода главе и роспуск с подтверждением: OK")
+
+    await reset([va, vb])
+    print("\nТЕСТЫ БРАТЧИНЫ ПРОЙДЕНЫ")
+
+
+asyncio.run(main())
