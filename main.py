@@ -3002,7 +3002,7 @@ async def resolve_camp_destroy(march):
     if report["won"]:
         await db.remove_camp(camp["id"])
         loot = camp_loot(camp["power"])
-        await db.apply_robbery_loot(march["vk_id"], loot)
+        tithe = await db.apply_robbery_loot(march["vk_id"], loot)
         lines = ["🔥 Лагерь ватаги ({},{}) разорён!".format(march["x"], march["y"]),
                  "  Наши: {} против охраны {}.".format(report["power_a"], report["power_d"])]
         if report["losses_a"]:
@@ -3010,6 +3010,9 @@ async def resolve_camp_destroy(march):
                 "{} -{}".format(UNIT_BY_CODE[c].title, n) for c, n in report["losses_a"].items())))
         lines.append("  📦 Добыча: {}.".format(", ".join(
             "{} +{}".format(RES_TITLES.get(r, r), v) for r, v in loot.items())))
+        if tithe:
+            lines.append("  💰 Десятина в казну братчины: {}.".format(", ".join(
+                "{} ×{}".format(RES_TITLES.get(r, r), v) for r, v in tithe.items())))
         await notify(march["vk_id"], "\n".join(lines))
     else:
         await notify(march["vk_id"], "🔥 Лагерь ватаги ({},{}) устоял: охрана {} против наших {}. Войско отступило с потерями.".format(

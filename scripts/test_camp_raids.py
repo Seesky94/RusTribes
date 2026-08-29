@@ -88,6 +88,8 @@ async def main():
     print("4. набег из лагеря: OK")
 
     # 5. Поход на лагерь: всё войско, бой при прибытии, лагерь исчезает.
+    # Десятина с добычи уходит в казну братчины и видна в отчёте.
+    await db.create_clan(vk, "Дружина")
     army = {"melee": 60, "carrier": 40}
     await db.set_army(vk, army)
     out = await send(vk, "разорить лагерь 50 52")
@@ -103,7 +105,8 @@ async def main():
     assert camp is None, "лагерь должен быть разорён"
     notes = await db.get_notifications(vk)
     assert any("разорён" in n["text"] for n in notes), notes
-    print("5. уничтожение лагеря и добыча: OK")
+    assert any("Десятина" in n["text"] for n in notes), [n["text"] for n in notes]
+    print("5. уничтожение лагеря и добыча (с десятиной): OK")
 
     # 6. Поход на пустое место лагеря возвращает войско.
     await db.start_march(vk, 50, 52, {"melee": 10}, int(time.time()) - 1, kind="camp_destroy")

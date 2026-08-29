@@ -111,14 +111,17 @@ def format_report(report: dict, ru_names: dict | None = None) -> str:
     from game.units import RU_FALLBACK
 
     names = ru_names or RU_FALLBACK
+    names_res = {"wood": "дерево", "grain": "еда", "stone": "камень",
+                 "iron": "железо", "gold": "золото", "silver": "серебро"}
     lines = [f"⛏ Экспедиция вернулась из «{report['title']}»:"]
     if report["silver"]:
         lines.append(f"  💠 Серебро: {report['silver']}")
     if report["resources"]:
-        names_res = {"wood": "дерево", "grain": "еда", "stone": "камень",
-                     "iron": "железо", "gold": "золото"}
         loot = ", ".join(f"{names_res[r]} +{v}" for r, v in report["resources"].items())
         lines.append(f"  📦 Добыча: {loot}")
+    if report.get("tithe"):
+        t = ", ".join(f"{names_res.get(r, r)} ×{v}" for r, v in report["tithe"].items())
+        lines.append(f"  💰 Десятина в казну братчины: {t}")
     if report.get("artefact"):
         a = ARTEFACT_BY_CODE[report["artefact"]]
         lines.append(f"  🧿 Найден «{a.title}»! ({a.desc}, навсегда)")

@@ -935,7 +935,9 @@ async def apply_expedition_rewards(vk_id: int, report: dict) -> dict:
     res = dict(report.get("resources", {}))
     if report.get("silver"):
         res["silver"] = res.get("silver", 0) + report["silver"]
-    await apply_robbery_loot(vk_id, res)
+    tithe = await apply_robbery_loot(vk_id, res)
+    if tithe:
+        report["tithe"] = tithe
     if report.get("obereg"):
         await add_artefact(vk_id, "obereg_rod")
     if report.get("artefact"):

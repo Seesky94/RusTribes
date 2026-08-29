@@ -88,6 +88,21 @@ async def main():
         arts = await db.get_artefacts(vk)
         print(f"8. артефактов в этой серии не выпало, артефакты: {arts}")
 
+    # 9. Десятина: 10% добычи кургана уходит в казну братчины и видна в отчёте.
+    await db.create_clan(vk, "Дружина")
+    clan = await db.get_member_clan(vk)
+    gold_before = (await db.get_clan(clan["id"]))["gold"] or 0
+    rep = resolve_expedition(TIERS[0], army, 0)
+    rep["resources"] = {"gold": 200}
+    rep["silver"] = 5
+    rep["losses"] = {}
+    await db.apply_expedition_rewards(vk, rep)
+    txt = format_report(rep)
+    assert "Десятина" in txt and "золото ×20" in txt, txt
+    gold_after = (await db.get_clan(clan["id"]))["gold"] or 0
+    assert gold_after == gold_before + 20, (gold_before, gold_after)
+    print("9. десятина с добычи кургана видна в отчёте и уходит в казну: OK")
+
     await reset(vk)
     print("\nТЕСТЫ КУРГАНОВ ПРОЙДЕНЫ")
 
