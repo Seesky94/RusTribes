@@ -228,6 +228,20 @@ CREATE TABLE IF NOT EXISTS rallies (
 );
 """
 
+_CREATE_TREASURY_LOG = """
+CREATE TABLE IF NOT EXISTS clan_treasury_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    clan_id INTEGER NOT NULL,
+    ts INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    vk_id INTEGER,
+    target_vk_id INTEGER,
+    resource TEXT,
+    amount INTEGER,
+    note TEXT
+);
+"""
+
 _CREATE_PATROLS = """
 CREATE TABLE IF NOT EXISTS patrols (
     vk_id INTEGER PRIMARY KEY,
@@ -313,6 +327,7 @@ async def init_db() -> None:
         await db.execute(_CREATE_GARRISONS)
         await db.execute(_CREATE_SPIES)
         await db.execute(_CREATE_RALLIES)
+        await db.execute(_CREATE_TREASURY_LOG)
         await db.execute(_CREATE_PATROLS)
         await db.execute(_CREATE_DISCOVERIES)
         await db.execute(_CREATE_MARKET_ORDERS)
@@ -1502,6 +1517,34 @@ async def clan_spend_silver(clan_id: int, amount: int) -> bool:
     return True
 
 
+async def log_treasury(clan_id: int, kind: str, vk_id: int | None = None,
+                       target_vk_id: int | None = None, resource: str | None = None,
+                       amount: int | None = None, note: str | None = None) -> None:
+    """Запись в журнал казны: donate/payout/scroll/tithe."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            "INSERT INTO clan_treasury_log (clan_id, ts, kind, vk_id, target_vk_id, resource, amount, note)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (clan_id, int(time.time()), kind, vk_id, target_vk_id, resource, amount, note),
+        )
+        await db.commit()
+
+
+async def get_treasury_log(clan_id: int, limit: int = 20) -> list:
+    """Последние операции казны с именами участников, новые первыми."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "SELECT l.*, p1.name AS actor_name, p2.name AS target_name"
+            " FROM clan_treasury_log l"
+            " LEFT JOIN players p1 ON p1.vk_id = l.vk_id"
+            " LEFT JOIN players p2 ON p2.vk_id = l.target_vk_id"
+            " WHERE l.clan_id = ? ORDER BY l.id DESC LIMIT ?",
+            (clan_id, limit),
+        )
+        return [dict(r) for r in await cur.fetchall()]
+
+
 async def disband_clan(clan_id: int) -> None:
     async with aiosqlite.connect(DB_PATH) as db:
         await db.execute("DELETE FROM clan_members WHERE clan_id = ?", (clan_id,))
@@ -2008,6 +2051,8 @@ async def apply_robbery_loot(vk_id: int, loot: dict) -> dict:
                 [*tithe.values(), clan["id"]],
             )
             await db.commit()
+        for r, v in tithe.items():
+            await log_treasury(clan["id"], "tithe", vk_id, None, r, v)
     await apply_loot(vk_id, remainder)
     return tithe
 

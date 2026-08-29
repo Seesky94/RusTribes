@@ -189,6 +189,7 @@ MENU_ALIASES = {
     "⚔ ратный сбор": "братчина сбор", "✍️ создать братчину": "братчина создать",
     "⚔ вступить войском": "сбор в бой", "⚔ создать сбор": "сбор создать",
     "🚫 отменить сбор": "сбор отмена",
+    "📜 история": "братчина история",
 }
 
 TOP_LEVEL_COMMANDS = frozenset({
@@ -2131,14 +2132,45 @@ async def send_clan_treasury(message, player, clan):
     if role in ("leader", "officer"):
         lines.append("Выдать участнику: «братчина выдать <ID> дерево 100»")
         lines.append("Свиток для всех: «братчина свиток <название>»")
+    lines.append("Журнал: «братчина история»")
     kb = Keyboard(inline=True)
     kb.row().add(Text("братчина взнос дерево 100")).add(Text("братчина взнос еда 100"))
     kb.row().add(Text("братчина взнос золото 50")).add(Text("братчина взнос камень 100"))
+    kb.row().add(Text("📜 История")).add(Text("💰 Казна"))
     if role in ("leader", "officer"):
         kb.row().add(Text("📤 Выдать")).add(Text("📜 Свиток для всех"))
     kb.row().add(Text("Назад"))
     await message.answer("\n".join(lines), keyboard=kb.get_json())
     await db.set_menu(player["vk_id"], "clan:treasury")
+
+
+async def send_clan_treasury_log(message, player, clan):
+    rows = await db.get_treasury_log(clan["id"])
+    lines = ["📜 Журнал казны — «{}»".format(clan["name"])]
+    if not rows:
+        lines.append("Пока пусто: вклады, выдачи и свитки появятся здесь.")
+    for r in rows:
+        ago = int(time.time()) - int(r.get("ts") or 0)
+        when = "только что" if ago < 60 else "{} мин назад".format(ago // 60)
+        actor = r.get("actor_name") or ("Кто-то" if r.get("vk_id") else "—")
+        amount = r.get("amount")
+        res_name = RES_TITLES.get(r.get("resource"), (r.get("resource") or "").lower())
+        if r["kind"] == "donate":
+            lines.append("• 📦 {} внёс {} {} — {}".format(actor, amount, res_name, when))
+        elif r["kind"] == "payout":
+            target = r.get("target_name") or "участнику"
+            lines.append("• 📤 {} выдал {} {} — {}".format(actor, amount, res_name, when))
+            lines[-1] += " (кому: {})".format(target)
+        elif r["kind"] == "scroll":
+            lines.append("• 📜 {} купил свиток «{}» за {} серебра — {}".format(actor, r.get("note") or "?", amount, when))
+        elif r["kind"] == "tithe":
+            lines.append("• 💰 десятина от {}: +{} {} — {}".format(actor, amount, res_name, when))
+        else:
+            lines.append("• {}".format(r.get("note") or r["kind"]))
+    kb = Keyboard(inline=True)
+    kb.row().add(Text("💰 Казна")).add(Text("Назад"))
+    await message.answer("\n".join(lines), keyboard=kb.get_json())
+    await db.set_menu(player["vk_id"], "clan:treasury_log")
 
 
 async def send_clan_members(message, player, clan):
@@ -2312,6 +2344,7 @@ async def handle_clan_donate(message, player, clan, sub):
     if not await db.donate_to_clan(player["vk_id"], clan["id"], {resource: amount}):
         await message.answer("Не хватает {}.".format(RES_TITLES.get(resource, resource).lower()))
         return
+    await db.log_treasury(clan["id"], "donate", player["vk_id"], None, resource, amount)
     await notify_clan_members(clan["id"], "📦 {} внёс {} {} в казну братчины.".format(
         player.get("name", "Кто-то"), amount, RES_TITLES.get(resource, resource).lower()))
     fresh = await db.get_clan(clan["id"])
@@ -2342,6 +2375,7 @@ async def handle_clan_payout(message, player, clan, sub):
     if not await db.clan_payout(clan["id"], member_id, {resource: amount}):
         await message.answer("В казне не хватает {}.".format(RES_TITLES.get(resource, resource).lower()))
         return
+    await db.log_treasury(clan["id"], "payout", player["vk_id"], member_id, resource, amount)
     await notify_clan_members(clan["id"], "📤 {} выдал {} {} из казны братчины.".format(
         player.get("name", "Кто-то"), amount, RES_TITLES.get(resource, resource).lower()))
     await notify(member_id, "📦 Тебе выдано из казны: {} {}.".format(
@@ -2380,6 +2414,7 @@ async def handle_clan_scroll(message, player, clan, sub):
     if not await db.clan_spend_silver(clan["id"], s.cost):
         await message.answer("В казне не хватает серебра (нужно {}).".format(s.cost))
         return
+    await db.log_treasury(clan["id"], "scroll", player["vk_id"], None, "silver", s.cost, s.title)
     until = now + s.hours * 3600
     for vk in need:
         await db.set_buff(vk, s.code, until)
@@ -2525,6 +2560,8 @@ async def handle_clan(message, player, raw):
         await send_clan_treasury(message, player, clan)
     elif sub.startswith("участники"):
         await send_clan_members(message, player, clan)
+    elif sub.startswith("история"):
+        await send_clan_treasury_log(message, player, clan)
     elif sub.startswith("взнос"):
         await handle_clan_donate(message, player, clan, sub)
     elif sub.startswith("выдать"):

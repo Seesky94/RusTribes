@@ -124,6 +124,20 @@ async def main():
     assert p["gold"] == gold_before + 100, p["gold"]
     print("8. вне братчины десятина не взимается: OK")
 
+    # 9. Журнал казны фиксирует все операции с именами.
+    log = await db.get_treasury_log(clan["id"])
+    kinds = [r["kind"] for r in log]
+    assert "donate" in kinds and "payout" in kinds and "scroll" in kinds and "tithe" in kinds, kinds
+    donate = [r for r in log if r["kind"] == "donate" and r["resource"] == "silver"][0]
+    assert donate["actor_name"] == "Глава", donate
+    payout = [r for r in log if r["kind"] == "payout"][0]
+    assert payout["actor_name"] == "Старшина" and payout["target_name"] == "Дружинник", payout
+    tithe_gold = [r for r in log if r["kind"] == "tithe" and r["resource"] == "gold"][0]
+    assert tithe_gold["amount"] == 10, tithe_gold
+    out = await send(va, "братчина история")
+    assert "Журнал казны" in out and "внёс" in out and "выдал" in out and "десятина" in out, out[:400]
+    print("9. журнал казны: взносы, выдачи, свитки и десятина с именами: OK")
+
     await reset([va, vb, vc, vd])
     print("\nТЕСТ КАЗНЫ БРАТЧИНЫ ПРОЙДЕН")
 
