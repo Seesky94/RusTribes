@@ -1092,6 +1092,17 @@ async def get_players_ids(min_created_hours: float = 0) -> list:
         return [r[0] for r in await cur.fetchall()]
 
 
+async def get_pending_raids(vk_id: int) -> list:
+    """Ожидающие набеги ватаг на город игрока, ближайшие первыми."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "SELECT id, power, arrive_at FROM raids WHERE vk_id = ? ORDER BY arrive_at",
+            (vk_id,),
+        )
+        return [dict(r) for r in await cur.fetchall()]
+
+
 async def schedule_raid(vk_id: int, power: int, arrive_at: int) -> None:
     async with aiosqlite.connect(DB_PATH) as db:
         await db.execute(

@@ -98,6 +98,28 @@ async def main():
     print(f"3. разграбление: казна {gold_before} → {fresh['gold']}, войско "
           f"{sum(army_before.values())} → {sum(army_after.values())}: OK")
 
+    # --- 4a. «Текущие дела» показывают идущую ватагу с таймером ---
+    await reset([va, vb])
+    await db.create_player(va, "Селянин", "polyane")
+    await db.set_coords(va, 30, 30)
+    await db.schedule_raid(va, 400, int(time.time()) + 600)
+
+    class Msg:
+        def __init__(self, vk_id):
+            self.from_id = str(vk_id)
+            self.answers = []
+
+        async def answer(self, text, **kwargs):
+            self.answers.append(text)
+
+    p = await db.get_player(va)
+    m = Msg(va)
+    await game_main.send_tasks_menu(m, dict(p))
+    text = " ".join(m.answers)
+    assert "🔥 Ватага движется к городу" in text and "10 мин" in text, text
+    assert "400" not in text, "сила ватаги не раскрывается заранее: " + text
+    print("4a. текущие дела показывают ватагу с таймером (без силы): OK")
+
     # --- 4. Крепкая оборона отбивает ватагу ---
     await reset([va, vb])
     await db.create_player(va, "Селянин", "polyane")

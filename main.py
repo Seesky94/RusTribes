@@ -667,6 +667,11 @@ async def send_tasks_menu(message, player):
             spy.get("x", "?"), spy.get("y", "?"),
             fmt_duration(max(0, spy.get("ready_at", now) - now))))
 
+    # Ватаги на подходе: предупреждение с таймером до прибытия.
+    for raid in await db.get_pending_raids(player["vk_id"]):
+        lines.append("🔥 Ватага движется к городу — прибудет через {}".format(
+            fmt_duration(max(0, int(raid["arrive_at"]) - now))))
+
     for caravan in await db.get_transfers(player["vk_id"]):
         res_txt = ", ".join("{} ×{}".format(RES_TITLES.get(r, r), v) for r, v in caravan.get("res", {}).items())
         lines.append("🐎 Караван: {} → ({},{}) — {}".format(
