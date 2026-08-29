@@ -2162,6 +2162,7 @@ async def send_rally_menu(message, player, clan, rally=None):
     if not rally:
         lines.append("Сбора нет. Создай дружину на вражеской точке.")
         lines.append("Напиши: «сбор X Y» — объявить сбор у (X;Y).")
+        lines.append("🤝 На город союзной братчины сбор объявить нельзя.")
         if role in ("leader", "officer"):
             kb.row().add(Text("⚔ Создать сбор"))
     else:
@@ -2226,6 +2227,12 @@ async def create_rally_cmd(message, player, clan, x, y):
     if not (0 <= x < worldmap.SIZE and 0 <= y < worldmap.SIZE):
         await message.answer("Точка вне мира (размер {}×{}).".format(worldmap.SIZE, worldmap.SIZE))
         return
+    target = await db.get_city_at(x, y)
+    if target:
+        rel, cname = await _clan_relation(player, target)
+        if rel == "alliance":
+            await message.answer("🤝 ({};{}) — город союзной братчины «{}». Нельзя собирать дружину на союзников.".format(x, y, cname))
+            return
     if await db.get_rally(clan["id"]):
         await message.answer("У братчины уже есть активный сбор.")
         return

@@ -124,6 +124,22 @@ async def main():
     print(f"4. бой на точке: враг потерял {gold_enemy - fresh['gold']} золота, "
           f"дружина вернулась ({returned} воинов), казна +19: OK")
 
+    # 5. Сбор на город союзной братчины запрещён.
+    await db.create_clan(vd, "Враги-Союзники")
+    tclan = await db.get_member_clan(vd)
+    await db.set_diplomacy(clan["id"], tclan["id"], "alliance", va)
+    before = sum((await db.get_army(va)).values())
+    await db.add_army(va, "melee", 80)
+    eve = await db.get_player(vd)
+    out = await send(va, f"сбор {eve['map_x']} {eve['map_y']}")
+    assert "союзной братчины" in out, out
+    assert await db.get_rally(clan["id"]) is None, "сбор на союзника не должен создаться"
+    assert sum((await db.get_army(va)).values()) == before + 80, "войско не должно уйти в сбор"
+    # Предупреждение видно и в экране сбора.
+    out2 = await send(va, "братчина сбор")
+    assert "На город союзной братчины сбор объявить нельзя" in out2, out2
+    print("5. сбор на союзную братчину запрещён, экран сбора это показывает: OK")
+
     await reset([va, vb, vc, vd])
     print("\nТЕСТ РАТНОГО СБОРА ПРОЙДЕН")
 
