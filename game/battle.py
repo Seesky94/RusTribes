@@ -85,10 +85,37 @@ def formation(army: dict) -> str:
     return ", ".join(f"{names.get(k, k)} ×{v}" for k, v in army.items() if v > 0) or "нет войск"
 
 
+def _side_power(army: dict, side: str) -> int:
+    """Текущая сила стороны: атака (средняя атака × здоровье/10) или
+    оборона (здоровье × (1 + средняя атака/10)) — без наук и артефактов."""
+    total = 0.0
+    for code, n in army.items():
+        if n <= 0:
+            continue
+        u = UNIT_BY_CODE[code]
+        avg = ((u.attack[0] + u.attack[1]) / 2) if u.attack else 0.0
+        if side == "atk":
+            if avg <= 0:
+                continue
+            total += avg * (u.health / 10) * n
+        else:
+            total += u.health * (1 + avg / 10) * n
+    return round(total)
+
+
 def turn_battle(atk: dict, deff: dict, atk_power: float, def_power: float, turns: int = 3) -> dict:
-    """Пошаговая сводка: урон по здоровью, контр-типы усиливают наносимый урон."""
+    """Пошаговая сводка: урон по здоровью, контр-типы усиливают наносимый урон.
+
+    В каждом ходе фиксируются силы сторон (до потерь) и контр-бонусы,
+    чтобы в отчёте было видно влияние контр-системы на исход.
+    """
     a = dict(atk)
     d = dict(deff)
+    # Масштаб сил ходов приводим к шкале заголовка (с науками и артефактами).
+    init_a = _side_power(a, "atk") or atk_power
+    init_d = _side_power(d, "def") or def_power
+    scale_a = atk_power / (init_a or 1)
+    scale_d = def_power / (init_d or 1)
     rows = []
     for turn in range(1, turns + 1):
         a_alive = sum(a.values())
@@ -100,10 +127,13 @@ def turn_battle(atk: dict, deff: dict, atk_power: float, def_power: float, turns
         # Урон в единицах «здоровья»: чем крепче войско, тем больше держит.
         dmg_a = max(1, round(_hp_pool(d) * (def_power / max(atk_power + def_power, 1)) * 0.08 * (1 + d_bonus)))
         dmg_d = max(1, round(_hp_pool(a) * (atk_power / max(atk_power + def_power, 1)) * 0.08 * (1 + a_bonus)))
+        rows.append({"turn": turn, "attackers": sum(a.values()), "defenders": sum(d.values()),
+                     "power_a": round(_side_power(a, "atk") * scale_a),
+                     "power_d": round(_side_power(d, "def") * scale_d),
+                     "bonus_a": round(a_bonus * 100), "bonus_d": round(d_bonus * 100),
+                     "formation_a": formation(a), "formation_d": formation(d)})
         _kill_by_health(a, dmg_a)
         _kill_by_health(d, dmg_d)
-        rows.append({"turn": turn, "attackers": sum(a.values()), "defenders": sum(d.values()),
-                     "formation_a": formation(a), "formation_d": formation(d)})
     return {"turns": rows, "attackers_left": sum(a.values()), "defenders_left": sum(d.values())}
 
 
@@ -206,7 +236,10 @@ def format_for_attacker(report: dict, city_name: str, owner: str) -> str:
         lines.append(f"  🔥 Сломано: {', '.join(report['demolished'])}.")
     lines.append("  🧭 Расстановка: наши — " + report.get("formation_a", "нет") + "; противник — " + report.get("formation_d", "нет"))
     for row in report.get("turns", []):
-        lines.append(f"  Ход {row['turn']}: наши {row['attackers']}, противник {row['defenders']}")
+        bonus = ""
+        if row.get("bonus_a") or row.get("bonus_d"):
+            bonus = f" · контр: наши +{row['bonus_a']}% | их +{row['bonus_d']}%"
+        lines.append(f"  Ход {row['turn']}: наши ⚔{row['power_a']} | их 🛡{row['power_d']}{bonus}")
     return "\n".join(lines)
 
 
@@ -224,7 +257,10 @@ def format_for_defender(report: dict, city_name: str) -> str:
         lines.append(f"  🔥 Сломано зданий: {', '.join(report['demolished'])}.")
     lines.append("  🧭 Расстановка: наши — " + report.get("formation_d", "нет") + "; враг — " + report.get("formation_a", "нет"))
     for row in report.get("turns", []):
-        lines.append(f"  Ход {row['turn']}: наши {row['attackers']}, противник {row['defenders']}")
+        bonus = ""
+        if row.get("bonus_d") or row.get("bonus_a"):
+            bonus = f" · контр: наши +{row['bonus_d']}% | враг +{row['bonus_a']}%"
+        lines.append(f"  Ход {row['turn']}: наши 🛡{row['power_d']} | враг ⚔{row['power_a']}{bonus}")
     if report["losses_d"]:
         lost = ", ".join(f"{UNIT_BY_CODE[c].title} -{n}" for c, n in report["losses_d"].items())
         lines.append(f"  ⚰ Потери: {lost}")
