@@ -1,0 +1,115 @@
+import asyncio
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import aiosqlite
+
+import db
+from game import quests as q_mod
+from game.artefacts import artefact_bonuses, drop_artefact
+
+
+async def reset(vks):
+    async with aiosqlite.connect(db.DB_PATH) as d:
+        for vk in vks:
+            for t in ("players", "buildings", "armies", "sciences",
+                      "expeditions", "artefacts", "clan_members"):
+                await d.execute(f"DELETE FROM {t} WHERE vk_id=?", (vk,))
+        await d.execute("DELETE FROM clans WHERE leader_vk_id IN (%s)" % ",".join("?" * len(vks)), vks)
+        await d.commit()
+
+
+async def main():
+    await db.init_db()
+    vk = 999040
+    await reset([vk])
+    await db.create_player(vk, "Тест", "slovene")
+    async with aiosqlite.connect(db.DB_PATH) as _d:
+        await _d.execute("DELETE FROM armies WHERE vk_id=?", (vk,))
+        await _d.commit()
+
+    p = await db.get_player(vk)
+    levels = await db.get_levels(vk)
+    army = await db.get_army(vk)
+    sc = await db.get_sciences(vk)
+
+    step, done = await q_mod.advance(p, levels, army, sc, 0, 0)
+    assert step == 0 and done == [], (step, done)
+    task = q_mod.current_task(0)
+    assert task["title"].startswith("Построй Двор дровосека")
+    print("1. старт: этап 0, задание:", task["title"])
+
+    await db.start_construction(vk, "dvor_drovoseka", 1, int(time.time()) - 1)
+    await db.finish_constructions(vk, int(time.time()))
+    p = await db.get_player(vk)
+    gold_before = p["gold"]
+    levels = await db.get_levels(vk)
+    step, done = await q_mod.advance(p, levels, army, sc, 0, 0)
+    assert step >= 1 and done, (step, done)
+    p = await db.get_player(vk)
+    print(f"2. двор построен → этап {step}, награда начислена (+{p['gold'] - gold_before}з)")
+
+    await db.start_construction(vk, "kleti", 1, int(time.time()) - 1)
+    await db.finish_constructions(vk, int(time.time()))
+    for slot, cnt in {"melee": 3}.items():
+        await db.add_army(vk, slot, cnt)
+        await db.add_army(vk, slot, cnt)
+        await db.add_army(vk, slot, cnt)
+    army = await db.get_army(vk)
+    assert sum(army.values()) == 9
+    p = await db.get_player(vk)
+    step, done = await q_mod.advance(p, await db.get_levels(vk), army,
+                                     await db.get_sciences(vk), 0, 0)
+    titles_done = [q["title"] for q in done]
+    print(f"3. после клетей и 9 пехоты выполнены: {titles_done}")
+    assert any("5 копий" in t for t in titles_done), titles_done
+
+    drops = [drop_artefact(3) for _ in range(400)]
+    rate_none = drops.count(None) / 400
+    kinds = set(drops) - {None}
+    assert 0.55 < rate_none < 0.75, rate_none
+    assert kinds <= {"obereg_rod", "obereg_okhoty", "mech_askolda", "kolchuga_ratibora"}
+    print(f"4. дроп тира 3: без артефакта {rate_none:.0%}, виды: {sorted(kinds)}")
+
+    bonuses = artefact_bonuses({"obereg_rod": 2, "mech_askolda": 1})
+    assert abs(bonuses["prod"] - 1.04) < 1e-9
+    assert abs(bonuses["attack"] - 1.04) < 1e-9
+    print(f"5. бонусы артефактов: {bonuses}")
+
+    cid = await db.create_clan(vk, "Тестовый Клан")
+    await db.donate_to_clan(vk, cid, {"wood": 500, "stone": 500, "iron": 300})
+    clan = await db.get_clan(cid)
+    cost = {"wood": 400, "stone": 350, "iron": 180}
+    sets = ", ".join(f"{r} = {r} - ?" for r in cost)
+    async with aiosqlite.connect(db.DB_PATH) as d:
+        await d.execute(
+            f"UPDATE clans SET {sets}, detinets_level = detinets_level + 1 WHERE id = ?",
+            [*cost.values(), cid],
+        )
+        await d.commit()
+    clan = await db.get_clan(cid)
+    assert clan["detinets_level"] == 1
+    from game.raids import defense_power
+
+    d_with = defense_power({"melee": 10}, 0, detinets_level=1)
+    d_without = defense_power({"melee": 10}, 0)
+    assert d_with > d_without
+    print(f"6. детинец ур.1: оборона 10 пехоты {d_without} → {d_with}")
+
+    ruined = await db.degrade_random_building(vk)
+    if ruined:
+        code, new_lvl = ruined
+        lv = await db.get_levels(vk)
+        assert lv[code]["level"] == new_lvl and new_lvl >= 0
+        print(f"7. разрушение здания: {code} → ур.{new_lvl}")
+    else:
+        print("7. нечего разрушать — все здания на нуле")
+
+    await reset([vk])
+    print("\nТЕСТЫ ПОРУЧЕНИЙ/АРТЕФАКТОВ/ДЕТИНЦА ПРОЙДЕНЫ")
+
+
+asyncio.run(main())

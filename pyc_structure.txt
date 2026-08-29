@@ -1,0 +1,1064 @@
+L48: __annotate__(format) [28b]
+  names: []
+  consts: [2, 'return']
+
+L48: acquire_instance_lock() [878b]
+  names: ['INSTANCE_LOCK_PATH', 'parent', 'mkdir', 'os', 'open', 'str', 'O_CREAT', 'O_EXCL', 'O_WRONLY', 'write']
+  consts: ['Не позволяет запустить второй экземпляр этого проекта.', True, 'ascii', 'my_rpg уже запущен (PID ', 'unknown']
+
+L69: __annotate__(format) [28b]
+  names: []
+  consts: [2, 'return']
+
+L69: release_instance_lock() [50b]
+  names: ['INSTANCE_LOCK_PATH', 'unlink']
+  consts: [True]
+
+L101: __annotate__(format) [62b]
+  names: ['str', 'bool']
+  consts: [2, 'event_id', 'return']
+
+L101: remember_event(event_id) [246b]
+  names: ['str', '_processed_event_ids', 'add', 'len', '_MAX_PROCESSED_EVENT_IDS', 'next', 'iter', 'discard']
+  consts: ['Возвращает False для уже виденного VK event_id.', True, False]
+
+L115: __annotate__(format) [36b]
+  names: ['str']
+  consts: [2, 'return']
+
+L115: kb_main() [610b]
+  names: ['Keyboard', 'add', 'Text', 'KeyboardButtonColor', 'PRIMARY', 'row', 'SECONDARY', 'get_json']
+  consts: ['🏗 Строительство', '🏞 Владения', '⚔ Армия', '🗺 Карта', '📜 Исследования']
+
+L134: __annotate__(format) [36b]
+  names: ['str']
+  consts: [2, 'return']
+
+L134: kb_menu() [578b]
+  names: ['Keyboard', 'add', 'Text', 'row', 'KeyboardButtonColor', 'NEGATIVE', 'get_json']
+  consts: ['ℹ Инфо', '⚙ Настройки', '🏆 Списки', '📜 Свитки', '🤝 Братчина']
+
+L153: __annotate__(format) [36b]
+  names: ['str']
+  consts: [2, 'return']
+
+L153: kb_map_nav() [398b]
+  names: ['Keyboard', 'add', 'Text', 'row', 'KeyboardButtonColor', 'NEGATIVE', 'get_json']
+  consts: ['⬅ влево', '⬆ вверх', '➡ вправо', '⬇ вниз', '🏠 домой']
+
+L167: __annotate__(format) [36b]
+  names: ['str']
+  consts: [2, 'return']
+
+L167: kb_settings() [310b]
+  names: ['Keyboard', 'row', 'add', 'Text', 'KeyboardButtonColor', 'NEGATIVE', 'get_json']
+  consts: ['✏ Переименовать город', '📍 Перенести город — 15 серебра', 'Назад']
+
+L180: __annotate__(format) [48b]
+  names: ['int', 'str']
+  consts: [2, 'count', 'return']
+
+L180: kb_numbers(count) [362b]
+  names: ['Keyboard', 'range', 'row', 'add', 'Text', 'str', 'KeyboardButtonColor', 'NEGATIVE', 'get_json']
+  consts: [1, 'Назад']
+
+L190: __annotate__(format) [36b]
+  names: ['str']
+  consts: [2, 'return']
+
+L190: kb_hire() [394b]
+  names: ['Keyboard', 'row', 'add', 'Text', 'KeyboardButtonColor', 'POSITIVE', 'PRIMARY', 'NEGATIVE', 'get_json']
+  consts: ['Нанять 1', 'Нанять 5', 'Нанять 10', 'Назад']
+
+L203: __annotate__(format) [62b]
+  names: ['str']
+  consts: [2, 'text', 'return']
+
+L203: norm(text) [250b]
+  names: ['strip', 'lower', 're', 'sub', 'rstrip', 'MENU_ALIASES', 'get']
+  consts: ['', '[\\ufe0f\\u200b\\u200c\\u200d\\x1b\\u001b]', '\\s+', ' ', '!.,?:']
+
+L240: __annotate__(format) [62b]
+  names: ['str']
+  consts: [2, 'text', 'return']
+
+L240: command_name(text) [108b]
+  names: ['norm', 'split']
+  consts: ['Возвращает безопасное имя кнопки для диспетчера, не меняя аргументы.', ' ', '']
+
+L245: __annotate__(format) [48b]
+  names: ['int', 'str']
+  consts: [2, 'sec', 'return']
+
+L245: fmt_duration(sec) [142b]
+  names: []
+  consts: [3600, ' ч ', ' мин', ' мин ', ' с']
+
+L253: __annotate__(format) [48b]
+  names: ['dict', 'str']
+  consts: [2, 'cost', 'return']
+
+L253: fmt_cost(cost) [78b]
+  names: ['join', 'items']
+  consts: [', ']
+
+L254: fmt_cost.<genexpr>(.0) [102b]
+  names: ['RESOURCE_TITLES', 'lower']
+  consts: [' ']
+
+L257: __annotate__(format) [36b]
+  names: ['str']
+  consts: [2, 'return']
+
+L257: city_of(player) [40b]
+  names: []
+  consts: ['city_name', 'Новое городище']
+
+L261: __annotate__(format) [48b]
+  names: ['str', 'int']
+  consts: [2, 's', 'return']
+
+L261: _visual_width(s) [120b]
+  names: ['ord']
+  consts: ['Примерная ширина строки: эмодзи и символы-картинки считаем за два знака.', 126976, 8960, 10175]
+
+L270: __annotate__(format) [72b]
+  names: ['list', 'int', 'str']
+  consts: [2, 'left', 'right', 'gap', 'return']
+
+L270: two_column_block(left, right, gap) [498b]
+  names: ['max', 'len', 'range', '_visual_width', 'append', 'rstrip', 'join']
+  consts: ['Склеивает два списка строк в две колонки (например, Казна | Приход/Расход).', '', ' ', '\n']
+
+L272: two_column_block.<genexpr>(.0) [56b]
+  names: ['_visual_width']
+  consts: []
+
+L324: __annotate__(format) [36b]
+  names: ['dict']
+  consts: [2, 'return']
+
+L324: ensure_coords(player) [470b]
+  names: ['dict', 'db', 'get_all_city_coords', 'worldmap', 'random_free_coords', 'list', 'values', 'set_coords', 'seed_nearby_kurgans', 'get_player']
+  consts: ['map_x', 'map_y', 'vk_id']
+
+L335: __annotate__(format) [64b]
+  names: ['int']
+  consts: [2, 'vk_id', 'x', 'y', 'return']
+
+L335: seed_nearby_kurgans(vk_id, x, y) [650b]
+  names: ['random', 'range', 'randint', 'worldmap', 'SIZE', 'db', 'get_discoveries', 'any', 'add_discovery']
+  consts: [0, True, False, -4]
+
+L347: seed_nearby_kurgans.<genexpr>(.0) [98b]
+  names: []
+  consts: ['x', 'y']
+
+L353: __annotate__(format) [92b]
+  names: ['Message', 'int']
+  consts: [2, 'message', 'cx', 'cy', 'return']
+
+L353: send_map(message, player, cx, cy) [1970b]
+  names: ['worldmap', 'frame_bounds', 'db', 'get_cities_in_area', 'cleanup_estates_in_area', 'get_estates_in_area', 'get_discoveries', 'get_scout', 'SIZE', 'render_viewport']
+  consts: ['map_x', 'map_y', 'vk_id', True, 'x']
+
+L398: __annotate__(format) [100b]
+  names: ['list', 'str']
+  consts: [2, 'foreign', 'kurgans', 'estates', 'return']
+
+L398: kb_map_inline(foreign, kurgans, estates) [1082b]
+  names: ['Keyboard', 'row', 'add', 'Text', 'KeyboardButtonColor', 'PRIMARY', 'NEGATIVE', 'isinstance', 'dict', 'SECONDARY']
+  consts: [True, 'map_x', 'map_y', '👁 разведка ', ' ']
+
+L420: __annotate__(format) [74b]
+  names: ['list', 'str']
+  consts: [2, 'foreign', 'kurgans', 'return']
+
+L420: kb_map_context(foreign, kurgans) [884b]
+  names: ['Keyboard', 'row', 'add', 'Text', 'KeyboardButtonColor', 'NEGATIVE', 'get_json']
+  consts: ['⬅ влево', '⬆ вверх', '➡ вправо', '⬇ вниз', '🏠 домой']
+
+L434: __annotate__(format) [36b]
+  names: ['str']
+  consts: [2, 'return']
+
+L434: kb_map_nav() [26b]
+  names: ['kb_map_context']
+  consts: []
+
+L438: __annotate__(format) [64b]
+  names: ['Message', 'int']
+  consts: [2, 'message', 'x', 'y', 'return']
+
+L438: try_scout(message, player, x, y) [1052b]
+  names: ['db', 'get_army', 'get_levels', 'get', 'answer', 'get_scout', 'worldmap', 'distance', 'game', 'scrolls']
+  consts: ['vk_id', 'scout_guild', 'level', 'flying', 'Некого послать: нужен Птичий двор с ловчими птицами или Гильдия разведчиков (Строительство).']
+
+L463: __annotate__(format) [72b]
+  names: ['int', 'str']
+  consts: [2, 'vk_id', 'x', 'y', 'return']
+
+L463: build_scout_report(vk_id, x, y) [906b]
+  names: ['worldmap', 'terrain_at', 'terrain_name', 'db', 'get_city_at', 'append', 'join', 'NATIONS', 'get', 'get_army']
+  consts: ['👁 Птицы вернулись с (', ';', '):', 'Местность: ', ' — ']
+
+L476: build_scout_report.<genexpr>(.0) [54b]
+  names: []
+  consts: []
+
+L482: __annotate__(format) [40b]
+  names: ['Message']
+  consts: [2, 'message', 'return']
+
+L482: send_scrolls_menu(message, player) [1010b]
+  names: ['game.scrolls', 'SCROLLS', 'time_left', 'db', 'get_active_buffs', 'enumerate', 'get', 'code', 'cost', 'hours']
+  consts: [0, 'vk_id', 'silver', '📜 Лавка свитков — серебра: ', '⏳ действует ещё ']
+
+L503: __annotate__(format) [40b]
+  names: ['Message']
+  consts: [2, 'message', 'return']
+
+L503: try_buy_scroll(message, player, s) [1180b]
+  names: ['game', 'scrolls', 'db', 'get_buff_until', 'code', 'int', 'time', 'answer', 'title', 'time_left']
+  consts: [0, 'vk_id', '«', '» уже действует (', ').']
+
+L524: __annotate__(format) [48b]
+  names: ['dict']
+  consts: [2, 'army', 'return']
+
+L524: recommend_expedition_army(army, tier) [430b]
+  names: ['min_army', 'min', 'get', 'max', 'loot_max', 'len', 'loot_res', 'items']
+  consts: ['melee', 'carrier']
+
+L538: __annotate__(format) [86b]
+  names: ['dict', 'bool']
+  consts: [2, 'army', 'requested', 'include_support', 'return']
+
+L538: select_army(army, requested, include_support) [406b]
+  names: ['dict', 'set', 'items', 'isinstance', 'int', 'min', 'get']
+  consts: ['Возвращает допустимый отряд, не превышающий войско игрока.']
+
+L550: __annotate__(format) [114b]
+  names: ['Message', 'int', 'dict', 'str', 'bool']
+  consts: [2, 'message', 'x', 'y', 'requested']
+
+L550: try_attack(message, player, x, y, requested, march_kind, full) [2070b]
+  names: ['game.battle', 'split_army', 'game.military', 'march_type', 'answer', 'db', 'get_city_at', 'get_march', 'count_recent_raids', 'get_army']
+  consts: ['Отправляет поход на город игрока. Состав: заданный, авто-отряд или вся армия.', 'map_x', 'map_y', 'Себя пугать походом?', 'Там глушь — некого атаковать. Разведай мир: «карта».']
+
+L615: try_attack.<genexpr>(.0) [52b]
+  names: []
+  consts: [' ×']
+
+L623: __annotate__(format) [64b]
+  names: ['Message', 'int']
+  consts: [2, 'message', 'x', 'y', 'return']
+
+L623: show_attack_planner(message, player, x, y) [1664b]
+  names: ['answer', 'db', 'get_city_at', 'get_march', 'get_army', 'worldmap', 'distance', 'travel_seconds', 'max', 'config']
+  consts: ['Карточка похода: цель, типы удара и кнопки отправки.', 'map_x', 'map_y', 'Себя пугать походом?', 'Там глушь — некого атаковать. Разведай мир: «карта».']
+
+L667: __annotate__(format) [28b]
+  names: []
+  consts: [2, 'return']
+
+L667: resolve_march(m) [6530b]
+  names: ['game', 'battle', 'game.artefacts', 'artefact_bonuses', 'get', 'json', 'dict', 'pop', 'loads', 'db']
+  consts: [0, 'vk_id', 'kind', 'estate_capture', 'army']
+
+L787: resolve_march.<genexpr>(.0) [82b]
+  names: ['COMBAT_SLOTS']
+  consts: []
+
+L788: resolve_march.<genexpr>(.0) [122b]
+  names: ['COMBAT_SLOTS', 'get']
+  consts: ['losses_a']
+
+L843: __annotate__(format) [64b]
+  names: ['Message', 'int']
+  consts: [2, 'message', 'x', 'y', 'return']
+
+L843: try_reinforce(message, player, x, y) [1570b]
+  names: ['answer', 'db', 'get_city_at', 'get_march', 'get_army', 'split_army_local', 'worldmap', 'distance', 'game', 'scrolls']
+  consts: ['map_x', 'map_y', 'Это твой собственный город.', 'Там никого нет — гарнизону нечего охранять.', 'vk_id']
+
+L874: try_reinforce.<genexpr>(.0) [66b]
+  names: []
+  consts: [' ×']
+
+L887: __annotate__(format) [48b]
+  names: ['dict', 'tuple']
+  consts: [2, 'army', 'return']
+
+L887: split_army_local(army) [30b]
+  names: ['game.battle', 'split_army']
+  consts: [0]
+
+L893: __annotate__(format) [48b]
+  names: ['set', 'float']
+  consts: [2, 'learned', 'return']
+
+L893: loot_bonus(learned) [30b]
+  names: ['game.sciences', 'loot_share_bonus']
+  consts: [0]
+
+L899: __annotate__(format) [60b]
+  names: ['str', 'set', 'float']
+  consts: [2, 'kind', 'learned', 'return']
+
+L899: share_for_kind(kind, learned) [144b]
+  names: ['game.military', 'march_type', 'loot_share', 'min', 'loot_bonus']
+  consts: ['Доля казны, выносимая походом. Грабёж капится на 50%.', 'rob', 0.5]
+
+L909: __annotate__(format) [36b]
+  names: ['float']
+  consts: [2, 'return']
+
+L909: march_science_mult(player) [116b]
+  names: ['game.sciences', 'march_multiplier', 'db', 'get_sciences']
+  consts: [0, 'vk_id']
+
+L916: __annotate__(format) [64b]
+  names: ['Message', 'int']
+  consts: [2, 'message', 'x', 'y', 'return']
+
+L916: try_spy(message, player, x, y) [958b]
+  names: ['db', 'get_levels', 'get', 'answer', 'get_city_at', 'get_spy_mission', 'worldmap', 'travel_seconds', 'start_spy_mission', 'int']
+  consts: ['vk_id', 'spy_guild', 'level', 'Некого послать: построй Гильдию лазутчиков.', 'map_x']
+
+L940: __annotate__(format) [28b]
+  names: []
+  consts: [2, 'return']
+
+L940: spy_sweeper() [2040b]
+  names: ['int', 'time', 'db', 'finish_spy_missions_due', 'get_city_at', 'notify', 'get_levels', 'get', 'max', 'min']
+  consts: [True, '🕵 Лазутчики вернулись: на месте никого не оказалось.', 'spy_guild', 'level', 'vk_id']
+
+L966: spy_sweeper.<genexpr>(.0) [160b]
+  names: ['ru_name', 'NATIONS', 'get']
+  consts: ['nation', 'units', ': ']
+
+L970: spy_sweeper.<genexpr>(.0) [86b]
+  names: ['RESOURCE_TITLES']
+  consts: [' ']
+
+L975: spy_sweeper.<genexpr>(.0) [226b]
+  names: ['ru_name', 'NATIONS', 'get', 'max', 'round']
+  consts: ['nation', 'units', ': ~']
+
+L979: spy_sweeper.<genexpr>(.0) [152b]
+  names: ['RESOURCE_TITLES', 'max', 'round']
+  consts: [' ~']
+
+L1008: __annotate__(format) [74b]
+  names: ['str', 'dict']
+  consts: [2, 'code', 'nation_units', 'return']
+
+L1008: ru_name(code, nation_units) [30b]
+  names: ['game.units', 'ru_name']
+  consts: [0]
+
+L1014: __annotate__(format) [52b]
+  names: ['Message', 'str']
+  consts: [2, 'message', 'raw', 'return']
+
+L1014: handle_rally(message, player, raw) [2104b]
+  names: ['split', 'db', 'get_member_clan', 'answer', 'len', 'cancel_rally_refund', 'isdigit', 'int', 'worldmap', 'SIZE']
+  consts: ['vk_id', 'Ратный сбор — дело братчины. Вступи или создай её.', '', 'отмена', 'leader_vk_id']
+
+L1061: __annotate__(format) [40b]
+  names: ['Message']
+  consts: [2, 'message', 'return']
+
+L1061: join_rally(message, player) [1018b]
+  names: ['db', 'get_member_clan', 'answer', 'get_rally', 'get_army', 'split_army_local', 'join_rally', 'items', 'add_army', 'sum']
+  consts: ['vk_id', 'Ты вне братчины.', 'id', 'Сейчас нет активного ратного сбора.', 'Боевых воинов нет — примкнуть нечем.']
+
+L1081: join_rally.<genexpr>(.0) [98b]
+  names: ['sum', 'values']
+  consts: ['army']
+
+L1087: __annotate__(format) [28b]
+  names: []
+  consts: [2, 'return']
+
+L1087: rally_sweeper() [354b]
+  names: ['int', 'time', 'db', 'pop_due_rallies', 'resolve_rally', 'Exception', 'log', 'exception', 'asyncio', 'sleep']
+  consts: [True, 'rally_sweeper error: %s']
+
+L1098: __annotate__(format) [40b]
+  names: ['dict']
+  consts: [2, 'rally', 'return']
+
+L1098: resolve_rally(rally) [3980b]
+  names: ['game', 'battle', 'game.artefacts', 'artefact_bonuses', 'game.estates', 'attack_power', 'game.raids', 'defense_power', 'db', 'get_city_at']
+  consts: [0, 'x', 'y', 'vk_id', 'contributions']
+
+L1126: resolve_rally.<genexpr>(.0) [50b]
+  names: []
+  consts: ['power']
+
+L1144: resolve_rally.<lambda>(c) [22b]
+  names: []
+  consts: ['power']
+
+L1173: resolve_rally.<genexpr>(.0) [88b]
+  names: ['RES_NAMES']
+  consts: [' +']
+
+L1194: __annotate__(format) [48b]
+  names: ['dict']
+  consts: [2, 'def_res', 'return']
+
+L1194: report_loot_from(def_res) [26b]
+  names: []
+  consts: []
+
+L1198: __annotate__(format) [28b]
+  names: []
+  consts: [2, 'return']
+
+L1198: march_sweeper() [440b]
+  names: ['db', 'finish_marches_due', 'int', 'time', 'get', 'station_garrison', 'resolve_march', 'Exception', 'log', 'exception']
+  consts: [True, 'kind', 'reinforce', 'march_sweeper error: %s']
+
+L1211: __annotate__(format) [40b]
+  names: ['dict']
+  consts: [2, 'm', 'return']
+
+L1211: station_garrison(m) [1076b]
+  names: ['db', 'get_city_at', 'items', 'add_army', 'notify', 'get_estate_at', 'add_garrison', 'sum', 'values', 'get_player']
+  consts: ['x', 'y', 'army', 'vk_id', 'Гарнизону негде встать: город исчез. Отряд вернулся домой.']
+
+L1232: __annotate__(format) [52b]
+  names: ['int', 'str']
+  consts: [2, 'vk_id', 'text', 'return']
+
+L1232: notify(vk_id, text) [350b]
+  names: ['db', 'add_notification', 'bot', 'api', 'messages', 'send', 'int', 'time', 'Exception', 'log']
+  consts: [1000, 'notify failed for %s: %s']
+
+L1242: __annotate__(format) [40b]
+  names: ['Message']
+  consts: [2, 'message', 'return']
+
+L1242: send_profile(message, player) [3954b]
+  names: ['game.ranks', 'compute_rating', 'progress_line', 'title_for', 'game.artefacts', 'artefact_bonuses', 'dict', 'db', 'get_levels', 'get_army']
+  consts: [0, 'vk_id', 'nation', '  ', '•']
+
+L1322: send_profile.<genexpr>(.0) [102b]
+  names: ['title']
+  consts: [' (', ')']
+
+L1362: __annotate__(format) [52b]
+  names: ['Message', 'dict']
+  consts: [2, 'message', 'ev', 'return']
+
+L1362: maybe_quests(message, ev) [346b]
+  names: ['get', 'join', 'items', 'append', 'answer']
+  consts: ['quests', '📜 Поручение выполнено!', ', ', 'reward', '✅ ']
+
+L1368: maybe_quests.<genexpr>(.0) [90b]
+  names: ['RESOURCE_TITLES', 'get']
+  consts: [' +']
+
+L1373: __annotate__(format) [40b]
+  names: ['Message']
+  consts: [2, 'message', 'return']
+
+L1373: send_build_menu(message, player, done_builds) [56b]
+  names: ['send_construction_categories']
+  consts: []
+
+L1377: __annotate__(format) [36b]
+  names: ['str']
+  consts: [2, 'return']
+
+L1377: kb_build_categories() [398b]
+  names: ['game.buildings', 'CATEGORIES', 'Keyboard', 'enumerate', 'items', 'row', 'add', 'Text', 'str', 'KeyboardButtonColor']
+  consts: [0, 'Назад']
+
+L1389: __annotate__(format) [52b]
+  names: ['Message', 'str']
+  consts: [2, 'message', 'menu', 'return']
+
+L1389: send_building_category_back(message, player, menu) [270b]
+  names: ['game.buildings', 'CATEGORIES', 'split', 'items', 'send_build_category', 'show_main_menu']
+  consts: [0, ':', 'codes']
+
+L1404: __annotate__(format) [40b]
+  names: ['Message']
+  consts: [2, 'message', 'return']
+
+L1404: send_construction_categories(message, player) [536b]
+  names: ['game.buildings', 'CATEGORIES', 'db', 'get_levels', 'enumerate', 'items', 'sum', 'len', 'append', 'answer']
+  consts: [0, 'vk_id', '🏗 Строительство — выбери раздел:', 'codes', 'title']
+
+L1410: send_construction_categories.<genexpr>(.0) [122b]
+  names: ['get']
+  consts: ['level']
+
+L1417: __annotate__(format) [52b]
+  names: ['Message', 'str']
+  consts: [2, 'message', 'cat', 'return']
+
+L1417: send_build_category(message, player, cat) [1420b]
+  names: ['game.buildings', 'CATEGORIES', 'BUILDING_BY_CODE', 'buildings_by_category', 'get', 'answer', 'db', 'get_levels', 'int', 'time']
+  consts: [0, 'Нет такого раздела.', 'vk_id', 'title', ' — выбери здание:']
+
+L1448: __annotate__(format) [52b]
+  names: ['Message', 'str']
+  consts: [2, 'message', 'code', 'return']
+
+L1448: send_building_detail(message, player, code) [2718b]
+  names: ['BUILDING_BY_CODE', 'get', 'answer', 'db', 'get_levels', 'prod_resource', 'prod_for', 'storage_cap', 'prod_per_level', 'RESOURCE_TITLES']
+  consts: ['Нет такого здания.', 'vk_id', 'level', 'people', 'storage']
+
+L1516: __annotate__(format) [60b]
+  names: ['int', 'str']
+  consts: [2, 'level', 'nation', 'return']
+
+L1516: building_parameter_text(b, level, nation) [402b]
+  names: ['prod_resource', 'storage_cap', 'prod_per_level', 'RESOURCE_TITLES', 'get', 'prod_for']
+  consts: [0, 'Параметры: не построено', 'storage', 'Параметр: вместимость амбаров ', 'people']
+
+L1530: __annotate__(format) [40b]
+  names: ['Message']
+  consts: [2, 'message', 'return']
+
+L1530: send_buildings_list(message, player) [942b]
+  names: ['db', 'get_levels', 'items', 'answer', 'kb_main', 'city_of', 'sorted', 'enumerate', 'BUILDING_BY_CODE', 'building_parameter_text']
+  consts: ['Вкладка Здания — все построенные здания с осмотром.', 'vk_id', 'level', 'Пока ничего не построено. Открой «Строительство».', '🏛 Здания — ']
+
+L1539: send_buildings_list.<lambda>(x) [20b]
+  names: []
+  consts: [0]
+
+L1550: __annotate__(format) [40b]
+  names: ['Message']
+  consts: [2, 'message', 'return']
+
+L1550: send_army_menu(message, player) [1864b]
+  names: ['db', 'get_army', 'get_training', 'NATIONS', 'get_levels', 'game.estates', 'attack_power', 'game.raids', 'defense_power', 'game.artefacts']
+  consts: ['vk_id', 'nation', 'units', 'attack', 'chastokol']
+
+L1581: send_army_menu.<genexpr>(.0) [92b]
+  names: ['RESOURCE_TITLES', 'get']
+  consts: [' -', '/ч']
+
+L1589: __annotate__(format) [52b]
+  names: ['Message', 'str']
+  consts: [2, 'message', 'code', 'return']
+
+L1589: send_unit_card(message, player, code) [828b]
+  names: ['UNIT_BY_CODE', 'NATIONS', 'get', 'title', 'fmt_cost', 'unit_cost', 'join', 'salary', 'items', 'attack']
+  consts: ['nation', 'units', ', ', '-', '—']
+
+L1594: send_unit_card.<genexpr>(.0) [54b]
+  names: []
+  consts: [' ', '/ч']
+
+L1607: __annotate__(format) [40b]
+  names: ['Message']
+  consts: [2, 'message', 'return']
+
+L1607: send_science_menu(message, player, done_codes) [1458b]
+  names: ['db', 'get_sciences', 'get_research', 'get_levels', 'get_player', 'tick', 'science_per_hour', 'append', 'int', 'time']
+  consts: ['vk_id', 'kapishche', 'level', 'science_points', '📜 Исследования — знания капища']
+
+L1635: send_science_menu.<genexpr>(.0) [80b]
+  names: ['SCIENCE_BY_CODE', 'title']
+  consts: []
+
+L1641: __annotate__(format) [40b]
+  names: ['Message']
+  consts: [2, 'message', 'return']
+
+L1641: send_notifications_menu(message, player) [746b]
+  names: ['db', 'get_notifications', 'unread_notifications_count', 'reversed', 'time', 'strftime', 'localtime', 'append', 'mark_notifications_read', 'answer']
+  consts: ['vk_id', '📜 Вести — непрочитанных: ', '%d.%m %H:%M', 'created_at', 'is_read']
+
+L1657: __annotate__(format) [40b]
+  names: ['Message']
+  consts: [2, 'message', 'return']
+
+L1657: send_tasks_menu(message, player) [3238b]
+  names: ['int', 'time', 'db', 'get_levels', 'city_of', 'items', 'get', 'BUILDING_BY_CODE', 'max', 'append']
+  consts: ['Показывает все длительные действия игрока в одном месте.', 'vk_id', '⏳ Текущие дела — ', 'ready_at', '🔨 ']
+
+L1723: __annotate__(format) [60b]
+  names: ['Message', 'str', 'bool']
+  consts: [2, 'message', 'command', 'return']
+
+L1723: handle_navigation_command(message, player, command) [2516b]
+  names: ['send_market_menu', 'tick', 'collect', 'send_scrolls_menu', 'ensure_coords', 'dict', 'db', 'get_player', 'send_map', 'season_mod']
+  consts: ['Обрабатывает общие кнопки независимо от текущего экрана.', 'рынок', True, 'свитки', 'карта']
+
+L1768: handle_navigation_command.<genexpr>(.0) [94b]
+  names: ['lstrip', 'isdigit']
+  consts: ['-']
+
+L1781: __annotate__(format) [40b]
+  names: ['Message']
+  consts: [2, 'message', 'return']
+
+L1781: show_main_menu(message, player) [296b]
+  names: ['answer', 'kb_main', 'tick', 'collect', 'send_profile', 'db', 'set_menu', 'from_id']
+  consts: ['Главное меню', 'main']
+
+L1791: __annotate__(format) [40b]
+  names: ['Message']
+  consts: [2, 'message', 'return']
+
+L1790: dispatcher(message) [292b]
+  names: ['route_message', 'Exception', 'log', 'exception', 'from_id', 'answer']
+  consts: ['handler error from %s', '⚠ Не удалось выполнить команду. Попробуй ещё раз или напиши «меню».', 'failed to send error notice']
+
+L1802: __annotate__(format) [40b]
+  names: ['Message']
+  consts: [2, 'message', 'return']
+
+L1802: route_message(message) [39376b]
+  names: ['norm', 'text', 'log', 'info', 'from_id', 'startswith', 'split', 'time', '_last_msg', 'get']
+  consts: ['normalized command from %s: %r', '. ', 'message from %s: %r', 0.7, 'vk_id']
+
+L1822: route_message.<genexpr>(.0) [90b]
+  names: ['RESOURCE_TITLES', 'get']
+  consts: [' +']
+
+L1835: route_message.<genexpr>(.0) [94b]
+  names: []
+  consts: ['emoji', ' ', 'title', ' — ', 'desc']
+
+L1868: route_message.<genexpr>(.0) [102b]
+  names: []
+  consts: ['x', 'y']
+
+L1997: route_message.<genexpr>(.0) [72b]
+  names: ['get']
+  consts: [0]
+
+L2164: route_message.<genexpr>(.0) [98b]
+  names: ['sum', 'values']
+  consts: ['army']
+
+L2185: route_message.<genexpr>(.0) [98b]
+  names: ['sum', 'values']
+  consts: ['army']
+
+L2237: route_message.<genexpr>(.0) [102b]
+  names: []
+  consts: ['x', 'y']
+
+L2242: route_message.<genexpr>(.0) [90b]
+  names: ['tier']
+  consts: ['tier']
+
+L2307: route_message.<genexpr>(.0) [66b]
+  names: ['startswith']
+  consts: ['все']
+
+L2348: route_message.<genexpr>(.0) [102b]
+  names: []
+  consts: ['x', 'y']
+
+L2383: route_message.<genexpr>(.0) [102b]
+  names: []
+  consts: ['x', 'y']
+
+L2415: route_message.<genexpr>(.0) [102b]
+  names: []
+  consts: ['x', 'y']
+
+L2422: route_message.<genexpr>(.0) [102b]
+  names: []
+  consts: ['x', 'y']
+
+L2512: route_message.<genexpr>(.0) [94b]
+  names: ['worldmap', 'distance']
+  consts: [3]
+
+L2578: route_message.<genexpr>(.0) [94b]
+  names: ['worldmap', 'distance']
+  consts: [3]
+
+L2664: __annotate__(format) [52b]
+  names: ['Message', 'int']
+  consts: [2, 'message', 'n', 'return']
+
+L2664: menu_select(message, player, n) [2346b]
+  names: ['len', 'BUILDINGS', 'tick', 'collect', 'try_build', 'send_build_menu', 'db', 'get_player', 'game.buildings', 'CATEGORIES']
+  consts: ['menu', 'main', 'build', 'vk_id', 'constr_cat']
+
+L2735: __annotate__(format) [40b]
+  names: ['Message']
+  consts: [2, 'message', 'return']
+
+L2735: try_build(message, player, b) [1950b]
+  names: ['db', 'get_levels', 'code', 'int', 'time', 'answer', 'title', 'fmt_duration', 'max', 'max_level']
+  consts: ['vk_id', 'ready_at', '⏳ ', ' уже строится до ур. ', 'target_level']
+
+L2748: try_build.<genexpr>(.0) [68b]
+  names: []
+  consts: ['level']
+
+L2764: try_build.<genexpr>(.0) [64b]
+  names: []
+  consts: []
+
+L2787: __annotate__(format) [52b]
+  names: ['Message', 'int']
+  consts: [2, 'message', 'count', 'return']
+
+L2787: try_hire(message, player, u, count) [1460b]
+  names: ['db', 'get_levels', 'req_building', 'req_level', 'BUILDING_BY_CODE', 'title', 'answer', 'get_training', 'unit_cost', 'items']
+  consts: ['vk_id', 'level', 'Нужно здание «', '» ур. ', '.']
+
+L2801: try_hire.<genexpr>(.0) [64b]
+  names: []
+  consts: []
+
+L2815: __annotate__(format) [92b]
+  names: ['Message', 'int']
+  consts: [2, 'message', 'cx', 'cy', 'return']
+
+L2815: try_patrol(message, player, cx, cy) [1072b]
+  names: ['db', 'get_levels', 'get', 'answer', 'get_patrol', 'worldmap', 'SIZE', 'PATROL_RADII', 'start_patrol', 'int']
+  consts: ['vk_id', 'scout_guild', 'level', 'Патрулирует Гильдия разведчиков — построй её сначала.', 'Разведчики уже в поле.']
+
+L2842: __annotate__(format) [64b]
+  names: ['Message', 'int']
+  consts: [2, 'message', 'x', 'y', 'return']
+
+L2842: show_kurgan_card(message, player, x, y) [1774b]
+  names: ['db', 'get_discoveries', 'next', 'answer', 'game.kurgans', 'TIERS', 'game.artefacts', 'artefact_bonuses', 'get_army', 'get_artefacts']
+  consts: ['vk_id', 'Курган не найден. Отправь патруль поближе.', 'tier', 'carry', 'carrier']
+
+L2844: show_kurgan_card.<genexpr>(.0) [102b]
+  names: []
+  consts: ['x', 'y']
+
+L2875: __annotate__(format) [28b]
+  names: []
+  consts: [2, 'return']
+
+L2875: estate_expiry_sweeper() [618b]
+  names: ['db', 'expire_estates', 'int', 'time', 'items', 'add_army', 'notify', 'sum', 'values', 'Exception']
+  consts: [True, 'army', 'vk_id', '🏞 Владение (', 'x']
+
+L2887: __annotate__(format) [28b]
+  names: []
+  consts: [2, 'return']
+
+L2887: patrol_sweeper() [3074b]
+  names: ['random', 'db', 'finish_patrols_due', 'int', 'time', 'get_levels', 'get', 'PATROL_RADII', 'randint', 'get_discoveries']
+  consts: [0, 'scout_guild', 'level', 'x', 'y']
+
+L2942: __annotate__(format) [40b]
+  names: ['Message']
+  consts: [2, 'message', 'return']
+
+L2942: send_kurgans_menu(message, player) [2518b]
+  names: ['game.kurgans', 'TIERS', 'db', 'get_levels', 'get', 'get_army', 'city_of', 'append', 'answer', 'join']
+  consts: [0, 'vk_id', 'scout_guild', 'level', '⛏ Курганы — ']
+
+L2997: __annotate__(format) [144b]
+  names: ['Message', 'int', 'dict']
+  consts: [2, 'message', 'dx', 'dy', 'discovery_id']
+
+L2997: try_expedition(message, player, tier, dx, dy, discovery_id, selected) [1888b]
+  names: ['db', 'get_army', 'game.kurgans', 'carry_capacity', 'recommend_expedition_army', 'select_army', 'sum', 'values', 'answer', 'min_army']
+  consts: ['vk_id', 'Не удалось сформировать отряд: в городе недостаточно войска.', 'Слишком мало воинов для такого похода: нужно хотя бы ', '. Нанимай в «Армии».', 'map_x']
+
+L3055: __annotate__(format) [52b]
+  names: ['Message', 'dict']
+  consts: [2, 'message', 'ev', 'return']
+
+L3055: maybe_expedition_report(message, ev) [264b]
+  names: ['game.kurgans', 'format_report', 'get', 'NATIONS', 'answer']
+  consts: [0, 'expedition', 'nation', 'units']
+
+L3064: __annotate__(format) [52b]
+  names: ['Message', 'dict']
+  consts: [2, 'message', 'ev', 'return']
+
+L3064: maybe_achievements(message, ev) [236b]
+  names: ['get', 'append', 'answer', 'join']
+  consts: ['achievements', '🏅 Новые достижения:', '🏅 ', '\n']
+
+L3074: __annotate__(format) [40b]
+  names: ['Message']
+  consts: [2, 'message', 'return']
+
+L3074: send_achievements_menu(message, player) [484b]
+  names: ['game.achievements', 'ACHIEVEMENTS', 'db', 'get_achievements', 'len', 'append', 'answer', 'join', 'kb_main', 'set_menu']
+  consts: [0, 'vk_id', '🏅 Достижения — ', '/', 'code']
+
+L3086: __annotate__(format) [40b]
+  names: ['Message']
+  consts: [2, 'message', 'return']
+
+L3086: send_market_menu(message, player) [538b]
+  names: ['db', 'get_market_orders', 'append', 'get', 'answer', 'join', 'kb_main', 'set_menu', 'from_id']
+  consts: ['wood', 'Дерево', 'grain', 'Еда', 'stone']
+
+L3098: __annotate__(format) [64b]
+  names: ['Message', 'int']
+  consts: [2, 'message', 'x', 'y', 'return']
+
+L3098: handle_estate_capture(message, player, x, y) [1690b]
+  names: ['db', 'get_estate_at', 'answer', 'get', 'get_march', 'get_army', 'split_army_local', 'worldmap', 'distance', 'game']
+  consts: ['Отправляет поход на захват внешнего владения (не мгновенно).', 'Владение исчезло или уже захвачено.', 'vk_id', 'Это уже твоё владение.', 'Войско уже в походе. Дождись возвращения.']
+
+L3130: handle_estate_capture.<genexpr>(.0) [66b]
+  names: []
+  consts: [' ×']
+
+L3142: __annotate__(format) [76b]
+  names: ['Message', 'int', 'bool']
+  consts: [2, 'message', 'x', 'y', 'full']
+
+L3142: handle_estate_garrison(message, player, x, y, full) [1154b]
+  names: ['db', 'get_estate_at', 'get', 'answer', 'get_army', 'dict', 'items', 'max', 'add_army', 'add_garrison']
+  consts: ['Отправить войско в гарнизон владения. full=True — вся армия, иначе рекомендуемый отряд.', 'vk_id', 'Это не твоё владение или оно исчезло.', 'В городе нет войска для гарнизона.', 'Нет войска для гарнизона.']
+
+L3172: handle_estate_garrison.<genexpr>(.0) [66b]
+  names: []
+  consts: [' ×']
+
+L3176: __annotate__(format) [40b]
+  names: ['Message']
+  consts: [2, 'message', 'return']
+
+L3176: handle_estate_garrison_return(message, player) [578b]
+  names: ['db', 'get_own_garrisons', 'get_estate_at', 'get', 'items', 'add_army', 'delete_garrison', 'answer']
+  consts: ['vk_id', 'x', 'y', 'army', 'id']
+
+L3190: __annotate__(format) [64b]
+  names: ['Message', 'int']
+  consts: [2, 'message', 'x', 'y', 'return']
+
+L3190: handle_estate_card(message, player, x, y) [2352b]
+  names: ['db', 'get_estate_at', 'answer', 'game.estates', 'TYPE_BY_CODE', 'get', 'max', 'int', 'time', 'get_garrisons_at']
+  consts: ['Владение исчезло или уже захвачено.', 'type', 'Это владение имеет неизвестный тип.', 'expires_at', 'vk_id']
+
+L3203: handle_estate_card.<genexpr>(.0) [98b]
+  names: ['sum', 'values']
+  consts: ['army']
+
+L3207: handle_estate_card.<genexpr>(.0) [60b]
+  names: []
+  consts: ['carrier']
+
+L3228: handle_estate_card.<genexpr>(.0) [84b]
+  names: []
+  consts: [0, ' ×']
+
+L3238: __annotate__(format) [40b]
+  names: ['Message']
+  consts: [2, 'message', 'return']
+
+L3238: send_estates_menu(message, player) [1814b]
+  names: ['game.estates', 'TYPE_BY_CODE', 'attack_power', 'estate_income', 'db', 'get_estates', 'get_army', 'join', 'items', 'get_own_garrisons']
+  consts: [0, 'vk_id', ', ', 'пока никаких', 'army']
+
+L3249: send_estates_menu.<genexpr>(.0) [78b]
+  names: ['RESOURCE_TITLES']
+  consts: [' +', 'g', '/ч']
+
+L3283: __annotate__(format) [40b]
+  names: ['Message']
+  consts: [2, 'message', 'return']
+
+L3283: try_capture(message, player, tier) [1104b]
+  names: ['game.estates', 'TYPE_BY_CODE', 'attack_power', 'format_capture', 'resolve_capture', 'random', 'db', 'get_army', 'sum', 'values']
+  consts: [0, 'vk_id', 'Нужно хотя бы ', ' воинов для такого похода.', 'losses']
+
+L3310: __annotate__(format) [52b]
+  names: ['Message', 'str']
+  consts: [2, 'message', 'code', 'return']
+
+L3310: try_research(message, player, code) [1306b]
+  names: ['SCIENCE_BY_CODE', 'db', 'get_sciences', 'get_levels', 'get_player', 'answer', 'title', 'get_research', 'sp', 'spend_science_points']
+  consts: ['vk_id', '«', '» уже изучено.', 'kapishche', 'level']
+
+L3339: __annotate__(format) [28b]
+  names: []
+  consts: [2, 'return']
+
+L3339: build_sweeper() [444b]
+  names: ['db', 'finish_buildings_due', 'int', 'time', 'items', 'join', 'notify', 'Exception', 'log', 'exception']
+  consts: [True, ', ', '🔨 Стройка завершена: ', '!', 'build_sweeper error: %s']
+
+L3344: build_sweeper.<genexpr>(.0) [80b]
+  names: ['BUILDING_BY_CODE', 'title']
+  consts: []
+
+L3351: __annotate__(format) [28b]
+  names: []
+  consts: [2, 'return']
+
+L3351: training_sweeper() [586b]
+  names: ['game.units', 'ru_name', 'db', 'finish_trainings_due', 'int', 'time', 'get_player', 'NATIONS', 'get', 'notify']
+  consts: [0, 'nation', 'units', '⚔ Тренировка окончена: ', ' × ']
+
+L3366: __annotate__(format) [28b]
+  names: []
+  consts: [2, 'return']
+
+L3366: research_sweeper() [440b]
+  names: ['db', 'finish_researches_due', 'int', 'time', 'SCIENCE_BY_CODE', 'notify', 'title', 'effect', 'Exception', 'log']
+  consts: [True, '📜 Изучение «', '» завершено: ', '!', 'research_sweeper error: %s']
+
+L3378: __annotate__(format) [28b]
+  names: []
+  consts: [2, 'return']
+
+L3378: expedition_sweeper() [974b]
+  names: ['game.kurgans', 'TIERS', 'format_report', 'resolve_expedition', 'db', 'finish_expeditions_due', 'int', 'time', 'next', 'get']
+  consts: [0, 'vk_id', 'army', 'kleti', 'level']
+
+L3386: expedition_sweeper.<genexpr>(.0) [90b]
+  names: ['tier']
+  consts: ['tier']
+
+L3402: __annotate__(format) [28b]
+  names: []
+  consts: [2, 'return']
+
+L3402: scout_sweeper() [404b]
+  names: ['db', 'finish_scouts_due', 'int', 'time', 'build_scout_report', 'notify', 'Exception', 'log', 'exception', 'asyncio']
+  consts: [True, 'scout_sweeper error: %s']
+
+L3414: __annotate__(format) [52b]
+  names: ['Message', 'str']
+  consts: [2, 'message', 'raw', 'return']
+
+L3414: handle_clan(message, player, raw) [7302b]
+  names: ['split', 'len', 'strip', 're', 'fullmatch', 'answer', 'db', 'get_member_clan', 'tick', 'collect']
+  consts: [1, '', 'создать', '[0-9A-Za-zА-Яа-яЁё\\- ]{3,24}', 'Имя братчины: 3–24 символа (буквы, цифры, дефис).']
+
+L3547: handle_clan.<genexpr>(.0) [64b]
+  names: []
+  consts: []
+
+L3548: handle_clan.<genexpr>(.0) [102b]
+  names: ['RESOURCE_TITLES', 'lower']
+  consts: [' ']
+
+L3554: handle_clan.<genexpr>(.0) [48b]
+  names: []
+  consts: [' = ', ' - ?']
+
+L3595: handle_clan.<genexpr>(.0) [86b]
+  names: ['RESOURCE_TITLES']
+  consts: [': ']
+
+L3617: __annotate__(format) [36b]
+  names: ['Message']
+  consts: [2, 'message']
+
+L3617: message_answer_clan_busy(message) [68b]
+  names: ['answer']
+  consts: ['Ты уже в другой братчине.']
+
+L3621: __annotate__(format) [52b]
+  names: ['int', 'str']
+  consts: [2, 'clan_id', 'text', 'return']
+
+L3621: notify_clan_members(clan_id, text) [134b]
+  names: ['db', 'clan_member_ids', 'notify']
+  consts: []
+
+L3626: __annotate__(format) [28b]
+  names: []
+  consts: [2, 'return']
+
+L3626: backup_sweeper() [500b]
+  names: ['pathlib', 'Path', 'mkdir', 'time', 'strftime', 'db', 'backup_to', 'str', 'sorted', 'glob']
+  consts: [0, 'data/backups', True, '%Y%m%d_%H%M', 'game_']
+
+L3643: __annotate__(format) [48b]
+  names: ['int', 'list']
+  consts: [2, 'limit', 'return']
+
+L3643: top_players(limit) [482b]
+  names: ['game.ranks', 'compute_rating', 'title_for', 'db', 'get_players_ids', 'get_player', 'get_levels', 'get_sciences', 'append', 'sort']
+  consts: [0, 'vk_id', 'city', 'city_name', 'Новое городище']
+
+L3660: top_players.<lambda>(r) [22b]
+  names: []
+  consts: ['rating']
+
+L3664: __annotate__(format) [28b]
+  names: []
+  consts: [2, 'return']
+
+L3664: events_sweeper() [1332b]
+  names: ['game', 'events', 'game.ranks', 'compute_rating', 'int', 'time', 'db', 'get_players_ids', 'random', 'get_player']
+  consts: [0, 0.25, 'kleti', 'level', 'UPDATE players SET silver = silver + ? WHERE vk_id = ?']
+
+L3703: __annotate__(format) [28b]
+  names: []
+  consts: [2, 'return']
+
+L3703: transfer_sweeper() [1078b]
+  names: ['db', 'finish_transfers_due', 'int', 'time', 'get_city_at', 'apply_loot', 'notify', 'join', 'items', 'get_player']
+  consts: [True, 'x', 'y', 'vk_id', 'vk_from']
+
+L3715: transfer_sweeper.<genexpr>(.0) [68b]
+  names: []
+  consts: [' +']
+
+L3726: __annotate__(format) [28b]
+  names: []
+  consts: [2, 'return']
+
+L3726: raid_sweeper() [2240b]
+  names: ['game', 'raids', 'int', 'time', 'db', 'get_players_ids', 'MIN_PLAYER_AGE_HOURS', 'scrolls', 'is_active', 'get_player']
+  consts: [0, 'shield', 'map_x', 'map_y', 'city_name']
+
+L3745: raid_sweeper.<genexpr>(.0) [50b]
+  names: []
+  consts: ['level']
+
+L3783: __annotate__(format) [28b]
+  names: []
+  consts: [2, 'return']
+
+L3783: main() [638b]
+  names: ['db', 'init_db', 'build_sweeper', 'training_sweeper', 'research_sweeper', 'expedition_sweeper', 'raid_sweeper', 'scout_sweeper', 'march_sweeper', 'transfer_sweeper']
+  consts: ['Бот запущен, слушаю события...', 'return_exceptions', True]
+
+L3803: ShimMsg() [72b]
+  names: ['__name__', '__module__', '__qualname__', '__firstlineno__', '__init__', 'answer', '__static_attributes__', '__classdictcell__']
+  consts: ['ShimMsg', 3803]
+
+L3804: ShimMsg.__annotate__(format) [38b]
+  names: ['int', 'str']
+  consts: [2, 'from_id', 'text']
+
+L3804: ShimMsg.__init__(self, from_id, text) [42b]
+  names: ['from_id', 'text', 'peer_id']
+  consts: []
+
+L3809: ShimMsg.__annotate__(format) [56b]
+  names: ['str']
+  consts: [2, 'text', 'keyboard', 'return']
+
+L3809: ShimMsg.answer(self, text, keyboard) [248b]
+  names: ['from_id', 'int', 'time', 'bot', 'api', 'messages', 'send']
+  consts: ['peer_id', 'message', 'random_id', 1000, 'keyboard']
+
+L3820: __annotate__(format) [28b]
+  names: []
+  consts: [2, 'return']
+
+L3820: poll_loop() [2032b]
+  names: ['bot', 'api', 'groups', 'get_long_poll_server', 'int', 'os', 'environ', 'get', 'server', 'key']
+  consts: ['VK_GROUP_ID', 'polling own loop at %s ts=%s', '?act=a_check&key=', '&ts=', '&wait=25']
+
+L1: __annotate__(format) [126b]
+  names: ['__conditional_annotations__', 'dict', 'set', 'str']
+  consts: [2, '_last_msg', '_processed_event_ids']
+

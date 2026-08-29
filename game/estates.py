@@ -1,0 +1,135 @@
+import random
+from dataclasses import dataclass
+
+from game.units import UNIT_BY_CODE
+
+
+@dataclass(frozen=True)
+class EstateType:
+    code: str
+    title: str
+    resource: str
+    prod_per_tier: float
+    desc: str
+
+
+ESTATE_TYPES = [
+    EstateType("kop", "Копь", "gold", 8.0, "Древнее копьё: приносит золото главному городу."),
+    EstateType("vyrubka", "Вырубка", "wood", 10.0, "Лесная делянка даёт дерево."),
+    EstateType("pastbische", "Пастбище", "grain", 12.0, "Стада снабжают город едой."),
+    EstateType("kamenolomnya", "Каменоломня", "stone", 9.0, "Каменистый склон даёт камень."),
+    EstateType("shtolnya", "Штольня", "iron", 7.0, "Рудная жила даёт железо."),
+    EstateType("varnitsa", "Варница", "silver", 0.8, "Редкая варница добывает серебро."),
+    EstateType("solyanaya_varnitsa", "Соляная варница", "silver", 0.3, "Старое название редкого серебряного промысла."),
+]
+
+TYPE_BY_CODE = {e.code: e for e in ESTATE_TYPES}
+
+
+@dataclass(frozen=True)
+class CaptureTier:
+    tier: int
+    title: str
+    sec: int
+    min_army: int
+    guard: tuple
+    win_loss: tuple
+    fail_loss: tuple
+
+
+CAPTURE_TIERS = [
+    CaptureTier(1, "Сторожевой стан", 240, 4, (40, 80), (1, 2), (2, 3)),
+    CaptureTier(2, "Укреплённый острог", 420, 8, (90, 160), (1, 3), (3, 5)),
+    CaptureTier(3, "Разбойничье гнездо", 600, 14, (180, 320), (2, 4), (4, 7)),
+]
+
+TIER_BY_N = {i + 1: t for i, t in enumerate(CAPTURE_TIERS)}
+
+
+def attack_power(army: dict, learned: set | None = None, artefact_attack: float = 1.0) -> float:
+    from game.sciences import attack_multiplier
+
+    power = 0.0
+    for code, cnt in army.items():
+        u = UNIT_BY_CODE.get(code)
+        if u is None or u.attack is None or cnt <= 0:
+            continue
+        avg = (u.attack[0] + u.attack[1]) / 2
+        power += avg * cnt * (u.health / 10)
+    if learned:
+        power *= attack_multiplier(learned)
+    power *= artefact_attack
+    return round(power)
+
+
+def max_estates(gorodishe_level: int) -> int:
+    return max(0, gorodishe_level - 1)
+
+
+def resolve_capture(tier: CaptureTier, army: dict, learned: set | None = None) -> dict:
+    """Жребий боя за владение."""
+    power = attack_power(army, learned)
+    guard = random.randint(*tier.guard)
+    won = power >= guard
+
+    report = {
+        "tier": tier.tier,
+        "title": tier.title,
+        "won": won,
+        "power": power,
+        "guard": guard,
+        "losses": {},
+    }
+    budget = random.randint(*(tier.win_loss if won else tier.fail_loss))
+    combat = [c for c, n in army.items() if n > 0 and c in UNIT_BY_CODE and UNIT_BY_CODE[c].attack]
+    random.shuffle(combat)
+    for code in combat:
+        take = min(army[code], budget)
+        if take > 0:
+            report["losses"][code] = take
+            budget -= take
+        if budget <= 0:
+            break
+    return report
+
+
+def resolve_player_capture(tier: CaptureTier, army: dict, defender: dict, learned: set | None = None) -> dict:
+    """Рассчитывает бой атакующего с гарнизоном/владельцем."""
+    power = attack_power(army, learned)
+    guard = attack_power(defender)
+    won = power >= max(1, guard)
+    loss_range = tier.win_loss if won else tier.fail_loss
+    budget = random.randint(*loss_range)
+    losses = {}
+    for code, count in army.items():
+        if budget <= 0:
+            break
+        if code in UNIT_BY_CODE and UNIT_BY_CODE[code].attack and count > 0:
+            lost = min(count, budget)
+            losses[code] = lost
+            budget -= lost
+    return {"won": won, "power": power, "guard": guard, "losses": losses}
+
+
+def format_capture(report: dict, estate_title: str | None) -> str:
+    title = estate_title or "владение"
+    verdict = (
+        f"⚔ Ватага разбита! «{title}» теперь работает на тебя."
+        if report["won"]
+        else f"⚔ Оборона владения оказалась крепче ({report['power']} против {report['guard']}). Отряд отступил."
+    )
+    lines = [f"Поход на «{title}»:", f"  {verdict}"]
+    if report["losses"]:
+        from game.units import ru_name
+        lost = ", ".join(f"{ru_name(code)} −{v}" for code, v in report["losses"].items())
+        lines.append(f"  ⚰ Потери: {lost}")
+    return "\n".join(lines)
+
+
+def estate_income(estates: list) -> dict:
+    out = {}
+    for estate in estates:
+        e = TYPE_BY_CODE[estate["type"]]
+        per_hour = e.prod_per_tier * estate["tier"]
+        out[e.resource] = round(out.get(e.resource, 0) + per_hour, 2)
+    return out

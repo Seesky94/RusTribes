@@ -1,0 +1,25 @@
+import asyncio
+import json
+import tempfile
+from pathlib import Path
+
+import db
+from game.kurgans import TIERS, resolve_expedition
+
+
+def test_expedition_report_uses_sent_army():
+    report = resolve_expedition(TIERS[0], {"melee": 3, "carrier": 2}, 1)
+    assert report["carry"] >= 350
+    assert all(value >= 0 for value in report["losses"].values())
+
+
+def test_expedition_schema_has_single_id_column():
+    text = Path("db.py").read_text(encoding="utf-8")
+    schema = text.split("_CREATE_EXPEDITIONS =", 1)[1].split('"""', 2)[1]
+    assert schema.count("id INTEGER PRIMARY KEY") == 1
+
+
+def test_route_aliases_are_present():
+    text = Path("main.py").read_text(encoding="utf-8")
+    assert 'raw.startswith("⏳ текущие дела")' in text
+    assert '"🏞 владения"' in text or '"🏞 владения"' in text

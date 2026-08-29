@@ -1,0 +1,72 @@
+import random
+
+from game.units import UNIT_BY_CODE
+
+RAID_CHECK_INTERVAL_SEC = 600
+RAID_CHANCE_PER_CHECK = 0.01
+MIN_PLAYER_AGE_HOURS = 2
+TRAVEL_SEC = (300, 900)
+DEFEAT_LOOT_SHARE = 0.15
+DEFEAT_TROOP_SHARE = 0.15
+VICTORY_TROOP_SHARE = 0.08
+SILVER_TROPHY_CHANCE = 0.30
+
+
+def roll_raid_power(building_levels_total: int) -> int:
+    lo = 20 + 10 * building_levels_total
+    hi = 60 + 20 * building_levels_total
+    return random.randint(lo, hi)
+
+
+def defense_power(army: dict, chastokol_level: int, artefact_defense: float = 1.0,
+                  detinets_level: int = 0, learned: set | None = None) -> float:
+    from game.sciences import defense_multiplier, health_multiplier
+    power = 0.0
+    for code, cnt in army.items():
+        u = UNIT_BY_CODE.get(code)
+        if u is None or cnt <= 0:
+            continue
+        power += u.health * cnt * (1 + avg_attack(u) / 10)
+    power *= health_multiplier(learned or set())
+    power *= (1 + 0.06 * chastokol_level)
+    power *= (1 + 0.04 * detinets_level)
+    power *= defense_multiplier(learned or set())
+    return round(power * artefact_defense)
+
+
+def avg_attack(u) -> float:
+    if u.attack is None:
+        return 0
+    return (u.attack[0] + u.attack[1]) / 2
+
+
+def resolve_raid(raid_power: float, defense: float) -> dict:
+    won = defense >= raid_power
+    return {
+        "raid_power": round(raid_power),
+        "defense": round(defense),
+        "won": won,
+        "loot_share": 0 if won else DEFEAT_LOOT_SHARE,
+        "troop_share": VICTORY_TROOP_SHARE if won else DEFEAT_TROOP_SHARE,
+        "silver_trophy": bool(won and random.random() < SILVER_TROPHY_CHANCE),
+    }
+
+
+def format_raid(report: dict, city_name: str) -> str:
+    if report["won"]:
+        lines = [
+            f"🛡 Нападение на «{city_name}» отбито!",
+            f"  Наши: {report['defense']} против ватаги {report['raid_power']}.",
+        ]
+        if report["silver_trophy"]:
+            lines.append("  💠 В догонку враги обронили серебро (+1).")
+        if report["troop_share"] > 0:
+            lines.append(f"  Раненых немного (~{int(report['troop_share'] * 100)}% войска).")
+    else:
+        lines = [
+            f"🔥 «{city_name}» не устоял!",
+            f"  Ватага {report['raid_power']} смяла оборону {report['defense']}.",
+            f"  Разграблено ~{int(report['loot_share'] * 100)}% казны, потеряно ~{int(report['troop_share'] * 100)}% войска.",
+            "  Строй Частокол и держи больше войска дома.",
+        ]
+    return "\n".join(lines)

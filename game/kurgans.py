@@ -1,0 +1,130 @@
+import random
+from dataclasses import dataclass
+
+from game.artefacts import ARTEFACT_BY_CODE, drop_artefact
+from game.buildings import storage_cap
+
+
+@dataclass(frozen=True)
+class KurganTier:
+    tier: int
+    title: str
+    desc: str
+    sec: int
+    min_army: int
+    silver: tuple
+    loot_res: tuple
+    loot_min: int
+    loot_max: int
+    obereg_chance: float
+    loss_chance: float
+    loss_max: int
+
+
+TIERS = [
+    KurganTier(
+        1, "Мелкий курган", "Потревоженный холм у дороги.",
+        300, 3, (0, 1), ("wood", "grain", "stone", "gold"), 60, 160,
+        0.12, 0.18, 1,
+    ),
+    KurganTier(
+        2, "Старое городище", "Валы забытого племени хранят богатство.",
+        600, 6, (1, 2), ("wood", "grain", "stone", "iron", "gold"), 120, 320,
+        0.22, 0.30, 2,
+    ),
+    KurganTier(
+        3, "Царский курган", "Под ними спят князья с золотыми гривнами.",
+        900, 10, (1, 3), ("wood", "grain", "stone", "iron", "gold"), 220, 550,
+        0.35, 0.42, 3,
+    ),
+]
+
+TIER_BY_N = {i + 1: t for i, t in enumerate(TIERS)}
+
+BASE_CARRY = 350
+CARRY_PER_CARRIER = 120
+
+
+def carry_capacity(army: dict, carry_mult: float = 1.0) -> int:
+    return int((BASE_CARRY + army.get("carrier", 0) * CARRY_PER_CARRIER) * carry_mult)
+
+
+def _pick_losses(army: dict, tier: KurganTier) -> dict:
+    combat = {
+        code: cnt
+        for code, cnt in army.items()
+        if code in ("melee", "cavalry", "ranged", "flying") and cnt > 0
+    }
+    losses = {}
+    budget = random.randint(1, tier.loss_max)
+    codes = list(combat.keys())
+    random.shuffle(codes)
+    for code in codes:
+        take = min(combat[code], budget)
+        if take > 0:
+            losses[code] = take
+            budget -= take
+        if budget <= 0:
+            break
+    return losses
+
+
+def resolve_expedition(tier: KurganTier, army: dict, kleti_level: int,
+                       carry_mult: float = 1.0) -> dict:
+    """Бросает жребий по итогам экспедиции. Возвращает отчёт."""
+    report = {
+        "tier": tier.tier,
+        "title": tier.title,
+        "silver": 0,
+        "resources": {},
+        "artefact": None,
+        "losses": {},
+        "carry": carry_capacity(army, carry_mult),
+    }
+
+    report["silver"] = random.randint(*tier.silver)
+
+    cap = min(report["carry"], storage_cap(kleti_level))
+    room = cap
+    for r in tier.loot_res:
+        if room <= 0:
+            break
+        # Золото — гарантированная часть клада, но в пределах общего обоза.
+        amount = min(random.randint(tier.loot_min, tier.loot_max), room)
+        room -= amount
+        report["resources"][r] = amount
+    if "gold" in tier.loot_res and "gold" not in report["resources"] and report["carry"] > 0:
+        report["resources"]["gold"] = 1
+
+    report["artefact"] = drop_artefact(tier.tier)
+
+    if len(army) < tier.min_army or sum(army.values()) < tier.min_army * 2:
+        if random.random() < tier.loss_chance + 0.15:
+            report["losses"] = _pick_losses(army, tier)
+    elif random.random() < tier.loss_chance:
+        report["losses"] = _pick_losses(army, tier)
+
+    return report
+
+
+def format_report(report: dict, ru_names: dict | None = None) -> str:
+    from game.units import RU_FALLBACK
+
+    names = ru_names or RU_FALLBACK
+    lines = [f"⛏ Экспедиция вернулась из «{report['title']}»:"]
+    if report["silver"]:
+        lines.append(f"  💠 Серебро: {report['silver']}")
+    if report["resources"]:
+        names_res = {"wood": "дерево", "grain": "еда", "stone": "камень",
+                     "iron": "железо", "gold": "золото"}
+        loot = ", ".join(f"{names_res[r]} +{v}" for r, v in report["resources"].items())
+        lines.append(f"  📦 Добыча: {loot}")
+    if report.get("artefact"):
+        a = ARTEFACT_BY_CODE[report["artefact"]]
+        lines.append(f"  🧿 Найден «{a.title}»! ({a.desc}, навсегда)")
+    if report["losses"]:
+        lost = ", ".join(f"{names.get(code, code)} -{v}" for code, v in report["losses"].items())
+        lines.append(f"  ⚰ Потери в стычке со сторожами: {lost}")
+    if not report["silver"] and not report["resources"]:
+        lines.append("  Курган оказался пустым...")
+    return "\n".join(lines)

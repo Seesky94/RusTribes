@@ -1,0 +1,1805 @@
+import json
+import random
+import time
+
+import aiosqlite
+
+from game.nations import START_RESOURCES
+from game.buildings import BUILDINGS
+
+DB_PATH = "data/game.db"
+
+_CREATE_PLAYERS = """
+CREATE TABLE IF NOT EXISTS players (
+    vk_id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    nation TEXT NOT NULL,
+    gold INTEGER NOT NULL,
+    wood INTEGER NOT NULL,
+    grain INTEGER NOT NULL,
+    stone INTEGER NOT NULL,
+    iron INTEGER NOT NULL,
+    silver INTEGER NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+"""
+
+_CREATE_BUILDINGS = """
+CREATE TABLE IF NOT EXISTS buildings (
+    vk_id INTEGER NOT NULL,
+    code TEXT NOT NULL,
+    level INTEGER NOT NULL DEFAULT 0,
+    target_level INTEGER,
+    ready_at INTEGER,
+    PRIMARY KEY (vk_id, code)
+);
+"""
+
+_CREATE_ARMIES = """
+CREATE TABLE IF NOT EXISTS armies (
+    vk_id INTEGER NOT NULL,
+    slot TEXT NOT NULL,
+    count INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (vk_id, slot)
+);
+"""
+
+_CREATE_TRAININGS = """
+CREATE TABLE IF NOT EXISTS trainings (
+    vk_id INTEGER PRIMARY KEY,
+    slot TEXT NOT NULL,
+    count INTEGER NOT NULL,
+    ready_at INTEGER NOT NULL
+);
+"""
+
+_CREATE_SCIENCES = """
+CREATE TABLE IF NOT EXISTS sciences (
+    vk_id INTEGER NOT NULL,
+    code TEXT NOT NULL,
+    PRIMARY KEY (vk_id, code)
+);
+"""
+
+_CREATE_RESEARCHES = """
+CREATE TABLE IF NOT EXISTS researches (
+    vk_id INTEGER PRIMARY KEY,
+    code TEXT NOT NULL,
+    ready_at INTEGER NOT NULL
+);
+"""
+
+_CREATE_EXPEDITIONS = """
+CREATE TABLE IF NOT EXISTS expeditions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    vk_id INTEGER NOT NULL,
+    tier INTEGER NOT NULL,
+    ready_at INTEGER NOT NULL,
+    army_json TEXT NOT NULL DEFAULT '{}',
+    x INTEGER,
+    y INTEGER
+);
+"""
+
+_CREATE_ARTEFACTS = """
+CREATE TABLE IF NOT EXISTS artefacts (
+    vk_id INTEGER NOT NULL,
+    code TEXT NOT NULL,
+    count INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (vk_id, code)
+);
+"""
+
+_CREATE_ESTATES = """
+CREATE TABLE IF NOT EXISTS estates (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    vk_id INTEGER NOT NULL,
+    type TEXT NOT NULL,
+    tier INTEGER NOT NULL,
+    x INTEGER,
+    y INTEGER,
+    expires_at INTEGER,
+    garrison_json TEXT NOT NULL DEFAULT '{}'
+);
+"""
+
+_CREATE_RAIDS = """
+CREATE TABLE IF NOT EXISTS raids (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    vk_id INTEGER NOT NULL,
+    power INTEGER NOT NULL,
+    arrive_at INTEGER NOT NULL
+);
+"""
+
+_CREATE_SCOUTS = """
+CREATE TABLE IF NOT EXISTS scouts (
+    vk_id INTEGER PRIMARY KEY,
+    x INTEGER NOT NULL,
+    y INTEGER NOT NULL,
+    ready_at INTEGER NOT NULL
+);
+"""
+
+_CREATE_MARCHES = """
+CREATE TABLE IF NOT EXISTS marches (
+    vk_id INTEGER PRIMARY KEY,
+    x INTEGER NOT NULL,
+    y INTEGER NOT NULL,
+    army_json TEXT NOT NULL,
+    ready_at INTEGER NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'attack'
+);
+"""
+
+_CREATE_TRANSFERS = """
+CREATE TABLE IF NOT EXISTS transfers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    vk_from INTEGER NOT NULL,
+    x INTEGER NOT NULL,
+    y INTEGER NOT NULL,
+    res_json TEXT NOT NULL,
+    ready_at INTEGER NOT NULL
+);
+"""
+
+_CREATE_CLANS = """
+CREATE TABLE IF NOT EXISTS clans (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE,
+    leader_vk_id INTEGER NOT NULL,
+    gold INTEGER NOT NULL DEFAULT 0,
+    wood INTEGER NOT NULL DEFAULT 0,
+    grain INTEGER NOT NULL DEFAULT 0,
+    stone INTEGER NOT NULL DEFAULT 0,
+    iron INTEGER NOT NULL DEFAULT 0,
+    silver INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+"""
+
+_CREATE_CLAN_MEMBERS = """
+CREATE TABLE IF NOT EXISTS clan_members (
+    vk_id INTEGER PRIMARY KEY,
+    clan_id INTEGER NOT NULL,
+    joined_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+"""
+
+_CREATE_BUFFS = """
+CREATE TABLE IF NOT EXISTS buffs (
+    vk_id INTEGER NOT NULL,
+    code TEXT NOT NULL,
+    until INTEGER NOT NULL,
+    PRIMARY KEY (vk_id, code)
+);
+"""
+
+_CREATE_ACHIEVEMENTS = """
+CREATE TABLE IF NOT EXISTS achievements (
+    vk_id INTEGER NOT NULL,
+    code TEXT NOT NULL,
+    earned_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (vk_id, code)
+);
+"""
+
+_CREATE_GARRISONS = """
+CREATE TABLE IF NOT EXISTS garrisons (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner_vk_id INTEGER NOT NULL,
+    x INTEGER NOT NULL,
+    y INTEGER NOT NULL,
+    army_json TEXT NOT NULL
+);
+"""
+
+_CREATE_SPIES = """
+CREATE TABLE IF NOT EXISTS spies (
+    vk_id INTEGER PRIMARY KEY,
+    x INTEGER NOT NULL,
+    y INTEGER NOT NULL,
+    ready_at INTEGER NOT NULL
+);
+"""
+
+_CREATE_RALLIES = """
+CREATE TABLE IF NOT EXISTS rallies (
+    clan_id INTEGER PRIMARY KEY,
+    x INTEGER NOT NULL,
+    y INTEGER NOT NULL,
+    initiator_vk_id INTEGER NOT NULL,
+    arrive_at INTEGER NOT NULL,
+    contributions_json TEXT NOT NULL DEFAULT '[]'
+);
+"""
+
+_CREATE_PATROLS = """
+CREATE TABLE IF NOT EXISTS patrols (
+    vk_id INTEGER PRIMARY KEY,
+    x INTEGER NOT NULL,
+    y INTEGER NOT NULL,
+    ready_at INTEGER NOT NULL
+);
+"""
+
+_CREATE_NOTIFICATIONS = """
+CREATE TABLE IF NOT EXISTS notifications (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    vk_id INTEGER NOT NULL,
+    text TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    is_read INTEGER NOT NULL DEFAULT 0
+);
+"""
+
+_CREATE_MARKET_ORDERS = """
+CREATE TABLE IF NOT EXISTS market_orders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    seller_vk_id INTEGER NOT NULL,
+    resource TEXT NOT NULL,
+    amount INTEGER NOT NULL CHECK(amount > 0),
+    remaining INTEGER NOT NULL CHECK(remaining >= 0),
+    price INTEGER NOT NULL CHECK(price > 0),
+    created_at INTEGER NOT NULL
+);
+"""
+
+_CREATE_RAID_LOG = """
+CREATE TABLE IF NOT EXISTS raid_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    vk_id INTEGER NOT NULL,
+    target_vk_id INTEGER NOT NULL,
+    x INTEGER NOT NULL,
+    y INTEGER NOT NULL,
+    ts INTEGER NOT NULL
+);
+"""
+
+_CREATE_DISCOVERIES = """
+CREATE TABLE IF NOT EXISTS discoveries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    vk_id INTEGER NOT NULL,
+    x INTEGER NOT NULL,
+    y INTEGER NOT NULL,
+    tier INTEGER NOT NULL,
+    found_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+"""
+
+
+def _default_levels() -> dict:
+    levels = {b.code: {"level": 0, "target_level": None, "ready_at": None} for b in BUILDINGS}
+    levels["gorodishe"]["level"] = 1
+    levels["izby"]["level"] = 1
+    return levels
+
+
+async def init_db() -> None:
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute("PRAGMA journal_mode=WAL")
+        await db.execute(_CREATE_PLAYERS)
+        await db.execute(_CREATE_BUILDINGS)
+        await db.execute(_CREATE_ARMIES)
+        await db.execute(_CREATE_TRAININGS)
+        await db.execute(_CREATE_SCIENCES)
+        await db.execute(_CREATE_RESEARCHES)
+        await db.execute(_CREATE_EXPEDITIONS)
+        await db.execute(_CREATE_ARTEFACTS)
+        await db.execute(_CREATE_ESTATES)
+        await db.execute(_CREATE_RAIDS)
+        await db.execute(_CREATE_SCOUTS)
+        await db.execute(_CREATE_MARCHES)
+        await db.execute(_CREATE_TRANSFERS)
+        await db.execute(_CREATE_CLANS)
+        await db.execute(_CREATE_CLAN_MEMBERS)
+        await db.execute(_CREATE_BUFFS)
+        await db.execute(_CREATE_ACHIEVEMENTS)
+        await db.execute(_CREATE_GARRISONS)
+        await db.execute(_CREATE_SPIES)
+        await db.execute(_CREATE_RALLIES)
+        await db.execute(_CREATE_PATROLS)
+        await db.execute(_CREATE_DISCOVERIES)
+        await db.execute(_CREATE_MARKET_ORDERS)
+        await db.execute(_CREATE_RAID_LOG)
+        await db.execute(_CREATE_NOTIFICATIONS)
+        await _cleanup_estate_location_overflow(db)
+        await _thin_wild_estates(db)
+        cur = await db.execute("PRAGMA table_info(players)")
+        cols = {row[1] for row in await cur.fetchall()}
+        if "last_tick" not in cols:
+            await db.execute("ALTER TABLE players ADD COLUMN last_tick INTEGER")
+        if "city_name" not in cols:
+            await db.execute("ALTER TABLE players ADD COLUMN city_name TEXT")
+        if "menu" not in cols:
+            await db.execute("ALTER TABLE players ADD COLUMN menu TEXT DEFAULT 'main'")
+        if "map_x" not in cols:
+            await db.execute("ALTER TABLE players ADD COLUMN map_x INTEGER")
+        if "map_y" not in cols:
+            await db.execute("ALTER TABLE players ADD COLUMN map_y INTEGER")
+        if "quest_step" not in cols:
+            await db.execute(
+                "ALTER TABLE players ADD COLUMN quest_step INTEGER NOT NULL DEFAULT 0"
+            )
+        if "expeditions_done" not in cols:
+            await db.execute(
+                "ALTER TABLE players ADD COLUMN expeditions_done INTEGER NOT NULL DEFAULT 0"
+            )
+        if "wins" not in cols:
+            await db.execute("ALTER TABLE players ADD COLUMN wins INTEGER NOT NULL DEFAULT 0")
+        if "last_daily" not in cols:
+            await db.execute("ALTER TABLE players ADD COLUMN last_daily TEXT")
+        if "daily_streak" not in cols:
+            await db.execute(
+                "ALTER TABLE players ADD COLUMN daily_streak INTEGER NOT NULL DEFAULT 0"
+            )
+        cur = await db.execute("PRAGMA table_info(marches)")
+        mcols = {row[1] for row in await cur.fetchall()}
+        if mcols and "kind" not in mcols:
+            await db.execute(
+                "ALTER TABLE marches ADD COLUMN kind TEXT NOT NULL DEFAULT 'attack'"
+            )
+        if "science_points" not in cols:
+            await db.execute(
+                "ALTER TABLE players ADD COLUMN science_points REAL NOT NULL DEFAULT 0"
+            )
+        cur = await db.execute("PRAGMA table_info(expeditions)")
+        ecols = {row[1] for row in await cur.fetchall()}
+        if ecols and "x" not in ecols:
+            await db.execute("ALTER TABLE expeditions ADD COLUMN x INTEGER")
+            await db.execute("ALTER TABLE expeditions ADD COLUMN y INTEGER")
+        # Старые установки имели expeditions с vk_id PRIMARY KEY.
+        # Пересоздаём только эту техническую таблицу, сохраняя активные походы.
+        if ecols and "id" not in ecols:
+            await db.execute("ALTER TABLE expeditions RENAME TO expeditions_legacy")
+            await db.execute(_CREATE_EXPEDITIONS)
+            await db.execute(
+                "INSERT INTO expeditions (vk_id, tier, ready_at, army_json, x, y) "
+                "SELECT vk_id, tier, ready_at, army_json, x, y FROM expeditions_legacy"
+            )
+            await db.execute("DROP TABLE expeditions_legacy")
+        if ecols and "army_json" not in ecols:
+            await db.execute("ALTER TABLE expeditions ADD COLUMN army_json TEXT NOT NULL DEFAULT '{}'")
+        cur = await db.execute("PRAGMA table_info(clans)")
+        ccols = {row[1] for row in await cur.fetchall()}
+        cur = await db.execute("PRAGMA table_info(clan_members)")
+        cmcols = {row[1] for row in await cur.fetchall()}
+        if cmcols and "role" not in cmcols:
+            await db.execute(
+                "ALTER TABLE clan_members ADD COLUMN role TEXT NOT NULL DEFAULT 'member'"
+            )
+        if "population_debt" not in cols:
+            await db.execute(
+                "ALTER TABLE players ADD COLUMN population_debt INTEGER NOT NULL DEFAULT 0"
+            )
+        # Строения, добавленные после регистрации игрока (например, Золотой
+        # прииск), раньше не имели строк в buildings — UPDATE постройки молча
+        # ничего не делал. Гарантируем строку на каждое здание каждого игрока.
+        for b in BUILDINGS:
+            await db.execute(
+                "INSERT OR IGNORE INTO buildings (vk_id, code, level) "
+                "SELECT vk_id, ?, 0 FROM players",
+                (b.code,),
+            )
+        cur = await db.execute("PRAGMA table_info(estates)")
+        ecols = {row[1] for row in await cur.fetchall()}
+        for name, definition in (("x", "INTEGER"), ("y", "INTEGER"), ("expires_at", "INTEGER"), ("garrison_json", "TEXT NOT NULL DEFAULT '{}'")):
+            if name not in ecols:
+                await db.execute(f"ALTER TABLE estates ADD COLUMN {name} {definition}")
+        if ccols and "detinets_level" not in ccols:
+            await db.execute(
+                "ALTER TABLE clans ADD COLUMN detinets_level INTEGER NOT NULL DEFAULT 0"
+            )
+        await db.commit()
+
+
+async def _cleanup_estate_location_overflow(db) -> int:
+    """Оставляет максимум три старейших активных владения в каждой локации 10×10."""
+    now = int(time.time())
+    cur = await db.execute(
+        "SELECT id, x, y FROM estates "
+        "WHERE x IS NOT NULL AND y IS NOT NULL "
+        "AND (expires_at IS NULL OR expires_at > ?) "
+        "ORDER BY id ASC",
+        (now,),
+    )
+    rows = await cur.fetchall()
+    kept: dict[tuple[int, int], int] = {}
+    remove: list[int] = []
+    for row in rows:
+        location = ((int(row[1]) // 10) * 10, (int(row[2]) // 10) * 10)
+        kept[location] = kept.get(location, 0) + 1
+        if kept[location] > 3:
+            remove.append(int(row[0]))
+    if remove:
+        await db.executemany("DELETE FROM estates WHERE id = ?", [(estate_id,) for estate_id in remove])
+        await db.commit()
+        import logging
+        logging.getLogger(__name__).info("estate overflow cleanup removed %d records", len(remove))
+    return len(remove)
+
+
+async def cleanup_estate_location_overflow() -> int:
+    async with aiosqlite.connect(DB_PATH) as db:
+        return await _cleanup_estate_location_overflow(db)
+
+
+WILD_ESTATE_BUDGET = 100
+
+
+async def _thin_wild_estates(db, cap: int = WILD_ESTATE_BUDGET) -> int:
+    """Дикие (не захваченные) владения не должны зарастать по всей карте.
+
+    Оставляем `cap` самых старых диких владений, свежие сверх квоты удаляем.
+    Захваченные игроками владения не трогаем.
+    """
+    now = int(time.time())
+    cur = await db.execute(
+        "SELECT id FROM estates WHERE vk_id = 0 "
+        "AND (expires_at IS NULL OR expires_at > ?) ORDER BY id ASC",
+        (now,),
+    )
+    ids = [int(row[0]) for row in await cur.fetchall()]
+    remove = ids[cap:]
+    if remove:
+        await db.executemany("DELETE FROM estates WHERE id = ?", [(i,) for i in remove])
+        await db.commit()
+        import logging
+        logging.getLogger(__name__).info("wild estates thinned: removed %d", len(remove))
+    return len(remove)
+
+
+async def backup_to(path: str) -> None:
+    import sqlite3
+
+    src = sqlite3.connect(DB_PATH)
+    dst = sqlite3.connect(path)
+    with dst:
+        src.backup(dst)
+    src.close()
+    dst.close()
+
+
+async def demolish_building(vk_id: int, code: str) -> tuple[dict, int] | None:
+    from game.buildings import BUILDING_BY_CODE, cost_for
+    levels = await get_levels(vk_id)
+    data = levels.get(code)
+    building = BUILDING_BY_CODE.get(code)
+    if not data or not building or code == "gorodishe" or data["level"] <= 0 or data.get("ready_at"):
+        return None
+    refund = {}
+    for level in range(1, data["level"] + 1):
+        for resource, amount in cost_for(building, level).items():
+            refund[resource] = refund.get(resource, 0) + int(amount * 0.8)
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute("UPDATE buildings SET level = 0, target_level = NULL, ready_at = NULL WHERE vk_id = ? AND code = ?", (vk_id, code))
+        await db.commit()
+    await apply_loot(vk_id, refund)
+    return refund, data["level"]
+
+
+async def degrade_random_building(vk_id: int) -> tuple | None:
+    """Сносит 1 уровень случайного здания (кроме Городища). Возвращает (код, новый уровень)."""
+    levels = await get_levels(vk_id)
+    candidates = [
+        code for code, d in levels.items()
+        if code != "gorodishe" and d["level"] >= 1 and d.get("ready_at") is None
+    ]
+    if not candidates:
+        return None
+    code = random.choice(candidates)
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            "UPDATE buildings SET level = level - 1 WHERE vk_id = ? AND code = ?",
+            (vk_id, code),
+        )
+        await db.commit()
+    new_levels = await get_levels(vk_id)
+    return code, new_levels[code]["level"]
+
+
+async def add_notification(vk_id: int, text: str) -> int:
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute(
+            "INSERT INTO notifications (vk_id, text, created_at) VALUES (?, ?, ?)",
+            (vk_id, text, int(time.time())),
+        )
+        await db.execute(
+            "DELETE FROM notifications WHERE vk_id = ? AND id NOT IN "
+            "(SELECT id FROM notifications WHERE vk_id = ? ORDER BY id DESC LIMIT 100)",
+            (vk_id, vk_id),
+        )
+        await db.commit()
+        return cur.lastrowid
+
+
+async def get_notifications(vk_id: int, limit: int = 20) -> list:
+    limit = max(1, min(limit, 100))
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "SELECT * FROM notifications WHERE vk_id = ? ORDER BY id DESC LIMIT ?",
+            (vk_id, limit),
+        )
+        return [dict(row) for row in await cur.fetchall()]
+
+
+async def mark_notifications_read(vk_id: int) -> None:
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute("UPDATE notifications SET is_read = 1 WHERE vk_id = ?", (vk_id,))
+        await db.commit()
+
+
+async def unread_notifications_count(vk_id: int) -> int:
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute(
+            "SELECT COUNT(*) FROM notifications WHERE vk_id = ? AND is_read = 0", (vk_id,)
+        )
+        return (await cur.fetchone())[0]
+
+
+async def clear_notifications(vk_id: int) -> None:
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute("DELETE FROM notifications WHERE vk_id = ?", (vk_id,))
+        await db.commit()
+
+
+async def get_player(vk_id: int):
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute("SELECT * FROM players WHERE vk_id = ?", (vk_id,))
+        return await cur.fetchone()
+
+
+async def create_player(vk_id: int, name: str, nation: str) -> None:
+    res = START_RESOURCES
+    now = int(time.time())
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            "INSERT INTO players (vk_id, name, nation, gold, wood, grain, stone, iron, silver,"
+            " last_tick, city_name, menu, science_points) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (vk_id, name, nation, res["gold"], res["wood"], res["grain"],
+             res["stone"], res["iron"], res["silver"], now, "Новое городище", "main",
+             __import__("game.nations", fromlist=["START_SCIENCE"]).START_SCIENCE),
+        )
+        for code, data in _default_levels().items():
+            await db.execute(
+                "INSERT INTO buildings (vk_id, code, level, target_level, ready_at)"
+                " VALUES (?, ?, ?, ?, ?)",
+                (vk_id, code, data["level"], data["target_level"], data["ready_at"]),
+            )
+        for slot, cnt in __import__("game.nations", fromlist=["STARTER_ARMY"]).STARTER_ARMY.items():
+            await db.execute(
+                "INSERT INTO armies (vk_id, slot, count) VALUES (?, ?, ?)",
+                (vk_id, slot, cnt),
+            )
+        await db.commit()
+
+
+async def get_levels(vk_id: int) -> dict:
+    """{code: {'level': int, 'target_level': int|None, 'ready_at': int|None}}"""
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "SELECT code, level, target_level, ready_at FROM buildings WHERE vk_id = ?",
+            (vk_id,),
+        )
+        rows = {r["code"]: dict(r) for r in await cur.fetchall()}
+    for code, data in _default_levels().items():
+        rows.setdefault(code, data)
+    return rows
+
+
+async def start_construction(vk_id: int, code: str, target_level: int, ready_at: int) -> None:
+    """UPSERT: раньше UPDATE молча терял стройку, если строки здания не было."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            "INSERT INTO buildings (vk_id, code, level, target_level, ready_at)"
+            " VALUES (?, ?, 0, ?, ?)"
+            " ON CONFLICT(vk_id, code) DO UPDATE SET target_level = ?, ready_at = ?",
+            (vk_id, code, target_level, ready_at, target_level, ready_at),
+        )
+        await db.commit()
+
+
+async def finish_constructions(vk_id: int, now: int) -> list:
+    """Завершает все постройки со истёкшим сроком. Возвращает список кодов."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "SELECT code, target_level FROM buildings"
+            " WHERE vk_id = ? AND ready_at IS NOT NULL AND ready_at <= ?",
+            (vk_id, now),
+        )
+        done = [(r["code"], r["target_level"]) for r in await cur.fetchall()]
+        for code, target in done:
+            await db.execute(
+                "UPDATE buildings SET level = ?, target_level = NULL, ready_at = NULL"
+                " WHERE vk_id = ? AND code = ?",
+                (target, vk_id, code),
+            )
+        await db.commit()
+    return [code for code, _ in done]
+
+
+async def spend_resources(vk_id: int, costs: dict) -> bool:
+    if not costs:
+        return True
+    sets = ", ".join(f"{res} = {res} - ?" for res in costs)
+    where = " AND ".join(f"{res} >= ?" for res in costs)
+    params = [*costs.values(), vk_id, *costs.values()]
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute(
+            f"UPDATE players SET {sets} WHERE vk_id = ? AND {where}", params
+        )
+        await db.commit()
+        return cur.rowcount > 0
+
+
+async def save_resources(vk_id: int, res: dict) -> None:
+    keys = list(res.keys())
+    sets = ", ".join(f"{k} = ?" for k in keys)
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            f"UPDATE players SET {sets}, last_tick = ? WHERE vk_id = ?",
+            [*res.values(), int(time.time()), vk_id],
+        )
+        await db.commit()
+
+
+async def get_army(vk_id: int) -> dict:
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute(
+            "SELECT slot, count FROM armies WHERE vk_id = ? AND count > 0", (vk_id,)
+        )
+        return {row[0]: row[1] for row in await cur.fetchall()}
+
+
+async def add_army(vk_id: int, slot: str, delta: int) -> None:
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            "INSERT INTO armies (vk_id, slot, count) VALUES (?, ?, MAX(0, ?))"
+            " ON CONFLICT(vk_id, slot) DO UPDATE SET count = MAX(0, count + ?)",
+            (vk_id, slot, delta, delta),
+        )
+        await db.commit()
+
+
+async def set_army(vk_id: int, army: dict) -> None:
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute("DELETE FROM armies WHERE vk_id = ?", (vk_id,))
+        for slot, count in army.items():
+            if count > 0:
+                await db.execute(
+                    "INSERT INTO armies (vk_id, slot, count) VALUES (?, ?, ?)",
+                    (vk_id, slot, count),
+                )
+        await db.commit()
+
+
+async def get_training(vk_id: int):
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute("SELECT * FROM trainings WHERE vk_id = ?", (vk_id,))
+        return await cur.fetchone()
+
+
+async def start_training(vk_id: int, slot: str, count: int, ready_at: int) -> None:
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            "INSERT INTO trainings (vk_id, slot, count, ready_at) VALUES (?, ?, ?, ?)"
+            " ON CONFLICT(vk_id) DO UPDATE SET slot = ?, count = ?, ready_at = ?",
+            (vk_id, slot, count, ready_at, slot, count, ready_at),
+        )
+        await db.commit()
+
+
+async def finish_trainings_due(now: int) -> list:
+    """Завершает все созревшие наймы. Возвращает [(vk_id, slot, count)]."""
+    out = []
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute("SELECT * FROM trainings WHERE ready_at <= ?", (now,))
+        rows = await cur.fetchall()
+        for r in rows:
+            await db.execute(
+                "INSERT INTO armies (vk_id, slot, count) VALUES (?, ?, ?)"
+                " ON CONFLICT(vk_id, slot) DO UPDATE SET count = count + ?",
+                (r["vk_id"], r["slot"], r["count"], r["count"]),
+            )
+            await db.execute("DELETE FROM trainings WHERE vk_id = ?", (r["vk_id"],))
+            out.append((r["vk_id"], r["slot"], r["count"]))
+        await db.commit()
+    return out
+
+
+async def finish_buildings_due(now: int) -> dict:
+    """Глобальное завершение строек. Возвращает {vk_id: [codes]}."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "SELECT vk_id, code, target_level FROM buildings"
+            " WHERE ready_at IS NOT NULL AND ready_at <= ?",
+            (now,),
+        )
+        rows = await cur.fetchall()
+        result = {}
+        for r in rows:
+            result.setdefault(r["vk_id"], []).append(r["code"])
+            await db.execute(
+                "UPDATE buildings SET level = ?, target_level = NULL, ready_at = NULL"
+                " WHERE vk_id = ? AND code = ?",
+                (r["target_level"], r["vk_id"], r["code"]),
+            )
+        await db.commit()
+    return result
+
+
+async def set_city_name(vk_id: int, name: str) -> None:
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute("UPDATE players SET city_name = ? WHERE vk_id = ?", (name, vk_id))
+        await db.commit()
+
+
+async def set_menu(vk_id: int, menu: str) -> None:
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute("UPDATE players SET menu = ? WHERE vk_id = ?", (menu, vk_id))
+        await db.commit()
+
+
+async def get_sciences(vk_id: int) -> set:
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute("SELECT code FROM sciences WHERE vk_id = ?", (vk_id,))
+        return {row[0] for row in await cur.fetchall()}
+
+
+async def learn_science(vk_id: int, code: str) -> None:
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute("INSERT OR IGNORE INTO sciences (vk_id, code) VALUES (?, ?)", (vk_id, code))
+        await db.commit()
+
+
+async def get_research(vk_id: int):
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute("SELECT * FROM researches WHERE vk_id = ?", (vk_id,))
+        return await cur.fetchone()
+
+
+async def start_research(vk_id: int, code: str, ready_at: int) -> None:
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            "INSERT INTO researches (vk_id, code, ready_at) VALUES (?, ?, ?)"
+            " ON CONFLICT(vk_id) DO UPDATE SET code = ?, ready_at = ?",
+            (vk_id, code, ready_at, code, ready_at),
+        )
+        await db.commit()
+
+
+async def finish_researches_due(now: int, vk_id: int | None = None) -> list:
+    """Завершает созревшие исследования. Возвращает [(vk_id, code)]."""
+    out = []
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        if vk_id is not None:
+            cur = await db.execute(
+                "SELECT * FROM researches WHERE ready_at <= ? AND vk_id = ?", (now, vk_id)
+            )
+        else:
+            cur = await db.execute("SELECT * FROM researches WHERE ready_at <= ?", (now,))
+        rows = await cur.fetchall()
+        for r in rows:
+            await learn_science(r["vk_id"], r["code"])
+            await db.execute("DELETE FROM researches WHERE vk_id = ?", (r["vk_id"],))
+            out.append((r["vk_id"], r["code"]))
+        await db.commit()
+    return out
+
+
+async def get_expedition(vk_id: int):
+    rows = await get_expeditions(vk_id)
+    return rows[0] if rows else None
+
+
+async def get_expeditions(vk_id: int) -> list:
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute("SELECT rowid AS expedition_id, * FROM expeditions WHERE vk_id = ? ORDER BY rowid", (vk_id,))
+        return [dict(r) for r in await cur.fetchall()]
+
+
+async def start_expedition(vk_id: int, tier: int, ready_at: int, army: dict | None = None, x: int | None = None, y: int | None = None) -> None:
+    army_json = json.dumps(army or {})
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            "INSERT INTO expeditions (vk_id, tier, ready_at, army_json, x, y) VALUES (?, ?, ?, ?, ?, ?)",
+            (vk_id, tier, ready_at, army_json, x, y),
+        )
+        await db.commit()
+
+
+async def finish_expeditions_due(now: int, vk_id: int | None = None) -> list:
+    """Завершает созревшие экспедиции. Возвращает [(vk_id, tier)]."""
+    out = []
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        if vk_id is not None:
+            cur = await db.execute(
+                "SELECT rowid AS expedition_rowid, * FROM expeditions WHERE ready_at <= ? AND vk_id = ?", (now, vk_id)
+            )
+
+        else:
+            cur = await db.execute("SELECT rowid AS expedition_rowid, * FROM expeditions WHERE ready_at <= ?", (now,))
+        rows = await cur.fetchall()
+        for r in rows:
+            # Удаляем только конкретную миссию. Удаление по vk_id стирало
+            # одновременно все походы игрока и оставляло войско «в никуда».
+            # Старые базы могли быть созданы без id. rowid существует всегда,
+            # поэтому выбираем его явно и удаляем ровно одну миссию.
+            expedition_id = r["expedition_rowid"]
+            await db.execute("DELETE FROM expeditions WHERE rowid = ?", (expedition_id,))
+            await db.execute(
+                "UPDATE players SET expeditions_done = expeditions_done + 1 WHERE vk_id = ?",
+                (r["vk_id"],),
+            )
+            out.append({"vk_id": r["vk_id"], "tier": r["tier"], "army": json.loads(r["army_json"] or '{}'), "x": r["x"], "y": r["y"], "id": expedition_id})
+        await db.commit()
+    return out
+
+
+async def get_artefacts(vk_id: int) -> dict:
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute(
+            "SELECT code, count FROM artefacts WHERE vk_id = ? AND count > 0", (vk_id,)
+        )
+        return {row[0]: row[1] for row in await cur.fetchall()}
+
+
+async def add_artefact(vk_id: int, code: str, delta: int = 1) -> None:
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            "INSERT INTO artefacts (vk_id, code, count) VALUES (?, ?, ?)"
+            " ON CONFLICT(vk_id, code) DO UPDATE SET count = count + ?",
+            (vk_id, code, delta, delta),
+        )
+        await db.commit()
+
+
+async def return_expedition_army(vk_id: int, army: dict, losses: dict) -> None:
+    """Возвращает выживших из конкретной экспедиции, не затирая городскую армию."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        for slot, sent in army.items():
+            alive = max(0, int(sent) - int(losses.get(slot, 0)))
+            if alive:
+                await db.execute(
+                    "INSERT INTO armies (vk_id, slot, count) VALUES (?, ?, ?) "
+                    "ON CONFLICT(vk_id, slot) DO UPDATE SET count = count + excluded.count",
+                    (vk_id, slot, alive),
+                )
+        await db.commit()
+
+
+async def apply_expedition_rewards(vk_id: int, report: dict) -> dict:
+    """Применяет добычу экспедиции к игроку. Возвращает свежего игрока."""
+    player = await get_player(vk_id)
+    levels = await get_levels(vk_id)
+    from game.buildings import storage_cap
+
+    cap = storage_cap(levels.get("kleti", {}).get("level", 0))
+    res = {k: player[k] for k in ("gold", "wood", "grain", "stone", "iron")}
+    for r, amount in report.get("resources", {}).items():
+        res[r] = min(res[r] + amount, cap)
+    new_silver = player["silver"] + report.get("silver", 0)
+    keys = list(res.keys())
+    sets = ", ".join(f"{k} = ?" for k in keys)
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            f"UPDATE players SET {sets}, silver = ? WHERE vk_id = ?",
+            [*res.values(), new_silver, vk_id],
+        )
+        await db.commit()
+    if report.get("obereg"):
+        await add_artefact(vk_id, "obereg_rod")
+    if report.get("artefact"):
+        await add_artefact(vk_id, report["artefact"])
+    # Потери применяются к составу экспедиции в tick/expedition_sweeper.
+    # Здесь нельзя списывать их из текущей армии города: это уничтожало
+    # войско, нанятое после отправки похода.
+    return await get_player(vk_id)
+
+
+async def get_market_orders(resource: str | None = None) -> list:
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        if resource:
+            cur = await db.execute("SELECT * FROM market_orders WHERE remaining > 0 AND resource = ? ORDER BY id", (resource,))
+        else:
+            cur = await db.execute("SELECT * FROM market_orders WHERE remaining > 0 ORDER BY id")
+        return [dict(row) for row in await cur.fetchall()]
+
+
+async def create_market_order(vk_id: int, resource: str, amount: int, price: int) -> int:
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute(f"UPDATE players SET {resource} = {resource} - ? WHERE vk_id = ? AND {resource} >= ?", (amount, vk_id, amount))
+        if cur.rowcount == 0:
+            await db.rollback()
+            return 0
+        cur = await db.execute("INSERT INTO market_orders (seller_vk_id, resource, amount, remaining, price, created_at) VALUES (?, ?, ?, ?, ?, ?)", (vk_id, resource, amount, amount, price, int(time.time())))
+        await db.commit()
+        return cur.lastrowid
+
+
+async def get_market_order(order_id: int):
+    """Получить лот рынка по ID."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute("SELECT * FROM market_orders WHERE id = ?", (order_id,))
+        row = await cur.fetchone()
+        return dict(row) if row else None
+
+
+async def buy_market_order(buyer_vk_id: int, order_id: int, amount: int) -> tuple[bool, int, int]:
+    """Покупка лота. Возвращает (успех, сумма_золота, seller_vk_id)."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        order = await (await db.execute("SELECT * FROM market_orders WHERE id = ? AND remaining > 0", (order_id,))).fetchone()
+        if order is None or order["seller_vk_id"] == buyer_vk_id:
+            return False, 0, 0
+        seller_id = order["seller_vk_id"]
+        amount = min(amount, order["remaining"])
+        total = amount * order["price"]
+        cur = await db.execute("UPDATE players SET gold = gold - ? WHERE vk_id = ? AND gold >= ?", (total, buyer_vk_id, total))
+        if cur.rowcount == 0:
+            await db.rollback()
+            return False, 0, seller_id
+        await db.execute("UPDATE players SET gold = gold + ? WHERE vk_id = ?", (total, seller_id))
+        await db.execute(f"UPDATE players SET {order['resource']} = {order['resource']} + ? WHERE vk_id = ?", (amount, buyer_vk_id))
+        await db.execute("UPDATE market_orders SET remaining = remaining - ? WHERE id = ? AND remaining >= ?", (amount, order_id, amount))
+        await db.commit()
+        return True, total, seller_id
+
+
+async def get_estates(vk_id: int) -> list:
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute("SELECT * FROM estates WHERE vk_id = ? AND (expires_at IS NULL OR expires_at > ?) ORDER BY id", (vk_id, int(time.time())))
+        return [dict(r) for r in await cur.fetchall()]
+
+
+async def add_estate(vk_id: int, estate_type: str, tier: int, x: int | None = None, y: int | None = None, expires_at: int | None = None) -> None:
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            "INSERT INTO estates (vk_id, type, tier, x, y, expires_at) VALUES (?, ?, ?, ?, ?, ?)",
+            (vk_id, estate_type, tier, x, y, expires_at or int(time.time()) + random.randint(7, 30) * 86400),
+        )
+        await db.commit()
+
+
+async def remove_random_estate(vk_id: int) -> dict | None:
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "SELECT * FROM estates WHERE vk_id = ? ORDER BY RANDOM() LIMIT 1", (vk_id,)
+        )
+        row = await cur.fetchone()
+        if row is None:
+            return None
+        await db.execute("DELETE FROM estates WHERE id = ?", (row["id"],))
+        await db.commit()
+        return dict(row)
+
+
+async def get_estate_at(x: int, y: int):
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute("SELECT * FROM estates WHERE x = ? AND y = ? AND (expires_at IS NULL OR expires_at > ?)", (x, y, int(time.time())))
+        row = await cur.fetchone()
+        return dict(row) if row else None
+
+
+async def create_wild_estate(x: int, y: int, estate_type: str, tier: int, expires_at: int) -> int | None:
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute("SELECT id FROM estates WHERE x = ? AND y = ? AND (expires_at IS NULL OR expires_at > ?)", (x, y, int(time.time())))
+        if await cur.fetchone():
+            return None
+        # Локация — фиксированный квадрат 10×10. Лимит применяется
+        # ко всем записям, включая захваченные владения.
+        lx, ly = (x // 10) * 10, (y // 10) * 10
+        cur = await db.execute(
+            "SELECT COUNT(*) FROM estates WHERE x >= ? AND x < ? AND y >= ? AND y < ?",
+            (lx, lx + 10, ly, ly + 10),
+        )
+        if (await cur.fetchone())[0] >= 3:
+            return None
+        cur = await db.execute("INSERT INTO estates (vk_id, type, tier, x, y, expires_at) VALUES (?, ?, ?, ?, ?, ?)", (0, estate_type, tier, x, y, expires_at))
+        await db.commit()
+        return cur.lastrowid
+
+
+async def _location_has_capacity(db, x: int, y: int) -> bool:
+    lx, ly = (x // 10) * 10, (y // 10) * 10
+    cur = await db.execute(
+        "SELECT COUNT(*) FROM estates WHERE x >= ? AND x < ? AND y >= ? AND y < ?",
+        (lx, lx + 10, ly, ly + 10),
+    )
+    return (await cur.fetchone())[0] < 3
+
+
+async def claim_estate(estate_id: int, vk_id: int) -> bool:
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute("UPDATE estates SET vk_id = ? WHERE id = ? AND vk_id = 0 AND (expires_at IS NULL OR expires_at > ?)", (vk_id, estate_id, int(time.time())))
+        await db.commit()
+        return cur.rowcount > 0
+
+
+async def transfer_estate(estate_id: int, old_vk_id: int, new_vk_id: int) -> bool:
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute("UPDATE estates SET vk_id = ? WHERE id = ? AND vk_id = ? AND (expires_at IS NULL OR expires_at > ?)", (new_vk_id, estate_id, old_vk_id, int(time.time())))
+        await db.commit()
+        return cur.rowcount > 0
+
+
+async def get_estates_in_area(x0: int, y0: int, x1: int, y1: int) -> list:
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "SELECT * FROM estates WHERE x BETWEEN ? AND ? AND y BETWEEN ? AND ? "
+            "AND (expires_at IS NULL OR expires_at > ?) ORDER BY id ASC",
+            (x0, x1, y0, y1, int(time.time())),
+        )
+        return [dict(r) for r in await cur.fetchall()]
+
+
+async def cleanup_estates_in_area(x0: int, y0: int, x1: int, y1: int) -> int:
+    """Удаляет владения сверх трёх в каждой 10×10 локации заданного кадра."""
+    now = int(time.time())
+    async with aiosqlite.connect(DB_PATH) as conn:
+        conn.row_factory = aiosqlite.Row
+        cur = await conn.execute(
+            "SELECT id, x, y FROM estates WHERE x BETWEEN ? AND ? AND y BETWEEN ? AND ? "
+            "AND (expires_at IS NULL OR expires_at > ?) ORDER BY id ASC",
+            (x0, x1, y0, y1, now),
+        )
+        rows = await cur.fetchall()
+        seen = {}
+        remove = []
+        for row in rows:
+            key = ((row['x'] // 10) * 10, (row['y'] // 10) * 10)
+            seen[key] = seen.get(key, 0) + 1
+            if seen[key] > 3:
+                remove.append((row['id'],))
+        if remove:
+            await conn.executemany("DELETE FROM estates WHERE id = ?", remove)
+            await conn.commit()
+        return len(remove)
+
+
+async def get_players_ids(min_created_hours: float = 0) -> list:
+    async with aiosqlite.connect(DB_PATH) as db:
+        if min_created_hours > 0:
+            cur = await db.execute(
+                "SELECT vk_id FROM players"
+                " WHERE created_at <= datetime('now', ?)",
+                (f"-{min_created_hours} hours",),
+            )
+        else:
+            cur = await db.execute("SELECT vk_id FROM players")
+        return [r[0] for r in await cur.fetchall()]
+
+
+async def schedule_raid(vk_id: int, power: int, arrive_at: int) -> None:
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            "INSERT INTO raids (vk_id, power, arrive_at) VALUES (?, ?, ?)",
+            (vk_id, power, arrive_at),
+        )
+        await db.commit()
+
+
+async def pop_due_raids(now: int) -> list:
+    """Забирает созревшие набеги. Возвращает [(id, vk_id, power)]."""
+    out = []
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute("SELECT * FROM raids WHERE arrive_at <= ?", (now,))
+        rows = await cur.fetchall()
+        for r in rows:
+            await db.execute("DELETE FROM raids WHERE id = ?", (r["id"],))
+            out.append((r["id"], r["vk_id"], r["power"]))
+        await db.commit()
+    return out
+
+
+async def apply_raid_result(vk_id: int, report: dict) -> dict:
+    """Применяет исход набега: грабёж казны и потери войска."""
+    player = await get_player(vk_id)
+    share = report["loot_share"]
+    troop_share = report["troop_share"]
+    res = {}
+    if not report["won"]:
+        for k in ("gold", "wood", "grain", "stone", "iron"):
+            res[k] = int(player[k] * (1 - share))
+    else:
+        res = {k: player[k] for k in ("gold", "wood", "grain", "stone", "iron")}
+    new_silver = player["silver"] + (1 if report.get("silver_trophy") else 0)
+    keys = list(res.keys())
+    sets = ", ".join(f"{k} = ?" for k in keys)
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            f"UPDATE players SET {sets}, silver = ? WHERE vk_id = ?",
+            [*res.values(), new_silver, vk_id],
+        )
+        await db.commit()
+    army = await get_army(vk_id)
+    for slot, cnt in army.items():
+        lost = max(1, int(cnt * troop_share)) if random.random() < 0.8 else 0
+        if lost > 0:
+            await add_army(vk_id, slot, -min(lost, cnt))
+    estates_hit = await remove_random_estate(vk_id) if not report["won"] and random.random() < 0.25 else None
+    fresh = await get_player(vk_id)
+    fresh = dict(fresh)
+    fresh["lost_estate"] = estates_hit
+    return fresh
+
+
+async def set_coords(vk_id: int, x: int, y: int) -> None:
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            "UPDATE players SET map_x = ?, map_y = ? WHERE vk_id = ?", (x, y, vk_id)
+        )
+        await db.commit()
+
+
+async def get_all_city_coords() -> dict:
+    """{vk_id: (x, y)} для занятых клеток."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute(
+            "SELECT vk_id, map_x, map_y FROM players WHERE map_x IS NOT NULL AND map_y IS NOT NULL"
+        )
+        return {row[0]: (row[1], row[2]) for row in await cur.fetchall()}
+
+
+async def get_cities_in_area(x0: int, y0: int, x1: int, y1: int) -> list:
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "SELECT vk_id, city_name, nation, name, map_x, map_y FROM players"
+            " WHERE map_x BETWEEN ? AND ? AND map_y BETWEEN ? AND ?",
+            (x0, x1, y0, y1),
+        )
+        return [dict(r) for r in await cur.fetchall()]
+
+
+async def get_city_at(x: int, y: int):
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "SELECT * FROM players WHERE map_x = ? AND map_y = ?", (x, y)
+        )
+        return await cur.fetchone()
+
+
+async def get_scout(vk_id: int):
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute("SELECT * FROM scouts WHERE vk_id = ?", (vk_id,))
+        return await cur.fetchone()
+
+
+async def start_scout(vk_id: int, x: int, y: int, ready_at: int) -> None:
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            "INSERT INTO scouts (vk_id, x, y, ready_at) VALUES (?, ?, ?, ?)"
+            " ON CONFLICT(vk_id) DO UPDATE SET x = ?, y = ?, ready_at = ?",
+            (vk_id, x, y, ready_at, x, y, ready_at),
+        )
+        await db.commit()
+
+
+async def finish_scouts_due(now: int) -> list:
+    """Возвращает [(vk_id, x, y)] созревших разведок."""
+    out = []
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute("SELECT * FROM scouts WHERE ready_at <= ?", (now,))
+        rows = await cur.fetchall()
+        for r in rows:
+            await db.execute("DELETE FROM scouts WHERE vk_id = ?", (r["vk_id"],))
+            out.append((r["vk_id"], r["x"], r["y"]))
+        await db.commit()
+    return out
+
+
+async def start_march(vk_id: int, x: int, y: int, army: dict, ready_at: int,
+                      kind: str = "attack") -> None:
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            "INSERT INTO marches (vk_id, x, y, army_json, ready_at, kind)"
+            " VALUES (?, ?, ?, ?, ?, ?)"
+            " ON CONFLICT(vk_id) DO UPDATE SET"
+            " x = ?, y = ?, army_json = ?, ready_at = ?, kind = ?",
+            (vk_id, x, y, json.dumps(army), ready_at, kind,
+             x, y, json.dumps(army), ready_at, kind),
+        )
+        await db.commit()
+
+
+async def get_march(vk_id: int):
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute("SELECT * FROM marches WHERE vk_id = ?", (vk_id,))
+        row = await cur.fetchone()
+        if row is None:
+            return None
+        row = dict(row)
+        row["army"] = json.loads(row.pop("army_json"))
+        return row
+
+
+async def finish_marches_due(now: int) -> list:
+    """Возвращает [{vk_id, x, y, army, kind}] созревших походов."""
+    out = []
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute("SELECT * FROM marches WHERE ready_at <= ?", (now,))
+        rows = await cur.fetchall()
+        for r in rows:
+            await db.execute("DELETE FROM marches WHERE vk_id = ?", (r["vk_id"],))
+            out.append({
+                "vk_id": r["vk_id"],
+                "x": r["x"],
+                "y": r["y"],
+                "army": json.loads(r["army_json"]),
+                "kind": r["kind"] if "kind" in r.keys() else "attack",
+            })
+        await db.commit()
+    return out
+
+
+async def apply_losses(vk_id: int, losses: dict) -> None:
+    for slot, lost in losses.items():
+        army = await get_army(vk_id)
+        if army.get(slot):
+            await add_army(vk_id, slot, -min(lost, army[slot]))
+
+
+async def schedule_transfer(vk_from: int, x: int, y: int, res: dict, ready_at: int) -> int:
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute(
+            "INSERT INTO transfers (vk_from, x, y, res_json, ready_at)"
+            " VALUES (?, ?, ?, ?, ?)",
+            (vk_from, x, y, json.dumps(res), ready_at),
+        )
+        await db.commit()
+        return cur.lastrowid
+
+
+async def finish_transfers_due(now: int) -> list:
+    """Возвращает [{vk_from, x, y, res}] доставленных караванов."""
+    out = []
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute("SELECT * FROM transfers WHERE ready_at <= ?", (now,))
+        rows = await cur.fetchall()
+        for r in rows:
+            await db.execute("DELETE FROM transfers WHERE id = ?", (r["id"],))
+            out.append({
+                "vk_from": r["vk_from"],
+                "x": r["x"],
+                "y": r["y"],
+                "res": json.loads(r["res_json"]),
+            })
+        await db.commit()
+    return out
+
+
+async def create_clan(leader_vk_id: int, name: str) -> int:
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute(
+            "INSERT INTO clans (name, leader_vk_id) VALUES (?, ?)",
+            (name, leader_vk_id),
+        )
+        await db.execute(
+            "INSERT INTO clan_members (vk_id, clan_id) VALUES (?, ?)",
+            (leader_vk_id, cur.lastrowid),
+        )
+        await db.commit()
+        return cur.lastrowid
+
+
+async def get_clan_by_name(name: str):
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute("SELECT * FROM clans WHERE name = ?", (name,))
+        return await cur.fetchone()
+
+
+async def get_clan(clan_id: int):
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute("SELECT * FROM clans WHERE id = ?", (clan_id,))
+        return await cur.fetchone()
+
+
+async def get_member_clan(vk_id: int):
+    """Клан игрока или None."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "SELECT c.*, m.role AS member_role FROM clans c JOIN clan_members m ON m.clan_id = c.id"
+            " WHERE m.vk_id = ?",
+            (vk_id,),
+        )
+        return await cur.fetchone()
+
+
+async def set_clan_role(vk_id: int, role: str) -> bool:
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute(
+            "UPDATE clan_members SET role = ? WHERE vk_id = ?", (role, vk_id)
+        )
+        await db.commit()
+        return cur.rowcount > 0
+
+
+async def get_clan_role(vk_id: int) -> str:
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute("SELECT role FROM clan_members WHERE vk_id = ?", (vk_id,))
+        row = await cur.fetchone()
+        return row[0] if row else "member"
+
+
+async def log_raid(vk_id: int, target_vk_id: int, x: int, y: int) -> None:
+    """Запись о грабеже для дневного лимита (марши после боя удаляются)."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            "INSERT INTO raid_log (vk_id, target_vk_id, x, y, ts) VALUES (?, ?, ?, ?, ?)",
+            (vk_id, target_vk_id, x, y, int(time.time())),
+        )
+        await db.execute("DELETE FROM raid_log WHERE ts < ?", (int(time.time()) - 3 * 86400,))
+        await db.commit()
+
+
+async def count_recent_raids(vk_id: int, x: int, y: int, within_sec: int) -> int:
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute(
+            "SELECT COUNT(*) FROM raid_log WHERE vk_id = ? AND x = ? AND y = ? AND ts >= ?",
+            (vk_id, x, y, int(time.time()) - within_sec),
+        )
+        return (await cur.fetchone())[0]
+
+
+async def add_population_debt(vk_id: int, delta: int) -> None:
+    """Угнанные/потерянные жители: возвращаются постепенно (см. game/tick.py)."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            "UPDATE players SET population_debt = MAX(0, population_debt + ?) WHERE vk_id = ?",
+            (delta, vk_id),
+        )
+        await db.commit()
+
+
+async def join_clan(vk_id: int, clan_id: int) -> None:
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            "INSERT OR REPLACE INTO clan_members (vk_id, clan_id) VALUES (?, ?)",
+            (vk_id, clan_id),
+        )
+        await db.commit()
+
+
+async def leave_clan(vk_id: int) -> int | None:
+    """Выход из клана. Возвращает clan_id или None."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute(
+            "SELECT clan_id FROM clan_members WHERE vk_id = ?", (vk_id,)
+        )
+        row = await cur.fetchone()
+        if row is None:
+            return None
+        await db.execute("DELETE FROM clan_members WHERE vk_id = ?", (vk_id,))
+        await db.commit()
+        return row[0]
+
+
+async def clan_member_ids(clan_id: int) -> list:
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute(
+            "SELECT vk_id FROM clan_members WHERE clan_id = ?", (clan_id,)
+        )
+        return [r[0] for r in await cur.fetchall()]
+
+
+async def donate_to_clan(vk_id: int, clan_id: int, res: dict) -> bool:
+    player = await get_player(vk_id)
+    if not all(player[r] >= v for r, v in res.items()):
+        return False
+    if not await spend_resources(vk_id, res):
+        return False
+    sets = ", ".join(f"{r} = {r} + ?" for r in res)
+    params = [*res.values(), clan_id]
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(f"UPDATE clans SET {sets} WHERE id = ?", params)
+        await db.commit()
+    return True
+
+
+async def disband_clan(clan_id: int) -> None:
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute("DELETE FROM clan_members WHERE clan_id = ?", (clan_id,))
+        await db.execute("DELETE FROM clans WHERE id = ?", (clan_id,))
+        await db.commit()
+
+
+async def get_buff_until(vk_id: int, code: str) -> int | None:
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute(
+            "SELECT until FROM buffs WHERE vk_id = ? AND code = ?", (vk_id, code)
+        )
+        row = await cur.fetchone()
+        return row[0] if row else None
+
+
+async def set_buff(vk_id: int, code: str, until: int) -> None:
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            "INSERT INTO buffs (vk_id, code, until) VALUES (?, ?, ?)"
+            " ON CONFLICT(vk_id, code) DO UPDATE SET until = ?",
+            (vk_id, code, until, until),
+        )
+        await db.commit()
+
+
+async def get_active_buffs(vk_id: int) -> dict:
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute(
+            "SELECT code, until FROM buffs WHERE vk_id = ? AND until > ?",
+            (vk_id, int(time.time())),
+        )
+        return {r[0]: r[1] for r in await cur.fetchall()}
+
+
+async def add_win(vk_id: int) -> None:
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            "UPDATE players SET wins = wins + 1 WHERE vk_id = ?", (vk_id,)
+        )
+        await db.commit()
+
+
+DAILY_REWARDS = [
+    {"wood": 200, "stone": 150},
+    {"grain": 250},
+    {"gold": 150},
+    {"iron": 120},
+    {"gold": 250, "grain": 150},
+    {"stone": 300, "wood": 300},
+    {"silver": 1},
+]
+
+
+async def claim_daily(vk_id: int) -> tuple | None:
+    """Ежедневная награда. Возвращает (streak, reward) или None, если уже получено."""
+    from datetime import date, timedelta
+
+    player = await get_player(vk_id)
+    if player is None:
+        return None
+    today = date.today().isoformat()
+    if player["last_daily"] == today:
+        return None
+    yesterday = (date.today() - timedelta(days=1)).isoformat()
+    streak = (player["daily_streak"] or 0) + 1 if player["last_daily"] == yesterday else 1
+    reward = DAILY_REWARDS[(streak - 1) % len(DAILY_REWARDS)]
+    await apply_loot(vk_id, reward)
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            "UPDATE players SET last_daily = ?, daily_streak = ? WHERE vk_id = ?",
+            (today, streak, vk_id),
+        )
+        await db.commit()
+    return streak, reward
+
+
+async def grant_achievement(vk_id: int, code: str) -> bool:
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute(
+            "INSERT OR IGNORE INTO achievements (vk_id, code) VALUES (?, ?)",
+            (vk_id, code),
+        )
+        await db.commit()
+        return cur.rowcount > 0
+
+
+async def get_achievements(vk_id: int) -> set:
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute(
+            "SELECT code FROM achievements WHERE vk_id = ?", (vk_id,)
+        )
+        return {r[0] for r in await cur.fetchall()}
+
+
+async def add_garrison(owner_vk_id: int, x: int, y: int, army: dict) -> None:
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            "INSERT INTO garrisons (owner_vk_id, x, y, army_json) VALUES (?, ?, ?, ?)",
+            (owner_vk_id, x, y, json.dumps(army)),
+        )
+        await db.commit()
+
+
+async def delete_garrisons_at(x: int, y: int) -> None:
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute("DELETE FROM garrisons WHERE x = ? AND y = ?", (x, y))
+        await db.commit()
+
+
+async def get_garrisons_at(x: int, y: int) -> list:
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "SELECT * FROM garrisons WHERE x = ? AND y = ?", (x, y)
+        )
+        return [
+            {**dict(r), "army": json.loads(r["army_json"])}
+            for r in await cur.fetchall()
+        ]
+
+
+async def get_own_garrisons(vk_id: int) -> list:
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "SELECT * FROM garrisons WHERE owner_vk_id = ?", (vk_id,)
+        )
+        return [
+            {**dict(r), "army": json.loads(r["army_json"])}
+            for r in await cur.fetchall()
+        ]
+
+
+async def delete_garrison(garrison_id: int) -> None:
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute("DELETE FROM garrisons WHERE id = ?", (garrison_id,))
+        await db.commit()
+
+
+async def expire_estates(now: int) -> list:
+    """Удаляет истёкшие владения и возвращает гарнизоны их владельцам."""
+    expired = []
+    async with aiosqlite.connect(DB_PATH) as conn:
+        conn.row_factory = aiosqlite.Row
+        cur = await conn.execute("SELECT * FROM estates WHERE expires_at IS NOT NULL AND expires_at <= ?", (now,))
+        rows = await cur.fetchall()
+        for row in rows:
+            gcur = await conn.execute("SELECT * FROM garrisons WHERE x = ? AND y = ?", (row["x"], row["y"]))
+            garrisons = await gcur.fetchall()
+            for g in garrisons:
+                expired.append({"vk_id": g["owner_vk_id"], "army": json.loads(g["army_json"]), "x": row["x"], "y": row["y"]})
+                await conn.execute("DELETE FROM garrisons WHERE id = ?", (g["id"],))
+            await conn.execute("DELETE FROM estates WHERE id = ?", (row["id"],))
+        await conn.commit()
+    return expired
+
+
+async def start_spy_mission(vk_id: int, x: int, y: int, ready_at: int) -> None:
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            "INSERT INTO spies (vk_id, x, y, ready_at) VALUES (?, ?, ?, ?)"
+            " ON CONFLICT(vk_id) DO UPDATE SET x = ?, y = ?, ready_at = ?",
+            (vk_id, x, y, ready_at, x, y, ready_at),
+        )
+        await db.commit()
+
+
+async def get_spy_mission(vk_id: int):
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute("SELECT * FROM spies WHERE vk_id = ?", (vk_id,))
+        return await cur.fetchone()
+
+
+async def finish_spy_missions_due(now: int) -> list:
+    out = []
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute("SELECT * FROM spies WHERE ready_at <= ?", (now,))
+        rows = await cur.fetchall()
+        for r in rows:
+            await db.execute("DELETE FROM spies WHERE vk_id = ?", (r["vk_id"],))
+            out.append((r["vk_id"], r["x"], r["y"]))
+        await db.commit()
+    return out
+
+
+async def create_rally(clan_id: int, initiator_vk_id: int, x: int, y: int,
+                       arrive_at: int, army: dict) -> None:
+    contribs = [{"vk": initiator_vk_id, "army": army}]
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            "INSERT INTO rallies (clan_id, x, y, initiator_vk_id, arrive_at, contributions_json)"
+            " VALUES (?, ?, ?, ?, ?, ?)"
+            " ON CONFLICT(clan_id) DO UPDATE SET"
+            " x = ?, y = ?, initiator_vk_id = ?, arrive_at = ?, contributions_json = ?",
+            (clan_id, x, y, initiator_vk_id, arrive_at, json.dumps(contribs),
+             x, y, initiator_vk_id, arrive_at, json.dumps(contribs)),
+        )
+        await db.commit()
+
+
+async def join_rally(clan_id: int, vk_id: int, army: dict) -> bool:
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute(
+            "SELECT contributions_json FROM rallies WHERE clan_id = ?", (clan_id,)
+        )
+        row = await cur.fetchone()
+        if row is None:
+            return False
+        contribs = json.loads(row[0])
+        for c in contribs:
+            if c["vk"] == vk_id:
+                return False
+        contribs.append({"vk": vk_id, "army": army})
+        await db.execute(
+            "UPDATE rallies SET contributions_json = ? WHERE clan_id = ?",
+            (json.dumps(contribs), clan_id),
+        )
+        await db.commit()
+        return True
+
+
+async def get_rally(clan_id: int):
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute("SELECT * FROM rallies WHERE clan_id = ?", (clan_id,))
+        row = await cur.fetchone()
+        if row is None:
+            return None
+        row = dict(row)
+        row["contributions"] = json.loads(row.pop("contributions_json"))
+        return row
+
+
+async def pop_due_rallies(now: int) -> list:
+    out = []
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute("SELECT * FROM rallies WHERE arrive_at <= ?", (now,))
+        rows = await cur.fetchall()
+        for r in rows:
+            await db.execute("DELETE FROM rallies WHERE clan_id = ?", (r["clan_id"],))
+            out.append({
+                "clan_id": r["clan_id"],
+                "x": r["x"],
+                "y": r["y"],
+                "initiator": r["initiator_vk_id"],
+                "contributions": json.loads(r["contributions_json"]),
+            })
+        await db.commit()
+    return out
+
+
+async def cancel_rally_refund(clan_id: int) -> bool:
+    rally = await get_rally(clan_id)
+    if rally is None:
+        return False
+    for c in rally["contributions"]:
+        for slot, cnt in c["army"].items():
+            await add_army(c["vk"], slot, cnt)
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute("DELETE FROM rallies WHERE clan_id = ?", (clan_id,))
+        await db.commit()
+    return True
+
+
+async def start_patrol(vk_id: int, x: int, y: int, ready_at: int) -> None:
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            "INSERT INTO patrols (vk_id, x, y, ready_at) VALUES (?, ?, ?, ?)"
+            " ON CONFLICT(vk_id) DO UPDATE SET x = ?, y = ?, ready_at = ?",
+            (vk_id, x, y, ready_at, x, y, ready_at),
+        )
+        await db.commit()
+
+
+async def get_patrol(vk_id: int):
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute("SELECT * FROM patrols WHERE vk_id = ?", (vk_id,))
+        return await cur.fetchone()
+
+
+async def finish_patrols_due(now: int) -> list:
+    out = []
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute("SELECT * FROM patrols WHERE ready_at <= ?", (now,))
+        rows = await cur.fetchall()
+        for r in rows:
+            await db.execute("DELETE FROM patrols WHERE vk_id = ?", (r["vk_id"],))
+            out.append((r["vk_id"], r["x"], r["y"]))
+        await db.commit()
+    return out
+
+
+async def add_discovery(vk_id: int, x: int, y: int, tier: int) -> None:
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            "INSERT INTO discoveries (vk_id, x, y, tier) VALUES (?, ?, ?, ?)",
+            (vk_id, x, y, tier),
+        )
+        await db.commit()
+
+
+async def get_discoveries(vk_id: int) -> list:
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "SELECT * FROM discoveries WHERE vk_id = ? ORDER BY id", (vk_id,)
+        )
+        return [dict(r) for r in await cur.fetchall()]
+
+
+async def delete_discovery(discovery_id: int) -> None:
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute("DELETE FROM discoveries WHERE id = ?", (discovery_id,))
+        await db.commit()
+
+
+async def add_science_points(vk_id: int, delta: float) -> None:
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            "UPDATE players SET science_points = round(science_points + ?, 1)"
+            " WHERE vk_id = ?",
+            (delta, vk_id),
+        )
+        await db.commit()
+
+
+async def spend_science_points(vk_id: int, amount: int) -> bool:
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute(
+            "UPDATE players SET science_points = science_points - ?"
+            " WHERE vk_id = ? AND science_points >= ?",
+            (amount, vk_id, amount),
+        )
+        await db.commit()
+        return cur.rowcount > 0
+
+
+async def apply_loot(vk_id: int, loot: dict) -> None:
+    """Добавляет добычу с учётом вместимости амбаров (серебро — без лимита)."""
+    from game.buildings import storage_cap
+
+    player = await get_player(vk_id)
+    levels = await get_levels(vk_id)
+    cap = storage_cap(levels.get("kleti", {}).get("level", 0))
+    sets = []
+    params = []
+    for res_name, amount in loot.items():
+        if res_name == "silver":
+            sets.append("silver = silver + ?")
+            params.append(amount)
+        else:
+            sets.append(f"{res_name} = min({res_name} + ?, ?)")
+            params.extend([amount, cap])
+    if not sets:
+        return
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            f"UPDATE players SET {', '.join(sets)} WHERE vk_id = ?",
+            [*params, vk_id],
+        )
+        await db.commit()
+
+
+async def deduct_resources(vk_id: int, costs: dict) -> None:
+    if not costs:
+        return
+    sets = ", ".join(f"{res} = max({res} - ?, 0)" for res in costs)
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            f"UPDATE players SET {sets} WHERE vk_id = ?",
+            [*costs.values(), vk_id],
+        )
+        await db.commit()
