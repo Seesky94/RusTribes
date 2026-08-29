@@ -2743,8 +2743,9 @@ async def resolve_march(march):
         if changed:
             await db.update_garrison_army(g["id"], g_army)
     await db.apply_losses(target["vk_id"], losses_d)
+    tithe = {}
     if report.get("loot"):
-        await db.apply_loot(march["vk_id"], report["loot"])
+        tithe = await db.apply_robbery_loot(march["vk_id"], report["loot"])
         await db.deduct_resources(target["vk_id"], report["loot"])
     # Особые виды похода.
     if report.get("won"):
@@ -2763,7 +2764,11 @@ async def resolve_march(march):
             damaged = await db.damage_random_buildings(target["vk_id"], demolition_count(breach))
             if damaged:
                 report["demolished"] = [BUILDING_BY_CODE.get(c, type("B", (), {"title": c})()).title for c in damaged]
-    await notify(march["vk_id"], format_for_attacker(report, target["city_name"], target["name"]))
+    tithe_txt = ""
+    if tithe:
+        tithe_txt = "\n💰 В казну братчины ушло: {}".format(
+            ", ".join("{} ×{}".format(RES_TITLES[r], v) for r, v in tithe.items()))
+    await notify(march["vk_id"], format_for_attacker(report, target["city_name"], target["name"]) + tithe_txt)
     await notify(target["vk_id"], format_for_defender(report, target["city_name"]))
 
 
@@ -2821,7 +2826,8 @@ async def resolve_rally(rally):
         for slot, cnt in c["army"].items():
             if cnt > 0:
                 await db.add_army(c["vk"], slot, cnt)
-    # Добыча: каждому по доле войска.
+    # Добыча: каждому по доле войска; 10% с каждой доли — в казну братчины.
+    total_tithe = {}
     if report.get("loot"):
         for res, amount in report["loot"].items():
             remaining = amount
@@ -2829,10 +2835,16 @@ async def resolve_rally(rally):
                 part = remaining if i == len(shares) - 1 else int(amount * share / total_units)
                 remaining -= part
                 if part > 0:
-                    await db.apply_loot(vk, {res: part})
+                    t = await db.apply_robbery_loot(vk, {res: part})
+                    for r, v in t.items():
+                        total_tithe[r] = total_tithe.get(r, 0) + v
         await db.deduct_resources(target["vk_id"], report["loot"])
+    tithe_txt = ""
+    if total_tithe:
+        tithe_txt = "\n💰 В казну братчины ушло: {}".format(
+            ", ".join("{} ×{}".format(RES_TITLES[r], v) for r, v in total_tithe.items()))
     await notify_clan_members(rally["clan_id"], "⚔ Ратный сбор ударил по «{}»!\n{}".format(
-        target["city_name"], format_for_attacker(report, target["city_name"], target["name"])))
+        target["city_name"], format_for_attacker(report, target["city_name"], target["name"]) + tithe_txt))
     await notify(target["vk_id"], format_for_defender(report, target["city_name"]))
 
 

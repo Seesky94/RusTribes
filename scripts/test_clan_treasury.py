@@ -104,6 +104,26 @@ async def main():
     assert treas["silver"] == 7, dict(treas)
     print("6. повторная покупка не тратит серебро: OK")
 
+    # 7. Десятина с грабежа: 10% уходит в казну братчины, остальное игроку.
+    p = await db.get_player(va)
+    gold_before = p["gold"]
+    tithe = await db.apply_robbery_loot(va, {"gold": 100, "wood": 50})
+    assert tithe == {"gold": 10, "wood": 5}, tithe
+    treas = await db.get_clan(clan["id"])
+    assert treas["gold"] == 110 and treas["wood"] == 55, dict(treas)
+    p = await db.get_player(va)
+    assert p["gold"] == gold_before + 90, p["gold"]
+    print("7. десятина 10% с добычи уходит в казну братчины: OK")
+
+    # 8. Вне братчины добыча достаётся игроку целиком.
+    p = await db.get_player(vd)
+    gold_before = p["gold"]
+    t = await db.apply_robbery_loot(vd, {"gold": 100})
+    assert t == {}, t
+    p = await db.get_player(vd)
+    assert p["gold"] == gold_before + 100, p["gold"]
+    print("8. вне братчины десятина не взимается: OK")
+
     await reset([va, vb, vc, vd])
     print("\nТЕСТ КАЗНЫ БРАТЧИНЫ ПРОЙДЕН")
 

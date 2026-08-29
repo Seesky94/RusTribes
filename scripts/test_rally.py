@@ -118,8 +118,11 @@ async def main():
     assert 60 <= returned <= 130, returned
     loot_va = await db.get_notifications(va)
     assert any("Ратный сбор ударил" in r["text"] for r in loot_va)
+    # 10% добычи сбора ушло в казну братчины (200 золота → 12 + 7 = 19).
+    treas = await db.get_clan(clan["id"])
+    assert treas["gold"] == 19, dict(treas)
     print(f"4. бой на точке: враг потерял {gold_enemy - fresh['gold']} золота, "
-          f"дружина вернулась ({returned} воинов): OK")
+          f"дружина вернулась ({returned} воинов), казна +19: OK")
 
     await reset([va, vb, vc, vd])
     print("\nТЕСТ РАТНОГО СБОРА ПРОЙДЕН")

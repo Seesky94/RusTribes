@@ -895,24 +895,14 @@ async def return_expedition_army(vk_id: int, army: dict, losses: dict) -> None:
 
 
 async def apply_expedition_rewards(vk_id: int, report: dict) -> dict:
-    """Применяет добычу экспедиции к игроку. Возвращает свежего игрока."""
-    player = await get_player(vk_id)
-    levels = await get_levels(vk_id)
-    from game.buildings import storage_cap
+    """Применяет добычу экспедиции к игроку (10% — в казну братчины).
 
-    cap = storage_cap(levels.get("kleti", {}).get("level", 0))
-    res = {k: player[k] for k in ("gold", "wood", "grain", "stone", "iron")}
-    for r, amount in report.get("resources", {}).items():
-        res[r] = min(res[r] + amount, cap)
-    new_silver = player["silver"] + report.get("silver", 0)
-    keys = list(res.keys())
-    sets = ", ".join(f"{k} = ?" for k in keys)
-    async with aiosqlite.connect(DB_PATH) as db:
-        await db.execute(
-            f"UPDATE players SET {sets}, silver = ? WHERE vk_id = ?",
-            [*res.values(), new_silver, vk_id],
-        )
-        await db.commit()
+    Возвращает свежего игрока.
+    """
+    res = dict(report.get("resources", {}))
+    if report.get("silver"):
+        res["silver"] = res.get("silver", 0) + report["silver"]
+    await apply_robbery_loot(vk_id, res)
     if report.get("obereg"):
         await add_artefact(vk_id, "obereg_rod")
     if report.get("artefact"):
@@ -1966,6 +1956,41 @@ async def apply_loot(vk_id: int, loot: dict) -> None:
             [*params, vk_id],
         )
         await db.commit()
+
+
+async def apply_robbery_loot(vk_id: int, loot: dict) -> dict:
+    """Начисляет добычу игроку: 10% уходит в казну его братчины.
+
+    Возвращает словарь того, что ушло в казну (пустой, если братчины нет
+    или добычи не было). Налог снимается только с грабежа — рефанды,
+    квесты и караваны идут через apply_loot без десятины.
+    """
+    if not loot:
+        return {}
+    clan = await get_member_clan(vk_id)
+    if not clan:
+        await apply_loot(vk_id, loot)
+        return {}
+    tithe = {}
+    remainder = {}
+    for r, v in loot.items():
+        if r not in ("gold", "wood", "grain", "stone", "iron", "silver"):
+            remainder[r] = v
+            continue
+        t = int(v) // 10
+        tithe[r] = t if t > 0 else 0
+        remainder[r] = v - tithe[r]
+    if any(tithe.values()):
+        tithe = {r: v for r, v in tithe.items() if v > 0}
+        sets = ", ".join(f"{r} = {r} + ?" for r in tithe)
+        async with aiosqlite.connect(DB_PATH) as db:
+            await db.execute(
+                f"UPDATE clans SET {sets} WHERE id = ?",
+                [*tithe.values(), clan["id"]],
+            )
+            await db.commit()
+    await apply_loot(vk_id, remainder)
+    return tithe
 
 
 async def add_gold(vk_id: int, amount: int) -> None:
