@@ -1006,6 +1006,15 @@ async def handle_estate_capture(message, player, x, y, full=False, selected=None
     if estate.get("vk_id") and int(estate["vk_id"]) == int(player["vk_id"]):
         await message.answer("Это уже твоё владение.")
         return
+    # Владения союзной братчины неприкосновенны, как и их города.
+    if estate.get("vk_id"):
+        pclan = await db.get_member_clan(player["vk_id"])
+        tclan = await db.get_member_clan(estate["vk_id"])
+        if pclan and tclan and int(pclan["id"]) != int(tclan["id"]):
+            rel = await db.get_diplomacy(pclan["id"], tclan["id"])
+            if rel and rel["kind"] == "alliance":
+                await message.answer("🤝 Это владение союзной братчины — захватывать нельзя.")
+                return
     if await db.get_march(player["vk_id"]):
         await message.answer("Войско уже в походе. Дождись возвращения.")
         return

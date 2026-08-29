@@ -94,6 +94,20 @@ async def main():
     assert "🤝 Союзная братчина «Волки» — нападать нельзя!" in text, text
     print("3a. карточка города союзника показывает союз: OK")
 
+    # 3b. Грабёж города союзника и захват его владения заблокированы.
+    await db.add_estate(vb, "kop", 2, 25, 25)
+    m = Msg(va, "грабёж 22 22 всей армией")
+    await game_main.route_message(m)
+    text = " ".join(m.answers)
+    assert "союзная братчина" in text, text
+    assert await db.get_march(va) is None, "грабёж союзника не должен стартовать"
+    m = Msg(va, "")
+    await game_main.handle_estate_capture(m, game_main._as_dict(await db.get_player(va)), 25, 25, full=True)
+    text = " ".join(m.answers)
+    assert "союзной братчины" in text, text
+    assert await db.get_march(va) is None, "захват владения союзника не должен стартовать"
+    print("3b. грабёж и захват владения союзника заблокированы: OK")
+
     # 4. Война: поход разрешён, атака усилена (+15%).
     out = await send(vb, "братчина война Медведи")
     assert "Война с «Медведи»" in out, out
@@ -119,6 +133,17 @@ async def main():
     await game_main.show_attack_planner(m, game_main._as_dict(await db.get_player(va)), 22, 22)
     text = " ".join(m.answers)
     assert "🔥 Война с братчиной: сила атаки ×1.15" in text, text
+    # 4b. Во время войны захват владения вражеской братчины разрешён.
+    async with aiosqlite.connect(db.DB_PATH) as d:
+        await d.execute("DELETE FROM marches WHERE vk_id=?", (va,))
+        await d.commit()
+    m = Msg(va, "")
+    await game_main.handle_estate_capture(m, game_main._as_dict(await db.get_player(va)), 25, 25, full=True)
+    text = " ".join(m.answers)
+    assert "выступил на захват" in text, text
+    assert await db.get_march(va) is not None, "во время войны захват владения должен идти"
+    print("4b. во время войны захват владения врага разрешён: OK")
+
     print("4a. карточка врага показывает войну и бонус: OK")
 
     # 5. Мир снимает отношения.
