@@ -2,18 +2,16 @@
 
 # --- Экономика ---
 MAX_OFFLINE_HOURS = 12
-DESERTION_SHARE = 0.1          # доля дезертиров при нехватке ресурсов
 OBEREG_BONUS = 0.02            # бонус оберега к производству
 TAX_BASE_RATE = 0.02           # базовая ставка налога с населения
 TAX_GORODISHE_MULT = 0.1       # множитель городища к налогу
 SCIENCE_GORODISHE_BASE = 1.5   # базовая наука от городища
 
-# --- Казарма и голод ---
+# --- Население ---
 POPULATION_BASE = 120          # базовое население
 POPULATION_PER_HOUSE = 80      # жителей за избу (совпадает с prod_per_level)
 POPULATION_GORODISHE_BONUS = 20 # жителей за уровень городища
 POP_FOOD_PER_HOUR = 0.08       # еды в час на каждого жителя
-HUNGER_DESERTION_PER_HOUR = 12 # жителей покидает город в час голода
 
 # --- Походы ---
 MARCH_BASE_ATTACK = 60         # базовое время похода (сек)

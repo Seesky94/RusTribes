@@ -66,19 +66,21 @@ async def main():
     print("5. жалование в час:", sal)
     assert abs(sal["gold"] - 0.2 * 5) < 0.01 and abs(sal["grain"] - 0.2 * 5) < 0.01
 
-    # Голод уводит жителей, а нехватка золота на жалование — дезертирство.
+    # Нехватка еды и жалования не наказывает: ресурсы не уходят в минус,
+    # войско остаётся на месте, жители не покидают город.
     past = int(time.time()) - 7200
     async with aiosqlite.connect(db.DB_PATH) as d:
         await d.execute("UPDATE players SET gold=-10, grain=0, last_tick=? WHERE vk_id=?", (past, vk))
         await d.commit()
     p = await db.get_player(vk)
     fresh, ev = await tick.collect(p)
-    print("6. голод и долг по жалованию: deserted=", ev["deserted"], "hunger=", ev.get("hunger"), "войско после:", await db.get_army(vk))
-    assert ev["deserted"] is True
     army_after = await db.get_army(vk)
-    assert sum(army_after.values()) == 4 and sum(army_after.values()) < 5
+    print("6. нехватка ресурсов: войско после:", army_after, "события:", ev)
+    assert ev.get("deserted") is not True
+    assert ev.get("hunger") is not True
+    assert sum(army_after.values()) == 5, "войско не должно дезертировать"
     assert fresh["gold"] >= 0 and fresh["grain"] >= 0
-    assert (fresh["population_debt"] or 0) > 0, "голод должен выгонять жителей"
+    assert not (fresh["population_debt"] or 0), "голод не должен выгонять жителей"
 
     cap_check = storage_cap(0)
     assert cap_check == 3000

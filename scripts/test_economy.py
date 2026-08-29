@@ -87,7 +87,7 @@ async def main():
         assert cost_for(b10, lvl - 1)["wood"] <= cost_for(b10, lvl)["wood"]
         assert build_time_sec(b10, lvl - 1) <= build_time_sec(b10, lvl)
 
-    # 9. Население ест еду; при нехватке — голод и уход жителей.
+    # 9. Население ест еду; без запасов еда кончается, но жители не уходят.
     levels = await db.get_levels(vk)
     pop = tick.population(levels)
     food = tick.pop_food_per_hour(levels)
@@ -102,10 +102,10 @@ async def main():
     p = await db.get_player(vk)
     fresh, ev = await tick.collect(p)
     debt = fresh["population_debt"] or 0
-    print(f"10. голод: долг населения {debt}, еда {fresh['grain']}, событие hunger={ev.get('hunger')}")
-    assert debt > 0, "голод должен выгонять жителей"
+    print(f"10. нехватка еды: долг населения {debt}, еда {fresh['grain']}, событие hunger={ev.get('hunger')}")
+    assert debt == 0, "голод больше не выгоняет жителей"
     assert fresh["grain"] >= 0, "еда не уходит в минус"
-    assert ev.get("hunger") is True
+    assert ev.get("hunger") is not True
 
     async with __import__("aiosqlite").connect(db.DB_PATH) as d:
         await d.execute("DELETE FROM buildings WHERE vk_id=?", (vk,))

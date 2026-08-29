@@ -14,7 +14,6 @@ from game.units import UNIT_BY_CODE
 
 MAX_OFFLINE_HOURS = 12
 CAPPED_RESOURCES = ("gold", "wood", "grain", "stone", "iron")
-DESERTION_SHARE = 0.1
 OBEREG_BONUS = 0.02
 
 
@@ -29,8 +28,8 @@ def population_capacity(levels: dict) -> int:
 def population(levels: dict, debt: int = 0) -> int:
     """Жители городища: посад, дворы изб и стены городища.
 
-    Угнанные в полон или умершие с голоду (population_debt) временно
-    не работают и не едят, но постепенно возвращаются.
+    Угнанные в полон (population_debt) временно не работают и не едят,
+    но постепенно возвращаются.
     """
     return max(5, population_capacity(levels) - max(0, debt))
 
@@ -85,16 +84,6 @@ def upkeep_per_hour(army: dict) -> dict:
     return out
 
 
-def _apply_desertion(army: dict) -> dict:
-    out = {}
-    for code, count in army.items():
-        dismissed = min(count, max(1, int(count * DESERTION_SHARE)))
-        left = count - dismissed
-        if left > 0:
-            out[code] = left
-    return out
-
-
 async def collect(player):
     """Ленивый тик: стройки, добыча, жалование. Возвращает (игрок, события dict)."""
     vk_id = player["vk_id"]
@@ -110,8 +99,6 @@ async def collect(player):
 
     last_tick = player["last_tick"] or now
     delta_h = min((now - last_tick) / 3600.0, MAX_OFFLINE_HOURS)
-    deserted = False
-    hungry = False
 
     if delta_h > 0:
         cap = storage_cap(levels.get("kleti", {}).get("level", 0))
@@ -172,23 +159,14 @@ async def collect(player):
         for r, v in salary.items():
             res[r] = res.get(r, 0) - v * delta_h
 
-        # Пропитание: каждый житель ест; при нехватке еды люди уходят.
-        hungry = False
+        # Пропитание: население ест зерно; без запасов еда просто кончается.
         pop_food = pop_food_per_hour(levels, player["population_debt"] or 0) * delta_h
         if pop_food > 0:
-            res["grain"] = res.get("grain", 0) - pop_food
-        if res.get("grain", 0) < 0:
-            hungry = True
-            leavers = max(1, int(delta_h * config.HUNGER_DESERTION_PER_HOUR))
-            await db.add_population_debt(vk_id, leavers)
-            res["grain"] = 0
+            res["grain"] = max(0, res.get("grain", 0) - pop_food)
 
-        if any(v < 0 for v in res.values()):
-            deserted = True
-            new_army = _apply_desertion(army)
-            await db.set_army(vk_id, new_army)
-            for r in res:
-                res[r] = max(0, res[r])
+        # Жалование и прочие расходы не уходят в минус — войско не дезертирует.
+        for r in res:
+            res[r] = max(0, res[r])
 
         save = dict(res)
         for k in CAPPED_RESOURCES:
@@ -250,8 +228,6 @@ async def collect(player):
     fresh = await db.get_player(vk_id)
     return fresh, {
         "builds": done_builds,
-        "deserted": deserted,
-        "hunger": hungry,
         "research": [code for _, code in done_research],
         "expedition": exp_report,
         "nation": nation,
