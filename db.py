@@ -108,7 +108,9 @@ CREATE TABLE IF NOT EXISTS raids (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     vk_id INTEGER NOT NULL,
     power INTEGER NOT NULL,
-    arrive_at INTEGER NOT NULL
+    arrive_at INTEGER NOT NULL,
+    x INTEGER NOT NULL DEFAULT 0,
+    y INTEGER NOT NULL DEFAULT 0
 );
 """
 
@@ -356,6 +358,11 @@ async def init_db() -> None:
             await db.execute(
                 "ALTER TABLE players ADD COLUMN science_points REAL NOT NULL DEFAULT 0"
             )
+        cur = await db.execute("PRAGMA table_info(raids)")
+        rcols = {row[1] for row in await cur.fetchall()}
+        if rcols and "x" not in rcols:
+            await db.execute("ALTER TABLE raids ADD COLUMN x INTEGER NOT NULL DEFAULT 0")
+            await db.execute("ALTER TABLE raids ADD COLUMN y INTEGER NOT NULL DEFAULT 0")
         cur = await db.execute("PRAGMA table_info(expeditions)")
         ecols = {row[1] for row in await cur.fetchall()}
         if ecols and "x" not in ecols:
@@ -1097,17 +1104,18 @@ async def get_pending_raids(vk_id: int) -> list:
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
         cur = await db.execute(
-            "SELECT id, power, arrive_at FROM raids WHERE vk_id = ? ORDER BY arrive_at",
+            "SELECT id, power, arrive_at, x, y FROM raids WHERE vk_id = ? ORDER BY arrive_at",
             (vk_id,),
         )
         return [dict(r) for r in await cur.fetchall()]
 
 
-async def schedule_raid(vk_id: int, power: int, arrive_at: int) -> None:
+async def schedule_raid(vk_id: int, power: int, arrive_at: int,
+                        x: int = 0, y: int = 0) -> None:
     async with aiosqlite.connect(DB_PATH) as db:
         await db.execute(
-            "INSERT INTO raids (vk_id, power, arrive_at) VALUES (?, ?, ?)",
-            (vk_id, power, arrive_at),
+            "INSERT INTO raids (vk_id, power, arrive_at, x, y) VALUES (?, ?, ?, ?, ?)",
+            (vk_id, power, arrive_at, x, y),
         )
         await db.commit()
 

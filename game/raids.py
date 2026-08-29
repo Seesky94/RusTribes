@@ -3,9 +3,13 @@ import random
 from game.units import UNIT_BY_CODE
 
 RAID_CHECK_INTERVAL_SEC = 600
-RAID_CHANCE_PER_CHECK = 0.01
+# Ватага обустраивает лагерь в случайной точке и грабит только города
+# в радиусе RAID_RADIUS от него; вероятность лагеря за один проход.
+RAID_SPAWN_CHANCE_PER_CHECK = 0.17
+RAID_RADIUS = 30
 MIN_PLAYER_AGE_HOURS = 2
-TRAVEL_SEC = (300, 900)
+TRAVEL_BASE = 120
+TRAVEL_PER_DIST = 25
 DEFEAT_LOOT_SHARE = 0.15
 DEFEAT_TROOP_SHARE = 0.15
 VICTORY_TROOP_SHARE = 0.08

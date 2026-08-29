@@ -21,7 +21,7 @@ db.DB_PATH = os.path.join(tempfile.mkdtemp(), "test_raid_sweeper.db")
 async def _pending_raids(vk_id):
     async with aiosqlite.connect(db.DB_PATH) as d:
         d.row_factory = aiosqlite.Row
-        cur = await d.execute("SELECT power, arrive_at FROM raids WHERE vk_id=?", (vk_id,))
+        cur = await d.execute("SELECT power, arrive_at, x, y FROM raids WHERE vk_id=?", (vk_id,))
         return [dict(r) for r in await cur.fetchall()]
 
 
@@ -40,11 +40,9 @@ async def reset(vks):
 
 async def main():
     await db.init_db()
-    va, vb = 999061, 999062
-    # Форс: каждый проход назначает набег каждому игроку без возрастного фильтра.
-    raid_mod.RAID_CHANCE_PER_CHECK = 1.0
+    va, vb, vc = 999061, 999062, 999063
     raid_mod.MIN_PLAYER_AGE_HOURS = 0
-    await reset([va, vb])
+    await reset([va, vb, vc])
 
     # --- 0. Калибровка силы ватаги под шкалу обороны ---
     for L in (5, 20, 50, 80):
@@ -60,23 +58,28 @@ async def main():
         assert half < hi, (L, half, hi)
     print("0. калибровка: гарнизон 1.5 мечника/ур. отбивает ватагу, половина — нет: OK")
 
-    # --- 1. Назначение: незащищённый игрок получает набег ---
+    # --- 1. Ватага из лагеря (30,30) бьёт город в радиусе ---
     await db.create_player(va, "Селянин", "polyane")
     await db.set_coords(va, 30, 30)
+    await db.create_player(vb, "Дальний", "polyane")
+    await db.set_coords(vb, 100, 100)
     await db.add_army(va, "melee", 50)
-    await game_main._raid_tick()
+    raid = await game_main._camp_raid(30, 30, int(time.time()))
+    assert raid is not None and raid[0] == va, raid
+    await db.schedule_raid(*raid)
     scheduled = await _pending_raids(va)
-    assert scheduled, "незащищённый игрок должен получить набег"
-    print(f"1. назначение набега: сила {scheduled}: OK")
+    assert scheduled and scheduled[0]["x"] == 30 and scheduled[0]["y"] == 30, scheduled
+    assert scheduled[0]["arrive_at"] > int(time.time()), "путь от лагеря занимает время"
+    assert not await _pending_raids(vb), "дальний город (100,100) вне радиуса"
+    print(f"1. лагерь (30,30) → набег на город в радиусе, дальний (100,100) в безопасности: OK")
 
     # --- 2. Оберег мира защищает от набегов ---
-    await reset([va, vb])
+    await reset([va, vb, vc])
     await db.create_player(vb, "Мирный", "polyane")
     await db.set_coords(vb, 31, 31)
     await db.set_buff(vb, "shield", int(time.time()) + 3600)
-    await game_main._raid_tick()
-    scheduled = await _pending_raids(vb)
-    assert not scheduled, "под оберегом набеги не приходят"
+    raid = await game_main._camp_raid(31, 31, int(time.time()))
+    assert raid is None, "под оберегом ватаги не выбирают город"
     print("2. оберег мира: ватаги обходят стороной: OK")
 
     # --- 3. Разрешение: слабая оборона -> грабёж и потери ---
@@ -102,7 +105,7 @@ async def main():
     await reset([va, vb])
     await db.create_player(va, "Селянин", "polyane")
     await db.set_coords(va, 30, 30)
-    await db.schedule_raid(va, 400, int(time.time()) + 600)
+    await db.schedule_raid(va, 400, int(time.time()) + 600, 30, 30)
 
     class Msg:
         def __init__(self, vk_id):
@@ -116,12 +119,12 @@ async def main():
     m = Msg(va)
     await game_main.send_tasks_menu(m, dict(p))
     text = " ".join(m.answers)
-    assert "🔥 Ватага движется к городу" in text and "10 мин" in text, text
+    assert "🔥 Ватага из (30,30) движется к городу" in text and "10 мин" in text, text
     assert "400" not in text, "сила ватаги не раскрывается заранее: " + text
-    print("4a. текущие дела показывают ватагу с таймером (без силы): OK")
+    print("4a. текущие дела показывают ватагу из лагеря с таймером (без силы): OK")
 
     # --- 4. Крепкая оборона отбивает ватагу ---
-    await reset([va, vb])
+    await reset([va, vb, vc])
     await db.create_player(va, "Селянин", "polyane")
     await db.set_coords(va, 30, 30)
     await db.add_army(va, "melee", 300)
@@ -134,7 +137,7 @@ async def main():
     assert fresh["gold"] == gold_before, "при отражении набега казна не страдает"
     print(f"4. отражение: оборона сильнее ватаги, казна цела ({fresh['gold']}): OK")
 
-    await reset([va, vb])
+    await reset([va, vb, vc])
     print("\nТЕСТ НАБЕГОВ ВАТАГ ПРОЙДЕН")
 
 

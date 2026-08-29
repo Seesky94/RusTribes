@@ -667,10 +667,13 @@ async def send_tasks_menu(message, player):
             spy.get("x", "?"), spy.get("y", "?"),
             fmt_duration(max(0, spy.get("ready_at", now) - now))))
 
-    # Ватаги на подходе: предупреждение с таймером до прибытия.
+    # Ватаги на подходе: лагерь в точке, таймер до прибытия.
     for raid in await db.get_pending_raids(player["vk_id"]):
-        lines.append("🔥 Ватага движется к городу — прибудет через {}".format(
-            fmt_duration(max(0, int(raid["arrive_at"]) - now))))
+        origin = ""
+        if raid.get("x") is not None and raid.get("y") is not None:
+            origin = " из ({},{})".format(raid["x"], raid["y"])
+        lines.append("🔥 Ватага{} движется к городу — прибудет через {}".format(
+            origin, fmt_duration(max(0, int(raid["arrive_at"]) - now))))
 
     for caravan in await db.get_transfers(player["vk_id"]):
         res_txt = ", ".join("{} ×{}".format(RES_TITLES.get(r, r), v) for r, v in caravan.get("res", {}).items())
@@ -2880,22 +2883,43 @@ async def transfer_sweeper():
         except asyncio.CancelledError: raise
         except Exception as exc: log.exception("transfer_sweeper: %s",exc)
 
-async def _raid_tick():
-    """Один проход набегов: назначить новые ватаги и разрешить созревшие."""
+async def _camp_raid(ox: int, oy: int, now: int) -> tuple | None:
+    """Ватага из лагеря (ox,oy): выбирает случайный город в радиусе
+    и возвращает параметры похода (vk_id, power, arrive_at, ox, oy)
+    или None, если в радиусе никого нет."""
     from game import raids as raid_mod
     from game.scrolls import is_active as scroll_active
-    # Новые набеги: шанс на каждую цель, кроме тех, кто под оберегом.
+    candidates = []
     for vk_id in await db.get_players_ids(raid_mod.MIN_PLAYER_AGE_HOURS):
-        player = await db.get_player(vk_id)
-        if not player or await scroll_active(vk_id, "shield"):
+        player = _as_dict(await db.get_player(vk_id))
+        if not player or player.get("map_x") is None or player.get("map_y") is None:
             continue
-        if random.random() >= raid_mod.RAID_CHANCE_PER_CHECK:
+        if await scroll_active(vk_id, "shield"):
             continue
-        levels = await db.get_levels(vk_id)
-        total = sum(d.get("level", 0) for d in levels.values())
-        power = raid_mod.roll_raid_power(total)
-        arrive_at = int(time.time()) + random.randint(*raid_mod.TRAVEL_SEC)
-        await db.schedule_raid(vk_id, power, arrive_at)
+        if worldmap.distance(ox, oy, player["map_x"], player["map_y"]) <= raid_mod.RAID_RADIUS:
+            candidates.append((vk_id, player))
+    if not candidates:
+        return None
+    vk_id, player = random.choice(candidates)
+    levels = await db.get_levels(vk_id)
+    total = sum(d.get("level", 0) for d in levels.values())
+    power = raid_mod.roll_raid_power(total)
+    arrive_at = now + worldmap.travel_seconds(
+        ox, oy, player["map_x"], player["map_y"],
+        raid_mod.TRAVEL_BASE, raid_mod.TRAVEL_PER_DIST)
+    return (vk_id, power, arrive_at, ox, oy)
+
+
+async def _raid_tick():
+    """Один проход набегов: лагерь ватаги в случайной точке + созревшие."""
+    from game import raids as raid_mod
+    # Новые набеги: лагерь появляется в случайной точке мира и грабит
+    # только города в радиусе RAID_RADIUS от неё.
+    if random.random() < raid_mod.RAID_SPAWN_CHANCE_PER_CHECK:
+        ox, oy = random.randint(0, worldmap.SIZE - 1), random.randint(0, worldmap.SIZE - 1)
+        raid = await _camp_raid(ox, oy, int(time.time()))
+        if raid:
+            await db.schedule_raid(*raid)
     # Созревшие набеги: оборона города против ватаги.
     for _rid, vk_id, power in await db.pop_due_raids(int(time.time())):
         player = await db.get_player(vk_id)
