@@ -51,8 +51,12 @@ RATING_THRESHOLDS = [
 ]
 
 # --- Разведка ---
-SCOUT_BASE_TIME = 30           # базовое время разведки
-SCOUT_PER_DIST = 60            # секунд за клетку
+SCOUT_BASE_TIME = 10           # базовое время разведки
+SCOUT_PER_DIST = 10            # секунд за клетку
+PATROL_BASE_TIME = 45          # базовое время патруля
+PATROL_PER_DIST = 6            # секунд за клетку пути до точки патруля
+PATROL_PER_LOCATION = 25       # секунд за каждую исследуемую локацию 10×10
+PATROL_MAX_TIME = 1800         # потолок времени патруля (30 мин)
 
 # --- Свитки ---
 SCROLL_HARVEST_MULT = 1.5      # множитель урожая от свитка

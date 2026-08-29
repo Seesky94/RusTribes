@@ -359,7 +359,8 @@ async def try_scout(message, player, x, y):
     from game import scrolls as sc_mod
     dist = worldmap.distance(player["map_x"], player["map_y"], x, y)
     dur = worldmap.travel_seconds(player["map_x"], player["map_y"], x, y,
-        base=30, per_dist=60, speed_mult=await sc_mod.speed_mult(player["vk_id"]) * await march_science_mult(player))
+        base=config.SCOUT_BASE_TIME, per_dist=config.SCOUT_PER_DIST,
+        speed_mult=await sc_mod.speed_mult(player["vk_id"]) * await march_science_mult(player))
     await db.start_scout(player["vk_id"], x, y, int(time.time()) + dur)
     await message.answer(f"👁 Птицы взлетели к ({x};{y}). Расстояние: {dist} клеток, вернутся через {fmt_duration(dur)}.")
 
@@ -821,10 +822,22 @@ async def try_patrol(message, player, cx, cy):
     cx = max(0, min(worldmap.SIZE - 1, int(cx)))
     cy = max(0, min(worldmap.SIZE - 1, int(cy)))
     dist = worldmap.distance(player["map_x"], player["map_y"], cx, cy)
-    coverage = (radius * 2 + 1) ** 2
-    ready = int(time.time()) + max(60, config.SCOUT_BASE_TIME + config.SCOUT_PER_DIST * dist + coverage * 2)
+    # Охват — количество непересекающихся локаций 10×10 в радиусе:
+    # ровно столько же локаций дают курганы при завершении патруля.
+    x0 = max(0, cx - radius)
+    y0 = max(0, cy - radius)
+    x1 = min(worldmap.SIZE - 1, cx + radius)
+    y1 = min(worldmap.SIZE - 1, cy + radius)
+    locs = len({(lx, ly) for lx in range(x0, x1 + 1, worldmap.LOCATION_SIZE)
+                for ly in range(y0, y1 + 1, worldmap.LOCATION_SIZE)})
+    from game import scrolls as sc_mod
+    speed = await sc_mod.speed_mult(player["vk_id"]) * await march_science_mult(player)
+    secs = max(config.PATROL_BASE_TIME, int((config.PATROL_BASE_TIME + config.PATROL_PER_DIST * dist
+                                             + config.PATROL_PER_LOCATION * locs) * speed))
+    secs = min(secs, config.PATROL_MAX_TIME)
+    ready = int(time.time()) + secs
     await db.start_patrol(player["vk_id"], cx, cy, ready)
-    await message.answer("👁 Патруль вышел к ({},{}), радиус {} клеток. Вернётся через {}.".format(cx, cy, radius, fmt_duration(ready - int(time.time()))))
+    await message.answer("👁 Патруль вышел к ({},{}), радиус {} клеток, {} локаций. Вернётся через {}.".format(cx, cy, radius, locs, fmt_duration(secs)))
 
 
 def recommend_expedition_army(army, tier, storage=None):
@@ -2833,6 +2846,37 @@ async def scout_sweeper():
         except Exception as exc: log.exception("scout_sweeper: %s", exc)
 
 
+async def _patrol_finds(vk_id, locations) -> list:
+    """Случайные находки патруля: клад, припасы или серебро (максимум 3).
+
+    Каждая локация 10×10 в охвате даёт шанс на находку — активная игра
+    вознаграждается, даже если новых курганов не попалось.
+    """
+    finds = []
+    for _lx, _ly in locations:
+        if random.random() >= 0.30:
+            continue
+        roll = random.random()
+        if roll < 0.45:
+            gold = random.randint(80, 220) + 20 * len(locations)
+            await db.apply_loot(vk_id, {"gold": gold})
+            finds.append("🗺 Клад разбойников: золото +{}".format(gold))
+        elif roll < 0.80:
+            res = random.choice(["wood", "stone", "iron"])
+            amt = random.randint(60, 160)
+            await db.apply_loot(vk_id, {res: amt})
+            finds.append("⛏ {}: {} +{}".format(
+                {"wood": "Заросли кедра", "stone": "Каменная осыпь", "iron": "Железная жила"}[res],
+                RES_TITLES[res], amt))
+        else:
+            silver = random.randint(2, 8)
+            await db.apply_loot(vk_id, {"silver": silver})
+            finds.append("🏺 Древняя ладья: серебро +{}".format(silver))
+        if len(finds) >= 3:
+            break
+    return finds
+
+
 async def patrol_sweeper():
     while True:
         try:
@@ -2866,7 +2910,11 @@ async def patrol_sweeper():
                         await db.add_discovery(vk_id, nx, ny, random.choices([1, 2, 3], weights=[6, 3, 1])[0])
                         occupied.add((nx, ny))
                         found += 1
-                await notify(vk_id, "🔍 Разведка завершена: найдено новых курганов: {}. Новые точки нанесены на карту.".format(found))
+                finds = await _patrol_finds(vk_id, locations)
+                msg = "🔍 Разведка завершена: найдено новых курганов: {}. Новые точки нанесены на карту.".format(found)
+                if finds:
+                    msg += "\n🎁 Находки патруля:\n" + "\n".join("• " + f for f in finds)
+                await notify(vk_id, msg)
         except asyncio.CancelledError: raise
         except Exception as exc: log.exception("patrol_sweeper: %s", exc)
 
