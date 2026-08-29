@@ -35,6 +35,7 @@ async def reset(vks):
                    "garrisons": "owner_vk_id"}.get(t, "vk_id")
             for vk in vks:
                 await d.execute(f"DELETE FROM {t} WHERE {col}=?", (vk,))
+        await d.execute("DELETE FROM camps")
         await d.commit()
 
 
@@ -119,13 +120,18 @@ async def main():
         async def answer(self, text, **kwargs):
             self.answers.append(text)
 
+    await db.spawn_camp(35, 35, 400)
+    await db.spawn_camp(70, 70, 700)
     p = await db.get_player(va)
     m = Msg(va)
     await game_main.send_tasks_menu(m, dict(p))
     text = " ".join(m.answers)
     assert "🔥 Ватага из (30,30) движется к городу" in text and "10 мин" in text, text
     assert "400" not in text, "сила ватаги не раскрывается заранее: " + text
-    print("4a. текущие дела показывают ватагу из лагеря с таймером (без силы): OK")
+    assert "🔥 Лагерь ватаги (35, 35)" in text, text
+    assert "🔥 Лагерь ватаги (70, 70)" not in text, text
+    assert "радиусе 30" in text, text
+    print("4a. текущие дела показывают ближайший лагерь с координатами и радиусом: OK")
 
     # --- 4. Крепкая оборона отбивает ватагу ---
     await reset([va, vb, vc])

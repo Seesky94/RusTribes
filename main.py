@@ -765,6 +765,20 @@ async def send_tasks_menu(message, player):
             spy.get("x", "?"), spy.get("y", "?"),
             fmt_duration(max(0, spy.get("ready_at", now) - now))))
 
+    # Активные лагеря рядом с городом: показываем реальную зону угрозы.
+    from game.raids import RAID_RADIUS
+    nearby_camps = []
+    for camp in await db.get_camps():
+        distance = worldmap.distance(
+            int(player.get("map_x") or 0), int(player.get("map_y") or 0),
+            int(camp["x"]), int(camp["y"]),
+        )
+        if distance <= RAID_RADIUS:
+            nearby_camps.append((distance, camp))
+    for distance, camp in sorted(nearby_camps, key=lambda item: (item[0], item[1]["id"])):
+        lines.append("🔥 Лагерь ватаги ({}, {}) — {} клеток от города; угроза в радиусе {}".format(
+            camp["x"], camp["y"], distance, RAID_RADIUS))
+
     # Ватаги на подходе: лагерь в точке, таймер до прибытия.
     for raid in await db.get_pending_raids(player["vk_id"]):
         origin = ""
