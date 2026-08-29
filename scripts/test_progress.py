@@ -73,7 +73,7 @@ async def main():
     drops = [drop_artefact(3) for _ in range(400)]
     rate_none = drops.count(None) / 400
     kinds = set(drops) - {None}
-    assert 0.55 < rate_none < 0.75, rate_none
+    assert 0.75 < rate_none < 0.95, rate_none
     assert kinds <= {"obereg_rod", "obereg_okhoty", "mech_askolda", "kolchuga_ratibora"}
     print(f"4. дроп тира 3: без артефакта {rate_none:.0%}, виды: {sorted(kinds)}")
 

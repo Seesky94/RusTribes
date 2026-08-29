@@ -31,7 +31,7 @@ def drop_artefact(tier: int) -> str | None:
     """Жребий находки для кургана тира 1-3."""
     import random
 
-    if random.random() > (0.12, 0.22, 0.35)[tier - 1]:
+    if random.random() > (0.04, 0.09, 0.15)[tier - 1]:
         return None
     pool = ["obereg_rod"] * 3 + ["obereg_okhoty"] * 2 + ["mech_askolda"] * 2 + ["kolchuga_ratibora"] * 2
     if tier >= 2:

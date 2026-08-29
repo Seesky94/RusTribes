@@ -41,6 +41,9 @@ TIERS = [
 
 TIER_BY_N = {i + 1: t for i, t in enumerate(TIERS)}
 
+# Серебро в курганах падает редко (растёт с тиром).
+SILVER_SMALL_CHANCES = {1: 0.05, 2: 0.10, 3: 0.15}
+
 BASE_CARRY = 350
 CARRY_PER_CARRIER = 120
 
@@ -82,7 +85,8 @@ def resolve_expedition(tier: KurganTier, army: dict, kleti_level: int,
         "carry": carry_capacity(army, carry_mult),
     }
 
-    report["silver"] = random.randint(*tier.silver)
+    if random.random() < SILVER_SMALL_CHANCES.get(tier.tier, 0.05):
+        report["silver"] = random.randint(*tier.silver)
 
     cap = min(report["carry"], storage_cap(kleti_level))
     room = cap
