@@ -567,13 +567,74 @@ async def send_notifications_menu(message, player):
 async def send_tasks_menu(message, player):
     now = int(time.time())
     lines = ["⏳ Текущие дела — {}".format(city_of(player))]
+
+    # Стройки: все здания с назначенным уровнем (target_level не пуст).
     levels = await db.get_levels(player["vk_id"])
-    checks = [("🔨 Стройка", await db.get_research(player["vk_id"])), ("📚 Исследование", await db.get_research(player["vk_id"])), ("🧭 Разведка", await db.get_scout(player["vk_id"])), ("🚩 Экспедиция", await db.get_expedition(player["vk_id"])), ("⚔ Поход", await db.get_march(player["vk_id"])), ("🕵 Шпионаж", await db.get_spy_mission(player["vk_id"])), ("🛡 Патруль", await db.get_patrol(player["vk_id"]))]
+    building_rows = [
+        (code, data) for code, data in levels.items()
+        if data.get("target_level") and data.get("ready_at")
+    ]
+    for code, data in sorted(building_rows, key=lambda item: item[1]["ready_at"]):
+        b = BUILDING_BY_CODE.get(code)
+        lines.append("🔨 {} → ур. {} — {}".format(
+            b.title if b else code, data["target_level"],
+            fmt_duration(max(0, data["ready_at"] - now))))
+
+    research = await db.get_research(player["vk_id"])
+    if research:
+        sci = SCIENCE_BY_CODE.get(research["code"])
+        lines.append("📚 Исследование: {} — {}".format(
+            sci.title if sci else research["code"],
+            fmt_duration(max(0, research["ready_at"] - now))))
+
     training = await db.get_training(player["vk_id"])
-    if training: lines.append("⚔ Найм: {} ×{} — {}".format(ru_name(training["slot"]), training["count"], fmt_duration(max(0, training["ready_at"] - now))))
-    for title, row in checks:
-        if row: lines.append("{} — {}".format(title, fmt_duration(max(0, row["ready_at"] - now))))
-    if len(lines) == 1: lines.append("Свободно: долгих дел нет.")
+    if training:
+        lines.append("⚔ Найм: {} ×{} — {}".format(
+            ru_name(training["slot"]), training["count"],
+            fmt_duration(max(0, training["ready_at"] - now))))
+
+    # Экспедиции на курганы: показываем каждую.
+    from game.kurgans import TIERS as _TIERS
+    for exp in await db.get_expeditions(player["vk_id"]):
+        tier = next((t for t in _TIERS if t.tier == exp.get("tier", 1)), _TIERS[0])
+        lines.append("⛏ Экспедиция: {} ({},{}) — {}".format(
+            tier.title, exp.get("x", "?"), exp.get("y", "?"),
+            fmt_duration(max(0, exp.get("ready_at", now) - now))))
+
+    march = await db.get_march(player["vk_id"])
+    if march:
+        from game.military import march_type as _mt
+        mt = _mt(march.get("kind", "attack"))
+        lines.append("⚔ Поход: {} на ({},{}) — {}".format(
+            mt.title, march.get("x", "?"), march.get("y", "?"),
+            fmt_duration(max(0, march.get("ready_at", now) - now))))
+
+    scout = await db.get_scout(player["vk_id"])
+    if scout:
+        lines.append("👁 Разведка ({},{}) — {}".format(
+            scout.get("x", "?"), scout.get("y", "?"),
+            fmt_duration(max(0, scout.get("ready_at", now) - now))))
+
+    patrol = await db.get_patrol(player["vk_id"])
+    if patrol:
+        lines.append("🛡 Патруль ({},{}) — {}".format(
+            patrol.get("x", "?"), patrol.get("y", "?"),
+            fmt_duration(max(0, patrol.get("ready_at", now) - now))))
+
+    spy = await db.get_spy_mission(player["vk_id"])
+    if spy:
+        lines.append("🕵 Шпионаж ({},{}) — {}".format(
+            spy.get("x", "?"), spy.get("y", "?"),
+            fmt_duration(max(0, spy.get("ready_at", now) - now))))
+
+    for caravan in await db.get_transfers(player["vk_id"]):
+        res_txt = ", ".join("{} ×{}".format(RES_TITLES.get(r, r), v) for r, v in caravan.get("res", {}).items())
+        lines.append("🐎 Караван: {} → ({},{}) — {}".format(
+            res_txt, caravan.get("x", "?"), caravan.get("y", "?"),
+            fmt_duration(max(0, caravan.get("ready_at", now) - now))))
+
+    if len(lines) == 1:
+        lines.append("Свободно: долгих дел нет.")
     await message.answer("\n".join(lines), keyboard=kb_main())
 
 
@@ -741,6 +802,13 @@ async def try_expedition(message, player, tier, dx=None, dy=None, discovery_id=N
         log.exception("expedition start failed: %s", exc)
         await message.answer("Не удалось отправить экспедицию: войско сохранено. Попробуй ещё раз.")
         return
+    # Курган разграблен: убираем его из разведанных, чтобы нельзя было
+    # отправлять на него бесконечные атаки.
+    if discovery_id:
+        try:
+            await db.delete_discovery(discovery_id)
+        except Exception as exc:
+            log.warning("discovery cleanup failed: %s", exc)
     await message.answer("🚩 Отряд выступил к кургану ({},{}): {}.\n🏠 В городе осталось: {}.\nПуть займёт {}.".format(x, y, ", ".join("{} ×{}".format(UNIT_BY_CODE[k].title, v) for k, v in sent.items()), remain_txt, fmt_duration(dur)))
 
 

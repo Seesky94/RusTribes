@@ -1274,6 +1274,22 @@ async def schedule_transfer(vk_from: int, x: int, y: int, res: dict, ready_at: i
         return cur.lastrowid
 
 
+async def get_transfers(vk_from: int) -> list:
+    """Активные караваны игрока: [{x, y, res, ready_at}]."""
+    out = []
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "SELECT * FROM transfers WHERE vk_from = ? ORDER BY id", (vk_from,)
+        )
+        for r in await cur.fetchall():
+            out.append({
+                "x": r["x"], "y": r["y"],
+                "res": json.loads(r["res_json"]), "ready_at": r["ready_at"],
+            })
+    return out
+
+
 async def finish_transfers_due(now: int) -> list:
     """Возвращает [{vk_from, x, y, res}] доставленных караванов."""
     out = []
