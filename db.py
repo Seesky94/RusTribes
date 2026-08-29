@@ -681,7 +681,8 @@ async def get_training(vk_id: int):
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
         cur = await db.execute("SELECT * FROM trainings WHERE vk_id = ?", (vk_id,))
-        return await cur.fetchone()
+        row = await cur.fetchone()
+        return dict(row) if row else None
 
 
 async def start_training(vk_id: int, slot: str, count: int, ready_at: int) -> None:
@@ -763,7 +764,8 @@ async def get_research(vk_id: int):
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
         cur = await db.execute("SELECT * FROM researches WHERE vk_id = ?", (vk_id,))
-        return await cur.fetchone()
+        row = await cur.fetchone()
+        return dict(row) if row else None
 
 
 async def start_research(vk_id: int, code: str, ready_at: int) -> None:
@@ -1183,7 +1185,8 @@ async def get_scout(vk_id: int):
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
         cur = await db.execute("SELECT * FROM scouts WHERE vk_id = ?", (vk_id,))
-        return await cur.fetchone()
+        row = await cur.fetchone()
+        return dict(row) if row else None
 
 
 async def start_scout(vk_id: int, x: int, y: int, ready_at: int) -> None:
@@ -1612,7 +1615,8 @@ async def get_spy_mission(vk_id: int):
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
         cur = await db.execute("SELECT * FROM spies WHERE vk_id = ?", (vk_id,))
-        return await cur.fetchone()
+        row = await cur.fetchone()
+        return dict(row) if row else None
 
 
 async def finish_spy_missions_due(now: int) -> list:
@@ -1722,7 +1726,8 @@ async def get_patrol(vk_id: int):
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
         cur = await db.execute("SELECT * FROM patrols WHERE vk_id = ?", (vk_id,))
-        return await cur.fetchone()
+        row = await cur.fetchone()
+        return dict(row) if row else None
 
 
 async def finish_patrols_due(now: int) -> list:
