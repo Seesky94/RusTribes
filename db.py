@@ -1557,6 +1557,45 @@ async def leave_clan(vk_id: int) -> int | None:
         return row[0]
 
 
+async def reset_player(vk_id: int) -> None:
+    """Полный сброс прогресса игрока (для «начать заново»):
+    стирает реальный аккаунт и все его данные.
+    Клан главы распускается, иначе — выход из братчины."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute(
+            "SELECT clan_id FROM clan_members WHERE vk_id = ?", (vk_id,))
+        mem = await cur.fetchone()
+        if mem:
+            clan_id = mem[0]
+            cur = await db.execute(
+                "SELECT leader_vk_id FROM clans WHERE id = ?", (clan_id,))
+            owner = await cur.fetchone()
+            if owner and owner[0] == vk_id:
+                await db.execute("DELETE FROM clans WHERE id = ?", (clan_id,))
+                await db.execute(
+                    "DELETE FROM clan_members WHERE clan_id = ?", (clan_id,))
+                await db.execute(
+                    "DELETE FROM clan_diplomacy WHERE clan_a = ? OR clan_b = ?",
+                    (clan_id, clan_id))
+                await db.execute(
+                    "DELETE FROM rallies WHERE clan_id = ?", (clan_id,))
+            else:
+                await db.execute(
+                    "DELETE FROM clan_members WHERE vk_id = ?", (vk_id,))
+        for t in ("players", "buildings", "armies", "trainings", "sciences",
+                  "researches", "expeditions", "artefacts", "estates", "scouts",
+                  "marches", "buffs", "achievements", "notifications",
+                  "patrols", "discoveries", "spies"):
+            await db.execute("DELETE FROM {} WHERE vk_id = ?".format(t), (vk_id,))
+        await db.execute("DELETE FROM transfers WHERE vk_from = ?", (vk_id,))
+        await db.execute("DELETE FROM garrisons WHERE owner_vk_id = ?", (vk_id,))
+        await db.execute("DELETE FROM market_orders WHERE seller_vk_id = ?", (vk_id,))
+        await db.execute("DELETE FROM raids WHERE vk_id = ?", (vk_id,))
+        await db.execute("DELETE FROM raid_log WHERE vk_id = ?", (vk_id,))
+        await db.execute("DELETE FROM rallies WHERE initiator_vk_id = ?", (vk_id,))
+        await db.commit()
+
+
 async def clan_member_ids(clan_id: int) -> list:
     async with aiosqlite.connect(DB_PATH) as db:
         cur = await db.execute(

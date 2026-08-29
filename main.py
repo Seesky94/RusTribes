@@ -140,6 +140,7 @@ def kb_map_nav():
 def kb_settings():
     return (Keyboard().row().add(Text("\u270f \u041f\u0435\u0440\u0435\u0438\u043c\u0435\u043d\u043e\u0432\u0430\u0442\u044c \u0433\u043e\u0440\u043e\u0434")).row()
         .add(Text("\U0001f4cd \u041f\u0435\u0440\u0435\u043d\u0435\u0441\u0442\u0438 \u0433\u043e\u0440\u043e\u0434 \u2014 15 \u0441\u0435\u0440\u0435\u0431\u0440\u0430")).row()
+        .add(Text("\U0001f4a5 \u041d\u0430\u0447\u0430\u0442\u044c \u0437\u0430\u043d\u043e\u0432\u043e")).row()
         .add(Text("\u041d\u0430\u0437\u0430\u0434")).get_json())
 
 
@@ -209,6 +210,8 @@ MENU_ALIASES = {_btn_key(k): v for k, v in {
     "📜 свиток для всех": "братчина свиток",
     "✏ переименовать город": "переименовать",
     "📍 перенести город — 15 серебра": "перенести",
+    "💥 начать заново": "начать заново",
+    "✅ да, начать заново": "начать заново подтвердить",
 }.items()}
 
 TOP_LEVEL_COMMANDS = frozenset({
@@ -220,6 +223,7 @@ TOP_LEVEL_COMMANDS = frozenset({
     "\u0438\u043d\u0444\u043e", "\u043d\u0430\u0441\u0442\u0440\u043e\u0439\u043a\u0438", "\u0441\u043f\u0438\u0441\u043a\u0438",
     "\u0431\u0440\u0430\u0442\u0447\u0438\u043d\u0430", "\u0432\u0435\u0441\u0442\u0438", "\u0442\u0435\u043a\u0443\u0449\u0438\u0435 \u0434\u0435\u043b\u0430",
     "\u0441\u0432\u0438\u0442\u043a\u0438", "\u043a\u0443\u0440\u0433\u0430\u043d\u044b", "\u0434\u043e\u0441\u0442\u0438\u0436\u0435\u043d\u0438\u044f",
+    "\u043d\u0430\u0447\u0430\u0442\u044c \u0437\u0430\u043d\u043e\u0432\u043e", "\u043d\u0430\u0447\u0430\u0442\u044c \u0437\u0430\u043d\u043e\u0432\u043e \u043f\u043e\u0434\u0442\u0432\u0435\u0440\u0434\u0438\u0442\u044c",
 })
 
 TOP_BY_EMOJI = {
@@ -1316,6 +1320,10 @@ async def handle_navigation_command(message, player, command):
                 # Подменю братчины (казна, участники, дипломатия, сбор):
                 # назад в главное меню братчины.
                 await send_clan_menu(message, player)
+        elif menu.startswith("restart:"):
+            # Подтверждение перезапуска: назад в «Настройки».
+            await message.answer("⚙ Настройки\n\nПереименовать город: «переименовать <название>»\nПеренести город: «перенести X Y» — 15 серебра", keyboard=kb_settings())
+            await db.set_menu(player["vk_id"], "settings")
         else:
             await message.answer("📋 Меню", keyboard=kb_menu())
             await db.set_menu(player["vk_id"], "menu")
@@ -1373,6 +1381,10 @@ async def handle_navigation_command(message, player, command):
     if command == "инфо": await message.answer(INFO_TEXT, keyboard=kb_menu()); return True
     if command == "настройки":
         await message.answer("⚙ Настройки\n\nПереименовать город: «переименовать <название>»\nПеренести город: «перенести X Y» — 15 серебра", keyboard=kb_settings()); await db.set_menu(player["vk_id"], "settings"); return True
+    if command == "начать заново подтвердить":
+        await do_restart(message, player, confirm=True); return True
+    if command == "начать заново":
+        await do_restart(message, player); return True
     return False
 
 
@@ -1418,6 +1430,50 @@ async def menu_select(message, player, n):
         return
 
 
+async def _settle_new(message, player, x, y):
+    vk = player["vk_id"]
+    if not (0 <= x < worldmap.SIZE and 0 <= y < worldmap.SIZE):
+        await message.answer("Точка вне мира (мир {}×{}). Выбери координаты внутри матрицы.".format(worldmap.SIZE, worldmap.SIZE))
+        return
+    if await db.get_city_at(x, y):
+        await message.answer("Там уже чужое городище — выбери другое место.")
+        return
+    await db.set_coords(vk, x, y)
+    await _welcome_start(message, player)
+
+
+async def _welcome_start(message, player):
+    vk = player["vk_id"]
+    fresh = await db.get_player(vk)
+    await message.answer(
+        "🏰 Ты основал городище в ({};{}).\n\n"
+        "Дальше: построй «🏭 Гильдию разведчиков» в Строительстве, затем "
+        "исследуй округу на карте и найди свои первые курганы. Удачи!"
+        .format(fresh["map_x"], fresh["map_y"]),
+        keyboard=kb_main())
+    await db.set_menu(vk, "main")
+
+
+async def do_restart(message, player, confirm=False):
+    vk = player["vk_id"]
+    if not confirm:
+        kb = Keyboard(inline=True)
+        kb.row().add(Text("✅ Да, начать заново"))
+        kb.row().add(Text("Назад"))
+        await message.answer(
+            "💥 Начать игру заново?\n\n"
+            "Город, войско, ресурсы, науки, владения и весь прогресс будут "
+            "безвозвратно стёрты. Ты начнёшь с нуля, выбрав новое место.",
+            keyboard=kb.get_json())
+        await db.set_menu(vk, "restart:confirm")
+        return
+    await db.reset_player(vk)
+    await db.create_player(vk, "Игрок", "polyane")
+    x, y = worldmap.random_free_coords(await db.get_all_city_coords())
+    await db.set_coords(vk, x, y)
+    await _welcome_start(message, player)
+
+
 async def route_message(message):
     raw = (message.text or "").strip()
     command = norm(raw)
@@ -1430,9 +1486,26 @@ async def route_message(message):
     if player is None:
         if command in ("старт", "начать"):
             await db.create_player(vk_id, "Игрок", "polyane")
-            player = await db.get_player(vk_id)
-            await message.answer("Выбери координаты: X Y")
-        else: await message.answer("Ты ещё не начал игру. Напиши «старт».")
+            await db.set_menu(vk_id, "start")
+            await message.answer(
+                "🏰 Добро пожаловать в «Племена Руси»!\n\n"
+                "Выбери место для городища:\n"
+                "• напиши координаты текстом — например «67 69»;\n"
+                "• или напиши «дальше», и я подберу свободное место.")
+        else:
+            await message.answer("Ты ещё не начал игру. Напиши «старт».")
+        return
+    if player is not None and (player["map_x"] is None or player["map_y"] is None):
+        spot = re.match(r"^\s*(\d{1,3})\s+(\d{1,3})\s*$", raw)
+        if spot:
+            await _settle_new(message, player, int(spot.group(1)), int(spot.group(2)))
+            return
+        if command in ("дальше", "случайно"):
+            x, y = worldmap.random_free_coords(await db.get_all_city_coords())
+            await db.set_coords(vk_id, x, y)
+            await _welcome_start(message, player)
+            return
+        await message.answer("Выбери место: напиши координаты, например «67 69», или «дальше».")
         return
     fresh, ev = await tick.collect(_as_dict(player))
     player = _as_dict(fresh)

@@ -45,6 +45,7 @@ async def main():
 
     # 2. Игрок с меню unit:ranged нанимает стрелков по «Нанять 50».
     await db.create_player(vk, "Лучник", "polyane")
+    await db.set_coords(vk, 50, 50)
     await db.start_construction(vk, "strelkovy_dvor", 1, int(time.time()) - 1)
     await db.finish_constructions(vk, int(time.time()))
     await db.save_resources(vk, {"gold": 10000, "wood": 10000, "grain": 10000,
@@ -60,6 +61,7 @@ async def main():
     # 3. Текстовая команда «нанять стрелки 10» работает без меню.
     await reset(vk)
     await db.create_player(vk, "Лучник", "polyane")
+    await db.set_coords(vk, 50, 50)
     await db.start_construction(vk, "strelkovy_dvor", 1, int(time.time()) - 1)
     await db.finish_constructions(vk, int(time.time()))
     await db.save_resources(vk, {"gold": 10000, "wood": 10000, "grain": 10000,
@@ -73,6 +75,7 @@ async def main():
     # 4. Карточка юнита показывает, сколько потянет казна.
     await reset(vk)
     await db.create_player(vk, "Богач", "polyane")
+    await db.set_coords(vk, 50, 50)
     await db.start_construction(vk, "strelkovy_dvor", 1, int(time.time()) - 1)
     await db.finish_constructions(vk, int(time.time()))
     await db.save_resources(vk, {"gold": 5000, "wood": 10000, "grain": 10000,

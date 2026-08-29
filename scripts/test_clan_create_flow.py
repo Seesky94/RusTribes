@@ -43,6 +43,7 @@ async def main():
     vk = 999921
     await reset(vk)
     await db.create_player(vk, "Основатель", "polyane")
+    await db.set_coords(vk, 50, 50)
     player = dict(await db.get_player(vk))
 
     out = await send(vk, "Братчина")
