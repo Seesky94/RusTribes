@@ -136,7 +136,8 @@ CREATE TABLE IF NOT EXISTS scouts (
 
 _CREATE_MARCHES = """
 CREATE TABLE IF NOT EXISTS marches (
-    vk_id INTEGER PRIMARY KEY,
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    vk_id INTEGER NOT NULL,
     x INTEGER NOT NULL,
     y INTEGER NOT NULL,
     army_json TEXT NOT NULL,
@@ -382,6 +383,16 @@ async def init_db() -> None:
             await db.execute(
                 "ALTER TABLE marches ADD COLUMN kind TEXT NOT NULL DEFAULT 'attack'"
             )
+        # Старые установки имели marches с vk_id PRIMARY KEY (один поход на игрока).
+        # Пересоздаём таблицу с автоинкрементным id, сохраняя активные походы.
+        if mcols and "id" not in mcols:
+            await db.execute("ALTER TABLE marches RENAME TO marches_legacy")
+            await db.execute(_CREATE_MARCHES)
+            await db.execute(
+                "INSERT INTO marches (vk_id, x, y, army_json, ready_at, kind) "
+                "SELECT vk_id, x, y, army_json, ready_at, kind FROM marches_legacy"
+            )
+            await db.execute("DROP TABLE marches_legacy")
         if "science_points" not in cols:
             await db.execute(
                 "ALTER TABLE players ADD COLUMN science_points REAL NOT NULL DEFAULT 0"
@@ -1354,25 +1365,51 @@ async def start_march(vk_id: int, x: int, y: int, army: dict, ready_at: int,
     async with aiosqlite.connect(DB_PATH) as db:
         await db.execute(
             "INSERT INTO marches (vk_id, x, y, army_json, ready_at, kind)"
-            " VALUES (?, ?, ?, ?, ?, ?)"
-            " ON CONFLICT(vk_id) DO UPDATE SET"
-            " x = ?, y = ?, army_json = ?, ready_at = ?, kind = ?",
-            (vk_id, x, y, json.dumps(army), ready_at, kind,
-             x, y, json.dumps(army), ready_at, kind),
+            " VALUES (?, ?, ?, ?, ?, ?)",
+            (vk_id, x, y, json.dumps(army), ready_at, kind),
         )
         await db.commit()
 
 
 async def get_march(vk_id: int):
+    """Первый активный поход игрока (для совместимости)."""
+    marches = await get_marches(vk_id)
+    return marches[0] if marches else None
+
+
+async def get_marches(vk_id: int) -> list:
+    """Все активные походы игрока."""
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
-        cur = await db.execute("SELECT * FROM marches WHERE vk_id = ?", (vk_id,))
-        row = await cur.fetchone()
-        if row is None:
-            return None
-        row = dict(row)
-        row["army"] = json.loads(row.pop("army_json"))
-        return row
+        cur = await db.execute("SELECT * FROM marches WHERE vk_id = ? ORDER BY id", (vk_id,))
+        out = []
+        for r in await cur.fetchall():
+            d = dict(r)
+            d["army"] = json.loads(d.pop("army_json"))
+            out.append(d)
+        return out
+
+
+async def get_army_in_marches(vk_id: int) -> dict:
+    """Суммарное войско по всем активным походам игрока."""
+    total = {}
+    for march in await get_marches(vk_id):
+        for slot, count in march["army"].items():
+            total[slot] = total.get(slot, 0) + count
+    return total
+
+
+async def get_army_busy(vk_id: int) -> dict:
+    """Войско, уже ушедшее в походы и экспедиции (занято)."""
+    import json as _json
+    total = await get_army_in_marches(vk_id)
+    for exp in await get_expeditions(vk_id):
+        army = exp.get("army")
+        if army is None and exp.get("army_json"):
+            army = _json.loads(exp["army_json"])
+        for slot, count in (army or {}).items():
+            total[slot] = total.get(slot, 0) + count
+    return total
 
 
 async def finish_marches_due(now: int) -> list:
@@ -1380,10 +1417,10 @@ async def finish_marches_due(now: int) -> list:
     out = []
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
-        cur = await db.execute("SELECT * FROM marches WHERE ready_at <= ?", (now,))
+        cur = await db.execute("SELECT * FROM marches WHERE ready_at <= ? ORDER BY id", (now,))
         rows = await cur.fetchall()
         for r in rows:
-            await db.execute("DELETE FROM marches WHERE vk_id = ?", (r["vk_id"],))
+            await db.execute("DELETE FROM marches WHERE id = ?", (r["id"],))
             out.append({
                 "vk_id": r["vk_id"],
                 "x": r["x"],

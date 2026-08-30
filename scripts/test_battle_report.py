@@ -26,11 +26,17 @@ r = resolve_pvp({"ranged": 60}, {}, {"melee": 60}, 0)
 assert r["turns"][0]["bonus_a"] >= 20, r["turns"][0]
 assert r["turns"][0]["bonus_d"] == 0, r["turns"][0]
 
+# Дополнительные связи: жрецы контрят целителей, наёмники — птиц.
+extra = resolve_pvp({"caster": 20}, {}, {"healer": 20}, 0)
+assert extra["turns"][0]["bonus_a"] >= 25, extra["turns"][0]
+extra = resolve_pvp({"mercenary": 20}, {}, {"flying": 20}, 0)
+assert extra["turns"][0]["bonus_a"] >= 20, extra["turns"][0]
+
 # Бонусы попадают в текстовый отчёт обеих сторон.
 atk_text = format_for_attacker(r, "Град", "Враг")
 def_text = format_for_defender(r, "Град")
-assert "контр: наши +20%" in atk_text, atk_text
-assert "враг +20%" in def_text, def_text
+assert "Стрелки против Пехота: +20%" in atk_text, atk_text
+assert "Стрелки против Пехота: +20%" in def_text, def_text
 assert "Ход 1: наши ⚔" in atk_text, atk_text
 assert "Ход 1: наши 🛡" in def_text, def_text
 

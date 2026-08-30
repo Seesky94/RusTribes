@@ -63,6 +63,21 @@ async def main():
     assert "Жалование не покрывается" not in text, text
     print("2. с мельницей и без армии предупреждений нет: OK")
 
+    # 3. Купленный свиток отображается в профиле.
+    await db.set_buff(vb, "harvest", int(time.time()) + 3600 * 5)
+    text = await profile_text(vb)
+    assert "📜 Свиток урожая" in text, text
+    assert "Свитки: нет" not in text, text
+    print("3. активный свиток виден в профиле: OK")
+
+    # 4. Без свитков — строка «нет».
+    await reset(vb)
+    await db.create_player(vb, "Сытый", "polyane")
+    await db.set_coords(vb, 41, 41)
+    text = await profile_text(vb)
+    assert "📜 Свитки: нет" in text, text
+    print("4. без свитков — «нет»: OK")
+
     await reset(va)
     await reset(vb)
     print("\nТЕСТ ПРЕДУПРЕЖДЕНИЙ ПРОФИЛЯ ПРОЙДЕН")

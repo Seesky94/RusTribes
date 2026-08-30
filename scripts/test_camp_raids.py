@@ -81,6 +81,10 @@ async def main():
     await db.start_scout(vk, 50, 52, int(time.time()) - 1)
     report = await m.build_scout_report(vk, 50, 52)
     assert "Лагерь ватаги" in report and "разорить лагерь 50 52" in report, report
+
+    # Доклад о городе раскрывает состав армии, амбары и уровень Городища.
+    report = await m.build_scout_report(vk, 55, 55)
+    assert "⚔ Войско (примерно)" in report and "Амбары:" in report and "🏛 Городище" in report, report
     print("3. разведка находит лагерь: OK")
 
     # 4. Набег из лагеря идёт на город в радиусе, с координатами лагеря.

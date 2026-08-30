@@ -5,7 +5,7 @@ MAX_OFFLINE_HOURS = 12
 OBEREG_BONUS = 0.02            # бонус оберега к производству
 TAX_BASE_RATE = 0.02           # базовая ставка налога с населения
 TAX_GORODISHE_MULT = 0.1       # множитель городища к налогу
-SCIENCE_GORODISHE_BASE = 1.5   # базовая наука от городища
+SCIENCE_GORODISHE_BASE = 0.75  # базовая наука от городища; глобальные знания копятся медленно
 
 # --- Население ---
 POPULATION_BASE = 120          # базовое население
@@ -76,6 +76,8 @@ MARKET_PRICES = {
 
 # --- Оповещения ---
 NOTIFY_FAILED_TEXT = "⚠ Не удалось выполнить команду. Попробуй ещё раз или напиши «меню»."
+NOTIFY_MIN_INTERVAL_SEC = 15
+NOTIFY_QUEUE_LIMIT = 20
 
 # --- Безопасность ---
 MSG_RATE_LIMIT_SEC = 0.7       # минимум между сообщениями от одного игрока

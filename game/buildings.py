@@ -154,7 +154,7 @@ def buildings_by_category(cat: str):
     codes = CATEGORIES.get(cat, {}).get("codes", [])
     return [BUILDING_BY_CODE[c] for c in codes if c in BUILDING_BY_CODE]
 
-BASE_STORAGE_CAP = 3000
+BASE_STORAGE_CAP = 5000
 
 
 def _soft_growth(mult: float, n: int) -> float:
@@ -185,7 +185,9 @@ def build_time_sec(b: Building, target_level: int) -> int:
 
 
 def storage_cap(kleti_level: int) -> int:
-    return BASE_STORAGE_CAP + kleti_level * 2500
+    """Общая вместимость каждого ресурса; десятый уровень = 90 000."""
+    level = max(0, min(10, int(kleti_level or 0)))
+    return BASE_STORAGE_CAP + level * 8500
 
 
 # --- Дополнительные бонусы зданий без прямой добычи ---

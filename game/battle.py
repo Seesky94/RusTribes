@@ -46,7 +46,24 @@ COUNTERS = {
     "cavalry": {"ranged": 0.20},
     "ranged": {"melee": 0.20},
     "flying": {"ranged": 0.25},
+    "mercenary": {"flying": 0.20},
+    "caster": {"healer": 0.25},
 }
+
+
+def counter_details(own: dict, enemy: dict) -> list[str]:
+    """Конкретные пары контр-типов, сработавшие в текущем ходу."""
+    details = []
+    for src, targets in COUNTERS.items():
+        own_n = own.get(src, 0)
+        if own_n <= 0:
+            continue
+        for dst, mult in targets.items():
+            enemy_n = enemy.get(dst, 0)
+            if enemy_n > 0:
+                effective = min(1.0, own_n / enemy_n) * mult
+                details.append((src, dst, round(effective * 100)))
+    return details
 
 
 def counter_bonus(own: dict, enemy: dict) -> float:
@@ -122,8 +139,10 @@ def turn_battle(atk: dict, deff: dict, atk_power: float, def_power: float, turns
         d_alive = sum(d.values())
         if not a_alive or not d_alive:
             break
-        a_bonus = counter_bonus(a, d)
-        d_bonus = counter_bonus(d, a)
+        a_details = counter_details(a, d)
+        d_details = counter_details(d, a)
+        a_bonus = sum(value for _, _, value in a_details) / 100
+        d_bonus = sum(value for _, _, value in d_details) / 100
         # Урон в единицах «здоровья»: чем крепче войско, тем больше держит.
         dmg_a = max(1, round(_hp_pool(d) * (def_power / max(atk_power + def_power, 1)) * 0.08 * (1 + d_bonus)))
         dmg_d = max(1, round(_hp_pool(a) * (atk_power / max(atk_power + def_power, 1)) * 0.08 * (1 + a_bonus)))
@@ -131,6 +150,7 @@ def turn_battle(atk: dict, deff: dict, atk_power: float, def_power: float, turns
                      "power_a": round(_side_power(a, "atk") * scale_a),
                      "power_d": round(_side_power(d, "def") * scale_d),
                      "bonus_a": round(a_bonus * 100), "bonus_d": round(d_bonus * 100),
+                     "counter_a": a_details, "counter_d": d_details,
                      "formation_a": formation(a), "formation_d": formation(d)})
         _kill_by_health(a, dmg_a)
         _kill_by_health(d, dmg_d)
@@ -238,7 +258,12 @@ def format_for_attacker(report: dict, city_name: str, owner: str) -> str:
     for row in report.get("turns", []):
         bonus = ""
         if row.get("bonus_a") or row.get("bonus_d"):
-            bonus = f" · контр: наши +{row['bonus_a']}% | их +{row['bonus_d']}%"
+            pairs = []
+            for src, dst, value in row.get("counter_a", []):
+                pairs.append(f"{UNIT_BY_CODE[src].title} против {UNIT_BY_CODE[dst].title}: +{value}%")
+            for src, dst, value in row.get("counter_d", []):
+                pairs.append(f"{UNIT_BY_CODE[src].title} против {UNIT_BY_CODE[dst].title}: +{value}%")
+            bonus = " · контр: " + "; ".join(pairs)
         lines.append(f"  Ход {row['turn']}: наши ⚔{row['power_a']} | их 🛡{row['power_d']}{bonus}")
     return "\n".join(lines)
 
@@ -259,7 +284,12 @@ def format_for_defender(report: dict, city_name: str) -> str:
     for row in report.get("turns", []):
         bonus = ""
         if row.get("bonus_d") or row.get("bonus_a"):
-            bonus = f" · контр: наши +{row['bonus_d']}% | враг +{row['bonus_a']}%"
+            pairs = []
+            for src, dst, value in row.get("counter_d", []):
+                pairs.append(f"{UNIT_BY_CODE[src].title} против {UNIT_BY_CODE[dst].title}: +{value}%")
+            for src, dst, value in row.get("counter_a", []):
+                pairs.append(f"{UNIT_BY_CODE[src].title} против {UNIT_BY_CODE[dst].title}: +{value}%")
+            bonus = " · контр: " + "; ".join(pairs)
         lines.append(f"  Ход {row['turn']}: наши 🛡{row['power_d']} | враг ⚔{row['power_a']}{bonus}")
     if report["losses_d"]:
         lost = ", ".join(f"{UNIT_BY_CODE[c].title} -{n}" for c, n in report["losses_d"].items())

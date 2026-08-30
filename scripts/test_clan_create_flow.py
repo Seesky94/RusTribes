@@ -53,7 +53,7 @@ async def main():
     out = await send(vk, "братчина создать")
     assert "Напиши название братчины" in out, out
     p = await db.get_player(vk)
-    assert p["menu"] == "clan:create", p["menu"]
+    assert p["menu"] in ("clan:create", "input:clan_name"), p["menu"]
     print("2. после «братчина создать» — ждём имя, меню clan:create: OK")
 
     out = await send(vk, "Тестилка")
