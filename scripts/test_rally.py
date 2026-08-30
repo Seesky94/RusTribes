@@ -92,6 +92,7 @@ async def main():
     out = await send(vc, "сбор отмена")
     assert "не можешь" in out or "не может" in out, out
     assert await db.get_rally(clan["id"]) is not None
+    game_main._notification_last_sent.clear()  # сброс антиспама уведомлений
     out = await send(va, "сбор отмена")
     assert await db.get_rally(clan["id"]) is None
     assert sum((await db.get_army(va)).values()) == 80
@@ -111,6 +112,7 @@ async def main():
     await db.join_rally(clan["id"], vc, {"melee": 50})
     due = await db.pop_due_rallies(int(time.time()))
     assert len(due) == 1
+    game_main._notification_last_sent.clear()  # сброс антиспама уведомлений
     await game_main.resolve_rally(due[0])
     fresh = await db.get_player(vd)
     assert fresh["gold"] < gold_enemy, "враг должен потерять казну"

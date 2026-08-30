@@ -78,7 +78,9 @@ def upkeep_per_hour(army: dict) -> dict:
     for code, count in army.items():
         if count <= 0:
             continue
-        u = UNIT_BY_CODE[code]
+        u = UNIT_BY_CODE.get(code)
+        if u is None:
+            continue
         for r, v in u.salary.items():
             out[r] = round(out.get(r, 0) + v * count, 2)
     return out
@@ -94,8 +96,18 @@ async def collect(player):
     levels = await db.get_levels(vk_id)
 
     res = {k: player[k] for k in CAPPED_RESOURCES}
-
     res["silver"] = player["silver"]
+
+    # Дробные остатки от предыдущих тиков — чтобы добыча меньше 1 единицы
+    # за короткий тик не терялась на int().
+    import json as _json
+    frac = {}
+    try:
+        frac = _json.loads(player["res_frac"] or "{}")
+    except Exception:
+        frac = {}
+    for k in CAPPED_RESOURCES:
+        res[k] += float(frac.get(k, 0) or 0)
 
     last_tick = player["last_tick"] or now
     delta_h = min((now - last_tick) / 3600.0, MAX_OFFLINE_HOURS)
@@ -171,8 +183,13 @@ async def collect(player):
         save = dict(res)
         for k in CAPPED_RESOURCES:
             save[k] = int(save[k])
+            new_frac = res[k] - int(res[k])
+            if new_frac > 0:
+                frac[k] = round(new_frac, 4)
+            else:
+                frac.pop(k, None)
         save["silver"] = round(save["silver"], 2)
-        await db.save_resources(vk_id, save)
+        await db.save_resources(vk_id, save, frac=frac)
 
     done_research = await db.finish_researches_due(now, vk_id)
 
@@ -182,6 +199,12 @@ async def collect(player):
         tier_cfg = next(t for t in TIERS if t.tier == done["tier"])
         sent_army = done.get("army") or {}
         exp_report = resolve_expedition(tier_cfg, sent_army, levels["kleti"]["level"])
+        # Лекари в отряде возвращают раненых из потерь.
+        from game.battle import apply_wounds
+        final_losses, saved = apply_wounds(exp_report.get("losses", {}), sent_army)
+        exp_report["losses"] = final_losses
+        if saved:
+            exp_report["saved"] = saved
         # Войско было списано при отправке. Возвращаем выживших именно из
         # отправленного состава, а не заменяем ими армию города.
         returned = dict(sent_army)

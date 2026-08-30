@@ -85,8 +85,8 @@ async def main():
     m = Msg(vk)
     await game_main.send_unit_card(m, dict(p), "ranged")
     text = " ".join(m.answers)
-    # стрелок: 106 золота → 5000//106 = 47
-    assert "Казна позволяет нанять ещё: 47" in text, text
+    # стрелок: 130 золота → 5000//130 = 38
+    assert "Казна позволяет нанять ещё: 38" in text, text
     await db.save_resources(vk, {"gold": 50, "wood": 0, "grain": 0, "stone": 0, "iron": 0})
     p = await db.get_player(vk)
     m = Msg(vk)

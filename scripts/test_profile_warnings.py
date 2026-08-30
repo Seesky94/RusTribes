@@ -25,7 +25,7 @@ class Msg:
 
 async def reset(vk):
     async with aiosqlite.connect(db.DB_PATH) as d:
-        for t in ("players", "buildings", "armies", "sciences"):
+        for t in ("players", "buildings", "armies", "sciences", "buffs"):
             await d.execute(f"DELETE FROM {t} WHERE vk_id=?", (vk,))
         await d.commit()
 

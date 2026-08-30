@@ -11,7 +11,7 @@ SCIENCE_GORODISHE_BASE = 0.75  # базовая наука от городища
 POPULATION_BASE = 120          # базовое население
 POPULATION_PER_HOUSE = 80      # жителей за избу (совпадает с prod_per_level)
 POPULATION_GORODISHE_BONUS = 20 # жителей за уровень городища
-POP_FOOD_PER_HOUR = 0.08       # еды в час на каждого жителя
+POP_FOOD_PER_HOUR = 0.0        # еды в час на каждого жителя (отключено: пассивная добыча еды)
 
 # --- Походы ---
 MARCH_BASE_ATTACK = 60         # базовое время похода (сек)
@@ -23,6 +23,7 @@ MARCH_PER_DIST_REINFORCE = 75  # секунд за клетку (подмога)
 
 # --- Грабёж ---
 ROB_MAX_PER_DAY = 2            # максимум грабежей одного города в сутки
+WATAGA_RAID_MAX_PER_DAY = 2    # максимум набегов ватаги на одного игрока в сутки
 ROB_LOOT_SHARE = 0.50          # доля казны при грабеже
 ROB_ATTACK_MULT = 0.95         # множитель атаки при грабеже
 WAR_ATTACK_BONUS = 1.15        # бонус атаки против воюющей братчины

@@ -132,6 +132,9 @@ def format_report(report: dict, ru_names: dict | None = None) -> str:
     if report["losses"]:
         lost = ", ".join(f"{names.get(code, code)} -{v}" for code, v in report["losses"].items())
         lines.append(f"  ⚰ Полегло в стычке с диким племенем: {lost}")
+    if report.get("saved"):
+        saved = ", ".join(f"{names.get(code, code)} +{v}" for code, v in report["saved"].items())
+        lines.append(f"  💚 Лекари выходили раненых: {saved}")
     if not report["silver"] and not report["resources"]:
         lines.append("  Курган оказался пустым...")
     return "\n".join(lines)

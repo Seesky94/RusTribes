@@ -132,22 +132,22 @@ async def check_behavioral() -> int:
     print("6. 🕊 Мир — подсказка: OK")
 
     # Кнопки настроек и сами команды.
-    out = await send(va, "✏ Переименовать город")
-    assert "переименовать" in out, out
-    print("7. ✏ Переименовать город — подсказка: OK")
     out = await send(va, "📍 Перенести город — 15 серебра")
     assert "перенести" in out, out
-    print("8. 📍 Перенести город — подсказка: OK")
-    out = await send(va, "переименовать Новый град")
+    print("7. 📍 Перенести город — подсказка: OK")
+    # Кнопка «✏ Переименовать город» запускает пошаговый ввод имени.
+    out = await send(va, "✏ Переименовать город")
+    assert "название городища" in out, out
+    out = await send(va, "Новый град")
     assert "Новый град" in out, out
     p = await db.get_player(va)
     assert p["city_name"] == "Новый град", p["city_name"]
-    print("9. «переименовать Новый град» — работает: OK")
+    print("8. ✏ Переименовать город → ввод имени — работает: OK")
     out = await send(va, "перенести 90 90")
     assert "перенесено" in out, out
     p = await db.get_player(va)
     assert (p["map_x"], p["map_y"]) == (90, 90), (p["map_x"], p["map_y"])
-    print("10. «перенести 90 90» за 15 серебра — работает: OK")
+    print("9. «перенести 90 90» за 15 серебра — работает: OK")
     return 0
 
 

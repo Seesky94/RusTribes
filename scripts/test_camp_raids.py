@@ -63,11 +63,11 @@ async def main():
     assert raid_mod.camp_guards(300) == 30, raid_mod.camp_guards(300)
     assert raid_mod.camp_guards(10) >= 5  # минимум
     assert raid_mod.camp_loot(300)["gold"] >= 200
-    # Частота набегов растёт с плотностью городов вокруг.
-    assert round(raid_mod.camp_raid_chance(1), 2) == 0.30
-    assert round(raid_mod.camp_raid_chance(2), 2) == 0.45
-    assert round(raid_mod.camp_raid_chance(3), 2) == 0.60
-    assert raid_mod.camp_raid_chance(5) == 0.75  # потолок
+    # Частота набегов растёт с плотностью городов вокруг (база 0.15, +0.075 за доп. город, потолок 0.45).
+    assert round(raid_mod.camp_raid_chance(1), 3) == 0.15
+    assert round(raid_mod.camp_raid_chance(2), 3) == 0.225
+    assert round(raid_mod.camp_raid_chance(3), 3) == 0.30
+    assert raid_mod.camp_raid_chance(10) == 0.45  # потолок
     print("1. охрана, добыча и плотность набегов: OK")
 
     # 2. Спавн лагеря рядом с городом; в глуши лагерь не появляется (нет целей).

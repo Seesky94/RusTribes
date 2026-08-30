@@ -72,7 +72,7 @@ async def main():
 
     cap = storage_cap(levels["kleti"]["level"])
     print("7. лимит амбаров:", cap)
-    assert cap == 3000 + 2500 * levels["kleti"]["level"]
+    assert cap == 5000 + 8500 * levels["kleti"]["level"]
 
     # 8. Высокие уровни смягчены: 10-й уровень дровосека не стоит как целый город,
     # но каждый следующий уровень дороже и дольше предыдущего.
@@ -87,12 +87,12 @@ async def main():
         assert cost_for(b10, lvl - 1)["wood"] <= cost_for(b10, lvl)["wood"]
         assert build_time_sec(b10, lvl - 1) <= build_time_sec(b10, lvl)
 
-    # 9. Население ест еду; без запасов еда кончается, но жители не уходят.
+    # 9. Механика голода убрана: население не ест еду и не покидает город.
     levels = await db.get_levels(vk)
     pop = tick.population(levels)
     food = tick.pop_food_per_hour(levels)
     print(f"9. население {pop}, корм {food}/ч")
-    assert food == round(pop * 0.08, 1)
+    assert food == 0.0, "население больше не потребляет еду"
     await db.save_resources(vk, {"gold": 100, "wood": 100, "grain": 0,
                                  "stone": 100, "iron": 100})
     past = int(time.time()) - 3600

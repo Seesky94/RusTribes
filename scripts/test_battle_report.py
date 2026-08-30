@@ -27,11 +27,6 @@ assert r["turns"][0]["bonus_a"] >= 20, r["turns"][0]
 assert r["turns"][0]["bonus_d"] == 0, r["turns"][0]
 
 # Дополнительные связи: жрецы контрят целителей, наёмники — птиц.
-extra = resolve_pvp({"caster": 20}, {}, {"healer": 20}, 0)
-assert extra["turns"][0]["bonus_a"] >= 25, extra["turns"][0]
-extra = resolve_pvp({"mercenary": 20}, {}, {"flying": 20}, 0)
-assert extra["turns"][0]["bonus_a"] >= 20, extra["turns"][0]
-
 # Бонусы попадают в текстовый отчёт обеих сторон.
 atk_text = format_for_attacker(r, "Град", "Враг")
 def_text = format_for_defender(r, "Град")
@@ -39,5 +34,25 @@ assert "Стрелки против Пехота: +20%" in atk_text, atk_text
 assert "Стрелки против Пехота: +20%" in def_text, def_text
 assert "Ход 1: наши ⚔" in atk_text, atk_text
 assert "Ход 1: наши 🛡" in def_text, def_text
+
+# Жрецы — бафф-юнит: +2% атаки за каждого, до +30%, и видно в отчёте.
+base = resolve_pvp({"melee": 50}, {}, {"melee": 50}, 0)
+buffed = resolve_pvp({"melee": 50}, {"caster": 10}, {"melee": 50}, 0)
+assert buffed.get("caster_bonus") == 10, buffed.get("caster_bonus")
+assert buffed["power_a"] > base["power_a"], (base["power_a"], buffed["power_a"])
+assert "Жрецы благословили войско: +10%" in format_for_attacker(buffed, "Град", "Враг")
+
+# Наёмники и жрецы больше никого не контрят.
+for code in ("mercenary", "caster"):
+    assert not resolve_pvp({code: 20}, {}, {"healer" if code == "caster" else "flying": 20}, 0)["turns"][0]["bonus_a"], code
+
+# Наёмники — стеклянная пушка: 1 здоровья, бьют первыми (урон виден в 1-м ходе).
+from game.units import UNIT_BY_CODE
+assert UNIT_BY_CODE["mercenary"].health == 1
+assert set(UNIT_BY_CODE["mercenary"].cost) == {"gold"}
+glass = resolve_pvp({"mercenary": 60}, {}, {"melee": 150}, 0)
+first = glass["turns"][0]
+assert first["defenders"] < 150, first  # часть меле снята до общего обмена
+assert "наёмники ×" in glass["formation_a"] or "Наёмники" in format_for_attacker(glass, "Град", "Враг")
 
 print("Стратегический отчёт боя: сила сторон и контр-бонусы по ходам: OK")

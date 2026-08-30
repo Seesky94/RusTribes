@@ -83,7 +83,7 @@ async def main():
     assert not (fresh["population_debt"] or 0), "голод не должен выгонять жителей"
 
     cap_check = storage_cap(0)
-    assert cap_check == 3000
+    assert cap_check == 5000  # базовая вместимость; 10-й ур. клетей даёт 90000
     print("7. склад без клетей:", cap_check)
 
     await reset(vk)

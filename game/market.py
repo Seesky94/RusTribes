@@ -16,6 +16,9 @@ SELL_RATES = {
     "iron": 1.1,
 }
 
+# Лот рынка висит не дольше 48 часов, после чего снимается с продажи.
+MARKET_ORDER_TTL_SEC = 48 * 3600
+
 def sell_gain(res: str, amount: int) -> int:
     rate = SELL_RATES.get(res)
     if rate is None:

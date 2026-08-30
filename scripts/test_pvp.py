@@ -57,7 +57,7 @@ async def main():
     await db.apply_losses(vk_a, {s: n for s, n in (await db.get_army(vk_a)).items()})
     for slot, cnt in marched.items():
         await db.add_army(vk_a, slot, cnt)
-        await db.start_march(vk_a, 12, 12, marched, int(time.time()))
+    await db.start_march(vk_a, 12, 12, marched, int(time.time()))
     marches = await db.finish_marches_due(int(time.time()) + 1)
     assert len(marches) == 1 and marches[0]["vk_id"] == vk_a
     m = marches[0]

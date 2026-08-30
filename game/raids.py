@@ -5,7 +5,7 @@ from game.units import UNIT_BY_CODE
 RAID_CHECK_INTERVAL_SEC = 600
 # Ватага обустраивает лагерь в случайной точке и грабит только города
 # в радиусе RAID_RADIUS от него; вероятность лагеря за один проход.
-RAID_SPAWN_CHANCE_PER_CHECK = 0.17
+RAID_SPAWN_CHANCE_PER_CHECK = 0.085
 RAID_RADIUS = 30
 MIN_PLAYER_AGE_HOURS = 2
 TRAVEL_BASE = 120
@@ -18,9 +18,9 @@ SILVER_TROPHY_CHANCE = 0.30
 # Лагеря ватаг: постоянные точки на карте, которые можно найти разведкой
 # и уничтожить войском. Пока лагерь жив, он регулярно шлёт набеги.
 MAX_CAMPS = 3
-CAMP_RAID_CHANCE_PER_CHECK = 0.30   # базовый шанс набега за проход (1 город в зоне)
-CAMP_RAID_DENSITY_EXTRA = 0.15       # прибавка шанса за каждый дополнительный город в зоне
-CAMP_RAID_CHANCE_CAP = 0.75          # потолок шанса набега за проход
+CAMP_RAID_CHANCE_PER_CHECK = 0.15   # базовый шанс набега за проход (1 город в зоне)
+CAMP_RAID_DENSITY_EXTRA = 0.075      # прибавка шанса за каждый дополнительный город в зоне
+CAMP_RAID_CHANCE_CAP = 0.45          # потолок шанса набега за проход
 CAMP_GUARD_DIV = 10          # охрана = power // 10 пехотинцев (минимум 5)
 CAMP_LOOT_GOLD_MULT = 1.5    # золото в казне лагеря = power × множитель
 
@@ -56,7 +56,9 @@ def defense_power(army: dict, chastokol_level: int, artefact_defense: float = 1.
         u = UNIT_BY_CODE.get(code)
         if u is None or cnt <= 0:
             continue
-        power += u.health * cnt * (1 + avg_attack(u) / 10)
+        # Атака почти не усиливает оборону (делитель 25): стеклянные пушки
+        # (стрелки, наёмники) не должны быть лучшими защитниками.
+        power += (u.health + u.defense) * cnt * (1 + avg_attack(u) / 25)
     power *= health_multiplier(learned or set())
     power *= (1 + 0.06 * chastokol_level)
     power *= (1 + 0.04 * detinets_level)

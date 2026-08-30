@@ -14,7 +14,6 @@ NATIONS = {
             "healer": "Травник",
             "caster": "Владыка",
             "mercenary": "Варяги",
-            "unique": "Боярская дружина",
         },
     },
     "slovene": {
@@ -32,7 +31,6 @@ NATIONS = {
             "healer": "Ведун",
             "caster": "Ильменский волхв",
             "mercenary": "Варяги",
-            "unique": "Варяжская стража",
         },
     },
     "vyatichi": {
@@ -50,7 +48,6 @@ NATIONS = {
             "healer": "Знахарь",
             "caster": "Кудесник",
             "mercenary": "Варяги",
-            "unique": "Медведь-хозяин",
         },
     },
     "pechenegs": {
@@ -68,7 +65,6 @@ NATIONS = {
             "healer": "Бахсы",
             "caster": "Кам",
             "mercenary": "Гулямы",
-            "unique": "Арканщик",
         },
     },
 }

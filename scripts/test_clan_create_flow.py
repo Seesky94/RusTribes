@@ -75,6 +75,59 @@ async def main():
     print("4. «Назад» из ввода имени ведёт обратно в меню братчины: OK")
 
     await reset(vk)
+
+    # Регрессия: осиротевший ряд clan_members (клана уже нет, а членство осталось)
+    # раньше ронял create_clan из-за UNIQUE constraint failed: clan_members.vk_id.
+    async with aiosqlite.connect(db.DB_PATH) as d:
+        row_factory = d.row_factory
+        d.row_factory = aiosqlite.Row
+        # вставляем членство на несуществующий клан — имитация битого хвоста
+        cur = await d.execute("INSERT INTO clans (name, leader_vk_id) VALUES ('мёртвая', 0)")
+        ghost_clan = cur.lastrowid
+        await d.execute("DELETE FROM clans WHERE id=?", (ghost_clan,))
+        await d.execute("INSERT INTO clan_members (vk_id, clan_id, role) VALUES (?, ?, 'member')", (vk, ghost_clan))
+        await d.commit()
+        d.row_factory = row_factory
+    out = await send(vk, "братчина создать НоваяТвердыня")
+    clan = await db.get_member_clan(vk)
+    assert clan and clan["name"] == "НоваяТвердыня", clan
+    print("5. создание при осиротевшем членстве — больше не падает: OK")
+
+    # Игрок без валидного клана, но с «битым» членством (ссылка на удалённый клан).
+    await db.leave_clan(vk)
+    async with aiosqlite.connect(db.DB_PATH) as d:
+        cur = await d.execute("INSERT INTO clans (name, leader_vk_id) VALUES ('призрак', 0)")
+        ghost = cur.lastrowid
+        await d.execute("DELETE FROM clans WHERE id=?", (ghost,))
+        await d.execute("INSERT INTO clan_members (vk_id, clan_id, role) VALUES (?, ?, 'member')", (vk, ghost))
+        await d.commit()
+    out = await send(vk, "Братчина")
+    assert "повреждённые записи" in out, out
+    p = await db.get_player(vk)
+    assert p["menu"] == "clan:main", p["menu"]
+    print("6. карточка «не в братчине» предупреждает о битых членствах: OK")
+
+    out = await send(vk, "Починить членства")
+    assert await db.count_orphan_memberships(vk) == 0
+    p = await db.get_player(vk)
+    assert p["menu"] == "clan:main", p["menu"]
+    print("7. кнопка «Починить членства» очищает их и остаётся в меню: OK")
+
+    # Глобальная автозащита: init_db / cleanup_all_orphan_memberships чистят
+    # битые членства по всей БД, чтобы они не накапливались.
+    await db.leave_clan(vk)
+    async with aiosqlite.connect(db.DB_PATH) as d:
+        cur = await d.execute("INSERT INTO clans (name, leader_vk_id) VALUES ('фантом', 0)")
+        fg = cur.lastrowid
+        await d.execute("DELETE FROM clans WHERE id=?", (fg,))
+        await d.execute("INSERT INTO clan_members (vk_id, clan_id, role) VALUES (?, ?, 'member')", (vk, fg))
+        await d.commit()
+    assert await db.count_orphan_memberships(vk) == 1
+    removed = await db.cleanup_all_orphan_memberships()
+    assert removed >= 1
+    assert await db.count_orphan_memberships(vk) == 0
+    print("8. глобальная очистка битых членств по всей БД: OK")
+
     print("\nТЕСТ СОЗДАНИЯ БРАТЧИНЫ ПРОЙДЕН")
 
 
