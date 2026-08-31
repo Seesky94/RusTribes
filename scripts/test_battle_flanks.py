@@ -1,0 +1,15 @@
+"""Фланги и тыл доступны в каждом раунде летописи."""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from game.battle import resolve_pvp
+
+report = resolve_pvp({"melee": 40, "cavalry": 30}, {}, {"melee": 40, "ranged": 30}, 0)
+assert report["turns"]
+for row in report["turns"]:
+    assert set(row["flank_a"]) >= {"left", "right", "rear"}
+    assert set(row["flank_d"]) >= {"left", "right", "rear"}
+text = __import__("game.battle", fromlist=["format_for_attacker"]).format_for_attacker(report, "Град", "Враг")
+assert "крылья:" in text and "тыл:" in text
+print("Летопись боя: левое и правое крыло, тыл — OK")

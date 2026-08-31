@@ -80,23 +80,7 @@ async def main():
     assert pa["gold"] - gold_before >= expected_gold - 30, f"золото за полон: {pa['gold'] - gold_before}"
     print(f"2. рабы: полон {debt} жителей, +{pa['gold'] - gold_before} золота: OK")
 
-    # --- 3. Разрушение: здания снижаются на уровень, городище цело ---
-    await reset([va, vb])
-    await make_player(va, "Разрушитель", 20, 20)
-    await make_player(vb, "Строитель", 22, 22)
-    await db.start_construction(vb, "izby", 3, int(time.time()) - 1)
-    await db.finish_constructions(vb, int(time.time()))
-    await db.start_construction(vb, "kleti", 2, int(time.time()) - 1)
-    await db.finish_constructions(vb, int(time.time()))
-    await db.add_army(va, "melee", 200)
-    await db.add_army(vb, "melee", 1)
-    lvl_before = {c: d["level"] for c, d in (await db.get_levels(vb)).items()}
-    await do_march(va, 22, 22, {"melee": 200}, "demolish")
-    lvl_after = {c: d["level"] for c, d in (await db.get_levels(vb)).items()}
-    total_before, total_after = sum(lvl_before.values()), sum(lvl_after.values())
-    assert total_after < total_before, "здания не пострадали при разрушении"
-    assert lvl_after["gorodishe"] == lvl_before["gorodishe"], "городище сломали!"
-    print(f"3. разрушение: сумма уровней {total_before} → {total_after}, городище цело: OK")
+    # --- 3. (Удалено: вид похода «разрушение» больше не существует) ---
 
     # --- 4. Гарнизон подмоги защищает город ---
     await reset([va, vb, vc])

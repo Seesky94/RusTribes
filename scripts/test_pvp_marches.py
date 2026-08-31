@@ -3,7 +3,6 @@
 Покрывает требования пользователя:
 - грабёж: не более 50% казны за раз, не более 2 раз в день по городу;
 - рабы: до 30% населения, золото по возвращении;
-- разрушение: 20% прорыва — 1 здание, 60%+ — 3, максимум 5;
 - постройка здания, которого нет в buildings (кейс Анастасии), не молчит.
 """
 import asyncio
@@ -24,8 +23,8 @@ async def main():
     db.DB_PATH = os.path.join(tempfile.mkdtemp(), "test_pvp.db")
     await db.init_db()
 
-    # 1. Новые типы походов существуют и дают правильные доли добычи.
-    for code in ("rob", "slaves", "demolish", "raid", "siege"):
+    # 1. Типы походов существуют и дают правильные доли добычи.
+    for code in ("rob", "slaves", "raid", "siege"):
         assert code in military.MARCH_TYPES, code
     assert military.march_type("rob").loot_share == 0.5
     assert military.march_type("slaves").title == "Захват рабов"
@@ -33,7 +32,8 @@ async def main():
     assert military.march_type("raid").attack_multiplier == 0.85
     assert military.march_type("siege").loot_share == 0.10
     assert military.march_type("siege").attack_multiplier == 1.15
-    print("1. Типы походов rob/slaves/demolish/raid/siege зарегистрированы: OK")
+    assert "demolish" not in military.MARCH_TYPES, "атака «разрушение» должна быть удалена"
+    print("1. Типы походов rob/slaves/raid/siege зарегистрированы, demolish удалён: OK")
 
     # 1a. Роутер: «налёт» ведёт на kind="raid" (а не на грабёж), «осада» — на "siege".
     src = Path("main.py").read_text(encoding="utf-8")
@@ -42,13 +42,7 @@ async def main():
     assert '"raid": ("⚡", "Налёт", "налёт")' in src, "KIND_LABELS без налёта"
     print("1a. Роутер налёт→raid, осада→siege, ярлык налёта: OK")
 
-    # 2. Доля добычи: грабёж капится на 50%, обычный поход получает бонус науки.
-    assert db and military.demolition_count(0.2) == 1
-    assert military.demolition_count(0.6) == 3
-    assert military.demolition_count(0.55) == 2
-    assert military.demolition_count(1.0) == 5
-    assert military.demolition_count(0.05) == 1  # минимум 1 здание при прорыве
-    print("2. Формула разрушения 20%→1, 60%→3, 100%→5, минимум 1: OK")
+    # 2. (Удалено: формула разрушения больше не существует)
 
     # 3. Лимит грабежей: 2 записи за сутки — третья не должна пройти по счётчику.
     vk, tvk = 900001, 900002

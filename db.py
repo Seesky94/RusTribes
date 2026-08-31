@@ -146,6 +146,21 @@ CREATE TABLE IF NOT EXISTS marches (
 );
 """
 
+_CREATE_SIEGES = """
+CREATE TABLE IF NOT EXISTS sieges (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    attacker_vk_id INTEGER NOT NULL,
+    target_vk_id INTEGER NOT NULL,
+    x INTEGER NOT NULL,
+    y INTEGER NOT NULL,
+    army_json TEXT NOT NULL,
+    started_at INTEGER NOT NULL,
+    ends_at INTEGER NOT NULL,
+    supplies INTEGER NOT NULL DEFAULT 100,
+    status TEXT NOT NULL DEFAULT 'active'
+);
+"""
+
 _CREATE_TRANSFERS = """
 CREATE TABLE IF NOT EXISTS transfers (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -343,6 +358,7 @@ async def init_db() -> None:
         await db.execute(_CREATE_SCOUTS)
         await db.execute(_CREATE_MARCHES)
         await db.execute(_CREATE_TRANSFERS)
+        await db.execute(_CREATE_SIEGES)
         await db.execute(_CREATE_CLANS)
         await db.execute(_CREATE_CLAN_MEMBERS)
         await db.execute(_CREATE_DIPLOMACY)
@@ -565,6 +581,7 @@ async def backup_to(path: str) -> None:
 
 
 async def demolish_building(vk_id: int, code: str) -> tuple[dict, int] | None:
+    """Совместимый низкоуровневый метод сноса своего здания."""
     from game.buildings import BUILDING_BY_CODE, cost_for
     levels = await get_levels(vk_id)
     data = levels.get(code)
@@ -1507,14 +1524,79 @@ async def finish_scouts_due(now: int) -> list:
 
 
 async def start_march(vk_id: int, x: int, y: int, army: dict, ready_at: int,
-                      kind: str = "attack") -> None:
+                      kind: str = "attack") -> dict:
     async with aiosqlite.connect(DB_PATH) as db:
-        await db.execute(
+        cur = await db.execute(
             "INSERT INTO marches (vk_id, x, y, army_json, ready_at, kind)"
             " VALUES (?, ?, ?, ?, ?, ?)",
             (vk_id, x, y, json.dumps(army), ready_at, kind),
         )
         await db.commit()
+        return {"id": cur.lastrowid, "vk_id": vk_id, "x": x, "y": y,
+                "army": dict(army), "ready_at": ready_at, "kind": kind}
+
+
+async def create_siege(attacker_vk_id: int, target_vk_id: int, x: int, y: int, army: dict, started_at: int, ends_at: int, supplies: int = 100) -> int:
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute(
+            "INSERT INTO sieges (attacker_vk_id, target_vk_id, x, y, army_json, started_at, ends_at, supplies) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (attacker_vk_id, target_vk_id, x, y, json.dumps(army), started_at, ends_at, supplies),
+        )
+        await db.commit()
+        return cur.lastrowid
+
+
+async def get_siege_for_target(target_vk_id: int):
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute("SELECT * FROM sieges WHERE target_vk_id = ? AND status = 'active' ORDER BY id LIMIT 1", (target_vk_id,))
+        row = await cur.fetchone()
+        if not row:
+            return None
+        result = dict(row)
+        result["army"] = json.loads(result.pop("army_json"))
+        return result
+
+
+async def get_sieges_for_player(vk_id: int) -> list:
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute("SELECT * FROM sieges WHERE (attacker_vk_id = ? OR target_vk_id = ?) AND status = 'active' ORDER BY id", (vk_id, vk_id))
+        result = []
+        for row in await cur.fetchall():
+            item = dict(row)
+            item["army"] = json.loads(item.pop("army_json"))
+            result.append(item)
+        return result
+
+
+async def update_siege(siege_id: int, *, supplies: int | None = None, status: str | None = None, army: dict | None = None) -> None:
+
+    fields, values = [], []
+    if supplies is not None:
+        fields.append("supplies = ?"); values.append(max(0, int(supplies)))
+    if status is not None:
+        fields.append("status = ?"); values.append(status)
+    if army is not None:
+        fields.append("army_json = ?"); values.append(json.dumps(army))
+    if not fields:
+        return
+    values.append(siege_id)
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute("UPDATE sieges SET " + ", ".join(fields) + " WHERE id = ?", values)
+        await db.commit()
+
+
+async def get_active_sieges() -> list:
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute("SELECT * FROM sieges WHERE status = 'active' ORDER BY id")
+        result = []
+        for row in await cur.fetchall():
+            item = dict(row)
+            item["army"] = json.loads(item.pop("army_json"))
+            result.append(item)
+        return result
 
 
 async def get_march(vk_id: int):
@@ -2217,8 +2299,8 @@ async def update_garrison_army(garrison_id: int, army: dict) -> None:
         await db.commit()
 
 
-async def damage_random_buildings(vk_id: int, count: int) -> list:
-    """Снижает уровень до N случайных зданий (кроме городища) на 1. Возвращает коды."""
+async def damage_random_buildings(vk_id: int, count: int, priority: list[str] | None = None) -> list:
+    """Снижает уровень до N зданий на 1; Городище недоступно для разрушения."""
     import random
 
     damaged = []
@@ -2230,6 +2312,9 @@ async def damage_random_buildings(vk_id: int, count: int) -> list:
         )
         rows = await cur.fetchall()
         random.shuffle(rows)
+        if priority:
+            order = {code: i for i, code in enumerate(priority)}
+            rows.sort(key=lambda row: order.get(row["code"], len(order)))
         for r in rows[:count]:
             await db.execute(
                 "UPDATE buildings SET level = level - 1 WHERE vk_id = ? AND code = ?",

@@ -10,6 +10,7 @@ import json
 import os
 import sys
 import tempfile
+os.environ.setdefault("PYTHONIOENCODING", "utf-8")
 import time
 from pathlib import Path
 
@@ -57,6 +58,8 @@ async def _snap(db_path: str, vk: int) -> tuple:
 
 
 async def main():
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
     db.DB_PATH = os.path.join(tempfile.mkdtemp(), "test_fractional_salary.db")
     await db.init_db()
     vk_a, vk_b = 999201, 999202

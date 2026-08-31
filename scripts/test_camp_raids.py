@@ -117,8 +117,8 @@ async def main():
     # Войско списано.
     assert await db.get_army(vk) == {}
     # Прибытие: сильный отряд (60 пехоты ≈ 150 атаки против 300×1.25=375 обороны — нет).
-    await db.start_march(vk, 50, 52, {"melee": 300, "carrier": 100}, int(time.time()) - 1, kind="camp_destroy")
-    await m.resolve_camp_destroy(march)
+    strong_march =    strong_march = await db.start_march(vk, 50, 52, {"melee": 300, "carrier": 100}, int(time.time()) - 1, kind="camp_destroy")
+    await m.resolve_camp_destroy(strong_march)
     camp = await db.get_camp_at(50, 52)
     assert camp is None, "лагерь должен быть разорён"
     notes = await db.get_notifications(vk)

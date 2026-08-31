@@ -1,0 +1,24 @@
+"""Регрессии автоматической последовательности боя."""
+import random
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from game.battle import MAX_ROUNDS, turn_battle
+
+random.seed(23)
+result = turn_battle(
+    {"mercenary": 25, "ranged": 60, "melee": 120, "cavalry": 40, "flying": 10},
+    {"melee": 160, "cavalry": 80, "ranged": 50},
+    1800,
+    1700,
+)
+rows = result["turns"]
+assert rows
+assert len(rows) <= MAX_ROUNDS
+assert all(0 <= row["morale_a"] <= 100 and 0 <= row["morale_d"] <= 100 for row in rows)
+assert all(row["phase"] in {"первый удар", "стрельба", "сближение", "столкновение"} for row in rows)
+events = result["state"].events
+assert len(events) == len(set(events)), events
+assert all(not isinstance(event, dict) for event in events)
+print("Автоматическая летопись боя и ограничение раундов — OK")

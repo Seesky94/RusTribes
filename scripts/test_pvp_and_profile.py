@@ -14,7 +14,7 @@ def test_map_emoji_buttons_have_routes():
     text = Path("main.py").read_text(encoding="utf-8")
     assert 'command.startswith("🏰 ")' in text  # кнопка города на карте -> карточка
     assert "await show_city_card(message, player, x, y)" in text
-    for prefix in ("⚔ поход ", "💰 грабёж ", "⛓ рабы ", "🔥 разрушение "):
+    for prefix in ("⚔ поход ", "💰 грабёж ", "⛓ рабы "):
         assert prefix in text, f"нет префикса {prefix}"
     assert 'parts[0] == "👁"' in text
     assert 'parts[0] == "🛡"' in text
@@ -24,7 +24,7 @@ def test_map_emoji_buttons_have_routes():
 def test_attack_kinds_reach_resolution():
     text = Path("main.py").read_text(encoding="utf-8")
     assert 'kind == "slaves"' in text
-    assert 'kind == "demolish"' in text
+    assert 'kind == "demolish"' not in text, "атака «разрушение» должна быть удалена"
     assert "loot_share=share" in text
     assert "atk_power_mult=mt.attack_multiplier" in text
 

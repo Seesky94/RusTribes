@@ -121,7 +121,7 @@ async def main():
     game_main._notification_last_sent.clear()  # сброс антиспама уведомлений
     await game_main.resolve_march(march)
     texts = " ".join(r["text"] for r in await db.get_notifications(va))
-    assert "Наши: 287.5" in texts, texts  # 250 × 1.15 (WAR_ATTACK_BONUS)
+    assert "Наши силы: 288" in texts, texts  # 250 × 1.15, округление в новом отчёте
     assert config.WAR_ATTACK_BONUS == 1.15
     print("4. война: поход идёт, атака 250 → 287.5 (+15%): OK")
 

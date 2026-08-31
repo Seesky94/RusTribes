@@ -171,11 +171,6 @@ async def collect(player):
         for r, v in salary.items():
             res[r] = res.get(r, 0) - v * delta_h
 
-        # Пропитание: население ест зерно; без запасов еда просто кончается.
-        pop_food = pop_food_per_hour(levels, player["population_debt"] or 0) * delta_h
-        if pop_food > 0:
-            res["grain"] = max(0, res.get("grain", 0) - pop_food)
-
         # Жалование и прочие расходы не уходят в минус — войско не дезертирует.
         for r in res:
             res[r] = max(0, res[r])
