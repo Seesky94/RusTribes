@@ -129,7 +129,10 @@ def format_capture(report: dict, estate_title: str | None) -> str:
 def estate_income(estates: list) -> dict:
     out = {}
     for estate in estates:
-        e = TYPE_BY_CODE[estate["type"]]
+        e = TYPE_BY_CODE.get(estate["type"])
+        if e is None:
+            # Легаси/битый тип владения не должен ломать тик и экран.
+            continue
         per_hour = e.prod_per_tier * estate["tier"]
         out[e.resource] = round(out.get(e.resource, 0) + per_hour, 2)
     return out

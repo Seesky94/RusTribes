@@ -81,8 +81,12 @@ async def main():
         await d.commit()
     p = await db.get_player(vk)
     fresh, ev = await tick.collect(p)
-    print(f"6. серебро с варницы за 2ч: {fresh['silver'] - 3}")
-    assert fresh["silver"] - 3 >= 0.29
+    # Серебро хранится целым в БД, дробь — в res_frac: сумма не теряется.
+    import json as _json
+    frac = _json.loads(fresh["res_frac"] or "{}")
+    silver_gain = (fresh["silver"] - 3) + frac.get("silver", 0)
+    print(f"6. серебро с варницы за 2ч: {silver_gain:.2f} (видимое {fresh['silver'] - 3}, frac {frac.get('silver', 0):.2f})")
+    assert silver_gain >= 0.29
 
     lvl_total = sum(d["level"] for d in (await db.get_levels(vk)).values())
     pw = roll_raid_power(lvl_total)

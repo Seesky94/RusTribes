@@ -35,8 +35,16 @@ def population(levels: dict, debt: int = 0) -> int:
 
 
 def pop_food_per_hour(levels: dict, debt: int = 0) -> float:
-    """Еда на пропитание населения в час."""
-    return round(population(levels, debt) * config.POP_FOOD_PER_HOUR, 1)
+    """Еда, которую выращивает население: пропитание армии.
+
+    Базовая доля на жителя умножается на уровни Мельницы и Пашен (цель —
+    растущее население прокормило растущее войско).
+    """
+    melnica = levels.get("melnica", {}).get("level", 0)
+    pashni = levels.get("pashni", {}).get("level", 0)
+    mult = (1.0 + melnica * config.POP_FOOD_MELNICA_BONUS)
+    mult *= (1.0 + pashni * config.POP_FOOD_PASHNI_BONUS)
+    return round(population(levels, debt) * config.POP_FOOD_PER_HOUR * mult, 1)
 
 
 def tax_gold_per_hour(levels: dict, debt: int = 0) -> float:
@@ -70,6 +78,13 @@ def production_per_hour(
             p *= artefact_mult
             p *= resource_multiplier(b.prod_resource)
             out[b.prod_resource] = round(out.get(b.prod_resource, 0) + p, 1)
+    # Население выращивает зерно сами (пропитание армии), Мельница усиливает.
+    pf = pop_food_per_hour(levels)
+    if pf > 0:
+        out["grain"] = round(out.get("grain", 0) + pf
+                              * prod_multiplier("grain", learned)
+                              * artefact_mult
+                              * resource_multiplier("grain"), 1)
     return out
 
 
@@ -108,6 +123,9 @@ async def collect(player):
         frac = {}
     for k in CAPPED_RESOURCES:
         res[k] += float(frac.get(k, 0) or 0)
+    # Серебро тоже копим без потерь: варницы дают < 1 серебра/ч, и на
+    # коротких тиках доля иначе терялась бы на округлении.
+    res["silver"] += float(frac.get("silver", 0) or 0)
 
     last_tick = player["last_tick"] or now
     delta_h = min((now - last_tick) / 3600.0, MAX_OFFLINE_HOURS)
@@ -160,6 +178,19 @@ async def collect(player):
         )
         res["gold"] = min(res["gold"] + pop_gold, cap)
 
+        # Население само выращивает зерно — так растущая армия находит пропитание.
+        pop_food = pop_food_per_hour(levels, player["population_debt"] or 0)
+        if pop_food > 0:
+            grain_gain = (
+                pop_food * delta_h
+                * prod_multiplier("grain", learned)
+                * amult
+                * smult
+                * resource_multiplier("grain")
+                * biome_bonus("grain", player["map_y"] or 100)
+            )
+            res["grain"] = min(res["grain"] + grain_gain, cap)
+
         sp_gain = science_per_hour(levels, learned) * delta_h
         if sp_gain > 0:
             await db.add_science_points(vk_id, sp_gain)
@@ -183,7 +214,14 @@ async def collect(player):
                 frac[k] = round(new_frac, 4)
             else:
                 frac.pop(k, None)
-        save["silver"] = round(save["silver"], 2)
+        # Серебро храним в БД целым, дробь — в res_frac (как у ресурсов),
+        # чтобы профиль и траты видели целое число, а доли не терялись.
+        save["silver"] = int(save["silver"])
+        new_frac = res["silver"] - int(res["silver"])
+        if new_frac > 0:
+            frac["silver"] = round(new_frac, 4)
+        else:
+            frac.pop("silver", None)
         await db.save_resources(vk_id, save, frac=frac)
 
     done_research = await db.finish_researches_due(now, vk_id)

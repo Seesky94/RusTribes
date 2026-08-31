@@ -31,7 +31,7 @@ BUILDINGS = [
         build_sec_base=90, build_sec_mult=2.0,
     ),
     Building(
-        "izby", "Избы", "🏠", "Дворы дают население: рабочие и ополчение. Каждый житель ест 0.08 еды в час.",
+        "izby", "Избы", "🏠", "Дворы дают население: рабочие и ополчение. Люди кормят войско — каждый житель растит долю еды в час.",
         "people", 80,
         {"wood": 120, "gold": 30}, build_sec_base=45,
     ),
@@ -46,9 +46,14 @@ BUILDINGS = [
         {"wood": 60, "gold": 40},
     ),
     Building(
-        "melnica", "Мельница", "🌾", "Молет зерно, кормит людей и коней.",
+        "melnica", "Мельница", "🌾", "Молет зерно и ускоряет сбор урожая: +10% еды от населения за уровень.",
         "grain", 10,
         {"wood": 90, "stone": 30},
+    ),
+    Building(
+        "pashni", "Пашни", "🌱", "Вспаханные поля за острогом: урожай населения растёт. +15% еды от населения за уровень.",
+        None, 0,
+        {"wood": 70, "grain": 40}, build_sec_base=40,
     ),
     Building(
         "kamenolomnya", "Каменоломня", "🪨", "Ломает дикий камень.",
@@ -134,7 +139,7 @@ CATEGORIES = {
     },
     "dobyva": {
         "title": "⛏ Добывающие",
-        "codes": ["dvor_drovoseka", "melnica", "kamenolomnya", "rudnik", "zolotoy_priisk"],
+        "codes": ["dvor_drovoseka", "melnica", "pashni", "kamenolomnya", "rudnik", "zolotoy_priisk"],
     },
     "obshie": {
         "title": "🏘 Общие",
@@ -220,6 +225,8 @@ def extra_bonus_text(b, level: int) -> str | None:
         return None
     if b.code in TRAIN_BONUS_UNITS:
         return "Найм {} на {}% быстрее".format(TRAIN_BONUS_UNITS[b.code], level * TRAIN_BONUS_PCT)
+    if b.code == "pashni":
+        return "+{}% еды от населения".format(level * 15)
     if b.code == "scout_guild":
         return "Патруль радиусом {} клеток".format(patrol_radius(level))
     if b.code == "spy_guild":

@@ -156,6 +156,27 @@ def kb_numbers(count):
     return kb.get_json()
 
 
+def kb_army(has_troops):
+    """Клавиатура экрана Армии: цифры для найма + кнопки роспуска под родами."""
+    kb = Keyboard()
+    for i in range(1, len(UNITS) + 1):
+        if (i - 1) % 4 == 0:
+            kb.row()
+        kb.add(Text(str(i)))
+    for idx, code in enumerate(has_troops):
+        if idx % 2 == 0:
+            kb.row()
+        kb.add(Text("💸 Распустить {}".format(UNIT_BY_CODE[code].title.lower())))
+    kb.row().add(Text("Назад"))
+    return kb.get_json()
+
+
+def kb_dismiss():
+    return (Keyboard().row()
+        .add(Text("все"))
+        .add(Text("Назад")).get_json())
+
+
 def kb_hire():
     return (Keyboard().row()
         .add(Text("\u041d\u0430\u043d\u044f\u0442\u044c 1"))
@@ -499,7 +520,7 @@ def progress_line(rating):
     return _progress_line(rating)
 
 
-async def notify(vk_id, text, kind="general"):
+async def notify(vk_id, text, kind="general", keyboard=None):
     now = time.monotonic()
     key = (int(vk_id), kind)
     last = _notification_last_sent.get(key, 0.0)
@@ -512,10 +533,33 @@ async def notify(vk_id, text, kind="general"):
         text = text[:4000] + "\n… (полная версия в «Вестях»)"
     await db.add_notification(vk_id, text)
     try:
-        await bot.api.messages.send(peer_id=int(vk_id), message=text, random_id=int(time.time() * 1000) % 2147483647)
+        await bot.api.messages.send(peer_id=int(vk_id), message=text,
+                                    keyboard=keyboard or "",
+                                    random_id=int(time.time() * 1000) % 2147483647)
     except Exception as exc:
         log.warning("notify failed for %s: %s", vk_id, exc)
     return True
+
+
+def _short_report(text: str, max_lines: int = 8) -> str:
+    """Первые max_lines строк отчёта + многоточие, если он длиннее."""
+    lines = text.splitlines()
+    if len(lines) <= max_lines:
+        return text
+    return "\n".join(lines[:max_lines]) + "\n…"
+
+
+def kb_full_report(entry_id: int = 0):
+    kb = Keyboard().row()
+    kb.add(Text("📜 Полный отчёт {}".format(entry_id) if entry_id else "📜 Полный отчёт"))
+    return kb.get_json()
+
+
+async def notify_battle(vk_id, text, entry_id=0):
+    """Уведомление о бое: только первые 8 строк + кнопка «Полный отчёт»."""
+    short = _short_report(text)
+    kb = kb_full_report(entry_id) if len(text.splitlines()) > 8 else None
+    await notify(vk_id, short, kind="battle", keyboard=kb)
 
 
 async def send_profile(message, player):
@@ -541,14 +585,13 @@ async def send_profile(message, player):
     ]
     income = tick.production_per_hour(levels, player["nation"], learned)
     expense = tick.upkeep_per_hour(army)
-    pop_food = tick.pop_food_per_hour(levels, player.get("population_debt", 0) or 0)
     for res in RES_ORDER:
         inc = income.get(res, 0)
         out = expense.get(res, 0)
         suffix = " ({})/ч".format(" ".join(filter(None, ["+{}".format(round(inc, 1)) if inc else "", "−{}".format(round(out, 1)) if out else ""]))) if inc or out else ""
         lines.append("{} {}: {}{}".format(EMOJI.get(res, "•"), RES_TITLES[res], player.get(res, 0), suffix))
     science_rate = tick.science_per_hour(levels, learned)
-    lines.append("🧠 Наука: {} (+{}/ч)".format(player.get("science_points", 0), round(science_rate, 2)))
+    lines.append("🧠 Наука: {} (+{}/ч)".format(round(player.get("science_points", 0) or 0, 1), round(science_rate, 2)))
     lines.append("💰 Налог: +{}/ч".format(round(tick.tax_gold_per_hour(levels, player.get("population_debt", 0) or 0), 1)))
     # Предупреждения о дефиците еды и жалования.
     warnings = []
@@ -665,7 +708,7 @@ def building_parameter_text(b, level, nation):
         return "Параметр: вместимость амбаров {}".format(storage_cap(level))
     if b.prod_resource == "people":
         per_house = BUILDING_BY_CODE["izby"].prod_per_level
-        return "Параметр: население +{} (корм — {} еды/ч)".format(
+        return "Параметр: население +{} (выращивает до {} еды/ч)".format(
             level * per_house, round(level * per_house * config.POP_FOOD_PER_HOUR, 1))
     if b.prod_resource:
         return "Параметр: {} +{}/ч".format(RES_TITLES.get(b.prod_resource, b.prod_resource), round(prod_for(b, level, nation), 1))
@@ -753,7 +796,9 @@ async def send_army_menu(message, player):
         lines.append("⏳ Найм: {} ×{} — {}".format(ru_name(training["slot"]), training["count"], fmt_duration(max(0, training["ready_at"] - now))))
     limit = await training_queue_limit(player["vk_id"])
     lines.append("\n📋 Очереди найма: {}/{} · Выбери юнит цифрой для найма:".format(len(await db.get_trainings(player["vk_id"])), limit))
-    await message.answer("\n".join(lines), keyboard=kb_numbers(len(UNITS)))
+    lines.append("💸 «Распустить <род>» — вернуть 20% затрат на войско.")
+    has_troops = [u.code for u in UNITS if army.get(u.code, 0) > 0]
+    await message.answer("\n".join(lines), keyboard=kb_army(has_troops))
     await db.set_menu(player["vk_id"], "army")
 
 
@@ -777,8 +822,11 @@ async def send_unit_card(message, player, code):
     if matchup:
         matchup = "\n" + matchup
     role = "\n" + u.role if u.role else ""
-    await message.answer("{}\n{}\n{}{}\nЦена: {}\nЖалование: {}{}{}".format(
-        u.title, u.desc, unit_stats_line(u), role, fmt_cost(cost), fmt_cost(u.salary), pocket, matchup), keyboard=kb_hire())
+    warning = ""
+    if code == "mercenary":
+        warning = "\n⚠️ ВНИМАНИЕ: наёмники гибнут в первом ударе целиком — лекари их не спасут. Одноразовое войско!"
+    await message.answer("{}\n{}\n{}{}{}\nЦена: {}\nЖалование: {}{}{}".format(
+        u.title, u.desc, unit_stats_line(u), role, warning, fmt_cost(cost), fmt_cost(u.salary), pocket, matchup), keyboard=kb_hire())
     await db.set_menu(player["vk_id"], "unit:{}".format(code))
 
 
@@ -787,7 +835,7 @@ async def send_science_menu(message, player, done_codes=None):
     research = await db.get_research(player["vk_id"])
     levels = await db.get_levels(player["vk_id"])
     p = await db.get_player(player["vk_id"])
-    lines = ["📜 Исследования — 🧠 знаний: {}".format(p["science_points"]), "Доступные технологии:"]
+    lines = ["📜 Исследования — 🧠 знаний: {}".format(round(p["science_points"] if p else 0, 1)), "Доступные технологии:"]
     available = [s for s in SCIENCES if s.code not in done]
     for i, sci in enumerate(available, 1): lines.append("{}. {} — {} ({} 🧠)".format(i, sci.title, sci.effect, sci.sp))
     if research: lines.append("\n⏳ Сейчас изучается: {}".format(SCIENCE_BY_CODE.get(research["code"], type("Science", (), {"title": research["code"]})()).title))
@@ -801,8 +849,16 @@ async def send_notifications_menu(message, player):
     unread = await db.unread_notifications_count(player["vk_id"])
     lines = ["📜 Вести — летопись и известия"]
     if history:
+        # Последний бой показываем полным отчётом, остальное — кратко.
+        latest = next((h for h in history if h.get("full_text")), None)
+        if latest:
+            lines.append("\n📜 Полный отчёт последнего боя:")
+            lines.append("{} {}".format(latest.get("icon", "•"), latest["title"]))
+            lines.append(latest["full_text"])
         lines.append("\n🏛 Летопись (бои и походы):")
         for h in history:
+            if h.get("id") == (latest.get("id") if latest else None):
+                continue
             _t = h["title"]
             if h.get("result"):
                 _t += " — " + h["result"]
@@ -816,6 +872,27 @@ async def send_notifications_menu(message, player):
         lines.append("\n🔔 Непрочитанных: {}".format(unread))
     await db.mark_notifications_read(player["vk_id"])
     await message.answer("\n".join(lines), keyboard=kb_menu())
+    # Важно: выставляем собственное меню, иначе «Назад» (например, после просмотра
+    # полного отчёта — menu осталось history:N) зацикливалось на самих «Вестях».
+    await db.set_menu(player["vk_id"], "notifications")
+
+
+async def send_history_entry(message, player, entry_id):
+    """Полный отчёт конкретной записи летописи (кнопка из уведомления о бое)."""
+    h = await db.get_history_entry(int(entry_id), player["vk_id"])
+    if not h:
+        await message.answer("Запись не найдена в летописи.")
+        return
+    lines = ["📜 {} {}".format(h.get("icon", "•"), h["title"])]
+    if h.get("full_text"):
+        lines.append(h["full_text"])
+    elif h.get("result"):
+        lines.append(h["result"])
+    else:
+        lines.append("Подробностей нет.")
+    kb = Keyboard().row().add(Text("Назад")).get_json()
+    await message.answer("\n".join(lines), keyboard=kb)
+    await db.set_menu(player["vk_id"], "history:{}".format(entry_id))
 
 
 async def send_tasks_menu(message, player):
@@ -1023,6 +1100,29 @@ async def try_hire(message, player, u, count):
     ready_at = int(time.time()) + max(1, int(u.train_sec * count * speed))
     await db.start_training(player["vk_id"], u.code, count, ready_at)
     await message.answer("⚔ Найм начат: {} ×{}. Готово через {}.".format(u.title, count, fmt_duration(max(1, ready_at - int(time.time())))))
+
+
+async def try_dismiss(message, player, code, count):
+    """Роспуск войска: снимает воинов со счёта и возвращает 20% затрат на найм."""
+    u = UNIT_BY_CODE.get(code)
+    if not u:
+        await message.answer("Не знаю такого войска.")
+        return
+    army = await db.get_army(player["vk_id"])
+    have = army.get(code, 0)
+    if have <= 0:
+        await message.answer("У тебя нет «{}» — распускать нечего.".format(u.title), keyboard=kb_army([]))
+        await db.set_menu(player["vk_id"], "army")
+        return
+    count = max(1, min(have, int(count)))
+    await db.add_army(player["vk_id"], code, -count)
+    refund = {r: int(v * count * 0.2) for r, v in unit_cost(u, player["nation"]).items()}
+    refund = {r: v for r, v in refund.items() if v > 0}
+    if refund:
+        await db.apply_loot(player["vk_id"], refund)
+    await message.answer("💸 Распущено: {} ×{}. Возвращено 20% затрат: {}.".format(
+        u.title, count, fmt_cost(refund) if refund else "—"))
+    await send_army_menu(message, player)
 
 
 
@@ -1325,7 +1425,14 @@ async def handle_estate_garrison(message, player, x, y, full=False, selected=Non
                 suggested[slot] = max(1, count // 2)
         if support.get("carrier", 0):
             suggested["carrier"] = min(support["carrier"], 5)
-        await message.answer("🛡 Выбери состав гарнизона командой:\n«гарнизон {} {} пехота 10 обозники 2»\nили нажми «гарнизон всей армией {} {}».".format(x, y, x, y), keyboard=kb_main())
+        kb = Keyboard().row().add(Text("🛡 Гарнизон всей армией {} {}".format(x, y)))
+        kb.row().add(Text("Назад"))
+        await message.answer(
+            "🛡 Выбери состав гарнизона командой:\n«гарнизон {} {} пехота 10 обозники 2»\n"
+            "или нажми «гарнизон всей армией {} {}».".format(x, y, x, y),
+            keyboard=kb.get_json())
+        vp = _menu_map_viewport(player)
+        await db.set_menu(player["vk_id"], "estate_garrison:{}:{}{}".format(x, y, ":map={}:{}".format(*vp) if vp else ""))
         return
     busy = await db.get_army_busy(player["vk_id"])
     free = {s: max(0, army.get(s, 0) - busy.get(s, 0)) for s in army}
@@ -1457,6 +1564,10 @@ async def handle_navigation_command(message, player, command):
         return True
     if command == "назад":
         menu = player.get("menu") or "main"
+        if menu.startswith("dismiss:"):
+            # Запрос количества при роспуске: назад на экран Армии.
+            await send_army_menu(message, player)
+            return True
         if menu.startswith("input:"):
             kind = menu.split(":", 1)[1]
             if kind == "clan_name":
@@ -1484,6 +1595,11 @@ async def handle_navigation_command(message, player, command):
         elif menu.startswith("estatecap:"):
             # Планировщик захвата владения: назад к карточке владения.
             rest = menu[len("estatecap:"):].split(":map=", 1)[0]
+            x, y = (int(v) for v in rest.split(":"))
+            await handle_estate_card(message, player, x, y)
+        elif menu.startswith("estate_garrison:"):
+            # Состав гарнизона: назад к карточке владения.
+            rest = menu[len("estate_garrison:"):].split(":map=", 1)[0]
             x, y = (int(v) for v in rest.split(":"))
             await handle_estate_card(message, player, x, y)
         elif menu.startswith("estate:"):
@@ -1521,11 +1637,18 @@ async def handle_navigation_command(message, player, command):
         elif menu == "build":
             # Разделы строительства: назад на главный экран.
             await show_main_menu(message, player)
+        elif menu.startswith("history:"):
+            # Полный отчёт записи: назад к «Вестям».
+            await send_notifications_menu(message, player)
         elif menu in ("army", "research", "market", "estates", "tasks"):
             await show_main_menu(message, player)
         elif menu == "settings":
             # Настройки: назад на главный экран.
             await show_main_menu(message, player)
+        elif menu == "notifications":
+            # «Вести» открыты из «📋 Меню»: назад ведём туда, а не в сами себя.
+            await message.answer("📋 Меню", keyboard=kb_menu())
+            await db.set_menu(player["vk_id"], "menu")
         elif menu == "menu":
             await show_main_menu(message, player)
         elif menu.startswith("clan"):
@@ -1731,6 +1854,16 @@ async def route_message(message):
         return
     fresh, ev = await tick.collect(_as_dict(player))
     player = _as_dict(fresh)
+    # «все» — ответ на вопрос «Сколько распустить?» (кнопка в kb_dismiss).
+    if command == "все":
+        menu = str(player.get("menu") or "")
+        if menu.startswith("dismiss:"):
+            u = UNIT_BY_CODE.get(menu.split(":", 1)[1])
+            if u:
+                await try_dismiss(message, player, u.code, 10 ** 9)
+                return
+        await message.answer("Распустить войско можно с экрана «Армии»: кнопка «💸 Распустить <род>» или команда «распустить <род> <число>».")
+        return
     if command in TOP_LEVEL_COMMANDS or command in MENU_ALIASES or command.startswith("⛏ ") or command in ("исследовать", "курганы"):
         if player and await handle_navigation_command(message, player, raw): return
     # Имя братчины вводится отдельным сообщением после кнопки «Создать братчину».
@@ -1742,6 +1875,18 @@ async def route_message(message):
         await message.answer("✏ Городище переименовано в «{}».".format(raw[:40]), keyboard=kb_main())
         await db.set_menu(vk_id, "main")
         return
+    # Роспуск войска: игрок вводит количество после кнопки «💸 Распустить <род>».
+    if player.get("menu") and str(player["menu"]).startswith("dismiss:"):
+        code = str(player["menu"]).split(":", 1)[1]
+        u = UNIT_BY_CODE.get(code)
+        if not u:
+            await db.set_menu(vk_id, "army")
+            return
+        if command.isdigit() and int(command) > 0:
+            await try_dismiss(message, player, u.code, int(command))
+        else:
+            await message.answer("Сколько «{}» распустить? Введи число или «все».".format(u.title), keyboard=kb_dismiss())
+        return
     if command.startswith("🏗 улучшить ") or command.startswith("🧱 снести "):
         parts = command.split()
         action = "улучшить" if parts[0] == "🏗" else "снести"
@@ -1749,10 +1894,11 @@ async def route_message(message):
         building = BUILDING_BY_CODE.get(label) or BUILDING_BY_TITLE.get(label)
         if not building:
             await message.answer("Здание не найдено.")
+        elif action == "улучшить":
+            # Улучшение доступно всем зданиям, включая Городище.
+            await try_build(message, player, building)
         elif building.code == "gorodishe":
             await message.answer("Городище нельзя снести.")
-        elif action == "улучшить":
-            await try_build(message, player, building)
         else:
             result = await db.demolish_building(player["vk_id"], building.code)
             if result:
@@ -1780,6 +1926,22 @@ async def route_message(message):
         elif parts[0] == "разведка": await try_scout(message, player, x, y)
         elif parts[0] == "атака": await show_attack_planner(message, player, x, y)
         else: await show_kurgan_card(message, player, x, y)
+        return
+    if command.startswith("🏹 вылазка всей армией "):
+        try: await try_sortie(message, player, int(parts[-2]), int(parts[-1]), full=True)
+        except (ValueError, IndexError): await message.answer("Формат: «вылазка X Y всей армией».")
+        return
+    if command.startswith("🏹 вылазка "):
+        try: await try_sortie(message, player, int(parts[-2]), int(parts[-1]))
+        except (ValueError, IndexError): await message.answer("Формат: «вылазка X Y».")
+        return
+    if command.startswith("🕊 деблокада всей армией "):
+        try: await try_relief(message, player, int(parts[-2]), int(parts[-1]), full=True)
+        except (ValueError, IndexError): await message.answer("Формат: «деблокада X Y всей армией».")
+        return
+    if command.startswith("🕊 деблокада "):
+        try: await try_relief(message, player, int(parts[-2]), int(parts[-1]))
+        except (ValueError, IndexError): await message.answer("Формат: «деблокада X Y».")
         return
     if command.startswith("🏳 снять осаду "):
         try:
@@ -1902,7 +2064,7 @@ async def route_message(message):
         except (ValueError, IndexError): await message.answer("Формат армии не распознан.")
         return
     if command.startswith("🛡 отправить гарнизон "):
-        try: await handle_estate_garrison(message, fresh, int(parts[-2]), int(parts[-1]))
+        try: await handle_estate_garrison(message, player, int(parts[-2]), int(parts[-1]))
         except (ValueError, IndexError): await message.answer("Формат: «отправить гарнизон X Y».")
         return
     if parts and parts[0] == "гарнизон" and len(parts) >= 3:
@@ -1944,7 +2106,37 @@ async def route_message(message):
         if u: await try_hire(message, player, u, count)
         else: await message.answer("Кого нанять? Открой «Армию».")
         return
+    # Роспуск: «💸 распустить пехота» / «распустить пехота 10» / «распустить все пехота».
+    if command.startswith("💸 распустить") or (parts and parts[0] == "распустить"):
+        from game.units import resolve_unit
+        tokens = command.split()
+        query = tokens[2:] if tokens and tokens[0] == "💸" else tokens[1:]
+        count = None
+        if query and query[-1].isdigit():
+            count = int(query.pop())
+        if query and query[0] == "все":
+            count = 10 ** 9
+            query = query[1:]
+        u = resolve_unit(" ".join(query)) if query else None
+        if not u:
+            await message.answer("Кого распустить? Укажи род войск, например «💸 распустить пехота».")
+            return
+        if count is not None:
+            await try_dismiss(message, player, u.code, count)
+        else:
+            await db.set_menu(player["vk_id"], "dismiss:{}".format(u.code))
+            await message.answer("Сколько «{}» распустить? Введи число или «все». За распущенных вернётся 20% затрат.".format(u.title), keyboard=kb_dismiss())
+        return
     if parts[0] == "исследование" and len(parts) >= 2: await try_research(message, player, parts[1]); return
+    # «📜 Полный отчёт N» — открывает сохранённую летопись конкретного боя.
+    if command.startswith("📜 полный отчёт"):
+        tokens = command.split()
+        entry_id = int(tokens[-1]) if len(tokens) >= 3 and tokens[-1].isdigit() else None
+        if entry_id:
+            await send_history_entry(message, player, entry_id)
+        else:
+            await send_notifications_menu(message, player)
+        return
     if parts[0] == "патруль":
         if len(parts) < 3 or not parts[1].isdigit() or not parts[2].isdigit():
             await message.answer("Формат: «патруль X Y».")
@@ -2021,8 +2213,8 @@ async def route_message(message):
         x, y = worldmap.random_free_coords(await db.get_all_city_coords())
         await db.set_coords(vk_id, x, y)
         await message.answer("📍 Место подобрано: ({}, {})".format(x, y), keyboard=kb_main()); return
-    if parts and parts[0] in ("грабёж", "рабы", "налёт", "осада", "вылазка", "деблокада") and len(parts) >= 3 and parts[1].isdigit() and parts[2].isdigit():
-        kind = {"грабёж": "rob", "рабы": "slaves", "налёт": "raid", "осада": "siege", "вылазка": "sortie", "деблокада": "relief"}[parts[0]]
+    if parts and parts[0] in ("грабёж", "рабы", "налёт", "осада") and len(parts) >= 3 and parts[1].isdigit() and parts[2].isdigit():
+        kind = {"грабёж": "rob", "рабы": "slaves", "налёт": "raid", "осада": "siege"}[parts[0]]
         x, y = int(parts[1]), int(parts[2])
         rest = parts[3:]
         if not rest:
@@ -2037,6 +2229,13 @@ async def route_message(message):
             if unit and rest[i + 1].isdigit():
                 requested[unit.code] = int(rest[i + 1])
         await try_attack(message, player, x, y, requested=requested, march_kind=kind)
+        return
+    if parts and parts[0] in ("вылазка", "деблокада") and len(parts) >= 1:
+        x, y = int(parts[1]), int(parts[2])
+        if parts[0] == "вылазка":
+            await try_sortie(message, player, x, y, full=("всей" in parts))
+        else:
+            await try_relief(message, player, x, y)
         return
     if parts and parts[0] == "отряд" and len(parts) >= 5:
         try:
@@ -2377,6 +2576,66 @@ async def try_attack(message, player, x, y, requested=None, march_kind="attack",
         ", ".join("{} ×{}".format(UNIT_BY_CODE[k].title, v) for k,v in sent.items()), fmt_duration(dur)))
 
 
+async def try_sortie(message, player, x, y, requested=None, full=False):
+    """Вылазка: защитник бьёт по осадному кольцу своего города."""
+    city = await db.get_city_at(int(x), int(y))
+    if not city or int(city["vk_id"]) != int(player["vk_id"]):
+        await message.answer("Вылазку можно делать только из своего города под осадой.")
+        return
+    siege = await db.get_siege_for_target(city["vk_id"])
+    if not siege:
+        await message.answer("Твой город не осаждают — вылазку делают под осадой.")
+        return
+    army = await db.get_army(player["vk_id"])
+    busy = await db.get_army_busy(player["vk_id"])
+    free = {s: max(0, army.get(s, 0) - busy.get(s, 0)) for s in army if army.get(s, 0) > busy.get(s, 0)}
+    sent = dict(free) if full else select_army(free, requested or split_army_local(free)[0], True)
+    if not sent:
+        await message.answer("Всё войско уже в походе.")
+        return
+    for slot, cnt in sent.items(): await db.add_army(player["vk_id"], slot, -cnt)
+    dur = 120 + worldmap.travel_seconds(player["map_x"], player["map_y"], int(x), int(y),
+                                        config.MARCH_BASE_ATTACK, config.MARCH_PER_DIST_ATTACK)
+    try:
+        await db.start_march(player["vk_id"], int(x), int(y), sent, int(time.time()) + dur, kind="sortie")
+    except Exception:
+        for slot, cnt in sent.items(): await db.add_army(player["vk_id"], slot, cnt)
+        await message.answer("Не удалось выступить: войско сохранено.")
+        return
+    await message.answer("🏹 Вылазка выступила. Состав: {}. Путь {}.".format(
+        ", ".join("{} ×{}".format(UNIT_BY_CODE[k].title, v) for k, v in sent.items()), fmt_duration(dur)))
+
+
+async def try_relief(message, player, x, y, requested=None, full=False):
+    """Деблокада: союзник бьёт по осадному кольцу чужого города."""
+    city = await db.get_city_at(int(x), int(y))
+    if not city:
+        await message.answer("Там нет города под осадой.")
+        return
+    siege = await db.get_siege_for_target(city["vk_id"])
+    if not siege:
+        await message.answer("«{}» не под осадой — деблокировать нечего.".format(city["city_name"]))
+        return
+    army = await db.get_army(player["vk_id"])
+    busy = await db.get_army_busy(player["vk_id"])
+    free = {s: max(0, army.get(s, 0) - busy.get(s, 0)) for s in army if army.get(s, 0) > busy.get(s, 0)}
+    sent = dict(free) if full else select_army(free, requested or split_army_local(free)[0], True)
+    if not sent:
+        await message.answer("Всё войско уже в походе.")
+        return
+    for slot, cnt in sent.items(): await db.add_army(player["vk_id"], slot, -cnt)
+    dur = 120 + worldmap.travel_seconds(player["map_x"], player["map_y"], int(x), int(y),
+                                        config.MARCH_BASE_ATTACK, config.MARCH_PER_DIST_ATTACK)
+    try:
+        await db.start_march(player["vk_id"], int(x), int(y), sent, int(time.time()) + dur, kind="relief")
+    except Exception:
+        for slot, cnt in sent.items(): await db.add_army(player["vk_id"], slot, cnt)
+        await message.answer("Не удалось выступить: войско сохранено.")
+        return
+    await message.answer("🕊 Деблокада выступила к {}. Состав: {}. Путь {}.".format(
+        city["city_name"], ", ".join("{} ×{}".format(UNIT_BY_CODE[k].title, v) for k, v in sent.items()), fmt_duration(dur)))
+
+
 KIND_LABELS = {
     "attack": ("⚔", "Поход", "поход"),
     "raid": ("⚡", "Налёт", "налёт"),
@@ -2432,16 +2691,41 @@ async def show_city_card(message, player, x, y):
         "🏰 «{}» ({},{})\n"
         "👑 {}, племя «{}»{}\n"
         "⚔ Войско на глаз: ~{}\n"
-        "💰 Амбары: {} (оценка)\n\n"
-        "Выбери действие:"
+        "💰 Амбары: {} (оценка)"
     ).format(target["city_name"], x, y, target["name"], nation.get("title", "народ"), rel_line, approx, tier)
     kb = Keyboard()
     siege = await db.get_siege_for_target(target["vk_id"])
+    # Таймер осады и свободное войско для вылазки видны на карточке города.
+    free = 0
+    if siege:
+        now = int(time.time())
+        left = fmt_duration(max(0, siege["ends_at"] - now))
+        if int(target["vk_id"]) == int(player["vk_id"]):
+            busy = await db.get_army_busy(target["vk_id"])
+            free = sum(max(0, army.get(s, 0) - busy.get(s, 0)) for s in army)
+            # Сила осадного войска — по разведке, с отклонением ±30% по каждому роду.
+            b_lines, b_total = [], 0
+            for slot, count in (siege.get("army") or {}).items():
+                if not count:
+                    continue
+                guess = max(1, round(count * random.uniform(0.7, 1.3)))
+                b_lines.append("{} ~{}".format(ru_name(slot).capitalize(), guess))
+                b_total += guess
+            text += "\n⏳ Твой город осаждён: ещё {}\n🔥 Припасы осаждающих: {}% · 🏹 для вылазки свободно {} воинов".format(
+                left, siege["supplies"], free)
+            if b_total:
+                text += "\n⚔ Осадное войско (по разведке, ±30%): ~{} воинов\n  {}".format(
+                    b_total, ", ".join(b_lines))
+        else:
+            text += "\n⏳ Город осаждён: ещё {} · припасы осаждающих {}%".format(left, siege["supplies"])
+    text += "\n\nВыбери действие:"
     if siege:
         if int(target["vk_id"]) == int(player["vk_id"]):
-            kb.row().add(Text("🏹 Вылазка {} {}".format(x, y)))
+            kb.row().add(Text("🏹 Вылазка ({} воинов) {} {}".format(free, x, y)))
+            kb.row().add(Text("🏹 Вылазка всей армией {} {}".format(x, y)))
         else:
             kb.row().add(Text("🕊 Деблокада {} {}".format(x, y)))
+            kb.row().add(Text("🕊 Деблокада всей армией {} {}".format(x, y)))
     kb.row().add(Text("⚔ Атаковать {} {}".format(x, y)))
     kb.row().add(Text("👁 Разведать {} {}".format(x, y)))
     kb.row().add(Text("🛡 Подмога {} {}".format(x, y)))
@@ -3299,8 +3583,9 @@ async def training_sweeper():
     while True:
         try:
             await asyncio.sleep(5)
+            # finish_trainings_due сам зачисляет войско в armies —
+            # повторный add_army здесь УДВАИВАЛ найм (нанял 2 → прибавилось 4).
             for vk_id, slot, count in await db.finish_trainings_due(int(time.time())):
-                await db.add_army(vk_id, slot, count)
                 await notify(vk_id, "⚔ Найм завершён: {} ×{}".format(ru_name(slot), count))
         except asyncio.CancelledError: raise
         except Exception as exc: log.exception("training_sweeper: %s", exc)
@@ -3663,6 +3948,10 @@ async def resolve_camp_destroy(march):
     for slot, count in march["army"].items():
         if count:
             await db.add_army(march["vk_id"], slot, count)
+    res = ""
+    if report.get("losses_a"):
+        res = "; потери: " + ", ".join("{} -{}".format(UNIT_BY_CODE[c].title if UNIT_BY_CODE.get(c) else c, n)
+                                       for c, n in report["losses_a"].items())
     if report["won"]:
         await db.remove_camp(camp["id"])
         loot = camp_loot(camp["power"])
@@ -3680,17 +3969,18 @@ async def resolve_camp_destroy(march):
         if tithe:
             lines.append("  💰 Десятина в казну братчины: {}.".format(", ".join(
                 "{} ×{}".format(RES_TITLES.get(r, r), v) for r, v in tithe.items())))
-        await notify(march["vk_id"], "\n".join(lines))
+        camp_full = "\n".join(lines)
+        camp_id = await db.add_history(march["vk_id"], "camp_destroy", "🔥",
+                                       "Лагерь ватаги ({},{}) разорён".format(march["x"], march["y"]),
+                                       res, full=camp_full)
+        await notify_battle(march["vk_id"], camp_full, camp_id)
     else:
-        await notify(march["vk_id"], "🔥 Лагерь ватаги ({},{}) устоял: охрана {} против наших {}. Войско отступило с потерями.".format(
-            march["x"], march["y"], report["power_d"], report["power_a"]))
-    verdict = "разорён" if report["won"] else "устоял"
-    res = ""
-    if report.get("losses_a"):
-        res = "; потери: " + ", ".join("{} -{}".format(UNIT_BY_CODE[c].title if UNIT_BY_CODE.get(c) else c, n)
-                                       for c, n in report["losses_a"].items())
-    await db.add_history(march["vk_id"], "camp_destroy", "🔥",
-                         "Лагерь ватаги ({},{}) {}".format(march["x"], march["y"], verdict), res)
+        camp_lose = "🔥 Лагерь ватаги ({},{}) устоял: охрана {} против наших {}. Войско отступило с потерями.".format(
+            march["x"], march["y"], report["power_d"], report["power_a"])
+        await db.add_history(march["vk_id"], "camp_destroy", "🔥",
+                             "Лагерь ватаги ({},{}) устоял".format(march["x"], march["y"]),
+                             res, full=camp_lose)
+        await notify_battle(march["vk_id"], camp_lose)
 
 
 def _history_battle_result(report: dict) -> str:
@@ -3734,7 +4024,11 @@ async def resolve_sortie(march):
         await notify(city["vk_id"], "🏹 Вылазка удалась — осада снята.")
     else:
         await notify(city["vk_id"], "🛡 Вылазка отбита — осада продолжается.")
-    await notify(siege["attacker_vk_id"], format_for_attacker(report, city["city_name"], city["name"]))
+    s_text = format_for_attacker(report, city["city_name"], city["name"])
+    s_id = await db.add_history(siege["attacker_vk_id"], "sortie", "⚔",
+                                "Вылазка на «{}» — {}".format(city["city_name"], "поражение" if report.get("won") else "победа"),
+                                _history_battle_result(report), full=s_text)
+    await notify_battle(siege["attacker_vk_id"], s_text, s_id)
 
 
 
@@ -3887,8 +4181,16 @@ async def resolve_march(march):
     if tithe:
         tithe_txt = "\n💰 В казну братчины ушло: {}".format(
             ", ".join("{} ×{}".format(RES_TITLES[r], v) for r, v in tithe.items()))
-    await notify(march["vk_id"], format_for_attacker(report, target["city_name"], target["name"]) + tithe_txt)
-    await notify(target["vk_id"], format_for_defender(report, target["city_name"]))
+    a_text = format_for_attacker(report, target["city_name"], target["name"]) + tithe_txt
+    d_text = format_for_defender(report, target["city_name"])
+    # Летопись хранит полный отчёт; уведомление несёт только его начало.
+    _mt_t2 = mt.title
+    a_id = await db.add_history(march["vk_id"], kind, "⚔", "{} на «{}» — {}".format(_mt_t2, target["city_name"], "победа" if report.get("won") else "поражение"),
+                                _history_battle_result(report), full=a_text)
+    d_id = await db.add_history(target["vk_id"], kind, "🛡", "{} на «{}» — {}".format(_mt_t2, target["city_name"], "поражение" if report.get("won") else "победа"),
+                                _history_battle_result(report), full=d_text)
+    await notify_battle(march["vk_id"], a_text, a_id)
+    await notify_battle(target["vk_id"], d_text, d_id)
     if kind == "siege" and report.get("won"):
         now = int(time.time())
         await db.create_siege(march["vk_id"], target["vk_id"], march["x"], march["y"], march["army"], now, now + 6 * 3600, 100)
@@ -3896,14 +4198,7 @@ async def resolve_march(march):
         await notify(march["vk_id"], "⚔ Городище «{}» взято в кольцо. Началась осада на срок до 6 часов.".format(target["city_name"]))
         await notify(target["vk_id"], "🔥 Вокруг городища «{}» сомкнулось осадное кольцо.".format(target["city_name"]))
 
-    # Летопись: обе стороны помнят поход.
-    _mt_t = mt.title
-    _a_verdict = "победа" if report.get("won") else "поражение"
-    _d_verdict = "поражение" if report.get("won") else "победа"
-    await db.add_history(march["vk_id"], kind, "⚔", "{} на «{}» — {}".format(_mt_t, target["city_name"], _a_verdict),
-                         _history_battle_result(report))
-    await db.add_history(target["vk_id"], kind, "🛡", "{} на «{}» — {}".format(_mt_t, target["city_name"], _d_verdict),
-                         _history_battle_result(report))
+
 
 
 async def resolve_rally(rally):
@@ -3983,9 +4278,17 @@ async def resolve_rally(rally):
     if total_tithe:
         tithe_txt = "\n💰 В казну братчины ушло: {}".format(
             ", ".join("{} ×{}".format(RES_TITLES[r], v) for r, v in total_tithe.items()))
+    r_a_text = format_for_attacker(report, target["city_name"], target["name"]) + tithe_txt
+    r_d_text = format_for_defender(report, target["city_name"])
+    r_title = "Ратный сбор на «{}»".format(target["city_name"])
+    r_a_id = await db.add_history(rally["initiator"], "rally", "⚔", r_title + " — {}".format(
+        "победа" if report.get("won") else "поражение"), _history_battle_result(report), full=r_a_text)
+    r_d_id = await db.add_history(target["vk_id"], "rally", "🛡", r_title + " — {}".format(
+        "поражение" if report.get("won") else "победа"), _history_battle_result(report), full=r_d_text)
     await notify_clan_members(rally["clan_id"], "⚔ Ратный сбор ударил по «{}»!\n{}".format(
-        target["city_name"], format_for_attacker(report, target["city_name"], target["name"]) + tithe_txt))
-    await notify(target["vk_id"], format_for_defender(report, target["city_name"]))
+        target["city_name"], _short_report(r_a_text)))
+    await notify_battle(target["vk_id"], r_d_text, r_d_id)
+    await notify_battle(rally["initiator"], r_a_text, r_a_id)
 
 
 async def lift_siege(message, player, x, y):

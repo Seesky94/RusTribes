@@ -126,7 +126,8 @@ async def main():
     m = Msg(va)
     await game_main.send_tasks_menu(m, dict(p))
     text = " ".join(m.answers)
-    assert "🔥 Ватага из (30,30) движется к городу" in text and "10 мин" in text, text
+    # ETA в минутах (на границе секунд может быть «9 мин 59 с» — не цепляемся за точное число).
+    assert "🔥 Ватага из (30,30) движется к городу" in text and "мин" in text, text
     assert "400" not in text, "сила ватаги не раскрывается заранее: " + text
     assert "🔥 Лагерь ватаги (35, 35)" in text, text
     assert "🔥 Лагерь ватаги (70, 70)" not in text, text

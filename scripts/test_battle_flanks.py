@@ -11,5 +11,7 @@ for row in report["turns"]:
     assert set(row["flank_a"]) >= {"left", "right", "rear"}
     assert set(row["flank_d"]) >= {"left", "right", "rear"}
 text = __import__("game.battle", fromlist=["format_for_attacker"]).format_for_attacker(report, "Град", "Враг")
-assert "крылья:" in text and "тыл:" in text
-print("Летопись боя: левое и правое крыло, тыл — OK")
+# В летописи крылья видны секторами расстановки (конница на флангах), бой — по ходам.
+assert "Левое крыло" in text and "Правое крыло" in text, text
+assert "Ход 1 ·" in text
+print("Летопись боя: левое и правое крыло в расстановке, бой по ходам — OK")

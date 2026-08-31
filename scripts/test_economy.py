@@ -7,6 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+import config
 import db
 from game import tick
 from game.buildings import (
@@ -87,12 +88,33 @@ async def main():
         assert cost_for(b10, lvl - 1)["wood"] <= cost_for(b10, lvl)["wood"]
         assert build_time_sec(b10, lvl - 1) <= build_time_sec(b10, lvl)
 
-    # 9. Механика голода убрана: население не ест еду и не покидает город.
+    # 9. Население кормит войско: каждый житель растит долю еды, Мельница усиливает.
     levels = await db.get_levels(vk)
     pop = tick.population(levels)
     food = tick.pop_food_per_hour(levels)
-    print(f"9. население {pop}, корм {food}/ч")
-    assert food == 0.0, "население больше не потребляет еду"
+    print(f"9. население {pop}, еда от населения {food}/ч")
+    assert food > 0, "население должно производить еду"
+    assert abs(food - round(pop * config.POP_FOOD_PER_HOUR, 1)) < 0.05
+
+    # 9a. Пашни напрямую повышают еду от населения (множитель поверх Мельницы).
+    import aiosqlite as _aio
+    async with _aio.connect(db.DB_PATH) as d:
+        await d.execute(
+            "INSERT INTO buildings (vk_id, code, level) VALUES (?, 'pashni', ?)"
+            " ON CONFLICT(vk_id, code) DO UPDATE SET level = excluded.level",
+            (vk, 10),
+        )
+        await d.commit()
+    levels10 = await db.get_levels(vk)
+    food10 = tick.pop_food_per_hour(levels10)
+    expected10 = round(pop * config.POP_FOOD_PER_HOUR
+                       * (1 + 10 * config.POP_FOOD_PASHNI_BONUS), 1)
+    print(f"9a. Пашни 10 ур: еда от населения {food} -> {food10}/ч")
+    assert abs(food10 - expected10) < 0.05, (food10, expected10)
+    assert food10 > food * 2, "10 ур Пашен должны заметно поднять урожай"
+    async with _aio.connect(db.DB_PATH) as d:
+        await d.execute("DELETE FROM buildings WHERE vk_id=? AND code='pashni'", (vk,))
+        await d.commit()
     await db.save_resources(vk, {"gold": 100, "wood": 100, "grain": 0,
                                  "stone": 100, "iron": 100})
     past = int(time.time()) - 3600

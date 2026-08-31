@@ -44,10 +44,11 @@ async def main():
     await reset(va)
     await reset(vb)
 
-    # 1. Огромная армия без добычи: предупреждения о еде и жаловании.
+    # 1. Огромная армия превышает урожай населения: предупреждения о еде и жаловании.
+    # Население (220 жителей) даёт ~110 еды/ч; конница тратит 0.4 еды/ч на юнита.
     await db.create_player(va, "Голодный", "polyane")
     await db.set_coords(va, 40, 40)
-    await db.add_army(va, "cavalry", 100)  # −40 еды/ч, −40 золота/ч
+    await db.add_army(va, "cavalry", 400)  # −160 еды/ч, −160 золота/ч > 110 еды/ч урожая
     text = await profile_text(va)
     assert "🍞 Еды не хватает" in text, text
     assert "Жалование не покрывается" in text, text

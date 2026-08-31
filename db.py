@@ -296,6 +296,7 @@ CREATE TABLE IF NOT EXISTS battle_history (
     icon TEXT NOT NULL DEFAULT '⚔',
     title TEXT NOT NULL,
     result TEXT NOT NULL DEFAULT '',
+    full_text TEXT NOT NULL DEFAULT '',
     created_at INTEGER NOT NULL
 );
 """
@@ -450,6 +451,12 @@ async def init_db() -> None:
             await db.execute("DROP TABLE expeditions_legacy")
         if ecols and "army_json" not in ecols:
             await db.execute("ALTER TABLE expeditions ADD COLUMN army_json TEXT NOT NULL DEFAULT '{}'")
+        cur = await db.execute("PRAGMA table_info(battle_history)")
+        hcols = {row[1] for row in await cur.fetchall()}
+        if hcols and "full_text" not in hcols:
+            await db.execute(
+                "ALTER TABLE battle_history ADD COLUMN full_text TEXT NOT NULL DEFAULT ''"
+            )
         cur = await db.execute("PRAGMA table_info(clans)")
         ccols = {row[1] for row in await cur.fetchall()}
         cur = await db.execute("PRAGMA table_info(clan_members)")
@@ -665,13 +672,18 @@ async def clear_notifications(vk_id: int) -> None:
         await db.commit()
 
 
-async def add_history(vk_id: int, kind: str, icon: str, title: str, result: str = "") -> None:
-    """Запись в летопись боёв и походов игрока."""
+async def add_history(vk_id: int, kind: str, icon: str, title: str, result: str = "",
+                      full: str = "") -> int:
+    """Запись в летопись боёв и походов игрока. Возвращает id записи.
+
+    full — полный текст отчёта (показывается в «Вестях» и по кнопке
+    «📜 Полный отчёт» из уведомления); result — краткое резюме.
+    """
     async with aiosqlite.connect(DB_PATH) as db:
-        await db.execute(
-            "INSERT INTO battle_history (vk_id, kind, icon, title, result, created_at)"
-            " VALUES (?, ?, ?, ?, ?, ?)",
-            (vk_id, kind, icon, title, result, int(time.time())),
+        cur = await db.execute(
+            "INSERT INTO battle_history (vk_id, kind, icon, title, result, full_text, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (vk_id, kind, icon, title, result, full, int(time.time())),
         )
         await db.execute(
             "DELETE FROM battle_history WHERE vk_id = ? AND id NOT IN "
@@ -679,10 +691,11 @@ async def add_history(vk_id: int, kind: str, icon: str, title: str, result: str 
             (vk_id, vk_id),
         )
         await db.commit()
+        return cur.lastrowid
 
 
 async def get_history(vk_id: int, limit: int = 25) -> list:
-    """Последние записи летописи: [{kind, icon, title, result, created_at}]."""
+    """Последние записи летописи: [{kind, icon, title, result, full_text, created_at}]."""
     limit = max(1, min(limit, 50))
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
@@ -691,6 +704,18 @@ async def get_history(vk_id: int, limit: int = 25) -> list:
             (vk_id, limit),
         )
         return [dict(row) for row in await cur.fetchall()]
+
+
+async def get_history_entry(entry_id: int, vk_id: int) -> dict | None:
+    """Одна запись летописи по id (только своя)."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "SELECT * FROM battle_history WHERE id = ? AND vk_id = ?",
+            (entry_id, vk_id),
+        )
+        row = await cur.fetchone()
+        return dict(row) if row else None
 
 
 async def count_recent_wataga_raids(vk_id: int, within_sec: int) -> int:
@@ -1008,30 +1033,39 @@ async def start_expedition(vk_id: int, tier: int, ready_at: int, army: dict | No
 
 
 async def finish_expeditions_due(now: int, vk_id: int | None = None) -> list:
-    """Завершает созревшие экспедиции. Возвращает [(vk_id, tier)]."""
+    """Завершает созревшие экспедиции. Возвращает [(vk_id, tier)].
+
+    Забирает миссии АТОМАРНО одним DELETE…RETURNING: этот finisher вызывается и
+    экспедиционным фоновым задачником, и живым тиком игрока при каждом сообщении.
+    Если разовьётся гонка (обе ветки обработают одну миссию), награду раздали бы
+    дважды. Одиночный DELETE…RETURNING гарантирует, что миссию забирает ровно один
+    вызов — параллельный вернёт пустоту и награду не применит.
+    """
     out = []
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
         if vk_id is not None:
             cur = await db.execute(
-                "SELECT rowid AS expedition_rowid, * FROM expeditions WHERE ready_at <= ? AND vk_id = ?", (now, vk_id)
+                "DELETE FROM expeditions WHERE rowid IN (SELECT rowid FROM expeditions"
+                " WHERE ready_at <= ? AND vk_id = ?)"
+                " RETURNING rowid AS expedition_rowid, *",
+                (now, vk_id),
             )
-
         else:
-            cur = await db.execute("SELECT rowid AS expedition_rowid, * FROM expeditions WHERE ready_at <= ?", (now,))
+            cur = await db.execute(
+                "DELETE FROM expeditions WHERE rowid IN (SELECT rowid FROM expeditions"
+                " WHERE ready_at <= ?)"
+                " RETURNING rowid AS expedition_rowid, *",
+                (now,),
+            )
         rows = await cur.fetchall()
         for r in rows:
-            # Удаляем только конкретную миссию. Удаление по vk_id стирало
-            # одновременно все походы игрока и оставляло войско «в никуда».
-            # Старые базы могли быть созданы без id. rowid существует всегда,
-            # поэтому выбираем его явно и удаляем ровно одну миссию.
-            expedition_id = r["expedition_rowid"]
-            await db.execute("DELETE FROM expeditions WHERE rowid = ?", (expedition_id,))
+            # Старые базы могли быть созданы без id; rowid существует всегда.
             await db.execute(
                 "UPDATE players SET expeditions_done = expeditions_done + 1 WHERE vk_id = ?",
                 (r["vk_id"],),
             )
-            out.append({"vk_id": r["vk_id"], "tier": r["tier"], "army": json.loads(r["army_json"] or '{}'), "x": r["x"], "y": r["y"], "id": expedition_id})
+            out.append({"vk_id": r["vk_id"], "tier": r["tier"], "army": json.loads(r["army_json"] or '{}'), "x": r["x"], "y": r["y"], "id": r["expedition_rowid"]})
         await db.commit()
     return out
 
@@ -1409,15 +1443,17 @@ async def remove_camp(camp_id: int) -> None:
 
 
 async def pop_due_raids(now: int) -> list:
-    """Забирает созревшие набеги. Возвращает [(id, vk_id, power)]."""
+    """Забирает созревшие набеги. Возвращает [(id, vk_id, power)].
+    Атомарно: DELETE…RETURNING — каждая строка достаётся ровно одному вызову,
+    второй конкурентный вызов получает пустоту."""
     out = []
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
-        cur = await db.execute("SELECT * FROM raids WHERE arrive_at <= ?", (now,))
+        cur = await db.execute(
+            "DELETE FROM raids WHERE arrive_at <= ? RETURNING id, vk_id, power", (now,)
+        )
         rows = await cur.fetchall()
-        for r in rows:
-            await db.execute("DELETE FROM raids WHERE id = ?", (r["id"],))
-            out.append((r["id"], r["vk_id"], r["power"]))
+        out = [(r["id"], r["vk_id"], r["power"]) for r in rows]
         await db.commit()
     return out
 
@@ -1695,20 +1731,21 @@ async def get_transfers(vk_from: int) -> list:
 
 
 async def finish_transfers_due(now: int) -> list:
-    """Возвращает [{vk_from, x, y, res}] доставленных караванов."""
+    """Возвращает [{vk_from, x, y, res}] доставленных караванов.
+    Атомарно: DELETE…RETURNING — каждый караван достаётся ровно одному вызову."""
     out = []
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
-        cur = await db.execute("SELECT * FROM transfers WHERE ready_at <= ?", (now,))
+        cur = await db.execute(
+            "DELETE FROM transfers WHERE ready_at <= ? RETURNING vk_from, x, y, res_json", (now,)
+        )
         rows = await cur.fetchall()
-        for r in rows:
-            await db.execute("DELETE FROM transfers WHERE id = ?", (r["id"],))
-            out.append({
-                "vk_from": r["vk_from"],
-                "x": r["x"],
-                "y": r["y"],
-                "res": json.loads(r["res_json"]),
-            })
+        out = [{
+            "vk_from": r["vk_from"],
+            "x": r["x"],
+            "y": r["y"],
+            "res": json.loads(r["res_json"]),
+        } for r in rows]
         await db.commit()
     return out
 
@@ -2527,10 +2564,11 @@ async def trim_discoveries(vk_id: int, max_count: int) -> int:
 
 
 async def add_science_points(vk_id: int, delta: float) -> None:
+    # Держим полную точность: round(..., 1) обнулял набегающие за короткие
+    # тики доли очка, и наука у активных игроков "стояла на месте".
     async with aiosqlite.connect(DB_PATH) as db:
         await db.execute(
-            "UPDATE players SET science_points = round(science_points + ?, 1)"
-            " WHERE vk_id = ?",
+            "UPDATE players SET science_points = science_points + ? WHERE vk_id = ?",
             (delta, vk_id),
         )
         await db.commit()
