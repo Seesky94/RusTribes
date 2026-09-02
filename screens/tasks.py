@@ -94,8 +94,8 @@ async def send_tasks_menu(message, player):
         if any(candidate[0] == int(player["vk_id"]) for candidate in candidates):
             threat_camps.append((distance, camp))
     for distance, camp in threat_camps:
-        lines.append("⚠ Город в зоне угрозы лагеря ({}, {}) — {} клеток; следующий набег может начаться в ближайшем цикле.".format(
-            camp["x"], camp["y"], distance))
+        lines.append("⚠ Город в зоне угрозы лагеря ({}, {}) — {} клеток; радиус угрозы {}".format(
+            camp["x"], camp["y"], distance, RAID_RADIUS))
 
     # Активные осады: таймер и остаток припасов видны обеим сторонам.
     for siege in await db.get_sieges_for_player(player["vk_id"]):
