@@ -57,14 +57,18 @@ async def main():
         await d.execute("DELETE FROM players WHERE vk_id=?", (vk,))
         await d.commit()
 
-    # 1. Не-игрок → принудительный онбординг: город создаётся сразу.
+    # 1. Не-игрок → принудительный онбординг: город создаётся сразу,
+    #    координаты назначаются, а имя городища вводится следующим сообщением.
     out = await press(vk, "привет")
     assert "Добро пожаловать в «Племена Руси»" in out, out
     p = await db.get_player(vk)
     assert p is not None, "первое сообщение должно создать игрока"
     assert p["map_x"] is not None and p["map_y"] is not None, "координаты назначаются автоматически"
+    assert await menu_of(vk) == "input:city_name"
+    out = await press(vk, "Китеж")
+    assert "названо" in out, out
     assert await menu_of(vk) == "main"
-    print(f"1. онбординг: город создан на авто-месте ({p['map_x']};{p['map_y']}), menu=main: OK")
+    print(f"1. онбординг: город создан на авто-месте ({p['map_x']};{p['map_y']}), имя введено: OK")
 
     # 2. Стартовый пакет на месте.
     plc, armc, blc = await player_rows_alone(vk)

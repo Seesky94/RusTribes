@@ -15,7 +15,8 @@ async def send_scrolls_menu(message, player):
         until = active.get(scroll.code) if isinstance(active, dict) else None
         if until:
             status = " — ⏳ действует ещё {}".format(time_left(until))
-        lines.append("{}. {} — {}; цена: {} серебра{}".format(i, scroll.title, scroll.desc, scroll.cost, status))
+        lines.append("{}. {} — {}; действует {} ч; цена: {} серебра{}".format(
+            i, scroll.title, scroll.desc, scroll.hours, scroll.cost, status))
     await message.answer("\n".join(lines), keyboard=kb_numbers(len(SCROLLS)))
     await db.set_menu(player["vk_id"], "scrolls")
 

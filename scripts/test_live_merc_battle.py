@@ -62,8 +62,12 @@ async def send(vk, text):
 async def settle(vk, name, x, y):
     await db.create_player(vk, name, "polyane")
     await db.set_coords(vk, x, y)
-    await db.save_resources(vk, {"gold": 10 ** 7, "wood": 10 ** 6, "grain": 10 ** 6,
+    await db.save_resources(vk, {"gold": 50_000, "wood": 10 ** 6, "grain": 10 ** 6,
                                  "stone": 10 ** 6, "iron": 10 ** 6, "silver": 10})
+    # Амбары: чтобы лимит казны (5000 на Клетях ур.0) не срезал золото на тике.
+    async with aiosqlite.connect(db.DB_PATH) as dconn:
+        await dconn.execute("UPDATE buildings SET level = 10 WHERE vk_id = ? AND code = 'kleti'", (vk,))
+        await dconn.commit()
 
 
 async def resolve_marches():

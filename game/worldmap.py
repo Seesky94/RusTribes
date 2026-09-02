@@ -169,11 +169,20 @@ def distance(ax: int, ay: int, bx: int, by: int) -> int:
     return max(abs(ax - bx), abs(ay - by))
 
 
-def random_free_coords(occupied: list, min_dist: int = 6) -> tuple:
+def random_free_coords(occupied=None, min_dist: int = 6) -> tuple:
+    """Свободная точка мира.
+
+    Принимает список кортежей (x, y) либо словарь {vk_id: (x, y)} от
+    db.get_all_city_coords() — иначе распаковка ключей словаря падала и
+    новые игроки оставались без координат.
+    """
+    if occupied is None:
+        occupied = []
+    coords = list(occupied.values()) if isinstance(occupied, dict) else list(occupied)
     for _ in range(1000):
         x = random.randint(4, SIZE - 5)
         y = random.randint(4, SIZE - 5)
-        if all(distance(x, y, ox, oy) >= min_dist for ox, oy in occupied):
+        if all(distance(x, y, ox, oy) >= min_dist for ox, oy in coords):
             return x, y
     x = random.randint(4, SIZE - 5)
     y = random.randint(4, SIZE - 5)

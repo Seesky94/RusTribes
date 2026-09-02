@@ -135,7 +135,9 @@ async def try_hire(message, player, u, count):
     count = max(1, min(10 ** 4, int(count)))
     costs = {k: v * count for k, v in unit_cost(u, player["nation"]).items()}
     if not await db.spend_resources(player["vk_id"], costs):
-        await message.answer("Не хватает ресурсов: {}.".format(fmt_cost(costs)))
+        have = {r: int(player.get(r, 0) or 0) for r in costs}
+        deficit = {r: v - have.get(r, 0) for r, v in costs.items() if v > have.get(r, 0)}
+        await message.answer("Не хватает ресурсов: {}.".format(fmt_cost(deficit)))
         return
     speed = train_bonus(levels, u.code)
     ready_at = int(time.time()) + max(1, int(u.train_sec * count * speed))

@@ -91,7 +91,10 @@ async def send_kurgans_menu(message, player):
         keyboard.row().add(Text("{} ⛏ {} ур.{} ({};{})".format(index, tier.title, d["tier"], d["x"], d["y"])))
     keyboard.row().add(Text("🔍 Исследовать")).add(Text("Назад"))
     await message.answer("\n".join(lines) if discoveries else "Пока курганы не найдены. Нажми «Исследовать» на карте.", keyboard=keyboard.get_json())
-    await db.set_menu(player["vk_id"], "kurgans")
+    # Сохраняем кадр карты, из которого открыт список, чтобы «Назад» вернул
+    # на тот же участок, а не на домашнюю зону.
+    vp = _menu_map_viewport(player)
+    await db.set_menu(player["vk_id"], "kurgans:{}:{}".format(*vp) if vp else "kurgans")
 
 
 def _menu_map_viewport(player):

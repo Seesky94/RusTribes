@@ -2581,6 +2581,12 @@ async def finish_patrols_due(now: int) -> list:
         rows = await cur.fetchall()
         for r in rows:
             await db.execute("DELETE FROM patrols WHERE vk_id = ?", (r["vk_id"],))
+            # Патруль — это тоже разведка: засчитываем её в поручение
+            # «Проведи первую разведку» (как и полноценные разведки).
+            await db.execute(
+                "UPDATE players SET scouts_done = scouts_done + 1 WHERE vk_id = ?",
+                (r["vk_id"],),
+            )
             out.append((r["vk_id"], r["x"], r["y"]))
         await db.commit()
     return out

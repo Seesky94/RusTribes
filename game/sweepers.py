@@ -486,11 +486,14 @@ async def _raid_tick():
         levels = await db.get_levels(vk_id)
         army = await db.get_army(vk_id)
         learned = await db.get_sciences(vk_id)
+        from game.artefacts import artefact_bonuses as _art_bonus
+        _d_art = _art_bonus(await db.get_artefacts(vk_id))
         defense = raid_mod.defense_power(
             army,
             levels.get("chastokol", {}).get("level", 0),
             detinets_level=levels.get("detinets", {}).get("level", 0),
             learned=learned,
+            artefact_defense=_d_art["defense"],
         )
         report = raid_mod.resolve_raid(power, defense)
         fresh = await db.apply_raid_result(vk_id, report)

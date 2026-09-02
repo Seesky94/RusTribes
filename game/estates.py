@@ -14,13 +14,13 @@ class EstateType:
 
 
 ESTATE_TYPES = [
-    EstateType("kop", "Копь", "gold", 8.0, "Древнее копьё: приносит золото главному городу."),
-    EstateType("vyrubka", "Вырубка", "wood", 10.0, "Лесная делянка даёт дерево."),
-    EstateType("pastbische", "Пастбище", "grain", 12.0, "Стада снабжают город едой."),
-    EstateType("kamenolomnya", "Каменоломня", "stone", 9.0, "Каменистый склон даёт камень."),
-    EstateType("shtolnya", "Штольня", "iron", 7.0, "Рудная жила даёт железо."),
-    EstateType("varnitsa", "Варница", "silver", 0.8, "Редкая варница добывает серебро."),
-    EstateType("solyanaya_varnitsa", "Соляная варница", "silver", 0.3, "Старое название редкого серебряного промысла."),
+    EstateType("kop", "Копь", "gold", 24.0, "Древнее копьё: приносит золото главному городу."),
+    EstateType("vyrubka", "Вырубка", "wood", 30.0, "Лесная делянка даёт дерево."),
+    EstateType("pastbische", "Пастбище", "grain", 36.0, "Стада снабжают город едой."),
+    EstateType("kamenolomnya", "Каменоломня", "stone", 27.0, "Каменистый склон даёт камень."),
+    EstateType("shtolnya", "Штольня", "iron", 21.0, "Рудная жила даёт железо."),
+    EstateType("varnitsa", "Варница", "silver", 1.5, "Редкая варница добывает серебро."),
+    EstateType("solyanaya_varnitsa", "Соляная варница", "silver", 0.5, "Старое название редкого серебряного промысла."),
 ]
 
 TYPE_BY_CODE = {e.code: e for e in ESTATE_TYPES}
@@ -93,9 +93,10 @@ def resolve_capture(tier: CaptureTier, army: dict, learned: set | None = None) -
     return report
 
 
-def resolve_player_capture(tier: CaptureTier, army: dict, defender: dict, learned: set | None = None) -> dict:
+def resolve_player_capture(tier: CaptureTier, army: dict, defender: dict, learned: set | None = None,
+                           artefact_attack: float = 1.0) -> dict:
     """Рассчитывает бой атакующего с гарнизоном/владельцем."""
-    power = attack_power(army, learned)
+    power = attack_power(army, learned, artefact_attack=artefact_attack)
     guard = attack_power(defender)
     won = power >= max(1, guard)
     loss_range = tier.win_loss if won else tier.fail_loss

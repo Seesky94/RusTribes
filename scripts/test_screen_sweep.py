@@ -135,7 +135,7 @@ async def main():
         await d.execute("DELETE FROM patrols WHERE vk_id=?", (vk,))
         await d.commit()
     out = await press(vk, "⛏ Курганы")
-    assert (await menu_of(vk)) == "kurgans" and "курганы" in out.lower(), out
+    assert (await menu_of(vk)).startswith("kurgans") and "курганы" in out.lower(), out
     print("5. «Исследовать» и «Курганы» на карте работают: OK")
 
     # --- Строительство: цифры открывают категорию и карточку здания. ---

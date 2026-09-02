@@ -69,7 +69,7 @@ async def main():
     estates = await db.get_estates(vk)
     income = estate_income(estates)
     print(f"5. доход с варницы: {income}")
-    assert income.get("silver") == 0.3
+    assert income.get("silver") == 0.5
 
     past = int(time.time()) - 7200
     async with aiosqlite.connect(db.DB_PATH) as d:

@@ -63,10 +63,10 @@ from screens.expeditions import try_scout, try_patrol, try_expedition
 async def ensure_coords(player):
     if player.get("map_x") is not None:
         return player
-    x, y = worldmap.random_free_coords()
     occupied = await db.get_all_city_coords()
-    while (x, y) in occupied:
-        x, y = worldmap.random_free_coords()
+    x, y = worldmap.random_free_coords(occupied)
+    while (x, y) in occupied.values():
+        x, y = worldmap.random_free_coords(occupied)
     await db.set_coords(player["vk_id"], x, y)
     player["map_x"] = x
     player["map_y"] = y
@@ -146,7 +146,15 @@ async def handle_navigation_command(message, player, command):
             # Состав подмоги: назад к карточке города.
             _m = menu.split(":")
             await show_city_card(message, player, int(_m[1]), int(_m[2]))
-        elif menu == "kurgans":
+        elif menu == "kurgans" or menu.startswith("kurgans:"):
+            # Список курганов: возвращаемся на тот кадр карты, откуда открыли.
+            if menu.startswith("kurgans:"):
+                try:
+                    _, bx, by = menu.split(":")
+                    await send_map(message, player, int(bx) + 5, int(by) + 5)
+                    return True
+                except ValueError:
+                    pass
             await send_map(message, player)
         elif menu.startswith("unit:"):
             await send_army_menu(message, player)
@@ -330,7 +338,7 @@ async def menu_select(message, player, n):
         else:
             await message.answer("Выбери технологию цифрой от 1 до {}.".format(len(available)))
         return
-    if menu == "kurgans":
+    if menu == "kurgans" or menu.startswith("kurgans:"):
         ds = await db.get_discoveries(player["vk_id"])
         if 1 <= n <= len(ds):
             await show_kurgan_card(message, player, ds[n - 1]["x"], ds[n - 1]["y"], back="kurgans")
@@ -382,37 +390,30 @@ async def do_restart(message, player, confirm=False):
 async def route_message(message):
     raw = (message.text or "").strip()
     command = norm(raw)
+    vk_id = int(message.from_id)
+    player = await db.get_player(vk_id)
+    # Новый игрок: стартует по ЛЮБОМУ сообщению, даже стикеру без текста.
+    # Координаты назначаем сразу, имя городища — следующим сообщением.
+    if player is None:
+        x, y = worldmap.random_free_coords(await db.get_all_city_coords())
+        await db.create_player(vk_id, "Игрок", "polyane")
+        await db.set_coords(vk_id, x, y)
+        await message.answer(
+            ("🏰 Добро пожаловать в «Племена Руси»!\n\n"
+             "Ты основал городище в ({};{}). Казна и войско уже ждут тебя.\n\n"
+             "Дай городищу имя — напиши его, например «Китеж».\n"
+             "Или напиши «дальше», чтобы осталось «Новое городище».")
+            .format(x, y),
+            keyboard=kb_main())
+        await db.set_menu(vk_id, "input:city_name")
+        return
     if not raw:
+        # Стикеры и вложения существующих игроков игнорируем.
         return
     if command and command[0].isdigit():
         match = re.match(r"^(\d+)(?:\s|$)", command)
         if match:
             command = match.group(1)
-    vk_id = int(message.from_id)
-    player = await db.get_player(vk_id)
-    if player is None:
-        # Принудительный онбординг: первое сообщение — и игрок уже в игре.
-        # Бот сам назначает координаты, даёт стартовый пакет и открывает профиль.
-        await db.create_player(vk_id, "Игрок", "polyane")
-        from game import worldmap as _wm
-        x, y = _wm.random_free_coords(await db.get_all_city_coords())
-        await db.set_coords(vk_id, x, y)
-        player = await db.get_player(vk_id)
-        await message.answer(
-            ("🏰 Добро пожаловать в «Племена Руси»!\n\n"
-             "Ты основал городище в ({};{}). Казна, войско и постройки уже ждут тебя.\n\n"
-             "👉 Твои первые шаги:\n"
-             "1. Открой «Строительство» — поставь Двор дровосека и Мельницу.\n"
-             "2. ОБЯЗАТЕЛЬНО построй Гильдию разведчиков — без неё ты не сможешь\n"
-             "   находить курганы на карте, а это твой главный источник добычи!\n"
-             "3. Открой «Карта» — разведай округу и отправь отряд на первый курган.\n"
-             "4. Зайди в «📜 Поручения» — там воевода даст задания с наградами.\n\n"
-             "«Меню» откроет все разделы игры. Удачи!")
-            .format(x, y),
-            keyboard=kb_main())
-        await db.set_menu(vk_id, "main")
-        await send_profile(message, _as_dict(player))
-        return
     fresh, ev = await tick.collect(_as_dict(player))
     player = _as_dict(fresh)
     # Квесты засчитываются в tick.collect; здесь только уведомляем.
@@ -425,6 +426,12 @@ async def route_message(message):
             await message.answer("📋 Следующее поручение: {}\n💡 {}".format(nxt["title"], nxt["hint"]))
         else:
             await message.answer("📜 Все поручения выполнены! Ты — опытный воевода.")
+    # Экспедиция могла завершиться прямо в этом тике (например, атака всей
+    # армией по кургану): показываем отчёт, иначе фоновый задачник его уже
+    # не вернёт (миссия забрана атомарно).
+    if ev.get("expedition"):
+        from game.kurgans import format_report
+        await message.answer(format_report(ev["expedition"]))
     # «все» — ответ на вопрос «Сколько распустить?» (кнопка в kb_dismiss).
     if command == "все":
         menu = str(player.get("menu") or "")
@@ -443,9 +450,17 @@ async def route_message(message):
         await _try_create_clan(message, player, raw)
         return
     if player.get("menu") == "input:city_name":
-        await db.set_city_name(vk_id, raw[:40])
-        await message.answer("✏ Городище переименовано в «{}».".format(raw[:40]), keyboard=kb_main())
+        if not raw:
+            await message.answer("Напиши название городища (или «дальше» — оставлю «Новое городище»).")
+            return
+        if command == "дальше":
+            name = "Новое городище"
+        else:
+            name = raw[:40]
+        await db.set_city_name(vk_id, name)
         await db.set_menu(vk_id, "main")
+        await message.answer("✏ Городище названо «{}».".format(name), keyboard=kb_main())
+        await send_profile(message, _as_dict(await db.get_player(vk_id)))
         return
     # Роспуск войска: игрок вводит количество после кнопки «💸 Распустить <род>».
     if player.get("menu") and str(player["menu"]).startswith("dismiss:"):
@@ -481,7 +496,7 @@ async def route_message(message):
     if command.isdigit():
         await menu_select(message, player, int(command))
         return
-    if player.get("menu") == "kurgans" and command.startswith("⛏ "):
+    if player.get("menu", "").startswith("kurgans") and command.startswith("⛏ "):
         try:
             button_parts = command.split()
             coords = button_parts[-1].strip("()") if ";" in button_parts[-1] else "{};{}".format(button_parts[-2], button_parts[-1])
@@ -539,11 +554,11 @@ async def route_message(message):
     if command.startswith("⏳ текущие дела"):
         await send_tasks_menu(message, player)
         return
-    if command.startswith("⛏ курган") or (player.get("menu") == "kurgans" and "⛏" in command):
+    if command.startswith("⛏ курган") or (player.get("menu", "").startswith("kurgans") and "⛏" in command):
         try:
             coord = parts[-1].strip("()") if ";" in parts[-1] else "{};{}".format(parts[-2], parts[-1])
             x, y = (int(v.strip("(;")) for v in coord.split(";"))
-            await show_kurgan_card(message, player, x, y, back="kurgans" if player.get("menu") == "kurgans" else "map")
+            await show_kurgan_card(message, player, x, y, back="kurgans" if player.get("menu", "").startswith("kurgans") else "map")
         except (ValueError, IndexError):
             await message.answer("Формат кнопки кургана не распознан.")
         return
@@ -896,7 +911,6 @@ async def route_message(message):
             await message.answer("Формат: «перенести X Y» — 15 серебра.")
             return
         x, y = int(parts[1]), int(parts[2])
-        from game import worldmap
         if not (0 <= x < worldmap.SIZE and 0 <= y < worldmap.SIZE):
             await message.answer("Координаты вне карты (0–199).")
             return

@@ -90,10 +90,10 @@ def building_parameter_text(b, level, nation):
         per_house = BUILDING_BY_CODE["izby"].prod_per_level
         return "Параметр: население +{} (выращивает до {} еды/ч)".format(
             level * per_house, round(level * per_house * config.POP_FOOD_PER_HOUR, 1))
-    if b.prod_resource:
-        return "Параметр: {} +{}/ч".format(RES_TITLES.get(b.prod_resource, b.prod_resource), round(prod_for(b, level, nation), 1))
     if b.code == "chastokol":
         return "Параметр: оборона +{}".format(level * 100)
+    if b.prod_resource:
+        return "Параметр: {} +{}/ч".format(RES_TITLES.get(b.prod_resource, b.prod_resource), round(prod_for(b, level, nation), 1))
     bonus = extra_bonus_text(b, level)
     if bonus:
         return "Параметр: {}".format(bonus)
@@ -109,6 +109,12 @@ async def send_buildings_list(message, player):
             if b:
                 lines.append("{} {} — ур. {}\n{}".format(b.emoji, b.title, data["level"], building_parameter_text(b, data["level"], player["nation"])))
     await message.answer("\n".join(lines) if len(lines) > 1 else "Пока ничего не построено. Открой «Строительство».", keyboard=kb_main())
+
+
+def _deficit(player, costs: dict) -> dict:
+    """Чего не хватает на стройку: только превышение над казной игрока."""
+    have = {r: int(player.get(r, 0) or 0) for r in costs}
+    return {r: v - have.get(r, 0) for r, v in costs.items() if v > have.get(r, 0)}
 
 
 async def try_build(message, player, b):
@@ -132,7 +138,7 @@ async def try_build(message, player, b):
         return
     costs = cost_for(b, target)
     if not await db.spend_resources(player["vk_id"], costs):
-        await message.answer("Не хватает ресурсов: {}.".format(fmt_cost(costs)))
+        await message.answer("Не хватает ресурсов: {}.".format(fmt_cost(_deficit(player, costs))))
         return
     ready_at = int(time.time()) + build_time_sec(b, target)
     await db.start_construction(player["vk_id"], b.code, target, ready_at)
