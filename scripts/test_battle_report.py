@@ -17,8 +17,10 @@ for row in report["turns"]:
     assert row["power_a"] > 0 and row["power_d"] > 0, row
 
 # Ход 1 стартует в шкале заголовка: power_a ≈ power_a отчёта.
+# Залп стрелков до сближения снимает часть войска уже на 1-м ходу,
+# поэтому допуск 20%.
 first = report["turns"][0]
-assert abs(first["power_a"] - report["power_a"]) <= max(1, report["power_a"] * 0.1), (
+assert abs(first["power_a"] - report["power_a"]) <= max(1, report["power_a"] * 0.2), (
     first["power_a"], report["power_a"])
 
 # Контр-система: стрелки контрят пехоту (+20% при равных силах).

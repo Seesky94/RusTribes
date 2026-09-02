@@ -99,7 +99,10 @@ async def main():
           f"ожидаемый возврат {refund_20}")
     assert army.get("melee", 0) == 80, army
     assert army.get("carrier", 0) == 50, army
-    assert after["gold"] - gold_before == refund_20["gold"], (after["gold"], gold_before, refund_20)
+    # Казна хранится целым числом + дробным остатком (res_frac), поэтому между
+    # чтениями тик может перешагнуть целую границу на ±1 — допускаем это.
+    assert abs((after["gold"] - gold_before) - refund_20["gold"]) <= 1, (
+        after["gold"], gold_before, refund_20)
     assert after["menu"] == "army", "после роспуска возвращаемся на экран Армии"
     print("3. роспуск 20 пехоты: -20 воинов, +{} золота — ок".format(refund_20["gold"]))
 
