@@ -12,12 +12,18 @@ _notification_last_sent = {}
 
 
 async def notify(vk_id, text, kind="general", keyboard=None):
+    global _notification_last_sent
     now = time.monotonic()
     key = (int(vk_id), kind)
     last = _notification_last_sent.get(key, 0.0)
     if now - last < config.NOTIFY_MIN_INTERVAL_SEC:
         return False
     _notification_last_sent[key] = now
+    # Защита от неограниченного роста: держим записи только последних минут.
+    if len(_notification_last_sent) > 2000:
+        cutoff = now - 600
+        for k in [k for k, t in _notification_last_sent.items() if t < cutoff]:
+            del _notification_last_sent[k]
     # VK отклоняет сообщения длиннее 4096 символов; полная версия и так
     # сохранена в «Вестях», поэтому уведомление несёт только начало текста.
     if len(text) > 4000:

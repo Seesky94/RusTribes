@@ -116,7 +116,9 @@ async def expedition_sweeper():
     while True:
         try:
             await asyncio.sleep(5)
-            for vk_id in await db.get_players_ids():
+            # Только игроки с чем-то незавершённым в фоне: так фоновый тик не
+            # перебирает всю базу каждые 5 секунд при росте аудитории.
+            for vk_id in await db.get_players_with_pending(int(time.time())):
                 await _bg_tick_player(vk_id)
         except asyncio.CancelledError:
             raise

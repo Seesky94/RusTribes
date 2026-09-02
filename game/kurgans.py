@@ -102,7 +102,10 @@ def resolve_expedition(tier: KurganTier, army: dict, kleti_level: int,
 
     report["artefact"] = drop_artefact(tier.tier)
 
-    if len(army) < tier.min_army or sum(army.values()) < tier.min_army * 2:
+    # Слабый отряд рискует больше: считаем только боевые рода (обоз не держит строй).
+    combat = sum(v for k, v in army.items()
+                 if k in ("melee", "cavalry", "ranged", "flying", "mercenary") and v > 0)
+    if combat < tier.min_army * 2:
         if random.random() < tier.loss_chance + 0.15:
             report["losses"] = _pick_losses(army, tier)
     elif random.random() < tier.loss_chance:

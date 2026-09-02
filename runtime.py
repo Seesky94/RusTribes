@@ -6,6 +6,7 @@
 
 import logging
 import os
+from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -13,9 +14,16 @@ from vkbottle import Bot
 
 load_dotenv()
 os.makedirs("logs", exist_ok=True)
-logging.basicConfig(filename="logs/bot.log", level=logging.INFO,
-                    format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+# Ротация лога: 5 МБ × 3 файла — чтобы logs/bot.log не рос бесконечно на сервере.
+_handler = RotatingFileHandler("logs/bot.log", maxBytes=5 * 1024 * 1024,
+                               backupCount=3, encoding="utf-8")
+_handler.setFormatter(logging.Formatter(
+    "%(asctime)s %(levelname)s %(name)s: %(message)s"))
+_root = logging.getLogger()
+if not _root.handlers:
+    _root.addHandler(_handler)
 log = logging.getLogger("game")
+log.setLevel(logging.INFO)
 
 TOKEN = os.getenv("VK_TOKEN")
 GROUP_ID = int(os.getenv("VK_GROUP_ID", "0"))

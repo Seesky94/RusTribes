@@ -270,6 +270,9 @@ async def collect(player):
         "artefacts": await db.get_artefacts(vk_id),
         "clan_id": None,
         "rating": compute_rating(player_now, levels, sciences_now),
+        "garrison_total": sum(sum(g.get("army", {}).values())
+                              for g in await db.get_own_garrisons(vk_id)),
+        "market_trades": dict(player_now).get("market_trades") or 0,
     }
     member_clan = await db.get_member_clan(vk_id)
     stats["clan_id"] = member_clan["id"] if member_clan else None

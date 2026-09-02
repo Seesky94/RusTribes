@@ -1060,12 +1060,11 @@ def _situation(row: dict, attacker: bool, seen: set) -> str:
 
 def _battle_lines(report: dict, attacker: bool) -> list[str]:
     """Художественная летопись боя: значимые ходы — по одному, тихие серии
-    однотипных ходов сливаются в одну строку «Ходы N–M», чтобы летопись
-    не раздувалась на десятки строк без перемен.
+    однотипных ходов сливаются в одну строку «Ходы N–M».
 
-    Статс-строка (сила и дух) выводится только при значимом изменении —
-    не каждый ход, а когда силы сменились заметно или сменилась инициатива.
-    Так 9-ходовый бой из 30 строк превращается в читаемую летопись ~15 строк.
+    Если бой затянулся, летопись не растягивается на десятки строк: показываем
+    первые блоки, середину сжимаем многоточием и доводим до финала. Статс-строка
+    (сила и дух) выводится только при значимом изменении силы сторон.
     """
     turns = report.get("turns", [])
     if not turns:
@@ -1074,19 +1073,38 @@ def _battle_lines(report: dict, attacker: bool) -> list[str]:
     foe_k = "d" if attacker else "a"
     me_mark = "⚔" if attacker else "🛡"
     foe_mark = "🛡" if attacker else "⚔"
-    seen: set = set()
-    seen_flavor: set = set()
-    lines = []
     openers = PHASE_OPENERS if attacker else PHASE_OPENERS_DEF
     merged = PHASE_MERGED_OPENERS if attacker else PHASE_MERGED_OPENERS_DEF
     # Порог значимого изменения силы для показа статс-строки (15%).
     STAT_DELTA = 0.15
-    prev_power_me = prev_power_foe = None
+    # Сокращение: если значимых блоков больше, чем MAX_BLOCKS, середину сжимаем.
+    MAX_BLOCKS = 9
+
+    # Сначала разбиваем бой на блоки (слитые тихие серии + одиночные ходы).
+    blocks = []
     i = 0
     while i < len(turns):
         j = i
         while j + 1 < len(turns) and _quiet_between(turns[j], turns[j + 1]):
             j += 1
+        blocks.append((i, j))
+        i = j + 1
+
+    # Решаем, что показываем: при переборе сжимаем середину многоточием.
+    if len(blocks) > MAX_BLOCKS:
+        show = blocks[:4] + [None] + blocks[-2:]
+    else:
+        show = blocks
+
+    seen: set = set()
+    seen_flavor: set = set()
+    lines = []
+    prev_power_me = prev_power_foe = None
+    for entry in show:
+        if entry is None:
+            lines.append("… бой шёл своим чередом, и на поле копилась усталость и кровь.")
+            continue
+        i, j = entry
         first, last = turns[i], turns[j]
         phase = first.get("phase", "столкновение")
         if i == j:
@@ -1111,7 +1129,6 @@ def _battle_lines(report: dict, attacker: bool) -> list[str]:
         foe_p = (first.get("power_" + foe_k, 0), last.get("power_" + foe_k, 0))
         me_m = (first.get("morale_" + me_k, 0), last.get("morale_" + me_k, 0))
         foe_m = (first.get("morale_" + foe_k, 0), last.get("morale_" + foe_k, 0))
-        # Значимо ли изменилась сила с прошлого показанного блока?
         show_stat = True
         if prev_power_me is not None:
             d_me = abs(me_p[1] - prev_power_me) / max(1, prev_power_me)
@@ -1127,7 +1144,6 @@ def _battle_lines(report: dict, attacker: bool) -> list[str]:
                 dist = f" · {d1}→{d2} кл." if d1 is not None and d1 != d2 else ""
                 lines.append(f"  {me_mark}{me_p[0]}→{me_p[1]} · {foe_mark}{foe_p[0]}→{foe_p[1]}"
                              f" · дух {me_m[0]}→{me_m[1]}/{foe_m[0]}→{foe_m[1]}{dist}")
-        i = j + 1
     return lines
 
 
@@ -1207,6 +1223,96 @@ def _is_undefended(report: dict) -> bool:
     return report["won"] and round(report.get("power_d", 0)) == 0 and not report.get("turns")
 
 
+# --- Художественный каркас летописи: зачин, перелом, финал ---
+
+_SCENE_OPENERS_A = [
+    "Рать вышла на поле — ветер трепал знамёна, впереди вставала стена вражеских щитов.",
+    "Земля гудела под тысячей ног: рать шла на бой, и копья звенели о щиты.",
+    "Трубы запели над строем — рать двинулась вперёд, и пыль встала столбом над дорогой.",
+]
+_SCENE_OPENERS_D = [
+    "Защитники замерли на валу: за спинами — дома и очаги, впереди — тьма вражеских стягов.",
+    "На стенах ни звука: каждый знал — отступать некуда, за валами их городище.",
+    "Ветер нёс пыль от приближающейся рати — защитники перехватили копья крепче.",
+]
+
+
+def _scene_line(attacker: bool) -> str:
+    return _pick_seq(*(_SCENE_OPENERS_A if attacker else _SCENE_OPENERS_D))
+
+
+def _turning_point(report: dict, attacker: bool):
+    """Краткая строка о переломном моменте боя или None, если перелома не было.
+
+    Перелом описывается с точки зрения исхода и стороны: победитель читает
+    «враг дрогнул», проигравший — «дрогнули мы». Для защитника «won» — это
+    победа атакующего, поэтому зеркалится.
+    """
+    turns = report.get("turns", [])
+    my_won = report.get("won") if attacker else not report.get("won")
+    me_k = "a" if attacker else "d"
+    foe_k = "d" if attacker else "a"
+    if my_won:
+        win_lines = (
+            ("Перелом наступил на {}-м ходу: строй неприятеля был прорван, и его ряды покатились назад.",
+             "На {}-м ходу вражеская линия лопнула — рать хлынула в пролом.")
+            if attacker else
+            ("Перелом наступил на {}-м ходу: натиск штурмующих захлебнулся — враг откатился от стен.",
+             "На {}-м ходу неприятель потерял строй и отступил, не выдержав обороны."))
+        for row in reversed(turns):
+            turn = row.get("turn", 0)
+            if row.get("formation_state_" + foe_k) == "прорван":
+                return _pick_seq(*win_lines).format(turn)
+            if row.get("morale_" + foe_k, 80) < 25:
+                return _pick_seq(
+                    "Перелом наступил на {}-м ходу: дух неприятеля пал, его рать дрогнула.",
+                    "На {}-м ходу враг потерял веру в победу и стал пятиться.").format(turn)
+    else:
+        lose_lines = (
+            ("Перелом наступил на {}-м ходу: наш строй был прорван, и ряды покатились назад.",
+             "На {}-м ходу нас прорвали — рать искала спасения в отступлении.")
+            if attacker else
+            ("Перелом наступил на {}-м ходу: вал не выдержал, и враг ворвался в городище.",
+             "На {}-м ходу оборона пала — штурмующие хлынули за частокол."))
+        for row in reversed(turns):
+            turn = row.get("turn", 0)
+            if row.get("formation_state_" + me_k) == "прорван":
+                return _pick_seq(*lose_lines).format(turn)
+            if row.get("morale_" + me_k, 80) < 25:
+                return _pick_seq(
+                    "Перелом наступил на {}-м ходу: дух войска пал, и рать дрогнула.",
+                    "На {}-м ходу наша рать потеряла веру в победу.").format(turn)
+    return None
+
+
+_CLOSING_WIN_A = [
+    "Победный клич взметнулся над полем — рать вступала в поверженное городище.",
+    "Вечер опустился на поле, усеянное павшими; рать несла на копьях победное знамя.",
+    "Трубы возвестили победу: враг отступил, и поле осталось за нами.",
+]
+_CLOSING_LOSE_A = [
+    "Рать отступила с поля, оставив его врагу, — но за плечами остались живые, готовые к новой сече.",
+    "Отступление было горьким, но не позорным: рать уходила строем, унося раненых.",
+    "Поле осталось за неприятелем, но клинки ещё помнят тепло боя — будет и на нашей улице праздник.",
+]
+_CLOSING_WIN_D = [
+    "Стены устояли. Ночь спустилась на городище под тихий перезвон победных колоколов.",
+    "Осада откатилась, как волна: защитники подняли знамя над уцелевшим валом.",
+    "Враг отступил от стен — городище выстояло, и люди вернулись к очагам.",
+]
+_CLOSING_LOSE_D = [
+    "Городище пало. Дым поднялся над валом, и чужие стяги зашелестели на ветру.",
+    "Ворота распахнулись, и город перешёл под чужую руку — но память о защитниках осталась в камнях.",
+    "Ночь опустилась на взятый город; уцелевшие укрылись в лесах, клянясь вернуться.",
+]
+
+
+def _closing_line(report: dict, attacker: bool) -> str:
+    if attacker:
+        return _pick_seq(*(_CLOSING_WIN_A if report["won"] else _CLOSING_LOSE_A))
+    return _pick_seq(*(_CLOSING_LOSE_D if report["won"] else _CLOSING_WIN_D))
+
+
 # Художественные строки взятия города без боя (сторожа разбежалась, защит нет).
 _TAKE_NO_BATTLE_A = [
     "Городище «{}» не выставило защитников — рать вошла без боя, и знамя вознеслось над валом.",
@@ -1227,9 +1333,14 @@ def format_for_attacker(report: dict, city_name: str, owner: str) -> str:
         return "\n".join(lines)
     verdict = f"⚔ Городище «{city_name}» ({owner}) взято приступом!" if report["won"] else f"🛡 Поход на «{city_name}» завершился неудачей."
     lines = [verdict, f"Наши силы: {round(report['power_a'])} | Оборона: {round(report['power_d'])}"]
+    lines.append(_scene_line(True))
     lines += _header_lines(report, True)
     lines.extend(_battle_lines(report, True))
     state = report.get("battle_state", {})
+    if report.get("turns"):
+        tp = _turning_point(report, True)
+        if tp:
+            lines.append("⏳ " + tp)
     if state.get("banner_lost_a"):
         lines.append("🏳 Наше знамя пало — рать понесла удар по духу.")
     if state.get("banner_lost_d"):
@@ -1248,6 +1359,7 @@ def format_for_attacker(report: dict, city_name: str, owner: str) -> str:
             lines.append("🏇 Наша конница продолжила преследование отступающих.")
         else:
             lines.append("🏇 Вражеская конница бросилась в погоню за отступающей ратью.")
+    lines.append(_closing_line(report, True))
     return "\n".join(lines)
 
 
@@ -1271,9 +1383,14 @@ def format_for_defender(report: dict, city_name: str) -> str:
         return "\n".join(lines)
     lines = [f"🛡 Защита городища «{city_name}» завершена.",
              f"Наша оборона: {round(report['power_d'])} | Враг: {round(report['power_a'])}"]
+    lines.append(_scene_line(False))
     lines += _header_lines(report, False)
     lines.extend(_battle_lines(report, False))
     state = report.get("battle_state", {})
+    if report.get("turns"):
+        tp = _turning_point(report, False)
+        if tp:
+            lines.append("⏳ " + tp)
     if state.get("banner_lost_a"):
         lines.append("🏳 Знамя неприятеля пало — его рать дрогнула.")
     if state.get("banner_lost_d"):
@@ -1290,4 +1407,5 @@ def format_for_defender(report: dict, city_name: str) -> str:
             lines.append("🏇 Наша конница бросилась в погоню за бегущей ратью.")
         else:
             lines.append("🏇 Вражеская конница бросилась в погоню за отступающей ратью.")
+    lines.append(_closing_line(report, False))
     return "\n".join(lines)

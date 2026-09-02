@@ -473,6 +473,10 @@ async def init_db() -> None:
             await db.execute(
                 "ALTER TABLE players ADD COLUMN population_debt INTEGER NOT NULL DEFAULT 0"
             )
+        if "market_trades" not in cols:
+            await db.execute(
+                "ALTER TABLE players ADD COLUMN market_trades INTEGER NOT NULL DEFAULT 0"
+            )
         # Строения, добавленные после регистрации игрока (например, Золотой
         # прииск), раньше не имели строк в buildings — UPDATE постройки молча
         # ничего не делал. Гарантируем строку на каждое здание каждого игрока.
@@ -500,6 +504,12 @@ async def init_db() -> None:
         # Самопроверка целостности: осиротевшие марши, караваны, владения,
         # гарнизоны и прочие ряды, ссылающиеся на несуществующих игроков.
         await integrity_audit(db)
+        # Индексы для горячих запросов: рендер карты, летопись, рынок.
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_players_coords ON players(map_x, map_y)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_estates_coords ON estates(x, y)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_battle_history_vk ON battle_history(vk_id, id)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_market_active ON market_orders(remaining)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_notifications_vk ON notifications(vk_id, id)")
         await db.commit()
 
 
@@ -1152,6 +1162,7 @@ async def create_market_order(vk_id: int, resource: str, amount: int, price: int
             await db.rollback()
             return 0
         cur = await db.execute("INSERT INTO market_orders (seller_vk_id, resource, amount, remaining, price, created_at) VALUES (?, ?, ?, ?, ?, ?)", (vk_id, resource, amount, amount, price, int(time.time())))
+        await db.execute("UPDATE players SET market_trades = market_trades + 1 WHERE vk_id = ?", (vk_id,))
         await db.commit()
         return cur.lastrowid
 
@@ -1224,6 +1235,7 @@ async def buy_market_order(buyer_vk_id: int, order_id: int, amount: int) -> tupl
         await db.execute("UPDATE players SET gold = gold + ? WHERE vk_id = ?", (total, seller_id))
         await db.execute(f"UPDATE players SET {order['resource']} = {order['resource']} + ? WHERE vk_id = ?", (amount, buyer_vk_id))
         await db.execute("UPDATE market_orders SET remaining = remaining - ? WHERE id = ? AND remaining >= ?", (amount, order_id, amount))
+        await db.execute("UPDATE players SET market_trades = market_trades + 1 WHERE vk_id = ?", (buyer_vk_id,))
         await db.commit()
         return True, total, seller_id
 
@@ -1375,6 +1387,41 @@ async def get_players_ids(min_created_hours: float = 0) -> list:
         else:
             cur = await db.execute("SELECT vk_id FROM players")
         return [r[0] for r in await cur.fetchall()]
+
+
+async def get_players_with_pending(now: int) -> list:
+    """vk_id игроков, у которых есть что завершиться в фоне.
+
+    Только такие нуждаются в фоновом тике: созрела стройка/найм/исследование,
+    вернулась экспедиция/разведка/патруль/шпион/поход/караван, идёт осада или
+    не пройдена цепочка поручений. Игроки без активных таймеров и с пройденными
+    поручениями тикаются лениво — при следующем сообщении.
+    """
+    async with aiosqlite.connect(DB_PATH) as db:
+        try:
+            cur = await db.execute(
+                "SELECT DISTINCT vk_id FROM ("
+                "  SELECT vk_id FROM buildings WHERE ready_at IS NOT NULL AND ready_at <= ?"
+                "  UNION SELECT vk_id FROM trainings WHERE ready_at <= ?"
+                "  UNION SELECT vk_id FROM researches WHERE ready_at <= ?"
+                "  UNION SELECT vk_id FROM expeditions WHERE ready_at <= ?"
+                "  UNION SELECT vk_id FROM scouts WHERE ready_at <= ?"
+                "  UNION SELECT vk_id FROM patrols WHERE ready_at <= ?"
+                "  UNION SELECT vk_id FROM spies WHERE ready_at <= ?"
+                "  UNION SELECT vk_id FROM marches WHERE ready_at <= ?"
+                "  UNION SELECT attacker_vk_id AS vk_id FROM sieges WHERE status = 'active'"
+                "  UNION SELECT target_vk_id AS vk_id FROM sieges WHERE status = 'active'"
+                "  UNION SELECT vk_from AS vk_id FROM transfers WHERE ready_at <= ?"
+                "  UNION SELECT vk_id FROM players WHERE quest_step < 10"
+                ")",
+                # quest_step < 10 — порог «поручения ещё не все пройдены»
+                # (совпадает с len(QUESTS) в game/quests.py).
+                (now, now, now, now, now, now, now, now, now),
+            )
+            return [r[0] for r in await cur.fetchall()]
+        except Exception:
+            # Очень старая база без каких-то таблиц — откат на полный обход.
+            return await get_players_ids()
 
 
 async def get_pending_raids(vk_id: int) -> list:

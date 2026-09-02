@@ -218,10 +218,11 @@ async def handle_navigation_command(message, player, command):
         command = command.split()[1]
     if command in ("влево", "вправо", "вверх", "вниз"):
         menu = player.get("menu", "")
-        if not menu.startswith("map:"):
+        parts = menu.split(":") if menu.startswith("map:") else []
+        if len(parts) != 3:
             await message.answer("Сначала открой «Карту».")
             return True
-        _, xs, ys = menu.split(":")
+        _, xs, ys = parts
         x, y = int(xs), int(ys)
         dx = -10 if command == "влево" else 10 if command == "вправо" else 0
         dy = -10 if command == "вверх" else 10 if command == "вниз" else 0
