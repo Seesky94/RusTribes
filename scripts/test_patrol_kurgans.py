@@ -4,7 +4,7 @@ import ast
 from pathlib import Path
 
 
-source = Path(__file__).resolve().parents[1].joinpath("main.py").read_text(encoding="utf-8")
+source = Path(__file__).resolve().parents[1].joinpath("game/sweepers.py").read_text(encoding="utf-8")
 tree = ast.parse(source)
 patrol = next(node for node in tree.body if isinstance(node, ast.AsyncFunctionDef) and node.name == "patrol_sweeper")
 text = ast.unparse(patrol)

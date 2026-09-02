@@ -1,5 +1,7 @@
 import random
 
+import db
+from game import worldmap
 from game.units import UNIT_BY_CODE
 
 RAID_CHECK_INTERVAL_SEC = 600
@@ -112,3 +114,18 @@ def format_raid(report: dict, city_name: str) -> str:
             "  Строй Частокол и держи больше войска дома.",
         ]
     return "\n".join(lines)
+
+
+async def raid_candidates(ox: int, oy: int) -> list:
+    """Города в радиусе RAID_RADIUS от точки, доступные для набега."""
+    from game.scrolls import is_active as scroll_active
+    candidates = []
+    for vk_id in await db.get_players_ids(MIN_PLAYER_AGE_HOURS):
+        player = dict(await db.get_player(vk_id))
+        if not player or player.get("map_x") is None or player.get("map_y") is None:
+            continue
+        if await scroll_active(vk_id, "shield"):
+            continue
+        if worldmap.distance(ox, oy, player["map_x"], player["map_y"]) <= RAID_RADIUS:
+            candidates.append((vk_id, player))
+    return candidates

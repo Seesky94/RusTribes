@@ -24,8 +24,8 @@ if str(ROOT) not in sys.path:
 SNAPSHOTS_DIR = ROOT / "backups" / "snapshots"
 KEEP_LAST = 20
 
-CODE_FILES = ["main.py", "db.py", "config.py", "requirements.txt", "pyc_structure.txt", ".env"]
-CODE_DIRS = ["game", "scripts", "docs"]
+CODE_FILES = ["main.py", "db.py", "config.py", "requirements.txt", "runtime.py", ".env"]
+CODE_DIRS = ["game", "scripts", "screens", "docs"]
 
 
 async def snapshot_db(dest: Path) -> None:

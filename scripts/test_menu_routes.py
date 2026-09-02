@@ -1,11 +1,17 @@
 from pathlib import Path
 
-text = Path('main.py').read_text(encoding='utf-8')
-assert '"🏆 списки": "списки"' in text
-assert '"🤝 братчина": "братчина"' in text
-assert 'await top_players()' in text
-menu_section = text.split('def kb_menu()', 1)[1].split('def kb_map_nav()', 1)[0]
-assert 'Текущие дела' not in menu_section
-assert 'Владения' not in menu_section
-assert 'handle_clan(message, player' in text
+main = Path('screens/router.py').read_text(encoding='utf-8')
+common = Path('screens/common.py').read_text(encoding='utf-8')
+commands = Path('screens/commands.py').read_text(encoding='utf-8')
+
+assert '"🏆 списки": "списки"' in commands
+assert '"🤝 братчина": "братчина"' in commands
+assert 'await top_players()' in main
+# Базовые клавиатуры вынесены в screens/common.py; kb_menu не содержит
+# пунктов главного меню («Текущие дела», «Владения» и т.п.).
+assert 'def kb_menu()' in common
+assert 'def kb_map_nav()' in common
+assert 'Текущие дела' not in common.split('def kb_menu()', 1)[1].split('def kb_map_nav()', 1)[0]
+assert 'Владения' not in common.split('def kb_menu()', 1)[1].split('def kb_map_nav()', 1)[0]
+assert 'handle_clan(message, player' in main
 print('Меню списков и братчины: OK')

@@ -1,6 +1,6 @@
 from pathlib import Path
-text = Path('main.py').read_text(encoding='utf-8')
-assert 'upgrade_txt = ""' in text
+text = Path('screens/construction.py').read_text(encoding='utf-8')
 assert '📈 Улучшение:' in text
-assert 'next_value - current_value' in text
+assert 'building_parameter_text(b, target, player["nation"])' in text
+assert 'Стоимость:' in text and 'Время:' in text
 print('Предпросмотр улучшения здания: OK')

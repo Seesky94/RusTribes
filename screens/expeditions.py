@@ -1,0 +1,189 @@
+"""Разведка, патруль, экспедиции и сборка отряда.
+
+Нужен и диспетчеру команд (main/router), и фоновому патрульному задачник —
+поэтому вынесен в отдельный модуль без зависимостей от main.
+"""
+
+import time
+
+import config
+import db
+from game import worldmap
+from game.kurgans import TIERS, carry_capacity, recommend_expedition_army
+from game.buildings import storage_cap
+from game.units import UNIT_BY_CODE
+from screens.common import _as_dict, fmt_duration
+
+
+async def try_scout(message, player, x, y):
+    army = await db.get_army(player["vk_id"])
+    levels = await db.get_levels(player["vk_id"])
+    guild = levels.get("scout_guild", {}).get("level", 0)
+    if army.get("flying", 0) < 1 and guild < 1:
+        await message.answer("Некого послать. Нужна Гильдия разведчиков.")
+        return
+    if await db.get_scout(player["vk_id"]):
+        await message.answer("Птицы уже в небе. Дождись.")
+        return
+    from game import scrolls as sc_mod
+    dist = worldmap.distance(player["map_x"], player["map_y"], x, y)
+    dur = worldmap.travel_seconds(player["map_x"], player["map_y"], x, y,
+        base=config.SCOUT_BASE_TIME, per_dist=config.SCOUT_PER_DIST,
+        speed_mult=await sc_mod.speed_mult(player["vk_id"]) * await march_science_mult(player))
+    await db.start_scout(player["vk_id"], x, y, int(time.time()) + dur)
+    await message.answer("👁 Птицы взлетели к ({};{}). Расстояние: {} клеток, вернутся через {}.".format(
+        x, y, dist, fmt_duration(dur)))
+
+
+async def build_scout_report(vk_id, x, y):
+    from game.nations import NATIONS
+    terrain = worldmap.terrain_at(x, y)
+    lines = ["👁 Птицы вернулись с ({};{}):".format(x, y),
+             "Местность: {} — {}".format(terrain, worldmap.terrain_name(terrain))]
+    camp = await db.get_camp_at(x, y)
+    if camp:
+        from game.raids import camp_guards
+        lines.append("🔥 Лагерь ватаги! Охрана: ~{} воинов.".format(camp_guards(camp["power"])))
+        lines.append("Уничтожь его: «разорить лагерь {} {}».".format(x, y))
+        return "\n".join(lines)
+    city = await db.get_city_at(x, y)
+    if city is None:
+        lines.append("Жилья не видно — глушь.")
+        return "\n".join(lines)
+    city = _as_dict(city)
+    nation = NATIONS.get(city["nation"], {})
+    lines.append("🏰 Городище «{}»".format(city["city_name"]))
+    lines.append("Хозяин: {}, племя {}{}".format(city["name"], nation.get("emoji", ""), nation.get("title", "")))
+    tlevels = await db.get_levels(city["vk_id"])
+    town_level = tlevels.get("gorodishe", {}).get("level", 0)
+    lines.append("🏛 Городище: ур. {}".format(town_level))
+    stockade = tlevels.get("chastokol", {}).get("level", 0)
+    lines.append("🛡 Укрепления: Частокол ур. {}".format(stockade))
+    army = await db.get_army(city["vk_id"])
+    # Приблизительный доклад: отклонение ±30% по каждому роду.
+    import random
+    approx_lines = []
+    total_approx = 0
+    for slot, count in army.items():
+        if not count:
+            continue
+        guess = max(1, round(count * random.uniform(0.7, 1.3)))
+        approx_lines.append("  • {}: ~{}".format(UNIT_BY_CODE.get(slot).title if UNIT_BY_CODE.get(slot) else slot, guess))
+        total_approx += guess
+    if approx_lines:
+        lines.append("⚔ Войско (примерно):")
+        lines.extend(approx_lines)
+        lines.append("⚔ Всего: ~{} воинов".format(total_approx))
+    else:
+        lines.append("⚔ Войско: не видно — город почти беззащитен")
+    # Подкрепление: чужие гарнизоны на клетке города.
+    garrisons = await db.get_garrisons_at(city["map_x"], city["map_y"])
+    help_units = 0
+    for g in garrisons:
+        if int(g.get("owner_vk_id")) != int(city["vk_id"]):
+            help_units += sum(g.get("army", {}).values())
+    if help_units:
+        lines.append("🛡 Подмога: ~{} воинов извне".format(max(1, round(help_units * random.uniform(0.7, 1.3)))))
+    wealth = sum(city.get(k, 0) for k in ("gold", "wood", "grain", "stone", "iron"))
+    tier = "богато" if wealth >= 6000 else ("средне" if wealth >= 1500 else "бедно")
+    lines.append("Амбары: {}".format(tier))
+    return "\n".join(lines)
+
+
+async def try_patrol(message, player, cx, cy):
+    levels = await db.get_levels(player["vk_id"])
+    from game.buildings import patrol_radius
+    guild = levels.get("scout_guild", {}).get("level", 0)
+    if guild < 1:
+        await message.answer("Патрулирует Гильдия разведчиков — построй её сначала.")
+        return
+    if await db.get_patrol(player["vk_id"]):
+        await message.answer("Разведчики уже в поле.")
+        return
+    radius = patrol_radius(guild)
+    cx = max(0, min(worldmap.SIZE - 1, int(cx)))
+    cy = max(0, min(worldmap.SIZE - 1, int(cy)))
+    dist = worldmap.distance(player["map_x"], player["map_y"], cx, cy)
+    # Охват — количество непересекающихся локаций 10×10 в радиусе:
+    # ровно столько же локаций дают курганы при завершении патруля.
+    x0 = max(0, cx - radius)
+    y0 = max(0, cy - radius)
+    x1 = min(worldmap.SIZE - 1, cx + radius)
+    y1 = min(worldmap.SIZE - 1, cy + radius)
+    locs = len({(lx, ly) for lx in range(x0, x1 + 1, worldmap.LOCATION_SIZE)
+                for ly in range(y0, y1 + 1, worldmap.LOCATION_SIZE)})
+    from game import scrolls as sc_mod
+    speed = await sc_mod.speed_mult(player["vk_id"]) * await march_science_mult(player)
+    secs = max(config.PATROL_BASE_TIME, int((config.PATROL_BASE_TIME + config.PATROL_PER_DIST * dist
+                                             + config.PATROL_PER_LOCATION * locs) * speed))
+    secs = min(secs, config.PATROL_MAX_TIME)
+    ready = int(time.time()) + secs
+    await db.start_patrol(player["vk_id"], cx, cy, ready)
+    await message.answer("👁 Патруль вышел к ({},{}), радиус {} клеток, {} локаций. Вернётся через {}.".format(
+        cx, cy, radius, locs, fmt_duration(secs)))
+
+
+def select_army(army, requested, include_support=True):
+    allowed = {"carrier", "healer", "caster"} if include_support else set()
+    allowed |= set(__import__("game.battle", fromlist=["COMBAT_SLOTS"]).COMBAT_SLOTS)
+    return {code: min(max(0, int(count)), max(0, int(army.get(code, 0)))) for code, count in requested.items() if code in allowed and min(max(0, int(count)), max(0, int(army.get(code, 0)))) > 0}
+
+
+async def try_expedition(message, player, tier, dx=None, dy=None, discovery_id=None, selected=None):
+    # Контракт: отправленный состав хранится отдельно и возвращается sweeper-ом.
+    sent_army = selected or {}
+    army = await db.get_army(player["vk_id"])
+    levels = await db.get_levels(player["vk_id"])
+    storage = storage_cap(levels.get("kleti", {}).get("level", 0))
+    tier_cfg = tier if hasattr(tier, "min_army") else next((t for t in TIERS if t.tier == int(tier)), TIERS[0])
+    sent = select_army(army, selected, True) if selected else recommend_expedition_army(army, tier_cfg, storage)
+    if selected and not sent:
+        await message.answer("В выбранном составе нет доступных воинов.")
+        return
+    combat = sum(v for k, v in sent.items() if k != "carrier")
+    if combat < tier_cfg.min_army:
+        await message.answer("Слишком мало воинов для такого похода: нужно хотя бы {}.".format(tier_cfg.min_army))
+        return
+    if sum(sent.values()) > sum(army.values()):
+        await message.answer("Не удалось сформировать отряд: в городе недостаточно войска.")
+        return
+    remaining = {code: army.get(code, 0) - sent.get(code, 0) for code in army}
+    remain_txt = ", ".join("{} ×{}".format(UNIT_BY_CODE[k].title, v) for k, v in remaining.items() if v > 0) if any(remaining.values()) else "ничего — город остался без войска"
+    x = int(dx if dx is not None else player["map_x"])
+    y = int(dy if dy is not None else player["map_y"])
+    dist = worldmap.distance(player["map_x"], player["map_y"], x, y)
+    from game import scrolls as sc_mod
+    speed = await sc_mod.speed_mult(player["vk_id"]) * await march_science_mult(player)
+    dur = worldmap.travel_seconds(player["map_x"], player["map_y"], x, y, config.MARCH_BASE_EXPEDITION, config.MARCH_PER_DIST_EXPEDITION, speed)
+    try:
+        await db.start_expedition(player["vk_id"], tier_cfg.tier, int(time.time()) + dur, army=sent, x=x, y=y)
+        for slot, count in sent.items():
+            await db.add_army(player["vk_id"], slot, -count)
+    except Exception as exc:
+        import logging
+        logging.getLogger("game").exception("expedition start failed: %s", exc)
+        await message.answer("Не удалось отправить экспедицию: войско сохранено. Попробуй ещё раз.")
+        return
+    # Курган разграблен: убираем его из разведанных, чтобы нельзя было
+    # отправлять на него бесконечные атаки.
+    if discovery_id:
+        try:
+            await db.delete_discovery(discovery_id)
+        except Exception as exc:
+            logging.getLogger("game").warning("discovery cleanup failed: %s", exc)
+    await message.answer("🚩 Отряд выступил к кургану ({},{}): {}.\n🏠 В городе осталось: {}.\nПуть займёт {}.".format(
+        x, y, ", ".join("{} ×{}".format(UNIT_BY_CODE[k].title, v) for k, v in sent.items()), remain_txt, fmt_duration(dur)))
+    # Автоматический возврат туда, откуда открыта карточка кургана:
+    # из «Курганов» — на список доступных курганов, с карты — на тот же кадр.
+    menu = player.get("menu") or ""
+    if menu.startswith("kurgan:"):
+        from screens.map import send_kurgans_menu, _back_to_map
+        if ":kurgans" in menu:
+            await send_kurgans_menu(message, player)
+        elif ":map" in menu:
+            await _back_to_map(message, player, menu, prefix="kurgan:")
+
+
+async def march_science_mult(player):
+    learned = await db.get_sciences(player["vk_id"])
+    return __import__("game.sciences", fromlist=["march_multiplier"]).march_multiplier(learned)

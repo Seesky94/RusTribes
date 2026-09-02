@@ -28,6 +28,7 @@ async def _clear(vk):
 
 async def main():
     import main as m
+    from game import sweepers as gsweepers
     from game.units import UNIT_BY_CODE
 
     vk = 9_999_002
@@ -43,7 +44,7 @@ async def main():
     sent = []
     original_sleep = m.asyncio.sleep
     original_add_army = db.add_army
-    original_notify = m.notify
+    original_notify = gsweepers.notify
 
     def _track_add_army(*a, **kw):
         calls["add_army"] += 1
@@ -58,7 +59,7 @@ async def main():
 
     db.add_army = _track_add_army
     m.asyncio.sleep = _fast_sleep
-    m.notify = _track_notify
+    gsweepers.notify = _track_notify
     try:
         task = asyncio.create_task(m.training_sweeper())
         # Ждём, пока войско зачислится (не пачкая спин патченным sleep —
@@ -72,7 +73,7 @@ async def main():
     finally:
         db.add_army = original_add_army
         m.asyncio.sleep = original_sleep
-        m.notify = original_notify
+        gsweepers.notify = original_notify
 
     army = await db.get_army(vk)
     assert army == {"melee": 2}, f"найм удвоился: {army}"

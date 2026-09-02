@@ -1,0 +1,349 @@
+"""Походы и осады: атака, вылазка, деблокада, подмога, шпионаж, осада."""
+
+import random
+import time
+
+from vkbottle import Keyboard, Text
+
+import config
+import db
+from game import worldmap
+from game.nations import NATIONS
+from game.buildings import spy_speed_mult
+from game.units import UNIT_BY_CODE
+from game.messaging import notify
+from screens.common import _as_dict, fmt_duration, ru_name, split_army_local
+from screens.map import _menu_map_viewport
+from screens.expeditions import select_army
+from screens.camp import show_camp_card
+
+KIND_LABELS = {
+    "attack": ("⚔", "Поход", "поход"),
+    "raid": ("⚡", "Налёт", "налёт"),
+    "rob": ("💰", "Грабёж", "грабёж"),
+    "slaves": ("⛓", "Захват рабов", "рабы"),
+    "siege": ("⚔", "Осада", "осада"),
+    "sortie": ("🏹", "Вылазка", "вылазка"),
+    "relief": ("🕊", "Деблокада", "деблокада"),
+    "reinforce": ("🛡", "Подмога", "подмога"),
+}
+
+
+async def try_attack(message, player, x, y, requested=None, march_kind="attack", full=False):
+    # Сначала проверяем город, затем лагерь ватаги в этой точке.
+    from screens.camp import try_destroy_camp
+    camp = await db.get_camp_at(int(x), int(y))
+    if camp:
+        await try_destroy_camp(message, player, x, y, requested=requested, full=full)
+        return
+    target = await db.get_city_at(int(x), int(y))
+    if not target:
+        await message.answer("Там глушь — некого атаковать.")
+        return
+    if int(target["vk_id"]) == int(player["vk_id"]):
+        await message.answer("Себя пугать походом?")
+        return
+    pclan = await db.get_member_clan(player["vk_id"])
+    tclan = await db.get_member_clan(target["vk_id"])
+    if pclan and tclan and int(pclan["id"]) != int(tclan["id"]):
+        rel = await db.get_diplomacy(pclan["id"], tclan["id"])
+        if rel and rel["kind"] == "alliance":
+            await message.answer("🤝 «{}» — союзная братчина. Нельзя нападать на союзников.".format(tclan["name"]))
+            return
+    if march_kind == "rob" and await db.count_recent_raids(player["vk_id"], x, y, 24 * 3600) >= config.ROB_MAX_PER_DAY:
+        await message.answer("На этот город уже было {} грабежа за сутки.".format(config.ROB_MAX_PER_DAY))
+        return
+    army = await db.get_army(player["vk_id"])
+    busy = await db.get_army_busy(player["vk_id"])
+    free = {s: max(0, army.get(s, 0) - busy.get(s, 0)) for s in army}
+    free = {s: c for s, c in free.items() if c > 0}
+    sent = dict(free) if full else select_army(free, requested or split_army_local(free)[0], True)
+    if not sent:
+        await message.answer("Всё войско уже в походе. Дождись возвращения.")
+        return
+    for slot, cnt in sent.items():
+        await db.add_army(player["vk_id"], slot, -cnt)
+    dist = worldmap.distance(player["map_x"], player["map_y"], target["map_x"], target["map_y"])
+    dur = worldmap.travel_seconds(player["map_x"], player["map_y"], target["map_x"], target["map_y"], config.MARCH_BASE_ATTACK, config.MARCH_PER_DIST_ATTACK)
+    try:
+        await db.start_march(player["vk_id"], target["map_x"], target["map_y"], sent, int(time.time()) + dur, kind=march_kind)
+    except Exception:
+        for slot, cnt in sent.items():
+            await db.add_army(player["vk_id"], slot, cnt)
+        await message.answer("Не удалось отправить поход: войско сохранено.")
+        return
+    if march_kind == "rob":
+        await db.log_raid(player["vk_id"], target["vk_id"], x, y)
+    emoji, title, _ = KIND_LABELS.get(march_kind, KIND_LABELS["attack"])
+    await message.answer("{} {} на «{}» выступил. Состав: {}. Путь {}.".format(
+        emoji, title, target["city_name"],
+        ", ".join("{} ×{}".format(UNIT_BY_CODE[k].title, v) for k, v in sent.items()), fmt_duration(dur)))
+
+
+async def try_sortie(message, player, x, y, requested=None, full=False):
+    """Вылазка: защитник бьёт по осадному кольцу своего города."""
+    city = await db.get_city_at(int(x), int(y))
+    if not city or int(city["vk_id"]) != int(player["vk_id"]):
+        await message.answer("Вылазку можно делать только из своего города под осадой.")
+        return
+    siege = await db.get_siege_for_target(city["vk_id"])
+    if not siege:
+        await message.answer("Твой город не осаждают — вылазку делают под осадой.")
+        return
+    army = await db.get_army(player["vk_id"])
+    busy = await db.get_army_busy(player["vk_id"])
+    free = {s: max(0, army.get(s, 0) - busy.get(s, 0)) for s in army if army.get(s, 0) > busy.get(s, 0)}
+    sent = dict(free) if full else select_army(free, requested or split_army_local(free)[0], True)
+    if not sent:
+        await message.answer("Всё войско уже в походе.")
+        return
+    for slot, cnt in sent.items():
+        await db.add_army(player["vk_id"], slot, -cnt)
+    dur = 120 + worldmap.travel_seconds(player["map_x"], player["map_y"], int(x), int(y),
+                                        config.MARCH_BASE_ATTACK, config.MARCH_PER_DIST_ATTACK)
+    try:
+        await db.start_march(player["vk_id"], int(x), int(y), sent, int(time.time()) + dur, kind="sortie")
+    except Exception:
+        for slot, cnt in sent.items():
+            await db.add_army(player["vk_id"], slot, cnt)
+        await message.answer("Не удалось выступить: войско сохранено.")
+        return
+    await message.answer("🏹 Вылазка выступила. Состав: {}. Путь {}.".format(
+        ", ".join("{} ×{}".format(UNIT_BY_CODE[k].title, v) for k, v in sent.items()), fmt_duration(dur)))
+
+
+async def try_relief(message, player, x, y, requested=None, full=False):
+    """Деблокада: союзник бьёт по осадному кольцу чужого города."""
+    city = await db.get_city_at(int(x), int(y))
+    if not city:
+        await message.answer("Там нет города под осадой.")
+        return
+    siege = await db.get_siege_for_target(city["vk_id"])
+    if not siege:
+        await message.answer("«{}» не под осадой — деблокировать нечего.".format(city["city_name"]))
+        return
+    army = await db.get_army(player["vk_id"])
+    busy = await db.get_army_busy(player["vk_id"])
+    free = {s: max(0, army.get(s, 0) - busy.get(s, 0)) for s in army if army.get(s, 0) > busy.get(s, 0)}
+    sent = dict(free) if full else select_army(free, requested or split_army_local(free)[0], True)
+    if not sent:
+        await message.answer("Всё войско уже в походе.")
+        return
+    for slot, cnt in sent.items():
+        await db.add_army(player["vk_id"], slot, -cnt)
+    dur = 120 + worldmap.travel_seconds(player["map_x"], player["map_y"], int(x), int(y),
+                                        config.MARCH_BASE_ATTACK, config.MARCH_PER_DIST_ATTACK)
+    try:
+        await db.start_march(player["vk_id"], int(x), int(y), sent, int(time.time()) + dur, kind="relief")
+    except Exception:
+        for slot, cnt in sent.items():
+            await db.add_army(player["vk_id"], slot, cnt)
+        await message.answer("Не удалось выступить: войско сохранено.")
+        return
+    await message.answer("🕊 Деблокада выступила к {}. Состав: {}. Путь {}.".format(
+        city["city_name"], ", ".join("{} ×{}".format(UNIT_BY_CODE[k].title, v) for k, v in sent.items()), fmt_duration(dur)))
+
+
+async def _clan_relation(player, target):
+    """(статус, название братчины): статус отношений братчин игрока и цели."""
+    pclan = await db.get_member_clan(player["vk_id"])
+    tclan = await db.get_member_clan(target["vk_id"])
+    if not pclan or not tclan:
+        return (None, None)
+    if int(pclan["id"]) == int(tclan["id"]):
+        return ("same", tclan["name"])
+    rel = await db.get_diplomacy(pclan["id"], tclan["id"])
+    if rel and rel["kind"] == "alliance":
+        return ("alliance", tclan["name"])
+    if rel and rel["kind"] == "war":
+        return ("war", tclan["name"])
+    return (None, None)
+
+
+async def show_city_card(message, player, x, y):
+    target = _as_dict(await db.get_city_at(int(x), int(y)))
+    if not target:
+        await message.answer("На ({},{}) больше нет города.".format(x, y))
+        return
+    if int(target["vk_id"]) == int(player["vk_id"]):
+        siege = await db.get_siege_for_target(target["vk_id"])
+        if not siege:
+            await message.answer("Это твой город — атаковать себя незачем.")
+            return
+    army = await db.get_army(target["vk_id"])
+    approx = max(1, round(sum(army.values()) / 10) * 10)
+    nation = NATIONS.get(target["nation"], {})
+    wealth = sum(target.get(k, 0) for k in ("gold", "wood", "grain", "stone", "iron"))
+    tier = "богато" if wealth >= 6000 else ("средне" if wealth >= 1500 else "бедно")
+    rel, clan_name = await _clan_relation(player, target)
+    rel_line = ""
+    if rel == "alliance":
+        rel_line = "\n🤝 Союзная братчина «{}» — нападать нельзя!".format(clan_name)
+    elif rel == "war":
+        rel_line = "\n🔥 Война с братчиной «{}» — атака усилена на +{}%!".format(clan_name, round((config.WAR_ATTACK_BONUS - 1) * 100))
+    elif rel == "same":
+        rel_line = "\n🛡 Своя братчина «{}».".format(clan_name)
+    text = (
+        "🏰 «{}» ({},{})\n"
+        "👑 {}, племя «{}»{}\n"
+        "⚔ Войско на глаз: ~{}\n"
+        "💰 Амбары: {} (оценка)"
+    ).format(target["city_name"], x, y, target["name"], nation.get("title", "народ"), rel_line, approx, tier)
+    kb = Keyboard()
+    siege = await db.get_siege_for_target(target["vk_id"])
+    # Таймер осады и свободное войско для вылазки видны на карточке города.
+    free = 0
+    if siege:
+        now = int(time.time())
+        left = fmt_duration(max(0, siege["ends_at"] - now))
+        if int(target["vk_id"]) == int(player["vk_id"]):
+            busy = await db.get_army_busy(target["vk_id"])
+            free = sum(max(0, army.get(s, 0) - busy.get(s, 0)) for s in army)
+            # Сила осадного войска — по разведке, с отклонением ±30% по каждому роду.
+            b_lines, b_total = [], 0
+            for slot, count in (siege.get("army") or {}).items():
+                if not count:
+                    continue
+                guess = max(1, round(count * random.uniform(0.7, 1.3)))
+                b_lines.append("{} ~{}".format(ru_name(slot).capitalize(), guess))
+                b_total += guess
+            text += "\n⏳ Твой город осаждён: ещё {}\n🔥 Припасы осаждающих: {}% · 🏹 для вылазки свободно {} воинов".format(
+                left, siege["supplies"], free)
+            if b_total:
+                text += "\n⚔ Осадное войско (по разведке, ±30%): ~{} воинов\n  {}".format(
+                    b_total, ", ".join(b_lines))
+        else:
+            text += "\n⏳ Город осаждён: ещё {} · припасы осаждающих {}%".format(left, siege["supplies"])
+    text += "\n\nВыбери действие:"
+    if siege:
+        if int(target["vk_id"]) == int(player["vk_id"]):
+            kb.row().add(Text("🏹 Вылазка ({} воинов) {} {}".format(free, x, y)))
+            kb.row().add(Text("🏹 Вылазка всей армией {} {}".format(x, y)))
+        else:
+            kb.row().add(Text("🕊 Деблокада {} {}".format(x, y)))
+            kb.row().add(Text("🕊 Деблокада всей армией {} {}".format(x, y)))
+    kb.row().add(Text("⚔ Атаковать {} {}".format(x, y)))
+    kb.row().add(Text("👁 Разведать {} {}".format(x, y)))
+    kb.row().add(Text("🛡 Подмога {} {}".format(x, y)))
+    kb.row().add(Text("Назад"))
+    if siege and int(siege["attacker_vk_id"]) == int(player["vk_id"]):
+        kb.row().add(Text("🏳 Снять осаду {} {}".format(x, y)))
+    await message.answer(text, keyboard=kb.get_json())
+    vp = _menu_map_viewport(player)
+    await db.set_menu(player["vk_id"], "city:{}:{}{}".format(x, y, ":map={}:{}".format(*vp) if vp else ""))
+
+
+async def show_attack_planner(message, player, x, y):
+    # Лагерь ватаги в точке — открываем карточку лагеря вместо планировщика атаки на город.
+    camp = await db.get_camp_at(int(x), int(y))
+    if camp:
+        await show_camp_card(message, player, x, y)
+        return
+    target = await db.get_city_at(int(x), int(y))
+    if not target:
+        await message.answer("Там глушь — некого атаковать.")
+        return
+    war_hint = ""
+    rel, _ = await _clan_relation(player, target)
+    if rel == "alliance":
+        war_hint = "\n🤝 Это союзная братчина — атака запрещена!"
+    elif rel == "war":
+        war_hint = "\n🔥 Война с братчиной: сила атаки ×{}".format(config.WAR_ATTACK_BONUS)
+    text = (
+        "⚔ Цель: «{}» ({},{}){}\n"
+        "Выбери вид похода:\n"
+        "• ⚔ Поход — обычная атака (20% добычи)\n"
+        "• 💰 Грабёж — до 50% казны, не чаще 2 раз в день\n"
+        "• ⛓ Захват рабов — до 30% жителей в полон (золото по возвращении)\n"
+        "После выбора вида укажешь состав: «поход {} {} пехота 10 обозники 2» или всей армией."
+    ).format(target["city_name"], x, y, war_hint, x, y)
+    kb = Keyboard()
+    kb.row().add(Text("⚔ Поход {} {}".format(x, y)))
+    kb.row().add(Text("💰 Грабёж {} {}".format(x, y)))
+    kb.row().add(Text("⛓ Рабы {} {}".format(x, y)))
+    kb.row().add(Text("👁 Разведать {} {}".format(x, y)))
+    kb.row().add(Text("Назад"))
+    await message.answer(text, keyboard=kb.get_json())
+    vp = _menu_map_viewport(player)
+    await db.set_menu(player["vk_id"], "attackplan:{}:{}{}".format(x, y, ":map={}:{}".format(*vp) if vp else ""))
+
+
+async def show_attack_compose(message, player, x, y, kind):
+    target = await db.get_city_at(int(x), int(y))
+    if not target:
+        await message.answer("Там глушь — некого атаковать.")
+        return
+    emoji, title, cmd = KIND_LABELS.get(kind, KIND_LABELS["attack"])
+    kb = Keyboard()
+    kb.row().add(Text("{} {} всей армией {} {}".format(emoji, cmd.capitalize(), x, y)))
+    kb.row().add(Text("Назад"))
+    await message.answer(
+        "{} {} «{}» ({},{})\n\nСостав текстом:\n«{} {} {} пехота 10 обозники 2»\nили кнопкой «всей армией».".format(
+            emoji, title, target["city_name"], x, y, cmd, x, y),
+        keyboard=kb.get_json())
+    vp = _menu_map_viewport(player)
+    await db.set_menu(player["vk_id"], "attackcompose:{}:{}:{}{}".format(x, y, kind, ":map={}:{}".format(*vp) if vp else ""))
+
+
+async def show_reinforce_compose(message, player, x, y):
+    target = await db.get_city_at(int(x), int(y))
+    if not target:
+        await message.answer("Там никого нет.")
+        return
+    kb = Keyboard()
+    kb.row().add(Text("🛡 Подмога всей армией {} {}".format(x, y)))
+    kb.row().add(Text("Назад"))
+    await message.answer(
+        "🛡 Подмога «{}» ({},{})\nСостав: «подмога {} {} пехота 10 обозники 2»\nили всей армией:".format(
+            target["city_name"], x, y, x, y),
+        keyboard=kb.get_json())
+    vp = _menu_map_viewport(player)
+    await db.set_menu(player["vk_id"], "reinforce:{}:{}{}".format(x, y, ":map={}:{}".format(*vp) if vp else ""))
+
+
+async def try_reinforce(message, player, x, y, full=False, selected=None):
+    target = await db.get_city_at(int(x), int(y))
+    if not target:
+        await message.answer("Там никого нет — гарнизону нечего охранять.")
+        return
+    if int(target["vk_id"]) == int(player["vk_id"]):
+        await message.answer("Это твой собственный город.")
+        return
+    if selected is None and not full:
+        await show_reinforce_compose(message, player, x, y)
+        return
+    army = await db.get_army(player["vk_id"])
+    sent = dict(army) if full else select_army(army, selected or {}, True)
+    if not sent:
+        await message.answer("Нет войска для подмоги.")
+        return
+    await try_attack(message, player, x, y, requested=sent, march_kind="reinforce")
+
+
+async def try_spy(message, player, x, y):
+    levels = await db.get_levels(player["vk_id"])
+    if levels.get("spy_guild", {}).get("level", 0) < 1:
+        await message.answer("Некого послать: построй Гильдию лазутчиков.")
+        return
+    if await db.get_spy_mission(player["vk_id"]):
+        await message.answer("Лазутчики уже в поле.")
+        return
+    dist = worldmap.distance(player["map_x"], player["map_y"], x, y)
+    dur = worldmap.travel_seconds(player["map_x"], player["map_y"], x, y, 30, 60)
+    dur = max(30, int(dur * spy_speed_mult(levels.get("spy_guild", {}).get("level", 0))))
+    await db.start_spy_mission(player["vk_id"], x, y, int(time.time()) + dur)
+    await message.answer("🕵 Лазутчики отправлены к ({},{}), вернутся через {}.".format(x, y, fmt_duration(dur)))
+
+
+async def lift_siege(message, player, x, y):
+    target = await db.get_city_at(int(x), int(y))
+    siege = await db.get_siege_for_target(target["vk_id"]) if target else None
+    if not siege or int(siege["attacker_vk_id"]) != int(player["vk_id"]):
+        await message.answer("Активной осады, которую можно снять, нет.")
+        return
+    await db.update_siege(siege["id"], status="cancelled")
+    for slot, count in siege["army"].items():
+        if count:
+            await db.add_army(player["vk_id"], slot, count)
+    await notify(target["vk_id"], "🕊 Осадное кольцо снято: неприятельская рать отступила.")
+    await message.answer("🏳 Осада снята. Рать возвращается домой.")

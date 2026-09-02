@@ -1,6 +1,6 @@
 from pathlib import Path
 
-text = Path('main.py').read_text(encoding='utf-8')
+text = Path('screens/router.py').read_text(encoding='utf-8')
 assert text.count('async def handle_navigation_command') == 1
 assert text.count('async def route_message') == 1
 assert 'elif False:' not in text

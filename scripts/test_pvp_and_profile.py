@@ -11,7 +11,7 @@ from main import two_column_block, _visual_width
 
 
 def test_map_emoji_buttons_have_routes():
-    text = Path("main.py").read_text(encoding="utf-8")
+    text = Path("screens/router.py").read_text(encoding="utf-8")
     assert 'command.startswith("🏰 ")' in text  # кнопка города на карте -> карточка
     assert "await show_city_card(message, player, x, y)" in text
     for prefix in ("⚔ поход ", "💰 грабёж ", "⛓ рабы "):
@@ -22,7 +22,7 @@ def test_map_emoji_buttons_have_routes():
 
 
 def test_attack_kinds_reach_resolution():
-    text = Path("main.py").read_text(encoding="utf-8")
+    text = Path("game/resolve.py").read_text(encoding="utf-8")
     assert 'kind == "slaves"' in text
     assert 'kind == "demolish"' not in text, "атака «разрушение» должна быть удалена"
     assert "loot_share=share" in text
@@ -30,12 +30,12 @@ def test_attack_kinds_reach_resolution():
 
 
 def test_scout_works_with_scout_guild():
-    text = Path("main.py").read_text(encoding="utf-8")
+    text = Path("screens/expeditions.py").read_text(encoding="utf-8")
     assert 'guild < 1' in text and "scout_guild" in text
 
 
 def test_reinforce_deducts_only_sent_units():
-    text = Path("main.py").read_text(encoding="utf-8")
+    text = Path("screens/attacks.py").read_text(encoding="utf-8")
     # В try_reinforce списывается ровно выбранный состав, а не вся армия.
     assert "selected is None and not full" in text
     assert "select_army(army, selected or {}, True)" in text

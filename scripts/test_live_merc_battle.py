@@ -24,6 +24,7 @@ import aiosqlite
 
 import db
 import main as m
+from game import sweepers as gsweepers
 from game.units import UNIT_BY_CODE
 
 
@@ -110,7 +111,7 @@ async def main():
                                 (int(time.time()), a))
             await dconn.commit()
         sent = []
-        orig_sleep, orig_notify = m.asyncio.sleep, m.notify
+        orig_sleep, orig_notify = m.asyncio.sleep, gsweepers.notify
 
         async def _fast_sleep(a_=None, *args, **kw):
             await orig_sleep(0.02)
@@ -119,7 +120,7 @@ async def main():
             sent.append(text)
 
         m.asyncio.sleep = _fast_sleep
-        m.notify = _track
+        gsweepers.notify = _track
         try:
             task = asyncio.create_task(m.training_sweeper())
             for _ in range(50):
@@ -130,7 +131,7 @@ async def main():
             await asyncio.gather(task, return_exceptions=True)
         finally:
             m.asyncio.sleep = orig_sleep
-            m.notify = orig_notify
+            gsweepers.notify = orig_notify
         army = await db.get_army(a)
         assert army.get("mercenary", 0) == 100, army
         confirms = [t for t in sent if "Найм завершён" in t and "наёмники ×100" in t.lower()]

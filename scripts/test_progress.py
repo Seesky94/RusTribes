@@ -56,6 +56,7 @@ async def main():
     print(f"2. двор построен → этап {step}, награда начислена (+{p['gold'] - gold_before}з)")
 
     await db.start_construction(vk, "kleti", 1, int(time.time()) - 1)
+    await db.start_construction(vk, "scout_guild", 1, int(time.time()) - 1)
     await db.finish_constructions(vk, int(time.time()))
     for slot, cnt in {"melee": 3}.items():
         await db.add_army(vk, slot, cnt)
@@ -67,7 +68,7 @@ async def main():
     step, done = await q_mod.advance(p, await db.get_levels(vk), army,
                                      await db.get_sciences(vk), 0, 0)
     titles_done = [q["title"] for q in done]
-    print(f"3. после клетей и 9 пехоты выполнены: {titles_done}")
+    print(f"3. после клетей, гильдии и 9 пехоты выполнены: {titles_done}")
     assert any("5 копий" in t for t in titles_done), titles_done
 
     drops = [drop_artefact(3) for _ in range(400)]

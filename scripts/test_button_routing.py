@@ -155,6 +155,9 @@ async def check_behavioral() -> int:
 
 def main() -> int:
     src = Path("main.py").read_text(encoding="utf-8")
+    src += "\n" + Path("game/messaging.py").read_text(encoding="utf-8")
+    for p in sorted(Path("screens").glob("*.py")):
+        src += "\n" + p.read_text(encoding="utf-8")
     labels = _extract_buttons(src)
     assert labels, "не нашлось ни одной Text()-кнопки"
     print("Кнопок Text():", len(labels))

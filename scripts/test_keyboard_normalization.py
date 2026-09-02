@@ -1,7 +1,7 @@
 from pathlib import Path
 import ast
 
-text = Path('main.py').read_text(encoding='utf-8')
+text = Path('screens/commands.py').read_text(encoding='utf-8')
 module = ast.parse(text)
 ns = {'re': __import__('re')}
 for node in module.body:
@@ -18,6 +18,7 @@ for source, expected in {
     '🏠 домой': 'домой', 'Назад': 'назад', '↩ Назад': 'назад',
 }.items():
     assert norm(source) == expected, (source, norm(source), expected)
-assert 'parts = menu.split(":")' in text
-assert 'len(parts) == 3' in text
+main = Path('screens/router.py').read_text(encoding='utf-8')
+assert 'parts = menu.split(":")' in main
+assert 'len(parts) == 3' in main
 print('Нормализация клавиатуры: OK')

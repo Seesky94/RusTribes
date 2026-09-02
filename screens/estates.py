@@ -1,0 +1,215 @@
+"""Экраны внешних владений: карточка, захват, гарнизон."""
+
+import time
+
+from vkbottle import Keyboard, Text
+
+import config
+import db
+from game.units import UNIT_BY_CODE
+from screens.common import (
+    RES_TITLES, city_of, fmt_duration, kb_main, split_army_local,
+)
+from screens.map import _menu_map_viewport
+from screens.expeditions import select_army
+
+
+async def handle_estate_card(message, player, x, y):
+    estate = await db.get_estate_at(int(x), int(y))
+    if not estate:
+        await message.answer("Владение исчезло или уже захвачено.")
+        return
+    from game.estates import TYPE_BY_CODE, estate_income
+    typ = TYPE_BY_CODE.get(estate.get("type"))
+    if not typ:
+        await message.answer("Это владение имеет неизвестный тип.")
+        return
+    garrisons = await db.get_garrisons_at(int(x), int(y))
+    total_g = sum(sum(g.get("army", {}).values()) for g in garrisons)
+    owner = estate.get("vk_id")
+    guard_txt = "🛡 Охрана: дикая ватага ({} воинов)".format(total_g) if not owner else "🛡 Гарнизон: {} воинов".format(total_g)
+    lines = ["🏞 {} · уровень {}".format(typ.title, estate.get("tier", 1)), "📍 Координаты: ({}; {})".format(x, y), typ.desc, "💰 Доход: {} +{}/ч".format(RES_TITLES.get(typ.resource, typ.resource), typ.prod_per_tier * estate.get("tier", 1)), guard_txt]
+    if owner:
+        lines.append("👑 Владелец: {}".format("ты" if int(owner) == int(player["vk_id"]) else "другой игрок"))
+    else:
+        lines.append("👑 Владелец: никто")
+    kb = Keyboard()
+    if owner is None:
+        kb.row().add(Text("⚔ Захватить владение {} {}".format(x, y)))
+    elif int(owner) == int(player["vk_id"]):
+        kb.row().add(Text("🛡 Отправить гарнизон {} {}".format(x, y)))
+        kb.add(Text("🏠 Вернуть гарнизон"))
+        kb.row().add(Text("🛡 Гарнизон всей армией {} {}".format(x, y)))
+    else:
+        kb.row().add(Text("⚔ Атаковать владение {} {}".format(x, y)))
+    kb.row().add(Text("Назад"))
+    await message.answer("\n".join(lines), keyboard=kb.get_json())
+    vp = _menu_map_viewport(player)
+    await db.set_menu(player["vk_id"], "estate:{}:{}{}".format(x, y, ":map={}:{}".format(*vp) if vp else ""))
+
+
+async def show_estate_capture_planner(message, player, x, y):
+    """Экран выбора состава для захвата владения."""
+    estate = await db.get_estate_at(int(x), int(y))
+    if not estate:
+        await message.answer("Владение исчезло или уже захвачено.")
+        return
+    from game.estates import TYPE_BY_CODE
+    typ = TYPE_BY_CODE.get(estate.get("type"))
+    if not typ:
+        await message.answer("Это владение имеет неизвестный тип.")
+        return
+    owner = estate.get("vk_id")
+    if owner and int(owner) == int(player["vk_id"]):
+        await message.answer("Это уже твоё владение.")
+        return
+    garrisons = await db.get_garrisons_at(int(x), int(y))
+    total_g = sum(sum(g.get("army", {}).values()) for g in garrisons)
+    owner_txt = "никто" if not owner else "другой игрок"
+    lines = [
+        "⚔ Захват владения — {} · ур.{}".format(typ.title, estate.get("tier", 1)),
+        "📍 Координаты: ({}; {})".format(x, y),
+        "💰 Доход: {} +{}/ч".format(RES_TITLES.get(typ.resource, typ.resource), typ.prod_per_tier * estate.get("tier", 1)),
+        "🛡 Гарнизон: {} воинов · 👑 Владелец: {}".format(total_g, owner_txt),
+        "",
+        "Выбери состав похода:",
+        "• «владение захват {} {} пехота 10 обозники 2» — выбранный отряд".format(x, y),
+        "• «владение захват {} {} всей армией» — вся армия".format(x, y),
+    ]
+    kb = Keyboard().row().add(Text("⚔ Захватить всей армией {} {}".format(x, y))).row().add(Text("Назад"))
+    await message.answer("\n".join(lines), keyboard=kb.get_json())
+    vp = _menu_map_viewport(player)
+    await db.set_menu(player["vk_id"], "estatecap:{}:{}{}".format(x, y, ":map={}:{}".format(*vp) if vp else ""))
+
+
+async def handle_estate_capture(message, player, x, y, full=False, selected=None):
+    estate = await db.get_estate_at(int(x), int(y))
+    if not estate:
+        await message.answer("Владение исчезло или уже захвачено.")
+        return
+    if estate.get("vk_id") and int(estate["vk_id"]) == int(player["vk_id"]):
+        await message.answer("Это уже твоё владение.")
+        return
+    # Владения союзной братчины неприкосновенны, как и их города.
+    if estate.get("vk_id"):
+        pclan = await db.get_member_clan(player["vk_id"])
+        tclan = await db.get_member_clan(estate["vk_id"])
+        if pclan and tclan and int(pclan["id"]) != int(tclan["id"]):
+            rel = await db.get_diplomacy(pclan["id"], tclan["id"])
+            if rel and rel["kind"] == "alliance":
+                await message.answer("🤝 Это владение союзной братчины — захватывать нельзя.")
+                return
+    if not full and selected is None:
+        await show_estate_capture_planner(message, player, x, y)
+        return
+    army = await db.get_army(player["vk_id"])
+    busy = await db.get_army_busy(player["vk_id"])
+    free = {s: max(0, army.get(s, 0) - busy.get(s, 0)) for s in army}
+    free = {s: c for s, c in free.items() if c > 0}
+    sent = dict(free) if full else select_army(free, selected or {}, True)
+    combat = {k: v for k, v in sent.items() if k != "carrier" and v > 0}
+    if not combat:
+        if not any(free.values()):
+            await message.answer("Всё войско уже в походе. Дождись возвращения.")
+        else:
+            await message.answer("В городе нет свободных боевых воинов для захвата.")
+        return
+    for slot, count in sent.items():
+        await db.add_army(player["vk_id"], slot, -count)
+    from game.worldmap import distance, travel_seconds
+    dist = distance(player["map_x"], player["map_y"], x, y)
+    dur = travel_seconds(player["map_x"], player["map_y"], x, y, config.MARCH_BASE_ATTACK, config.MARCH_PER_DIST_ATTACK)
+    try:
+        await db.start_march(player["vk_id"], int(x), int(y), sent, int(time.time()) + dur, kind="estate_capture")
+    except Exception:
+        for slot, count in sent.items():
+            await db.add_army(player["vk_id"], slot, count)
+        await message.answer("Не удалось отправить поход: войско возвращено.")
+        return
+    from game.estates import TYPE_BY_CODE as _TBC
+    _t = _TBC.get(estate.get("type"))
+    _title = _t.title if _t else estate.get("type", "владение")
+    remain = {code: army.get(code, 0) - sent.get(code, 0) for code in army}
+    remain_txt = ", ".join("{} ×{}".format(UNIT_BY_CODE[k].title, v) for k, v in remain.items() if v > 0) if any(remain.values()) else "город остался без войска"
+    await message.answer("⚔ Отряд выступил на захват владения «{}» ({}, {}).\nСостав: {}.\n🏠 В городе осталось: {}.\nВ пути {}. Владение захвачено после прибытия и боя.".format(_title, x, y, ", ".join("{} ×{}".format(UNIT_BY_CODE[k].title, v) for k, v in sent.items()), remain_txt, fmt_duration(dur)))
+
+
+async def handle_estate_garrison(message, player, x, y, full=False, selected=None):
+    estate = await db.get_estate_at(int(x), int(y))
+    if not estate or int(estate.get("vk_id") or -1) != int(player["vk_id"]):
+        await message.answer("Это не твоё владение или оно исчезло.")
+        return
+    army = await db.get_army(player["vk_id"])
+    if selected is None and not full:
+        combat, support = split_army_local(army)
+        suggested = {}
+        for slot, count in combat.items():
+            if count > 0:
+                suggested[slot] = max(1, count // 2)
+        if support.get("carrier", 0):
+            suggested["carrier"] = min(support["carrier"], 5)
+        kb = Keyboard().row().add(Text("🛡 Гарнизон всей армией {} {}".format(x, y)))
+        kb.row().add(Text("Назад"))
+        await message.answer(
+            "🛡 Выбери состав гарнизона командой:\n«гарнизон {} {} пехота 10 обозники 2»\n"
+            "или нажми «гарнизон всей армией {} {}».".format(x, y, x, y),
+            keyboard=kb.get_json())
+        vp = _menu_map_viewport(player)
+        await db.set_menu(player["vk_id"], "estate_garrison:{}:{}{}".format(x, y, ":map={}:{}".format(*vp) if vp else ""))
+        return
+    busy = await db.get_army_busy(player["vk_id"])
+    free = {s: max(0, army.get(s, 0) - busy.get(s, 0)) for s in army}
+    free = {s: c for s, c in free.items() if c > 0}
+    sent = dict(free) if full else select_army(free, selected or {}, True)
+    if not sent:
+        await message.answer("Нет свободного войска для гарнизона — всё уже в походе.")
+        return
+    for slot, count in sent.items():
+        await db.add_army(player["vk_id"], slot, -count)
+    from game.worldmap import distance, travel_seconds
+    dist = distance(player["map_x"], player["map_y"], x, y)
+    dur = travel_seconds(player["map_x"], player["map_y"], x, y, config.MARCH_BASE_REINFORCE, config.MARCH_PER_DIST_REINFORCE)
+    try:
+        await db.start_march(player["vk_id"], int(x), int(y), sent, int(time.time()) + dur, kind="estate_garrison")
+    except Exception:
+        for slot, count in sent.items():
+            await db.add_army(player["vk_id"], slot, count)
+        await message.answer("Не удалось отправить гарнизон: войско возвращено.")
+        return
+    await message.answer("🛡 Гарнизон выступил к владению ({},{}). Состав: {}. Путь {}.".format(x, y, ", ".join("{} ×{}".format(UNIT_BY_CODE[k].title, v) for k, v in sent.items()), fmt_duration(dur)))
+
+
+async def handle_estate_garrison_return(message, player):
+    garrisons = await db.get_own_garrisons(player["vk_id"])
+    if not garrisons:
+        await message.answer("Твоих гарнизонов нет.")
+        return
+    total = 0
+    for g in garrisons:
+        army = g.get("army", {})
+        for slot, count in army.items():
+            await db.add_army(player["vk_id"], slot, count)
+        await db.delete_garrison(g["id"])
+        total += sum(army.values())
+    await message.answer("🏠 Гарнизоны возвращены: {} воинов.".format(total))
+
+
+async def send_estates_menu(message, player):
+    from game.estates import TYPE_BY_CODE, estate_income
+    estates = await db.get_estates(player["vk_id"])
+    income = estate_income(estates)
+    lines = ["🏞 Внешние владения — {}".format(city_of(player)), "Доход владений:"]
+    lines.extend("  {} +{}/ч".format(RES_TITLES.get(r, r), v) for r, v in income.items())
+    now = int(time.time())
+    for i, e in enumerate(estates, 1):
+        typ = TYPE_BY_CODE.get(e.get("type"))
+        left = max(0, int((e.get("expires_at") or now) - now))
+        garrison = sum(sum(g["army"].values()) for g in await db.get_garrisons_at(e["x"], e["y"]) if g["owner_vk_id"] == player["vk_id"])
+        lines.append("\n{}. {} · ур.{}".format(i, typ.title if typ else e.get("type"), e.get("tier", 1)))
+        lines.append("   📍 ({}, {}) · ⏳ {}".format(e.get("x"), e.get("y"), fmt_duration(left)))
+        lines.append("   💰 {} +{}/ч · 🛡 Гарнизон: {}".format(RES_TITLES.get(typ.resource, typ.resource) if typ else "ресурс", typ.prod_per_tier * e.get("tier", 1) if typ else 0, garrison))
+    if not estates:
+        lines.append("Пока никаких внешних владений нет.")
+    lines.append("\nОткрой владение на карте, чтобы отправить или вернуть гарнизон.")
+    await message.answer("\n".join(lines), keyboard=kb_main())
+    await db.set_menu(player["vk_id"], "estates")

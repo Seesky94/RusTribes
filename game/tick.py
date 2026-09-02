@@ -255,9 +255,10 @@ async def collect(player):
         # Игрок удалён между вызовами — тик нечего крутить.
         return None, {}
     exped_done_cnt = player_now["expeditions_done"] or 0
+    scouts_done_cnt = dict(player_now).get("scouts_done") or 0
     new_step, quests_completed = await quest_mod.advance(
         player_now, levels, army_now, sciences_now,
-        estates_count, exped_done_cnt,
+        estates_count, exped_done_cnt, scouts_done_cnt,
     )
 
     from game import achievements as ach_mod

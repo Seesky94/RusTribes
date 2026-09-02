@@ -36,10 +36,10 @@ async def main():
     print("1. Типы походов rob/slaves/raid/siege зарегистрированы, demolish удалён: OK")
 
     # 1a. Роутер: «налёт» ведёт на kind="raid" (а не на грабёж), «осада» — на "siege".
-    src = Path("main.py").read_text(encoding="utf-8")
+    src = Path("screens/router.py").read_text(encoding="utf-8")
     assert '"налёт": "raid"' in src, "налёт должен создавать kind=raid"
     assert '"осада": "siege"' in src
-    assert '"raid": ("⚡", "Налёт", "налёт")' in src, "KIND_LABELS без налёта"
+    assert '"raid": ("⚡", "Налёт", "налёт")' in Path("screens/attacks.py").read_text(encoding="utf-8"), "KIND_LABELS без налёта"
     print("1a. Роутер налёт→raid, осада→siege, ярлык налёта: OK")
 
     # 2. (Удалено: формула разрушения больше не существует)

@@ -138,3 +138,30 @@ def format_report(report: dict, ru_names: dict | None = None) -> str:
     if not report["silver"] and not report["resources"]:
         lines.append("  Курган оказался пустым...")
     return "\n".join(lines)
+
+
+def recommend_expedition_army(army: dict, tier, storage: int | None = None) -> dict:
+    """Состав обычного отряда: минимум бойцов + обоз под максимальную добычу тира.
+
+    Добыча генерируется для каждого ресурса кургана, поэтому максимум равен
+    len(loot_res) × loot_max. Носильщиков берём ровно столько, чтобы обоз
+    покрыл этот максимум (с учётом вместимости амбаров, если передана).
+    """
+    min_army = getattr(tier, "min_army", 1)
+    need = min(min_army, sum(army.get(code, 0) for code in ("melee", "cavalry", "ranged", "flying", "mercenary")))
+    max_loot = len(tier.loot_res) * tier.loot_max
+    target = min(max_loot, storage) if storage else max_loot
+    carry_needed = max(0, (target - BASE_CARRY + CARRY_PER_CARRIER - 1) // CARRY_PER_CARRIER)
+    result = {}
+    for code in ("melee", "cavalry", "ranged", "mercenary"):
+        take = min(army.get(code, 0), max(0, need - sum(result.values())))
+        if take: result[code] = take
+    if sum(result.values()) < min_army:
+        for code, count in army.items():
+            if code != "carrier" and code not in result:
+                take = min(count, min_army - sum(result.values()))
+                if take: result[code] = take
+    carriers = min(army.get("carrier", 0), carry_needed)
+    if carriers:
+        result["carrier"] = carriers
+    return result

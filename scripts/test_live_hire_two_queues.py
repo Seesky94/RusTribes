@@ -18,6 +18,7 @@ import aiosqlite
 
 import db
 import main as m
+from game import sweepers as gsweepers
 
 
 class Msg:
@@ -117,7 +118,7 @@ async def main():
 
     sent = []
     orig_sleep = m.asyncio.sleep
-    orig_notify = m.notify
+    orig_notify = gsweepers.notify
 
     async def _fast_sleep(a=None, *args, **kw):
         await orig_sleep(0.02)
@@ -126,7 +127,7 @@ async def main():
         sent.append((vk_id, text))
 
     m.asyncio.sleep = _fast_sleep
-    m.notify = _track_notify
+    gsweepers.notify = _track_notify
     try:
         task = asyncio.create_task(m.training_sweeper())
         for _ in range(50):
@@ -139,7 +140,7 @@ async def main():
         await asyncio.gather(task, return_exceptions=True)
     finally:
         m.asyncio.sleep = orig_sleep
-        m.notify = orig_notify
+        gsweepers.notify = orig_notify
 
     army = await db.get_army(vk)
     expected = dict(baseline)

@@ -6,46 +6,64 @@ QUESTS = [
     {
         "title": "Построй Двор дровосека",
         "hint": "Открой «Строительство» и выбери Двор дровосека.",
-        "check": lambda lv, ar, sc, es, exp: lv["dvor_drovoseka"]["level"] >= 1,
+        "check": lambda lv, ar, sc, es, exp, scouted: lv["dvor_drovoseka"]["level"] >= 1,
         "reward": {"gold": 100},
     },
     {
         "title": "Возведи Клети-амбары",
         "hint": "Амбары поднимут предел казны.",
-        "check": lambda lv, ar, sc, es, exp: lv["kleti"]["level"] >= 1,
+        "check": lambda lv, ar, sc, es, exp, scouted: lv["kleti"]["level"] >= 1,
         "reward": {"wood": 150},
+    },
+    {
+        "title": "Построй Гильдию разведчиков",
+        "hint": "Без неё ты не увидишь курганы на карте — а это главный источник добычи.",
+        "check": lambda lv, ar, sc, es, exp, scouted: lv["scout_guild"]["level"] >= 1,
+        "reward": {"gold": 150},
     },
     {
         "title": "Собери отряд в 5 копий",
         "hint": "Построй Дружинный двор и найми 5 пехоты.",
-        "check": lambda lv, ar, sc, es, exp: (
+        "check": lambda lv, ar, sc, es, exp, scouted: (
             ar.get("melee", 0) + ar.get("cavalry", 0)
             + ar.get("ranged", 0) + ar.get("flying", 0) >= 5
         ),
         "reward": {"grain": 200},
     },
     {
-        "title": "Расширь избы до 2 уровня",
-        "hint": "Население — рабочие твоего городища.",
-        "check": lambda lv, ar, sc, es, exp: lv["izby"]["level"] >= 2,
-        "reward": {"stone": 200},
+        "title": "Проведи первую разведку",
+        "hint": "Открой «Карта» и отправь разведку («исследовать» или «разведка X Y»).",
+        "check": lambda lv, ar, sc, es, exp, scouted: scouted >= 1,
+        "reward": {"stone": 150},
     },
     {
-        "title": "Сходи к кургану",
+        "title": "Найми первых стрелков",
+        "hint": "Построй Стрелковый двор и найми стрелков — они бьют издалека первыми.",
+        "check": lambda lv, ar, sc, es, exp, scouted: ar.get("ranged", 0) >= 1,
+        "reward": {"gold": 100, "grain": 100},
+    },
+    {
+        "title": "Одолей первый курган",
         "hint": "Разведай курганы, собери войско от 3 копий и брось вызов диким племенам.",
-        "check": lambda lv, ar, sc, es, exp: exp >= 1,
+        "check": lambda lv, ar, sc, es, exp, scouted: exp >= 1,
         "reward": {"silver": 1},
+    },
+    {
+        "title": "Расширь избы до 2 уровня",
+        "hint": "Население — рабочие твоего городища.",
+        "check": lambda lv, ar, sc, es, exp, scouted: lv["izby"]["level"] >= 2,
+        "reward": {"stone": 200},
     },
     {
         "title": "Захвати первое внешнее владение",
         "hint": "Подними Городище до ур. 2 и открой «Владения».",
-        "check": lambda lv, ar, sc, es, exp: es >= 1,
+        "check": lambda lv, ar, sc, es, exp, scouted: es >= 1,
         "reward": {"iron": 150},
     },
     {
         "title": "Построй Капище и изучи знание",
         "hint": "Знания дают вечные бонусы добычи.",
-        "check": lambda lv, ar, sc, es, exp: len(sc) >= 1,
+        "check": lambda lv, ar, sc, es, exp, scouted: len(sc) >= 1,
         "reward": {"gold": 400},
     },
 ]
@@ -79,13 +97,13 @@ def current_task(step: int):
 
 
 async def advance(player_row, levels: dict, army: dict, sciences: set,
-                  estates_count: int, expeditions_done: int):
+                  estates_count: int, expeditions_done: int, scouts_done: int = 0):
     """Проверяет цепочку поручений. Возвращает (новый этап, список завершённых заданий)."""
     step = player_row["quest_step"] or 0
     completed = []
     while step < len(QUESTS):
         q = QUESTS[step]
-        if not q["check"](levels, army, sciences, estates_count, expeditions_done):
+        if not q["check"](levels, army, sciences, estates_count, expeditions_done, scouts_done):
             break
         await grant_reward(player_row["vk_id"], q["reward"])
         step += 1

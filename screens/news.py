@@ -1,0 +1,62 @@
+"""Экраны «Вести» (летопись и известия).
+
+Вынесено из main.py: список летописи/известий и полный отчёт конкретной записи.
+"""
+from vkbottle import Keyboard, Text
+
+import db
+
+from screens.common import kb_menu
+
+
+async def send_notifications_menu(message, player):
+    history = await db.get_history(player["vk_id"])
+    rows = await db.get_notifications(player["vk_id"])
+    unread = await db.unread_notifications_count(player["vk_id"])
+    lines = ["📜 Вести — летопись и известия"]
+    if history:
+        # Последний бой показываем полным отчётом, остальное — кратко.
+        latest = next((h for h in history if h.get("full_text")), None)
+        if latest:
+            lines.append("\n📜 Полный отчёт последнего боя:")
+            lines.append("{} {}".format(latest.get("icon", "•"), latest["title"]))
+            lines.append(latest["full_text"])
+        lines.append("\n🏛 Летопись (бои и походы):")
+        for h in history:
+            if h.get("id") == (latest.get("id") if latest else None):
+                continue
+            _t = h["title"]
+            if h.get("result"):
+                _t += " — " + h["result"]
+            lines.append("{} {}".format(h.get("icon", "•"), _t))
+    if rows:
+        lines.append("\n📨 Известия:")
+        for row in reversed(rows):
+            lines.append("• {}".format(row["text"]))
+    if not history and not rows:
+        lines.append("Пока пусто: впереди славные дела.")
+    if unread:
+        lines.append("\n🔔 Непрочитанных: {}".format(unread))
+    await db.mark_notifications_read(player["vk_id"])
+    await message.answer("\n".join(lines), keyboard=kb_menu())
+    # Важно: выставляем собственное меню, иначе «Назад» (например, после просмотра
+    # полного отчёта — menu осталось history:N) зацикливалось на самих «Вестях».
+    await db.set_menu(player["vk_id"], "notifications")
+
+
+async def send_history_entry(message, player, entry_id):
+    """Полный отчёт конкретной записи летописи (кнопка из уведомления о бое)."""
+    h = await db.get_history_entry(int(entry_id), player["vk_id"])
+    if not h:
+        await message.answer("Запись не найдена в летописи.")
+        return
+    lines = ["📜 {} {}".format(h.get("icon", "•"), h["title"])]
+    if h.get("full_text"):
+        lines.append(h["full_text"])
+    elif h.get("result"):
+        lines.append(h["result"])
+    else:
+        lines.append("Подробностей нет.")
+    kb = Keyboard().row().add(Text("Назад")).get_json()
+    await message.answer("\n".join(lines), keyboard=kb)
+    await db.set_menu(player["vk_id"], "history:{}".format(entry_id))

@@ -4,6 +4,11 @@ from dataclasses import dataclass, field
 from game.units import UNIT_BY_CODE, ru_name
 
 COMBAT_SLOTS = ("melee", "cavalry", "ranged", "flying", "mercenary")
+
+
+def _combat_count(army: dict) -> int:
+    """Только боевые рода: обоз, лекари и жрецы не держат строй сами по себе."""
+    return sum(n for c, n in army.items() if c in COMBAT_SLOTS and n > 0)
 SUPPORT_SLOTS = ("carrier", "healer", "caster")
 BASE_CARRY = 350
 CARRY_PER_CARRIER = 120
@@ -278,22 +283,36 @@ def _flank_status(army: dict, enemy: dict, state: FlankState) -> None:
         state.rear = "окружён"
 
 
-def _event(state: BattleState, own: dict, enemy: dict, side: str, first: bool) -> str | None:
+def _event(state: BattleState, own: dict, enemy: dict, side: str, first: bool) -> tuple[str, str] | None:
+    """Событие стороны. Возвращает пару (текст_атакующему, текст_защитнику),
+    чтобы летописи обеих сторон читали одно и то же событие зеркально."""
     if first and own.get("mercenary", 0):
-        return "Наёмники первыми ринулись в бой, обрушив удар на передние ряды."
+        return ("Наёмники первыми ринулись в бой, обрушив удар на передние ряды.",
+                "Вражеские наёмники бросились на приступ, сея смерть у наших стен.")
     if first and own.get("ranged", 0):
-        return "Стрелки дали первый залп до сближения ратей."
+        return ("Стрелки дали первый залп до сближения ратей.",
+                "Стрелы осаждающих ударили по защитникам первым залпом.")
     if own.get("cavalry", 0) > enemy.get("cavalry", 0) * 1.5 and own.get("cavalry", 0):
-        return "Конница начала обход вражеского крыла."
+        return ("Конница начала обход вражеского крыла.",
+                "Вражеская конница пошла в обход — крылья держат строй.")
     if own.get("flying", 0) and enemy.get("ranged", 0):
-        return "Ловчие птицы ударили с неба по вражеским стрелкам."
+        return ("Ловчие птицы ударили с неба по вражеским стрелкам.",
+                "Вражеские стрелки захлебнулись под ударами птиц с неба.")
     return None
 
 
 def _battle_engine(atk: dict, deff: dict, atk_power: float, def_power: float,
-                   max_rounds: int = MAX_ROUNDS, objective: str = "поход") -> dict:
+                   max_rounds: int = MAX_ROUNDS, objective: str = "поход",
+                   atk_support: dict | None = None) -> dict:
     a, d = dict(atk), dict(deff)
     initial_a, initial_d = dict(a), dict(d)
+    # Поддержка сторон (лекари, жрецы) стоит в тылу: в схватке не участвует,
+    # но оживляет летопись по ходу боя. У атакующего она приходит отдельно,
+    # у защитника — целиком в составе войска.
+    a_healers = (atk_support or {}).get("healer", 0)
+    a_casters = (atk_support or {}).get("caster", 0)
+    d_healers = initial_d.get("healer", 0)
+    d_casters = initial_d.get("caster", 0)
     state = BattleState(objective=objective)
     state.banner_strength_a = banner_bonus(a)
     state.banner_strength_d = banner_bonus(d)
@@ -302,11 +321,13 @@ def _battle_engine(atk: dict, deff: dict, atk_power: float, def_power: float,
     rows = []
     mercenary_lost_a = 0
     mercenary_lost_d = 0
+    pre_loss_a: dict = {}
+    pre_loss_d: dict = {}
     for round_no in range(1, max(1, min(MAX_ROUNDS, max_rounds)) + 1):
         state.round = round_no
         state.distance = max(0, 100 - round_no * 10)
         state.phase = _phase(state.distance, round_no, a)
-        if not a or not d or sum(a.values()) <= 0 or sum(d.values()) <= 0:
+        if _combat_count(a) <= 0 or _combat_count(d) <= 0:
             break
         a_details = counter_details(a, d)
         d_details = counter_details(d, a)
@@ -318,15 +339,27 @@ def _battle_engine(atk: dict, deff: dict, atk_power: float, def_power: float,
             a_bonus *= 1 - FLYING_COUNTER_SUPPRESS
         strike_d = _pre_strike(a, a_bonus) if state.phase in ("первый удар", "стрельба") else 0
         strike_a = _pre_strike(d, d_bonus) if state.phase in ("первый удар", "стрельба") else 0
-        if strike_d:
-            _kill_by_health(d, strike_d)
-        if strike_a:
-            _kill_by_health(a, strike_a)
+        # Залп до сближения — тоже настоящие потери: их нужно учитывать в отчёте,
+        # иначе наёмники, убитые встречным залпом, «пропадают» из летописи.
+        if strike_d or strike_a:
+            before_pre_a, before_pre_d = dict(a), dict(d)
+            if strike_d:
+                _kill_by_health(d, strike_d)
+            if strike_a:
+                _kill_by_health(a, strike_a)
+            for code, cnt in before_pre_a.items():
+                delta = cnt - a.get(code, 0)
+                if delta > 0:
+                    pre_loss_a[code] = pre_loss_a.get(code, 0) + delta
+            for code, cnt in before_pre_d.items():
+                delta = cnt - d.get(code, 0)
+                if delta > 0:
+                    pre_loss_d[code] = pre_loss_d.get(code, 0) + delta
         # Стеклянная пушка: наёмники вложили всю атаку в первый удар и гибнут целиком.
         if round_no == 1:
             mercenary_lost_a += a.pop("mercenary", 0)
             mercenary_lost_d += d.pop("mercenary", 0)
-        if not a or not d or sum(a.values()) <= 0 or sum(d.values()) <= 0:
+        if _combat_count(a) <= 0 or _combat_count(d) <= 0:
             # Первый удар успел решить исход — всё равно записываем этот ход,
             # чтобы летопись не оказалась пустой (напр. атака одними наёмниками).
             if rows:
@@ -369,9 +402,18 @@ def _battle_engine(atk: dict, deff: dict, atk_power: float, def_power: float,
         sector_losses_d = _sector_damage(d, damage_to_d, target_d)
         after_a, after_d = sum(a.values()), sum(d.values())
         loss_a, loss_d = before_a - after_a, before_d - after_d
-        state.momentum = max(-100, min(100, state.momentum + (loss_d - loss_a) * 0.35))
-        state.morale_a = max(0, min(100, state.morale_a + (loss_d - loss_a) * 0.25 - (loss_a / max(1, before_a)) * 12))
-        state.morale_d = max(0, min(100, state.morale_d + (loss_a - loss_d) * 0.25 - (loss_d / max(1, before_d)) * 12))
+        # Мораль и натиск сравнивают ОТНОСИТЕЛЬНЫЕ потери сторон: у большой
+        # армии абсолютные потери больше даже при меньшей доле, поэтому
+        # сравнение в штуках наказывало численно превосходящую рать.
+        rel_loss_a = loss_a / max(1, before_a)
+        rel_loss_d = loss_d / max(1, before_d)
+        # Разница относительных потерь двигает натиск и дух сильно (×100),
+        # а собственные потери всегда давят на мораль (×12). Так большая рать
+        # не падает духом из-за больших абсолютных потерь, но слабая — бежит,
+        # не дожидаясь полного истребления.
+        state.momentum = max(-100, min(100, state.momentum + (rel_loss_d - rel_loss_a) * 50))
+        state.morale_a = max(0, min(100, state.morale_a + (rel_loss_d - rel_loss_a) * 100 - rel_loss_a * 12))
+        state.morale_d = max(0, min(100, state.morale_d + (rel_loss_a - rel_loss_d) * 100 - rel_loss_d * 12))
         state.initiative = "наша" if state.momentum >= 15 else "вражеская" if state.momentum <= -15 else "нейтральна"
         state.formation_a = _formation_state(a, initial_a)
         state.formation_d = _formation_state(d, initial_d)
@@ -395,13 +437,41 @@ def _battle_engine(atk: dict, deff: dict, atk_power: float, def_power: float,
             state.banner_lost_d = True
             state.morale_d = max(0, state.morale_d - 15)
             state.events.append("Вражеское знамя пало; неприятель дрогнул.")
-        event = _event(state, a, d, "a", round_no == 1) or _event(state, d, a, "d", round_no == 1)
+        # Событие хранится парами: «что увидит атакующий / что увидит защитник».
+        event_a, event_d = "", ""
+        for ev in (_event(state, a, d, "a", round_no == 1), _event(state, d, a, "d", round_no == 1)):
+            if ev:
+                # Событие решает первая сработавшая сторона; пара уже зеркальна.
+                event_a, event_d = ev[0], ev[1]
+                break
         if state.formation_a == "прорван" and "Наш строй начал рассыпаться под натиском неприятеля." not in state.events:
-            event = "Наш строй начал рассыпаться под натиском неприятеля."
+            event_a, event_d = ("Наш строй начал рассыпаться под натиском неприятеля.",
+                                "Строй осаждающих рассыпался у стен — их натиск захлебнулся.")
         if state.formation_d == "прорван" and "Центр неприятеля дрогнул, и его строй был прорван." not in state.events:
-            event = "Центр неприятеля дрогнул, и его строй был прорван."
-        if event and event not in state.events:
-            state.events.append(event)
+            event_a, event_d = ("Центр неприятеля дрогнул, и его строй был прорван.",
+                                "Центр нашей обороны подался, но вал пока держит.")
+        if event_a and event_a not in state.events:
+            state.events.append(event_a)
+        # Вставка про поддержку: лекари вытаскивают раненых, жрецы держат дух.
+        # Не каждый ход — время от времени, чтобы летопись дышала, а не повторялась.
+        flavor_a_parts: list[str] = []
+        flavor_d_parts: list[str] = []
+        if (a_healers or a_casters) and random.random() < 0.40:
+            if a_healers and (not a_casters or random.random() < 0.6):
+                flavor_a_parts.append(_pick_seq(*HEALER_OURS_A))
+                flavor_d_parts.append(_pick_seq(*HEALER_THEIRS_D))
+            else:
+                flavor_a_parts.append(_pick_seq(*CASTER_OURS_A))
+                flavor_d_parts.append(_pick_seq(*CASTER_THEIRS_D))
+        if (d_healers or d_casters) and random.random() < 0.40:
+            if d_healers and (not d_casters or random.random() < 0.6):
+                flavor_d_parts.append(_pick_seq(*HEALER_OURS_D))
+                flavor_a_parts.append(_pick_seq(*HEALER_THEIRS_A))
+            else:
+                flavor_d_parts.append(_pick_seq(*CASTER_OURS_D))
+                flavor_a_parts.append(_pick_seq(*CASTER_THEIRS_A))
+        flavor_a = " ".join(flavor_a_parts)
+        flavor_d = " ".join(flavor_d_parts)
         state.active_effects = []
         if state.flanks_a.rear in ("под угрозой", "окружён"):
             state.active_effects.append("наша рать открыла тыл")
@@ -421,12 +491,13 @@ def _battle_engine(atk: dict, deff: dict, atk_power: float, def_power: float,
                      "sector_losses_a": sector_losses_a, "sector_losses_d": sector_losses_d,
                      "rear_open_a": state.flanks_a.rear in ("под угрозой", "окружён"),
                      "rear_open_d": state.flanks_d.rear in ("под угрозой", "окружён"),
-                     "event": event or ""})
+                     "event_a": event_a, "event_d": event_d,
+                     "flavor_a": flavor_a, "flavor_d": flavor_d})
         if state.morale_a <= RETREAT_MORALE or state.morale_d <= RETREAT_MORALE:
             break
     retreat_a = state.morale_a <= RETREAT_MORALE
     retreat_d = state.morale_d <= RETREAT_MORALE
-    if not retreat_a and not retreat_d and sum(a.values()) and sum(d.values()):
+    if not retreat_a and not retreat_d and _combat_count(a) and _combat_count(d):
         if state.morale_a < state.morale_d and state.morale_a <= CRITICAL_MORALE:
             retreat_a = True
         elif state.morale_d < state.morale_a and state.morale_d <= CRITICAL_MORALE:
@@ -441,11 +512,12 @@ def _battle_engine(atk: dict, deff: dict, atk_power: float, def_power: float,
         if extra:
             _kill_by_health(fleeing, extra * 3)
             state.events.append("Конница бросилась в преследование бегущей рати.")
-    return {"turns": rows, "state": state, "attackers_left": sum(a.values()),
-            "defenders_left": sum(d.values()), "retreat_a": retreat_a,
+    return {"turns": rows, "state": state, "attackers_left": _combat_count(a),
+            "defenders_left": _combat_count(d), "retreat_a": retreat_a,
             "retreat_d": retreat_d, "pursuit": pursuit,
             "mercenary_lost_a": mercenary_lost_a,
-            "mercenary_lost_d": mercenary_lost_d}
+            "mercenary_lost_d": mercenary_lost_d,
+            "pre_loss_a": pre_loss_a, "pre_loss_d": pre_loss_d}
 
 
 def turn_battle(atk: dict, deff: dict, atk_power: float, def_power: float, turns: int = MAX_ROUNDS) -> dict:
@@ -474,10 +546,26 @@ def resolve_pvp(atk_combat: dict, atk_support: dict, def_army: dict,
     if defender_alive:
         power_d *= 1 + min(0.10, def_army.get("caster", 0) * 0.01)
     tactical = _battle_engine(atk_combat, def_army if defender_alive else {}, power_a, power_d,
-                               MAX_ROUNDS if march_kind not in ("raid", "rob") else 8, march_kind)
+                               MAX_ROUNDS if march_kind not in ("raid", "rob") else 8, march_kind,
+                               atk_support)
+    # Атакующая поддержка (обоз, лекари, жрецы) не участвует в схватке, но стоит
+    # в тылу строя — показываем её в расстановке рати, а не теряем из отчёта.
+    if atk_support:
+        dep = tactical["state"].deployment_a
+        rear = dict(dep.get("тыл") or {})
+        rear["healer"] = rear.get("healer", 0) + atk_support.get("healer", 0)
+        rear["caster"] = rear.get("caster", 0) + atk_support.get("caster", 0)
+        dep["тыл"] = rear
+        deep = dict(dep.get("глубокий тыл") or {})
+        deep["carrier"] = deep.get("carrier", 0) + atk_support.get("carrier", 0)
+        dep["глубокий тыл"] = deep
     mercenary_lost_a = tactical.get("mercenary_lost_a", 0)
     mercenary_lost_d = tactical.get("mercenary_lost_d", 0)
-    won = bool(atk_combat) and (not defender_alive or tactical["attackers_left"] >= tactical["defenders_left"] or tactical["retreat_d"])
+    # Рать, чья мораль пала, бежала с поля — она проиграла, даже если её обоз
+    # числом больше. Атакующий берёт городище, только если сам не отступил.
+    won = bool(atk_combat) and not tactical["retreat_a"] and (
+        not defender_alive or tactical["retreat_d"]
+        or tactical["attackers_left"] >= tactical["defenders_left"])
     report = {"won": won, "power_a": power_a, "power_d": power_d, "losses_a": {}, "losses_d": {},
               "loot": {}, "carry": carry_capacity(atk_support, atk_art_carry),
               "objective": march_kind,
@@ -504,10 +592,16 @@ def resolve_pvp(atk_combat: dict, atk_support: dict, def_army: dict,
         report["losses_a"] = _roll_losses(atk_combat, LOSER_TROOP_SHARE * 1.2 * (1 - min(0.35, healers * 0.02)))
         report["losses_d"] = _roll_losses(def_army, WINNER_TROOP_SHARE) if defender_alive else {}
     # Стеклянная пушка: наёмники погибли в первом ударе ВСЕ, кем бы их ни набрали.
-    if mercenary_lost_a:
-        report["losses_a"]["mercenary"] = mercenary_lost_a
-    if mercenary_lost_d and defender_alive:
-        report["losses_d"]["mercenary"] = mercenary_lost_d
+    # Их учёт ведёт движок (встречный залп + остаток, снятый с поля), а не прокат
+    # потерь: иначе наёмники, убитые залпом до сближения, «пропадали» из летописи.
+    pre_merc_a = (tactical.get("pre_loss_a") or {}).get("mercenary", 0)
+    pre_merc_d = (tactical.get("pre_loss_d") or {}).get("mercenary", 0)
+    report["losses_a"].pop("mercenary", None)
+    report["losses_d"].pop("mercenary", None)
+    if mercenary_lost_a or pre_merc_a:
+        report["losses_a"]["mercenary"] = mercenary_lost_a + pre_merc_a
+    if defender_alive and (mercenary_lost_d or pre_merc_d):
+        report["losses_d"]["mercenary"] = mercenary_lost_d + pre_merc_d
     if attacker_contingents:
         # В массовом бою общий объём потерь делится поровну между участниками.
         # Внутри своей доли потери распределяются только по реально внесённым родам войск.
@@ -555,6 +649,16 @@ def resolve_pvp(atk_combat: dict, atk_support: dict, def_army: dict,
 RES_NAMES = {"gold": "золото", "wood": "дерево", "grain": "еда", "stone": "камень", "iron": "железо", "silver": "серебро"}
 
 
+def _pick_unseen(options: tuple[str, ...], seen: set) -> str:
+    """Берёт вариант, которого ещё не было в seen; если все были — любой."""
+    fresh = [o for o in options if o not in seen]
+    if fresh:
+        pick = _pick_seq(*fresh)
+        seen.add(pick)
+        return pick
+    return _pick_seq(*options)
+
+
 def _pick_seq(*options):
     """Случайный вариант из набора равнозначных художественных формулировок."""
     return options[random.randrange(len(options))]
@@ -576,11 +680,30 @@ def _deployment_blocks(deployment: dict | None) -> list[str]:
     """Сектора строя — по строке на эшелон/фланг (как звенья берестяной грамоты)."""
     deployment = deployment or {}
     blocks = []
+    # Полный заголовок рати: каждый сектор показывает своего солдата.
     for key, label in DEPLOY_LABELS:
         sec = deployment.get(key) or {}
         items = [f"{ru_name(c).capitalize()} ×{n}" for c, n in sec.items() if n > 0]
         if items:
             blocks.append(f"{label}: {', '.join(items)}")
+    return blocks
+
+
+def _deployment_blocks_with_support(army: dict, support: dict | None = None) -> list[str]:
+    """Заголовок рати с полным составом: combat (по секторам) + поддержка в секторе."""
+    blocks = _deployment_blocks(deployment(army))
+    if support is None:
+        support = {c: n for c, n in army.items() if c not in COMBAT_SLOTS and n > 0}
+    else:
+        support = {c: n for c, n in support.items() if n > 0}
+    if support:
+        # поддержка расписывается отдельной строкой (обоз, лекари, жрецы)
+        lines = []
+        for c, n in support.items():
+            if n > 0:
+                lines.append(f"«{ru_name(c).capitalize()}» ×{n}")
+        if lines:
+            blocks.append("Поддержка: " + ", ".join(lines))
     return blocks
 
 
@@ -662,11 +785,17 @@ DEG_OURS = [
     "Наш строй даёт трещину — центр отходит под натиском.",
     "Наши ряды рвутся; строй медленно отползает назад.",
     "В нашем строю растёт смятение, воины начинают пятиться.",
+    "Под напором ряды подаются, строй теряет цельность.",
+    "Сеча гнёт нашу линию — щиты подаются назад.",
+    "В гуще боя наш клин размывается, воины мешаются.",
 ]
 DEG_THEIRS = [
     "Строй неприятеля прорван — в его центре замешательство.",
     "Вражеская линия дрогнула и прорвалась.",
     "Неприятель теряет стройность, его ряды зыблются.",
+    "Врага качает под ударом — его линия едва держится.",
+    "Неприятельский клин размывается под нашим напором.",
+    "Вражеские ряды гнутся и пятятся.",
 ]
 FLANK_REAR_OURS = [
     "Наш тыл под угрозой — неприятель ищет обхода.",
@@ -724,6 +853,10 @@ DEG_OURS_DEF = [
     "Оборона трещит — неприятель врывается на вал.",
     "Стены дрогнули; защитники отходят к башням.",
     "Ворота под натиском; строй защитников рвётся.",
+    "Вал под напором — защитники сбились в клин и держат последний рубеж.",
+    "Неприятель лезет на частокол, но защитники встречают его грудью.",
+    "Строй защитников теряет стройность, но каждый воин стоит до конца.",
+    "Волна за волной бьётся о ворота — защитники стиснули зубы и держат.",
 ]
 DEG_THEIRS_DEF = [
     "Натиск неприятеля выдохся — его прорыв захлебнулся.",
@@ -753,10 +886,68 @@ HIT_OURS_DEF = [
 HIT_THEIRS_DEF = [
     "Неприятель несёт потери под стенами.",
     "Штурмующие редеют под градом камней и стрел.",
+    "Неприятель отвечает на наши удары лишь обморками.",
+    "Вражеские ряды не выдерживают — их численность медленно тает.",
+    "У неприятеля не остаётся сил для очной схватки.",
 ]
 BALANCED_DEF = [
     "Осада идёт на равных: ни одна сторона не уступает.",
     "Стены держат; штурмующие упорствуют.",
+]
+HIT_OURS_DEF_STEADY = [
+    "Защитники сражаются спокойно — город выстоит.",
+    "Враг ждёт, чего не ждёт: защитники стойко держат вал.",
+]
+BALANCED_DEF_FELL = [
+    "Осада идёт на равных, но защитники всё выше поднимают головы.",
+    "Стены держат; штурмующие упорствуют, а защитники отвечают тем же.",
+]
+
+# Вставки про поддержку по ходу боя: лекари вытаскивают раненых, жрецы держат дух.
+# Каждый банк — пара зеркальных строк: «что увидит атакующий / что увидит защитник».
+HEALER_OURS_A = [
+    "Наши лекари вытаскивают раненых из сечи.",
+    "Лекари уносят павших с поля — многие ещё живы.",
+    "Под свист стрел лекари перевязывают раненых за строем.",
+    "Через свалку боя лекари пробираются к своим, вынося пострадавших.",
+]
+HEALER_OURS_D = [
+    "Лекари защитников вытаскивают раненых из-под вала.",
+    "Под прикрытием стен лекари уносят раненых с вала.",
+    "Лекари обороны подбирают павших у башен и уводят их в город.",
+    "В дыму и грохоте лекари обороны спешат к каждому упавшему ратнику.",
+]
+HEALER_THEIRS_A = [
+    "Вражеские лекари выносят своих раненых из сечи.",
+    "Лекари неприятеля суетятся, унося пострадавших с поля.",
+    "В тылу врага лекари без устали латают раны своих воинов.",
+]
+HEALER_THEIRS_D = [
+    "Лекари осаждающих выносят раненых из-под стен.",
+    "Вражеские лекари подбирают своих у подножия вала.",
+    "В стане осаждающих лекари без устали латают раны штурмующих.",
+]
+CASTER_OURS_A = [
+    "Жрецы поддерживают дух нашей рати.",
+    "Жрецы поют боевые песни — рать стоит крепко.",
+    "Жрецы благословляют строй, и воины не унывают.",
+    "С молитвой на устах жрецы идут вдоль рядов, укрепляя ратников.",
+]
+CASTER_OURS_D = [
+    "Жрецы поднимают дух защитников с вала.",
+    "Жрецы обороны держат молитву — люди верят в победу.",
+    "Жрецы у алтаря молят о стойкости — защитники держатся.",
+    "Голос жрецов плывёт над стенами, вселяя веру в обороняющихся.",
+]
+CASTER_THEIRS_A = [
+    "Жрецы неприятеля укрепляют дух своей рати.",
+    "Вражеские жрецы поют заклинания — их воины не унывают.",
+    "За рядами врага жрецы воздевают руки, поддерживая своих.",
+]
+CASTER_THEIRS_D = [
+    "Жрецы осаждающих поднимают дух штурмующих.",
+    "Вражеские жрецы укрепляют дух неприятеля у стен.",
+    "В стане осаждающих жрецы воздевают руки, поднимая боевой пыл.",
 ]
 
 # Художественные строки для слитых серий однотипных ходов, когда ничего значимого не происходит.
@@ -786,21 +977,26 @@ PHASE_MERGED_OPENERS_DEF = {
     "стрельба": [
         "Долго свистели стрелы осаждающих над стенами, не принося решающего вреда.",
         "Перестрелка тянулась час за часом — стены держали удар.",
+        "Над стенами долго кружил вражеский дождь из стрел, но каменное дно не разбилось.",
     ],
     "сближение": [
-        "Осаждающие долго топтались у подножия стен, готовя новый приступ.",
+        "Осаждающие долго топтались у подногия стен, готовя новый приступ.",
         "Враг вновь и вновь смыкал ряды у стен, но не решался на штурм.",
+        "Осаждающие вертелись у подножия стен — кто влезет, а кто отступит.",
+        "Враг мерялся силой у стен, но знамя не было поднято.",
     ],
     "столкновение": [
         "Долгая схватка кипела на валу — защитники держали строй.",
         "Сеча у стен не стихала: вал переходил из рук в руки, но оборону держали.",
+"На валу кровь текла рекой, но защитники стояли на своих местах до конца.",
+        "Враги лезли на частокол волнами — каждый натиск разбивался о щиты защитников.",
     ],
 }
 
 
 def _quiet_between(prev: dict, cur: dict) -> bool:
     """Между соседними ходами не случилось ничего значимого — их можно слить в летописи."""
-    if cur.get("event"):
+    if cur.get("event_a") or cur.get("event_d"):
         return False
     for key in ("phase", "formation_state_a", "formation_state_d", "initiative"):
         if prev.get(key) != cur.get(key):
@@ -814,42 +1010,63 @@ def _quiet_between(prev: dict, cur: dict) -> bool:
 
 def _situation(row: dict, attacker: bool, seen: set) -> str:
     """Художественная строка происходящего: событие движка, строй, фланги, дух.
-    Атакующий и защитник читают разные, зеркальные летописи."""
+
+    Приоритет построен так, чтобы обе стороны видели бой со своей колокольни:
+    своё событие — как его переживаешь сам, чужую разруху — как победу над
+    противником. Защитник читает зеркальную летопись: враг отступает — значит
+    мы держимся, а не «пятимся».
+
+    Дедупликация: situation-фраза не повторяется, пока в `seen` уже есть
+    её точный текст — это убирает «Наш строй даёт трещину» пять ходов подряд.
+    """
     me_k = "a" if attacker else "d"
     foe_k = "d" if attacker else "a"
-    ev = row.get("event") or ""
+    ev = row.get("event_a" if attacker else "event_d") or ""
     if ev and ev not in seen:
         seen.add(ev)
         return ev
     me_fs = row.get("formation_state_" + me_k)
     foe_fs = row.get("formation_state_" + foe_k)
-    if me_fs in ("прорван", "разрежен"):
-        return _pick_seq(*(DEG_OURS if attacker else DEG_OURS_DEF))
-    if foe_fs in ("прорван", "разрежен"):
-        return _pick_seq(*(DEG_THEIRS if attacker else DEG_THEIRS_DEF))
+    deg_me = DEG_OURS if attacker else DEG_OURS_DEF
+    deg_foe = DEG_THEIRS if attacker else DEG_THEIRS_DEF
+    # Хуже всего звучит «наш строй рушится» — говорим о нём только когда
+    # наше положение действительно хуже вражеского. Если враг дрогнул первым
+    # или так же плох — описываем его (для читателя это победа).
+    sev = {"крепок": 0, "разрежен": 1, "прорван": 2}
+    me_s, foe_s = sev.get(me_fs, 0), sev.get(foe_fs, 0)
+    # Собираем кандидата, но не возвращаем, если он уже был показан.
+    if foe_s > me_s or (foe_s == me_s and foe_s > 0):
+        return _pick_unseen(deg_foe, seen)
+    if me_s > 0:
+        return _pick_unseen(deg_me, seen)
     me_rear = (row.get("flank_" + me_k, {}) or {}).get("rear")
     foe_rear = (row.get("flank_" + foe_k, {}) or {}).get("rear")
-    if me_rear in ("под угрозой", "окружён"):
-        return _pick_seq(*(FLANK_REAR_OURS if attacker else FLANK_REAR_OURS_DEF))
     if foe_rear in ("под угрозой", "окружён"):
-        return _pick_seq(*(FLANK_REAR_THEIRS if attacker else FLANK_REAR_THEIRS_DEF))
-    if row.get("morale_" + me_k, 100) < 40:
-        return _pick_seq(*(MORALE_OURS_LOW if attacker else MORALE_OURS_LOW_DEF))
+        return _pick_unseen(FLANK_REAR_THEIRS if attacker else FLANK_REAR_THEIRS_DEF, seen)
+    if me_rear in ("под угрозой", "окружён"):
+        return _pick_unseen(FLANK_REAR_OURS if attacker else FLANK_REAR_OURS_DEF, seen)
     if row.get("morale_" + foe_k, 100) < 40:
-        return _pick_seq(*(MORALE_THEIRS_LOW if attacker else MORALE_THEIRS_LOW_DEF))
+        return _pick_unseen(MORALE_THEIRS_LOW if attacker else MORALE_THEIRS_LOW_DEF, seen)
+    if row.get("morale_" + me_k, 100) < 40:
+        return _pick_unseen(MORALE_OURS_LOW if attacker else MORALE_OURS_LOW_DEF, seen)
     lost_me = sum((row.get("sector_losses_" + me_k, {}) or {}).values())
     lost_foe = sum((row.get("sector_losses_" + foe_k, {}) or {}).values())
-    if lost_me > lost_foe:
-        return _pick_seq(*(HIT_OURS if attacker else HIT_OURS_DEF))
     if lost_foe > lost_me:
-        return _pick_seq(*(HIT_THEIRS if attacker else HIT_THEIRS_DEF))
-    return _pick_seq(*(BALANCED if attacker else BALANCED_DEF))
+        return _pick_unseen(HIT_THEIRS if attacker else HIT_THEIRS_DEF, seen)
+    if lost_me > lost_foe:
+        return _pick_unseen(HIT_OURS if attacker else HIT_OURS_DEF, seen)
+    return _pick_unseen(BALANCED_DEF_FELL if attacker else BALANCED_DEF, seen)
 
 
 def _battle_lines(report: dict, attacker: bool) -> list[str]:
     """Художественная летопись боя: значимые ходы — по одному, тихие серии
     однотипных ходов сливаются в одну строку «Ходы N–M», чтобы летопись
-    не раздувалась на десятки строк без перемен."""
+    не раздувалась на десятки строк без перемен.
+
+    Статс-строка (сила и дух) выводится только при значимом изменении —
+    не каждый ход, а когда силы сменились заметно или сменилась инициатива.
+    Так 9-ходовый бой из 30 строк превращается в читаемую летопись ~15 строк.
+    """
     turns = report.get("turns", [])
     if not turns:
         return []
@@ -858,9 +1075,13 @@ def _battle_lines(report: dict, attacker: bool) -> list[str]:
     me_mark = "⚔" if attacker else "🛡"
     foe_mark = "🛡" if attacker else "⚔"
     seen: set = set()
+    seen_flavor: set = set()
     lines = []
     openers = PHASE_OPENERS if attacker else PHASE_OPENERS_DEF
     merged = PHASE_MERGED_OPENERS if attacker else PHASE_MERGED_OPENERS_DEF
+    # Порог значимого изменения силы для показа статс-строки (15%).
+    STAT_DELTA = 0.15
+    prev_power_me = prev_power_foe = None
     i = 0
     while i < len(turns):
         j = i
@@ -878,52 +1099,72 @@ def _battle_lines(report: dict, attacker: bool) -> list[str]:
         sit = _situation(first, attacker, seen)
         if sit:
             lines.append("  " + sit)
+        # Флёвор: одна фраза на ход, не две склеенные.
+        flav = (first.get("flavor_a") if attacker else first.get("flavor_d")) or ""
+        if flav and flav not in seen_flavor:
+            first_phrase = flav.split(". ")[0].rstrip(".")
+            seen_flavor.add(flav)
+            if first_phrase:
+                lines.append("  ✦ " + first_phrase + ".")
+        # Статс-строка: только если силы сменились заметно или сменилась инициатива.
         me_p = (first.get("power_" + me_k, 0), last.get("power_" + me_k, 0))
         foe_p = (first.get("power_" + foe_k, 0), last.get("power_" + foe_k, 0))
         me_m = (first.get("morale_" + me_k, 0), last.get("morale_" + me_k, 0))
         foe_m = (first.get("morale_" + foe_k, 0), last.get("morale_" + foe_k, 0))
-        if i == j:
-            lines.append(f"  {me_mark} наши {me_p[0]} · {foe_mark} врага {foe_p[0]} · дух {me_m[0]}/{foe_m[0]}")
-        else:
-            d1, d2 = first.get("distance"), last.get("distance")
-            dist = f" · {d1}→{d2} кл." if d1 is not None and d1 != d2 else ""
-            lines.append(f"  {me_mark} наши {me_p[0]}→{me_p[1]} · {foe_mark} врага {foe_p[0]}→{foe_p[1]}"
-                         f" · дух {me_m[0]}→{me_m[1]}/{foe_m[0]}→{foe_m[1]}{dist}")
+        # Значимо ли изменилась сила с прошлого показанного блока?
+        show_stat = True
+        if prev_power_me is not None:
+            d_me = abs(me_p[1] - prev_power_me) / max(1, prev_power_me)
+            d_foe = abs(foe_p[1] - prev_power_foe) / max(1, prev_power_foe)
+            is_last = (j == len(turns) - 1)
+            show_stat = is_last or d_me >= STAT_DELTA or d_foe >= STAT_DELTA
+        if show_stat:
+            prev_power_me, prev_power_foe = me_p[1], foe_p[1]
+            if i == j:
+                lines.append(f"  {me_mark}{me_p[0]} · {foe_mark}{foe_p[0]} · дух {me_m[0]}/{foe_m[0]}")
+            else:
+                d1, d2 = first.get("distance"), last.get("distance")
+                dist = f" · {d1}→{d2} кл." if d1 is not None and d1 != d2 else ""
+                lines.append(f"  {me_mark}{me_p[0]}→{me_p[1]} · {foe_mark}{foe_p[0]}→{foe_p[1]}"
+                             f" · дух {me_m[0]}→{me_m[1]}/{foe_m[0]}→{foe_m[1]}{dist}")
         i = j + 1
     return lines
 
 
 def _opening_chronicle(state: dict, attacker: bool) -> list[str]:
     """Первый удар до основного сближения: залп стрелков и бросок наёмников.
-    У защитника — своё, оборонительное прочтение того же пролога."""
+    У защитника — своё, оборонительное прочтение того же пролога.
+    Собирается в одну строку, чтобы не занимать 3–4 строки летописи."""
     own = state.get("deployment_a" if attacker else "deployment_d", {}) or {}
     foe = state.get("deployment_d" if attacker else "deployment_a", {}) or {}
     own_strike = any((own.get("передовая ударная линия") or {}).values())
     foe_strike = any((foe.get("передовая ударная линия") or {}).values())
     own_ranged = any((own.get("второй эшелон") or {}).values())
     foe_ranged = any((foe.get("второй эшелон") or {}).values())
-    out = []
+    parts = []
     if own_strike:
         if attacker:
-            out.append("  Наёмники всей силой врубились в первый ряд и, исполнив свой кровавый труд, первыми полегли на поле.")
+            parts.append("наёмники всей силой врубились в первый ряд и, исполнив свой кровавый труд, полегли на поле")
         else:
-            out.append("  Наши наёмники первыми встретили приступ у стен и, исполнив свой кровавый труд, полегли на валу.")
+            parts.append("наши наёмники первыми встретили приступ у стен и полегли на валу")
     if own_ranged:
         if attacker:
-            out.append("  Стрелки дали первый залп, осыпая неприятеля градом стрел ещё до сближения ратей.")
+            parts.append("стрелки дали первый залп ещё до сближения ратей")
         else:
-            out.append("  Стрелки защитников встретили штурмующих первым залпом со стен.")
+            parts.append("стрелки защитников встретили штурмующих первым залпом со стен")
     if foe_strike:
         if attacker:
-            out.append("  Вражеские наёмники бросились очертя голову, сея смерть в наших передних рядах.")
+            parts.append("вражеские наёмники бросились очертя голову, сея смерть в наших рядах")
         else:
-            out.append("  Вражеские наёмники бросились на приступ, сея смерть у наших стен.")
+            parts.append("вражеские наёмники бросились на приступ, сея смерть у наших стен")
     if foe_ranged:
         if attacker:
-            out.append("  Со стороны врага полетел первый залп — стрелы ударили по нашим рядам издалека.")
+            parts.append("со стороны врага полетел первый залп — стрелы ударили по нашим рядам")
         else:
-            out.append("  Стрелы осаждающих ударили по защитникам первым залпом.")
-    return out
+            parts.append("стрелы осаждающих ударили по защитникам первым залпом")
+    if parts:
+        return ["  " + "; ".join(parts) + "."]
+    return []
 
 
 def _survival_line(total: int, losses: dict) -> str:
@@ -961,7 +1202,29 @@ def _header_lines(report: dict, attacker: bool) -> list[str]:
     return lines
 
 
+def _is_undefended(report: dict) -> bool:
+    """Город без защитников: power_d == 0 и ни одного хода боя."""
+    return report["won"] and round(report.get("power_d", 0)) == 0 and not report.get("turns")
+
+
+# Художественные строки взятия города без боя (сторожа разбежалась, защит нет).
+_TAKE_NO_BATTLE_A = [
+    "Городище «{}» не выставило защитников — рать вошла без боя, и знамя вознеслось над валом.",
+    "Створы «{}» распахнулись сами: некому было держать оборону, и город сдался без сопротивления.",
+    "«{}» встретил нас молчанием пустых стен — рать вступила на вал без единого удара.",
+]
+
+
 def format_for_attacker(report: dict, city_name: str, owner: str) -> str:
+    # Город без защитников: победа без боя — без расстановки, начала боя и потерь.
+    if _is_undefended(report):
+        verdict = _pick_seq(*[s.format(city_name) for s in _TAKE_NO_BATTLE_A])
+        lines = [verdict, f"Наши силы: {round(report['power_a'])} | Оборона: нет защитников"]
+        if report.get("army_a_total"):
+            lines.append("⚔ Рать: {} воинов вошло в город целым строем.".format(report["army_a_total"]))
+        if report.get("loot"):
+            lines.append("📦 Добыча: " + ", ".join(f"{RES_NAMES.get(r, r)} +{v}" for r, v in report["loot"].items()))
+        return "\n".join(lines)
     verdict = f"⚔ Городище «{city_name}» ({owner}) взято приступом!" if report["won"] else f"🛡 Поход на «{city_name}» завершился неудачей."
     lines = [verdict, f"Наши силы: {round(report['power_a'])} | Оборона: {round(report['power_d'])}"]
     lines += _header_lines(report, True)
@@ -980,11 +1243,32 @@ def format_for_attacker(report: dict, city_name: str, owner: str) -> str:
     if report.get("loot"):
         lines.append("📦 Добыча: " + ", ".join(f"{RES_NAMES.get(r, r)} +{v}" for r, v in report["loot"].items()))
     if report.get("pursuit"):
-        lines.append("🏇 Конница продолжила преследование отступающих.")
+        # Преследует только победитель: если мы бежали, гонится вражеская конница.
+        if report["won"]:
+            lines.append("🏇 Наша конница продолжила преследование отступающих.")
+        else:
+            lines.append("🏇 Вражеская конница бросилась в погоню за отступающей ратью.")
     return "\n".join(lines)
 
 
+# Зеркальные строки для защитника, чей город сдали без боя.
+_TAKE_NO_BATTLE_D = [
+    "Городище «{}» пало без боя: некому было встать на валу, и враг вошёл в ворота.",
+    "Створы «{}» распахнулись перед неприятелем — защитников не нашлось, и город заняли без сопротивления.",
+    "«{}» встретил врага пустыми стенами — рать неприятеля вступила на вал, не встретив ни души.",
+]
+
+
 def format_for_defender(report: dict, city_name: str) -> str:
+    # Город без защитников: враг вошёл без боя — короткое известие о сдаче.
+    if _is_undefended(report):
+        verdict = _pick_seq(*[s.format(city_name) for s in _TAKE_NO_BATTLE_D])
+        lines = [verdict, f"Наша оборона: нет защитников | Враг: {round(report['power_a'])}"]
+        if report.get("army_a_total"):
+            lines.append("⚔ Рать неприятеля: {} воинов вошло в город.".format(report["army_a_total"]))
+        if report.get("loot"):
+            lines.append("📦 Потеряно: " + ", ".join(f"{RES_NAMES.get(r, r)} −{v}" for r, v in report["loot"].items()))
+        return "\n".join(lines)
     lines = [f"🛡 Защита городища «{city_name}» завершена.",
              f"Наша оборона: {round(report['power_d'])} | Враг: {round(report['power_a'])}"]
     lines += _header_lines(report, False)
@@ -1000,4 +1284,10 @@ def format_for_defender(report: dict, city_name: str) -> str:
         lines.append("💚 Лекари вернули в строй: " + ", ".join(f"{ru_name(c)} +{n}" for c, n in report["saved_d"].items()))
     if report.get("army_d_total"):
         lines.append(_survival_line(report["army_d_total"], report.get("losses_d", {})))
+    if report.get("pursuit"):
+        # Для защитника «won» — это победа атакующего: преследуем мы, только если отбили приступ.
+        if not report["won"]:
+            lines.append("🏇 Наша конница бросилась в погоню за бегущей ратью.")
+        else:
+            lines.append("🏇 Вражеская конница бросилась в погоню за отступающей ратью.")
     return "\n".join(lines)

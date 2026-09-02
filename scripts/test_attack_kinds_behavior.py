@@ -32,6 +32,10 @@ async def reset(vks):
 async def make_player(vk, name, x, y):
     await db.create_player(vk, name, "polyane")
     await db.set_coords(vk, x, y)
+    # В игре у нового игрока есть стартовая армия; тест задаёт состав явно.
+    async with aiosqlite.connect(db.DB_PATH) as d:
+        await d.execute("DELETE FROM armies WHERE vk_id=?", (vk,))
+        await d.commit()
 
 
 async def do_march(vk_from, x, y, army, kind):

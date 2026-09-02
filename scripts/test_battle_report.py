@@ -56,11 +56,15 @@ base = resolve_pvp({"melee": 50}, {}, {"melee": 50}, 0)
 buffed = resolve_pvp({"melee": 50}, {"caster": 10}, {"melee": 50}, 0)
 assert buffed.get("caster_bonus") == 10, buffed.get("caster_bonus")
 assert buffed["power_a"] > base["power_a"], (base["power_a"], buffed["power_a"])
-assert buffed.get("caster_bonus") == 10 and "Жрецы" not in format_for_attacker(buffed, "Град", "Враг") or "+10%" in format_for_attacker(buffed, "Град", "Враг")
+assert buffed.get("caster_bonus") == 10
+assert "Жрецы" in format_for_attacker(buffed, "Град", "Враг")  # поддержка видна в расстановке
 
-# Наёмники и жрецы больше никого не контрят.
+# Наёмники и жрецы больше никого не контрят (и в таблице, и в бою).
+from game.battle import counter_details
 for code in ("mercenary", "caster"):
-    assert not resolve_pvp({code: 20}, {}, {"healer" if code == "caster" else "flying": 20}, 0)["turns"][0]["bonus_a"], code
+    assert not counter_details({code: 20}, {"melee": 50, "cavalry": 30, "ranged": 20, "flying": 10}), code
+# Наёмники (боевой род) в бою против летунов не получают контр-бонуса.
+assert resolve_pvp({"mercenary": 20}, {}, {"flying": 20}, 0)["turns"][0]["bonus_a"] == 0
 
 # Наёмники — стеклянная пушка: 1 здоровья, бьют первыми (урон виден в 1-м ходе).
 from game.units import UNIT_BY_CODE

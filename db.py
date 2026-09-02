@@ -401,6 +401,10 @@ async def init_db() -> None:
             await db.execute(
                 "ALTER TABLE players ADD COLUMN expeditions_done INTEGER NOT NULL DEFAULT 0"
             )
+        if "scouts_done" not in cols:
+            await db.execute(
+                "ALTER TABLE players ADD COLUMN scouts_done INTEGER NOT NULL DEFAULT 0"
+            )
         if "wins" not in cols:
             await db.execute("ALTER TABLE players ADD COLUMN wins INTEGER NOT NULL DEFAULT 0")
         if "last_daily" not in cols:
@@ -1546,14 +1550,26 @@ async def start_scout(vk_id: int, x: int, y: int, ready_at: int) -> None:
 
 
 async def finish_scouts_due(now: int) -> list:
-    """Возвращает [(vk_id, x, y)] созревших разведок."""
+    """Возвращает [(vk_id, x, y)] созревших разведок.
+
+    Забирает разведки АТОМАРНО одним DELETE…RETURNING и считает их в
+    players.scouts_done — как экспедиции, чтобы поручение «первая разведка»
+    могло опираться на счётчик, а не на побочные эффекты.
+    """
     out = []
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
-        cur = await db.execute("SELECT * FROM scouts WHERE ready_at <= ?", (now,))
+        cur = await db.execute(
+            "DELETE FROM scouts WHERE ready_at <= ?"
+            " RETURNING vk_id, x, y",
+            (now,),
+        )
         rows = await cur.fetchall()
         for r in rows:
-            await db.execute("DELETE FROM scouts WHERE vk_id = ?", (r["vk_id"],))
+            await db.execute(
+                "UPDATE players SET scouts_done = scouts_done + 1 WHERE vk_id = ?",
+                (r["vk_id"],),
+            )
             out.append((r["vk_id"], r["x"], r["y"]))
         await db.commit()
     return out

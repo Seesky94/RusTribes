@@ -1,0 +1,146 @@
+"""Общие помощники для экранов интерфейса.
+
+Вынесено из монолитного main.py, чтобы модули screens/* могли переиспользовать
+форматирование и клавиатуры без циклических импортов.
+"""
+from vkbottle import Keyboard, Text
+
+from game.units import UNITS, UNIT_BY_CODE, ru_name as _ru_name
+
+# Ширина строки в «экранных единицах»: эмодзи и символы-картинки — за два знака.
+def _vwidth(s):
+    w = 0
+    for ch in s:
+        o = ord(ch)
+        w += 2 if (o >= 0x1F000 or 0x2300 <= o <= 0x27BF) else 1
+    return w
+
+
+def _visual_width(s):
+    return _vwidth(s)
+
+
+def two_column_block(left, right, gap=7):
+    width = max((_vwidth(line) for line in left), default=0) + gap
+    rows = max(len(left), len(right))
+    lines = []
+    for i in range(rows):
+        l = left[i] if i < len(left) else ""
+        r = right[i] if i < len(right) else ""
+        pad = " " * max(1, width - _vwidth(l))
+        lines.append((l + pad + r).rstrip() if not l else l + pad + r)
+    return "\n".join(lines)
+
+
+def ru_name(code, nation_units=None):
+    return _ru_name(code, nation_units)
+
+
+def split_army_local(army):
+    from game.battle import split_army
+    return split_army(army)
+
+RES_TITLES = {
+    "gold": "Золото", "wood": "Дерево",
+    "grain": "Еда", "stone": "Камень",
+    "iron": "Железо", "silver": "Серебро",
+}
+RES_ORDER = ["gold", "wood", "grain", "stone", "iron", "silver"]
+EMOJI = {"gold": "💰", "wood": "🪵", "grain": "🌾",
+         "stone": "🪨", "iron": "⛏", "silver": "⚪"}
+
+
+def city_of(player):
+    return player["city_name"] or "Новое городище"
+
+
+def _as_dict(row):
+    return dict(row) if row is not None and hasattr(row, "keys") else (row or {})
+
+
+def fmt_duration(sec):
+    if sec >= 3600:
+        return f"{sec // 3600} ч {(sec % 3600) // 60} мин"
+    if sec >= 60:
+        return f"{sec // 60} мин {sec % 60} с"
+    return f"{sec} с"
+
+
+def fmt_cost(cost):
+    return ", ".join(f"{v} {RES_TITLES.get(k, k).lower()}" for k, v in cost.items())
+
+
+def kb_main():
+    return (Keyboard()
+        .add(Text("🏗 Строительство"))
+        .add(Text("🏞 Владения")).row()
+        .add(Text("⚔ Армия"))
+        .add(Text("🗺 Карта")).row()
+        .add(Text("📜 Исследования"))
+        .add(Text("🛒 Рынок")).row()
+        .add(Text("📋 Меню"))
+        .add(Text("🏰 Город")).row()
+        .add(Text("⏳ Текущие дела")).get_json())
+
+
+def kb_menu():
+    return (Keyboard()
+        .add(Text("ℹ Инфо")).add(Text("⚙ Настройки")).row()
+        .add(Text("🏆 Списки")).add(Text("📜 Свитки")).row()
+        .add(Text("🤝 Братчина")).add(Text("📜 Вести")).row()
+        .add(Text("📚 Поручения")).add(Text("🏅 Достижения")).row()
+        .add(Text("Назад")).get_json())
+
+
+def kb_map_nav():
+    return (Keyboard()
+        .add(Text("⬅ влево")).add(Text("⬆ вверх")).add(Text("➡ вправо")).row()
+        .add(Text("⬇ вниз")).add(Text("🏠 домой")).row()
+        .add(Text("🔍 Исследовать")).add(Text("⛏ Курганы")).row()
+        .add(Text("Назад")).get_json())
+
+
+def kb_settings():
+    return (Keyboard().row().add(Text("✏ Переименовать город")).row()
+        .add(Text("📌 Перенести город — 15 серебра")).row()
+        .add(Text("💥 Начать заново")).row()
+        .add(Text("Назад")).get_json())
+
+
+def kb_numbers(count):
+    kb = Keyboard()
+    for i in range(1, count + 1):
+        if (i - 1) % 3 == 0:
+            kb.row()
+        kb.add(Text(str(i)))
+    kb.row().add(Text("Назад"))
+    return kb.get_json()
+
+
+def kb_army(has_troops):
+    """Клавиатура экрана Армии: цифры для найма + кнопки роспуска под родами."""
+    kb = Keyboard()
+    for i in range(1, len(UNITS) + 1):
+        if (i - 1) % 4 == 0:
+            kb.row()
+        kb.add(Text(str(i)))
+    for idx, code in enumerate(has_troops):
+        if idx % 2 == 0:
+            kb.row()
+        kb.add(Text("💸 Распустить {}".format(UNIT_BY_CODE[code].title.lower())))
+    kb.row().add(Text("Назад"))
+    return kb.get_json()
+
+
+def kb_dismiss():
+    return (Keyboard().row()
+        .add(Text("все"))
+        .add(Text("Назад")).get_json())
+
+
+def kb_hire():
+    return (Keyboard().row()
+        .add(Text("Нанять 1"))
+        .add(Text("Нанять 5"))
+        .add(Text("Нанять 10")).row()
+        .add(Text("Назад")).get_json())
