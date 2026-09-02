@@ -185,7 +185,10 @@ if bot is not None and GROUP_ID:
     bot.on.message()(dispatcher)
 
 class ShimMsg:
-    def __init__(self, from_id, text): self.from_id, self.text = from_id, text
+    def __init__(self, from_id, text, peer_id=None):
+        self.from_id = str(from_id)
+        self.text = text or ""
+        self.peer_id = peer_id if peer_id is not None else int(from_id)
     async def answer(self, text, **kwargs): return None
 
 async def poll_loop():
@@ -213,7 +216,8 @@ async def poll_loop():
                 if event.get("type") != "message_new":
                     continue
                 obj = event.get("object", {})
-                await dispatcher(ShimMsg(obj.get("from_id"), obj.get("text", "")))
+                await dispatcher(ShimMsg(obj.get("from_id"), obj.get("text", ""),
+                                         obj.get("peer_id") or obj.get("from_id")))
 
 async def main():
     acquire_instance_lock()

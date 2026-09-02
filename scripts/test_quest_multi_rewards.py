@@ -12,6 +12,7 @@ Drives the REAL VK button flow:
 import asyncio
 import os
 import sys
+import tempfile
 import time
 
 import aiosqlite
@@ -20,6 +21,10 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import db  # noqa: E402
 import main  # noqa: E402
 from game import quests  # noqa: E402
+
+# Изолированная БД: иначе тик может уйти в оффлайн-добычу (MAX_OFFLINE_HOURS)
+# по живой казне и награда квеста «утопит» сверх проверки.
+db.DB_PATH = os.path.join(tempfile.mkdtemp(), "test_quest_multi.db")
 
 
 class FakeMsg:

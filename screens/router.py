@@ -16,6 +16,7 @@ from game import worldmap
 from game import tick
 from game import quests
 from game.buildings import BUILDING_BY_CODE, BUILDING_BY_TITLE, CATEGORIES
+from game.nations import NATIONS
 from game.sciences import SCIENCES
 from game.units import UNIT_BY_CODE, UNITS
 from screens.commands import norm, MENU_ALIASES, TOP_LEVEL_COMMANDS, INFO_TEXT
@@ -387,10 +388,84 @@ async def do_restart(message, player, confirm=False):
     await _welcome_start(message, player)
 
 
+CHAT_HINT = (
+    "🏰 «Племена Руси» — текстовая стратегия в личных сообщениях бота.\n"
+    "В беседе игра не ведётся, но доступно:\n"
+    "• «топ» — лучшие города мира\n"
+    "• «инфо» — справка об игре\n"
+    "• «игрок <имя или город>» — карточка города\n"
+    "Чтобы построить городище и воевать — напиши боту в личку."
+)
+
+
+async def handle_chat_message(message, command) -> bool:
+    """Команды бота в беседе. Возвращает True, если сообщение обработано."""
+    if command in ("топ", "списки", "рейтинг", "лучшие"):
+        await message.answer(await top_players(10))
+        return True
+    if command in ("инфо", "помощь", "справка", "правила", "игра"):
+        await message.answer(INFO_TEXT)
+        return True
+    if command in ("привет", "хай", "здравствуй", "здравствуйте", "ку", "hello"):
+        await message.answer(
+            "🏰 Привет! Это «Племена Руси» — стратегия, игра проходит в личке бота. "
+            "В беседе можно посмотреть «топ» или «инфо».")
+        return True
+    if command.startswith("статистика") or command.startswith("игрок") \
+            or command.startswith("профиль") or command.startswith("город "):
+        rest = command.split(" ", 1)[1].strip() if " " in command else ""
+        if rest:
+            await show_chat_player(message, rest)
+            return True
+    return False
+
+
+async def show_chat_player(message, query: str) -> None:
+    """Карточка города по имени/племени в беседе (первое совпадение)."""
+    from game.ranks import compute_rating, title_for
+    query = (query or "").strip().lower()
+    found = None
+    for vk_id in await db.get_players_ids():
+        p = _as_dict(await db.get_player(vk_id))
+        if not p:
+            continue
+        name = (p.get("city_name") or "").lower()
+        owner = (p.get("name") or "").lower()
+        if query in name or query in owner:
+            found = p
+            break
+    if found is None:
+        await message.answer("Не нашёл такого города или игрока. Попробуй «игрок Китеж».")
+        return
+    levels = await db.get_levels(found["vk_id"])
+    learned = await db.get_sciences(found["vk_id"])
+    army = await db.get_army(found["vk_id"])
+    rating = compute_rating(found, levels, learned)
+    nation = NATIONS.get(found.get("nation"), {})
+    await message.answer(
+        "🏰 «{}» — {}, племя {}{}\n"
+        "⭐ Рейтинг: {} ({})\n"
+        "⚔ Войско: {} · 🏛 Городище ур. {} · 📍 ({};{})".format(
+            found.get("city_name") or "Городище",
+            found.get("name") or "Игрок",
+            nation.get("emoji", ""), nation.get("title", "народ"),
+            rating, title_for(rating),
+            sum(army.values()),
+            levels.get("gorodishe", {}).get("level", 0),
+            found.get("map_x"), found.get("map_y")))
+
+
 async def route_message(message):
     raw = (message.text or "").strip()
     command = norm(raw)
     vk_id = int(message.from_id)
+    # Беседа ВК (мультипользовательский чат): peer_id = 2000000000 + id чата.
+    # В беседах игра не начинается — бот отвечает только на «чат-команды».
+    peer_id = int(getattr(message, "peer_id", 0) or 0)
+    if peer_id >= 2000000000:
+        if await handle_chat_message(message, command):
+            return
+        return
     player = await db.get_player(vk_id)
     # Новый игрок: стартует по ЛЮБОМУ сообщению, даже стикеру без текста.
     # Координаты назначаем сразу, имя городища — следующим сообщением.
