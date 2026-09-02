@@ -44,6 +44,7 @@ async def resolve_camp_destroy(march):
     learned = await db.get_sciences(march["vk_id"])
     from game.artefacts import artefact_bonuses as _art_bonus
     _a_art = _art_bonus(await db.get_artefacts(march["vk_id"]))
+    _a_vol = await _volkhvy_buffs_for(march["vk_id"])
     report = resolve_pvp(
         combat, support, {"melee": guards}, 0,
         atk_learned=learned,
@@ -51,6 +52,7 @@ async def resolve_camp_destroy(march):
         loot_share=1.0,
         atk_art_attack=_a_art["attack"],
         atk_art_carry=_a_art["carry"],
+        atk_buffs=_a_vol,
     )
     # Лекари вытаскивают раненых из потерь — остальное гибнет насовсем.
     from game.battle import apply_wounds
@@ -126,9 +128,12 @@ async def resolve_sortie(march):
     from game.artefacts import artefact_bonuses as _art_bonus
     _a_art = _art_bonus(await db.get_artefacts(march["vk_id"]))
     _d_art = _art_bonus(await db.get_artefacts(siege["attacker_vk_id"]))
+    _a_vol = await _volkhvy_buffs_for(march["vk_id"])
+    _d_vol = await _volkhvy_buffs_for(siege["attacker_vk_id"])
     report = resolve_pvp(attackers, support, besiegers, 0, march_kind="sortie", atk_power_mult=1.05,
                          atk_art_attack=_a_art["attack"], atk_art_carry=_a_art["carry"],
-                         def_art_defense=_d_art["defense"])
+                         def_art_defense=_d_art["defense"],
+                         atk_buffs=_a_vol, def_buffs=_d_vol)
     from game.battle import apply_wounds
     report["losses_a"], report["saved_a"] = apply_wounds(report["losses_a"], sortie_army)
     for slot, loss in report["losses_a"].items():
@@ -165,9 +170,12 @@ async def resolve_relief(march):
     from game.artefacts import artefact_bonuses as _art_bonus
     _a_art = _art_bonus(await db.get_artefacts(march["vk_id"]))
     _d_art = _art_bonus(await db.get_artefacts(siege["attacker_vk_id"]))
+    _a_vol = await _volkhvy_buffs_for(march["vk_id"])
+    _d_vol = await _volkhvy_buffs_for(siege["attacker_vk_id"])
     report = resolve_pvp(relief, support, besiegers, 0, march_kind="relief",
                          atk_art_attack=_a_art["attack"], atk_art_carry=_a_art["carry"],
-                         def_art_defense=_d_art["defense"])
+                         def_art_defense=_d_art["defense"],
+                         atk_buffs=_a_vol, def_buffs=_d_vol)
     if report["won"]:
         await db.update_siege(siege["id"], status="broken")
         for slot, count in siege["army"].items():
@@ -200,6 +208,13 @@ async def start_siege_from_march(march):
     await db.create_siege(march["vk_id"], target["vk_id"], march["x"], march["y"], march["army"], now, ends_at, 100)
     await notify(march["vk_id"], "⚔ Осада городища «{}» началась. Запас припасов рассчитан на 6 часов.".format(target["city_name"]))
     await notify(target["vk_id"], "🔥 Твоё городище «{}» осаждено войском с ({},{}).".format(target["city_name"], march["x"], march["y"]))
+
+
+async def _volkhvy_buffs_for(vk_id: int) -> dict:
+    """Усиление рати от «Двора волхвов» (атака/здоровье/броня) по уровню здания."""
+    from game.buildings import volkhvy_buffs
+    levels = await db.get_levels(vk_id)
+    return volkhvy_buffs(levels.get("dvor_volkhvov", {}).get("level", 0))
 
 
 async def resolve_march(march):
@@ -259,6 +274,8 @@ async def resolve_march(march):
     from game.artefacts import artefact_bonuses as _art_bonus
     _a_art = _art_bonus(await db.get_artefacts(march["vk_id"]))
     _d_art = _art_bonus(await db.get_artefacts(target["vk_id"]))
+    _a_vol = await _volkhvy_buffs_for(march["vk_id"])
+    _d_vol = await _volkhvy_buffs_for(target["vk_id"])
     report = resolve_pvp(
         combat, support, defender,
         tlevels.get("chastokol", {}).get("level", 0),
@@ -273,6 +290,8 @@ async def resolve_march(march):
         atk_art_attack=_a_art["attack"],
         atk_art_carry=_a_art["carry"],
         def_art_defense=_d_art["defense"],
+        atk_buffs=_a_vol,
+        def_buffs=_d_vol,
     )
     # Лекари возвращают раненых; оборонительные контингенты уже обработаны отдельно.
     from game.battle import apply_wounds
@@ -372,6 +391,8 @@ async def resolve_rally(rally):
     from game.artefacts import artefact_bonuses as _art_bonus
     _a_art = _art_bonus(await db.get_artefacts(rally["initiator"]))
     _d_art = _art_bonus(await db.get_artefacts(target["vk_id"]))
+    _a_vol = await _volkhvy_buffs_for(rally["initiator"])
+    _d_vol = await _volkhvy_buffs_for(target["vk_id"])
     report = resolve_pvp(
         combat, {}, defender,
         tlevels.get("chastokol", {}).get("level", 0),
@@ -385,6 +406,8 @@ async def resolve_rally(rally):
         atk_art_attack=_a_art["attack"],
         atk_art_carry=_a_art["carry"],
         def_art_defense=_d_art["defense"],
+        atk_buffs=_a_vol,
+        def_buffs=_d_vol,
     )
     shares = [(c["vk"], sum(c["army"].values())) for c in rally["contributions"]]
     total_units = sum(s for _, s in shares) or 1
@@ -452,7 +475,14 @@ async def handle_estate_capture_arrival(march):
         defender.update(await db.get_army(owner))
     from game.artefacts import artefact_bonuses as _art_bonus
     _a_art = _art_bonus(await db.get_artefacts(march["vk_id"]))
-    report = resolve_player_capture(tier, march["army"], defender, artefact_attack=_a_art["attack"])
+    _a_vol = await _volkhvy_buffs_for(march["vk_id"])
+    _d_vol = await _volkhvy_buffs_for(owner) if owner else {"attack": 0, "health": 0, "armor": 0}
+    report = resolve_player_capture(
+        tier, march["army"], defender, artefact_attack=_a_art["attack"],
+        buff_mult=(1 + _a_vol["attack"]) * (1 + _a_vol["health"]),
+        def_health_mult=1 + _d_vol["health"],
+        def_armor=_d_vol["armor"],
+    )
     for slot, loss in report.get("losses", {}).items():
         march["army"][slot] = max(0, march["army"].get(slot, 0) - loss)
     if report.get("won"):

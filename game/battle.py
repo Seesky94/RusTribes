@@ -533,7 +533,8 @@ def resolve_pvp(atk_combat: dict, atk_support: dict, def_army: dict,
                 loot_share: float = WIN_LOOT_SHARE,
                 atk_power_mult: float = 1.0, march_kind: str = "attack",
                 attacker_contingents: list[dict] | None = None,
-                defender_contingents: list[dict] | None = None) -> dict:
+                defender_contingents: list[dict] | None = None,
+                atk_buffs: dict | None = None, def_buffs: dict | None = None) -> dict:
     from game.estates import attack_power
     from game.raids import defense_power
     healers = atk_support.get("healer", 0)
@@ -541,10 +542,17 @@ def resolve_pvp(atk_combat: dict, atk_support: dict, def_army: dict,
     power_a = attack_power(atk_combat, atk_learned, artefact_attack=atk_art_attack) * atk_power_mult
     caster_bonus = min(0.10, casters * 0.01)
     power_a *= 1 + caster_bonus
+    # Усиление рати от «Двора волхвов»: атака и здоровье — множители силы.
+    atk_buffs = atk_buffs or {}
+    power_a *= (1 + atk_buffs.get("attack", 0.0)) * (1 + atk_buffs.get("health", 0.0))
     power_d = (defense_power(def_army, chastokol_level, artefact_defense=def_art_defense,
                               detinets_level=def_detinets, learned=def_learned) + def_extra_power) if defender_alive else 0
     if defender_alive:
         power_d *= 1 + min(0.10, def_army.get("caster", 0) * 0.01)
+        def_buffs = def_buffs or {}
+        # Броня прибавляет защиту каждой рати; здоровье — общий множитель.
+        power_d = (power_d + def_buffs.get("armor", 0) * max(0, sum(def_army.values()))) \
+            * (1 + def_buffs.get("health", 0.0))
     tactical = _battle_engine(atk_combat, def_army if defender_alive else {}, power_a, power_d,
                                MAX_ROUNDS if march_kind not in ("raid", "rob") else 8, march_kind,
                                atk_support)

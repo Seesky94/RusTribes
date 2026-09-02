@@ -94,10 +94,11 @@ def resolve_capture(tier: CaptureTier, army: dict, learned: set | None = None) -
 
 
 def resolve_player_capture(tier: CaptureTier, army: dict, defender: dict, learned: set | None = None,
-                           artefact_attack: float = 1.0) -> dict:
+                           artefact_attack: float = 1.0, buff_mult: float = 1.0,
+                           def_health_mult: float = 1.0, def_armor: int = 0) -> dict:
     """Рассчитывает бой атакующего с гарнизоном/владельцем."""
-    power = attack_power(army, learned, artefact_attack=artefact_attack)
-    guard = attack_power(defender)
+    power = attack_power(army, learned, artefact_attack=artefact_attack) * buff_mult
+    guard = attack_power(defender) * def_health_mult + def_armor * max(0, sum(defender.values()))
     won = power >= max(1, guard)
     loss_range = tier.win_loss if won else tier.fail_loss
     budget = random.randint(*loss_range)

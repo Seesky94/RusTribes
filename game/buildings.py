@@ -96,7 +96,12 @@ BUILDINGS = [
         {"wood": 130, "grain": 60},
     ),
     Building(
-        "kapishche", "Капище", "🔮", "Идолы молчат, но волхвы слышат их.",
+        "kapishche", "Капище", "🔮", "Идолы молчат, но волхвы слышат их: капище питает науку и открывает исследования.",
+        None, 0,
+        {"wood": 200, "stone": 150, "gold": 100},
+    ),
+    Building(
+        "dvor_volkhvov", "Двор волхвов", "🔮", "Волхвы призывают силу родовых богов: за каждый уровень — новое усиление всей рати.",
         None, 0,
         {"wood": 200, "stone": 150, "gold": 100},
     ),
@@ -147,7 +152,7 @@ CATEGORIES = {
     },
     "voennye": {
         "title": "⚔ Военные",
-        "codes": ["dvor_druzhiny", "konushnya", "strelkovy_dvor", "ptichy_dvor", "izba_znaharya"],
+        "codes": ["dvor_druzhiny", "konushnya", "strelkovy_dvor", "ptichy_dvor", "izba_znaharya", "dvor_volkhvov"],
     },
     "gildii": {
         "title": "🕵 Гильдии",
@@ -204,7 +209,7 @@ TRAIN_BONUS_UNITS = {
     "strelkovy_dvor": "Стрелки",
     "ptichy_dvor": "Ловчие птицы",
     "izba_znaharya": "Целители",
-    "kapishche": "Жрецы",
+    "dvor_volkhvov": "Жрецы",
 }
 TRAIN_BONUS_PCT = 3
 SPY_BONUS_PCT = 5
@@ -223,6 +228,11 @@ def extra_bonus_text(b, level: int) -> str | None:
     """Описание бонуса за уровень для зданий без прямой добычи."""
     if level <= 0:
         return None
+    if b.code == "dvor_volkhvov":
+        return "Усиление рати: {} · Найм Жрецы на {}% быстрее".format(
+            _volkhvy_text(level), level * TRAIN_BONUS_PCT)
+    if b.code == "kapishche":
+        return "Наука +{}/ч".format(round(level * __import__("config").SCIENCE_KAPISHCHE_BASE, 1))
     if b.code in TRAIN_BONUS_UNITS:
         return "Найм {} на {}% быстрее".format(TRAIN_BONUS_UNITS[b.code], level * TRAIN_BONUS_PCT)
     if b.code == "pashni":
@@ -234,6 +244,34 @@ def extra_bonus_text(b, level: int) -> str | None:
     if b.code == "antispy_guild":
         return "Ловит лазутчиков с шансом {}%".format(level * ANTISPY_CATCH_PCT)
     return None
+
+
+def volkhvy_buffs(level: int) -> dict:
+    """Усиление войска от «Двора волхвов» по уровню здания.
+
+    Уровень 1 — атака +1%; уровень 2 — ещё здоровье +1%; уровень 3 — ещё
+    броня +1; дальше каждый уровень добавляет +0.2% к атаке и здоровью
+    вплоть до 10 уровня.
+    """
+    level = max(0, int(level or 0))
+    scaling = max(0, level - 3) * 0.002
+    return {
+        "attack": (0.01 + scaling) if level >= 1 else 0.0,
+        "health": (0.01 + scaling) if level >= 2 else 0.0,
+        "armor": 1 if level >= 3 else 0,
+    }
+
+
+def _volkhvy_text(level: int) -> str:
+    parts = []
+    for code, label in (("attack", "атака"), ("health", "здоровье"), ("armor", "броня")):
+        v = volkhvy_buffs(level)[code]
+        if v:
+            if code == "armor":
+                parts.append("{} +{}".format(label, int(v)))
+            else:
+                parts.append("{} +{}%".format(label, round(v * 100, 1)))
+    return ", ".join(parts)
 
 
 def train_bonus(levels, unit_code: str) -> float:

@@ -57,7 +57,9 @@ def science_per_hour(levels: dict, learned: set | None = None) -> float:
     from game.sciences import science_rate_multiplier
 
     gorodishe = levels.get("gorodishe", {}).get("level", 0)
-    return gorodishe * config.SCIENCE_GORODISHE_BASE * science_rate_multiplier(learned or set())
+    kapishche = levels.get("kapishche", {}).get("level", 0)
+    base = gorodishe * config.SCIENCE_GORODISHE_BASE + kapishche * config.SCIENCE_KAPISHCHE_BASE
+    return base * science_rate_multiplier(learned or set())
 
 
 async def artefact_prod_mult(vk_id: int) -> float:
