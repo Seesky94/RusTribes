@@ -84,6 +84,11 @@ async def send_building_detail(message, player, code, cat=None):
 def building_parameter_text(b, level, nation):
     if level <= 0:
         return "Параметры: не построено"
+    if b.code == "gorodishe":
+        return "Параметр: наука +{}/ч · дань +{}/ч · потолок зданий ур. {}".format(
+            round(level * config.SCIENCE_GORODISHE_BASE, 1),
+            round(level * config.TAX_GORODISHE_FLAT, 1),
+            level * 2)
     if b.prod_resource == "storage":
         return "Параметр: вместимость амбаров {}".format(storage_cap(level))
     if b.prod_resource == "people":

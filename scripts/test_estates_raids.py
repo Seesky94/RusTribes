@@ -105,9 +105,10 @@ async def main():
         "troop_share": 0.15,
         "silver_trophy": False,
     }
+    before_gold = (await db.get_player(vk))["gold"]
     fresh = await db.apply_raid_result(vk, report)
-    print(f"8. после разгрома: золото {fresh['gold']} (было 500), владений {len(await db.get_estates(vk))}")
-    assert fresh["gold"] <= int(500 * 0.85) + 10
+    print(f"8. после разгрома: золото {fresh['gold']} (было {before_gold}), владений {len(await db.get_estates(vk))}")
+    assert fresh["gold"] <= int(before_gold * 0.85) + 10
 
     ids = await db.get_players_ids(min_created_hours=0)
     assert vk in ids

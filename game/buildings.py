@@ -28,7 +28,7 @@ BUILDINGS = [
         "gorodishe", "Городище", "🏰", "Княж двор. Чем выше, тем выше потолок уровней прочих зданий.",
         None, 0,
         {"wood": 200, "stone": 150}, cost_mult=2.0, max_level=5,
-        build_sec_base=90, build_sec_mult=2.0,
+        build_sec_base=3000, build_sec_mult=2.0,
     ),
     Building(
         "izby", "Избы", "🏠", "Дворы дают население: рабочие и ополчение. Люди кормят войско — каждый житель растит долю еды в час.",
@@ -191,7 +191,27 @@ def prod_for(b: Building, level: int, nation: str) -> float:
 
 
 def build_time_sec(b: Building, target_level: int) -> int:
-    return int(b.build_sec_base * _soft_growth(b.build_sec_mult, target_level - 1))
+    """Время стройки: база здания × табличный множитель уровня.
+
+    Нижние уровни почти как раньше, верхние — в разы дольше: полная прокачка
+    города (10 ур. зданий и 5 ур. Городища) — это не пара дней, а долгий путь.
+    """
+    return max(30, int(b.build_sec_base * BUILD_TIME_MULT.get(int(target_level), 1)))
+
+
+# Множитель времени стройки по целевому уровню (для всех зданий).
+BUILD_TIME_MULT = {
+    1: 1,
+    2: 2,
+    3: 5,
+    4: 12,
+    5: 30,
+    6: 80,
+    7: 220,
+    8: 700,
+    9: 2000,
+    10: 6000,
+}
 
 
 def storage_cap(kleti_level: int) -> int:

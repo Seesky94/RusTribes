@@ -50,7 +50,8 @@ def pop_food_per_hour(levels: dict, debt: int = 0) -> float:
 def tax_gold_per_hour(levels: dict, debt: int = 0) -> float:
     """Оброк с населения + дань княжеского двора."""
     gorodishe = levels.get("gorodishe", {}).get("level", 0)
-    return population(levels, debt) * 0.02 * (1 + 0.1 * gorodishe) + gorodishe * 1.0
+    rate = config.TAX_BASE_RATE * (1 + config.TAX_GORODISHE_MULT * gorodishe)
+    return population(levels, debt) * rate + gorodishe * config.TAX_GORODISHE_FLAT
 
 
 def science_per_hour(levels: dict, learned: set | None = None) -> float:

@@ -86,7 +86,8 @@ async def main():
     time10 = build_time_sec(b10, 10)
     print(f"8. дровосек 10 ур: {cost10}, время {time10}с")
     assert cost10["wood"] < 3500, cost10
-    assert time10 < 7200, time10  # максимум ~2 часа на 10-й уровень
+    # Верхние уровни — в разы дольше: 10-й уровень — десятки часов, а не минуты.
+    assert 12 * 3600 < time10 < 7 * 86400, time10
     for lvl in range(2, 11):
         assert cost_for(b10, lvl - 1)["wood"] <= cost_for(b10, lvl)["wood"]
         assert build_time_sec(b10, lvl - 1) <= build_time_sec(b10, lvl)
