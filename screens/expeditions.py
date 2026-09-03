@@ -126,8 +126,8 @@ async def try_patrol(message, player, cx, cy):
     secs = min(secs, config.PATROL_MAX_TIME)
     ready = int(time.time()) + secs
     await db.start_patrol(player["vk_id"], cx, cy, ready)
-    await message.answer("👁 Патруль вышел к ({},{}), радиус {} клеток, {} локаций. Вернётся через {}.".format(
-        cx, cy, radius, locs, fmt_duration(secs)))
+    await message.answer("👁 Патруль вышел к ({},{}), радиус {} клеток. Вернётся через {}.".format(
+        cx, cy, radius, fmt_duration(secs)))
 
 
 def select_army(army, requested, include_support=True):

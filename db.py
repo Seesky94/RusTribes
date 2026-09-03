@@ -168,7 +168,10 @@ CREATE TABLE IF NOT EXISTS transfers (
     x INTEGER NOT NULL,
     y INTEGER NOT NULL,
     res_json TEXT NOT NULL,
-    ready_at INTEGER NOT NULL
+    ready_at INTEGER NOT NULL,
+    created_at INTEGER NOT NULL DEFAULT 0,
+    kind TEXT NOT NULL DEFAULT 'transfer',
+    army_json TEXT NOT NULL DEFAULT '{}'
 );
 """
 
@@ -509,6 +512,10 @@ async def init_db() -> None:
         trcols = {row[1] for row in await cur.fetchall()}
         if trcols and "created_at" not in trcols:
             await db.execute("ALTER TABLE transfers ADD COLUMN created_at INTEGER NOT NULL DEFAULT 0")
+        if trcols and "kind" not in trcols:
+            await db.execute("ALTER TABLE transfers ADD COLUMN kind TEXT NOT NULL DEFAULT 'transfer'")
+        if trcols and "army_json" not in trcols:
+            await db.execute("ALTER TABLE transfers ADD COLUMN army_json TEXT NOT NULL DEFAULT '{}'")
         cur = await db.execute("PRAGMA table_info(clans)")
         ccols = {row[1] for row in await cur.fetchall()}
         cur = await db.execute("PRAGMA table_info(clan_members)")
@@ -1693,6 +1700,17 @@ async def start_march(vk_id: int, x: int, y: int, army: dict, ready_at: int,
                 "army": dict(army), "ready_at": ready_at, "kind": kind}
 
 
+async def schedule_return(vk_id: int, x: int, y: int, army: dict, ready_at: int) -> None:
+    """Обратный марш: войско возвращается из (x,y) домой через время пути."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            "INSERT INTO marches (vk_id, x, y, army_json, ready_at, kind)"
+            " VALUES (?, ?, ?, ?, ?, 'return')",
+            (vk_id, x, y, json.dumps({s: c for s, c in army.items() if c}), ready_at),
+        )
+        await db.commit()
+
+
 async def create_siege(attacker_vk_id: int, target_vk_id: int, x: int, y: int, army: dict, started_at: int, ends_at: int, supplies: int = 100) -> int:
     async with aiosqlite.connect(DB_PATH) as db:
         cur = await db.execute(
@@ -1827,9 +1845,27 @@ async def apply_losses(vk_id: int, losses: dict) -> None:
 async def schedule_transfer(vk_from: int, x: int, y: int, res: dict, ready_at: int) -> int:
     async with aiosqlite.connect(DB_PATH) as db:
         cur = await db.execute(
-            "INSERT INTO transfers (vk_from, x, y, res_json, ready_at, created_at)"
-            " VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT INTO transfers (vk_from, x, y, res_json, ready_at, created_at, kind)"
+            " VALUES (?, ?, ?, ?, ?, ?, 'transfer')",
             (vk_from, x, y, json.dumps(res), ready_at, int(time.time())),
+        )
+        await db.commit()
+        return cur.lastrowid
+
+
+async def schedule_market_transport(vk_from: int, x: int, y: int, res: dict,
+                                    army: dict, ready_at: int) -> int:
+    """Доставка покупки с рынка: обозники с охраной везут товар обратно.
+
+    army — обозники и охрана, которые физически ушли из города (возвращаются
+    вместе с покупкой).
+    """
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute(
+            "INSERT INTO transfers (vk_from, x, y, res_json, ready_at, created_at, kind, army_json)"
+            " VALUES (?, ?, ?, ?, ?, ?, 'market', ?)",
+            (vk_from, x, y, json.dumps(res), ready_at, int(time.time()),
+             json.dumps({s: c for s, c in army.items() if c})),
         )
         await db.commit()
         return cur.lastrowid
@@ -1863,13 +1899,13 @@ async def get_transfers(vk_from: int) -> list:
 
 
 async def finish_transfers_due(now: int) -> list:
-    """Возвращает [{vk_from, x, y, res}] доставленных караванов.
+    """Возвращает [{vk_from, x, y, res, kind, army}] доставленных караванов.
     Атомарно: DELETE…RETURNING — каждый караван достаётся ровно одному вызову."""
     out = []
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
         cur = await db.execute(
-            "DELETE FROM transfers WHERE ready_at <= ? RETURNING vk_from, x, y, res_json", (now,)
+            "DELETE FROM transfers WHERE ready_at <= ? RETURNING vk_from, x, y, res_json, kind, army_json", (now,)
         )
         rows = await cur.fetchall()
         out = [{
@@ -1877,6 +1913,8 @@ async def finish_transfers_due(now: int) -> list:
             "x": r["x"],
             "y": r["y"],
             "res": json.loads(r["res_json"]),
+            "kind": r["kind"] if "kind" in r.keys() else "transfer",
+            "army": json.loads(r["army_json"] if "army_json" in r.keys() else "{}"),
         } for r in rows]
         await db.commit()
     return out

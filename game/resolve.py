@@ -15,6 +15,27 @@ from game.messaging import notify, notify_battle, notify_clan_members, _short_re
 from screens.common import RES_TITLES, RES_ORDER
 
 
+async def _schedule_returns(owner_armies, x: int, y: int) -> None:
+    """Войско возвращается из (x,y) домой через время пути.
+
+    owner_armies — список (vk_id, army). Вместо мгновенного возврата
+    назначается обратный марш, чтобы рать была в поле всё время пути.
+    """
+    from game import worldmap as _wm
+    for vk_id, army in owner_armies:
+        clean = {s: c for s, c in army.items() if c}
+        if not clean:
+            continue
+        p = await db.get_player(vk_id)
+        if not p:
+            continue
+        px = p["map_x"] if p["map_x"] is not None else 100
+        py = p["map_y"] if p["map_y"] is not None else 100
+        dur = _wm.travel_seconds(x, y, px, py,
+                                 config.MARCH_BASE_ATTACK, config.MARCH_PER_DIST_ATTACK)
+        await db.schedule_return(vk_id, x, y, clean, int(time.time()) + dur)
+
+
 async def station_garrison(march):
     city = await db.get_city_at(march["x"], march["y"])
     if city:
@@ -303,9 +324,7 @@ async def resolve_march(march):
         march["army"][slot] = max(0, march["army"].get(slot, 0) - loss)
     # Лучшая рать не возвращается домой: она обкладывает городище осадой.
     if not (kind == "siege" and report.get("won")):
-        for slot, count in march["army"].items():
-            if count:
-                await db.add_army(march["vk_id"], slot, count)
+        await _schedule_returns([(march["vk_id"], march["army"])], march["x"], march["y"])
     # Потери и лечение общей обороны уже равномерно разделены движком.
     for contingent in defender_contingents:
         owner = contingent["owner_vk_id"]
@@ -367,19 +386,17 @@ async def resolve_rally(rally):
         for slot, cnt in c["army"].items():
             combined[slot] = combined.get(slot, 0) + cnt
     if not target or int(target["vk_id"]) == int(rally["initiator"]):
-        for c in rally["contributions"]:
-            for slot, cnt in c["army"].items():
-                if cnt > 0:
-                    await db.add_army(c["vk"], slot, cnt)
-        await notify_clan_members(rally["clan_id"], "🏳 Ратный сбор у ({},{}) распущен — там некому дать бой. Войско вернулось домой.".format(
+        await _schedule_returns([(c["vk"], c["army"]) for c in rally["contributions"]],
+                                rally["x"], rally["y"])
+        await notify_clan_members(rally["clan_id"], "🏳 Ратный сбор у ({},{}) распущен — там некому дать бой. Войско возвращается домой.".format(
             rally["x"], rally["y"]))
         return
     combat, _ = split_army(combined)
     if not combat:
-        for c in rally["contributions"]:
-            for slot, cnt in c["army"].items():
-                if cnt > 0:
-                    await db.add_army(c["vk"], slot, cnt)
+        await _schedule_returns([(c["vk"], c["army"]) for c in rally["contributions"]],
+                                rally["x"], rally["y"])
+        await notify_clan_members(rally["clan_id"], "🏳 Ратный сбор у ({},{}) распущен — некому драться. Войско возвращается домой.".format(
+            rally["x"], rally["y"]))
         return
     learned = set()
     for c in rally["contributions"]:
@@ -424,10 +441,8 @@ async def resolve_rally(rally):
             owner["army"][slot] = max(0, owner["army"].get(slot, 0) - lost)
             if owner["army"].get(slot, 0) == 0:
                 owner["army"].pop(slot, None)
-    for c in rally["contributions"]:
-        for slot, cnt in c["army"].items():
-            if cnt > 0:
-                await db.add_army(c["vk"], slot, cnt)
+    await _schedule_returns([(c["vk"], c["army"]) for c in rally["contributions"]],
+                            rally["x"], rally["y"])
     # Добыча: каждому по доле войска; 10% с каждой доли — в казну братчины.
     total_tithe = {}
     if report.get("loot"):
@@ -462,8 +477,7 @@ async def handle_estate_capture_arrival(march):
     estate = await db.get_estate_at(march["x"], march["y"])
     player = await db.get_player(march["vk_id"])
     if not estate or not player:
-        for slot, count in march["army"].items():
-            await db.add_army(march["vk_id"], slot, count)
+        await _schedule_returns([(march["vk_id"], march["army"])], march["x"], march["y"])
         return
     from game.estates import CAPTURE_TIERS, resolve_player_capture, TYPE_BY_CODE, format_capture
     tier = CAPTURE_TIERS[min(2, max(0, estate.get("tier", 1) - 1))]
@@ -497,9 +511,7 @@ async def handle_estate_capture_arrival(march):
         else:
             report["won"] = False
             report["guard"] = max(report.get("guard", 0), 1)
-    for slot, count in march["army"].items():
-        if count:
-            await db.add_army(march["vk_id"], slot, count)
+    await _schedule_returns([(march["vk_id"], march["army"])], march["x"], march["y"])
     await notify(march["vk_id"], format_capture(report, TYPE_BY_CODE.get(estate.get("type"), type("T", (), {"title": "владение"})()).title))
     _title = TYPE_BY_CODE.get(estate.get("type"), type("T", (), {"title": "владение"})()).title
     _verdict = "захвачено" if report.get("won") else "не захвачено"

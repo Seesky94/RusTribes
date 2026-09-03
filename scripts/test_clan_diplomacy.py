@@ -135,9 +135,11 @@ async def main():
     text = " ".join(m.answers)
     assert "🔥 Война с братчиной: сила атаки ×1.15" in text, text
     # 4b. Во время войны захват владения вражеской братчины разрешён.
-    async with aiosqlite.connect(db.DB_PATH) as d:
-        await d.execute("DELETE FROM marches WHERE vk_id=?", (va,))
-        await d.commit()
+    # Рать вернулась из похода (обратный марш) — освобождаем войско.
+    for rm in await db.finish_marches_due(int(time.time()) + 10 ** 9):
+        for slot, cnt in rm["army"].items():
+            if cnt:
+                await db.add_army(rm["vk_id"], slot, cnt)
     m = Msg(va, "")
     await game_main.handle_estate_capture(m, game_main._as_dict(await db.get_player(va)), 25, 25, full=True)
     text = " ".join(m.answers)

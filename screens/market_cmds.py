@@ -50,11 +50,55 @@ async def handle_market_buy(message, player, args):
     if amount <= 0:
         await message.answer("Количество должно быть положительным.")
         return
+    order = await db.get_market_order(order_id)
+    if not order or int(order["seller_vk_id"]) == int(player["vk_id"]):
+        await message.answer("Лот недоступен или это твой лот.")
+        return
+    amount = min(amount, order["remaining"])
+    # Доставка: обозники (вместимость 50) + охрана до 10% войска.
+    army = await db.get_army(player["vk_id"])
+    busy = await db.get_army_busy(player["vk_id"])
+    free = {s: max(0, army.get(s, 0) - busy.get(s, 0)) for s in army}
+    carriers_needed = max(1, -(-amount // 50))
+    free_carriers = int(free.get("carrier", 0))
+    if free_carriers < carriers_needed:
+        await message.answer(
+            "Для доставки {} ед. нужно {} обозников (вместимость 50). Сейчас свободно {} — найми ещё.".format(
+                amount, carriers_needed, free_carriers))
+        return
+    from game.units import UNIT_BY_CODE
+    escort = {}
+    pool = int(0.10 * sum(free.get(s, 0) for s in free if s != "carrier"))
+    for slot in ("melee", "cavalry", "ranged"):
+        take = min(free.get(slot, 0), pool)
+        if take > 0:
+            escort[slot] = take
+            pool -= take
+    seller = await db.get_player(int(order["seller_vk_id"]))
+    if not seller:
+        await message.answer("Продавец исчез из этого мира.")
+        return
     ok, total, seller_id = await db.buy_market_order(player["vk_id"], order_id, amount)
     if not ok:
         await message.answer("Лот недоступен, это твой лот или не хватает золота.")
         return
-    await message.answer("✅ Куплено: {} единиц. Списано {} золота.".format(amount, total))
+    sent = {"carrier": carriers_needed}
+    sent.update(escort)
+    for slot, cnt in sent.items():
+        await db.add_army(player["vk_id"], slot, -cnt)
+    from game import worldmap
+    seller_x = seller["map_x"] if seller["map_x"] is not None else 100
+    seller_y = seller["map_y"] if seller["map_y"] is not None else 100
+    one_way = worldmap.travel_seconds(player["map_x"], player["map_y"], seller_x, seller_y,
+                                      config.MARCH_BASE_ATTACK, config.MARCH_PER_DIST_ATTACK)
+    await db.schedule_market_transport(player["vk_id"], seller_x, seller_y,
+                                       {order["resource"]: amount}, sent,
+                                       int(time.time()) + 2 * one_way)
+    names = {"wood": "дерево", "grain": "еда", "stone": "камень",
+             "iron": "железо", "gold": "золото", "silver": "серебро"}
+    await message.answer(
+        "✅ Куплено: {} ед. ({} золота). Обоз с охраной вышел за товаром — доставка через {}.".format(
+            amount, total, fmt_duration(2 * one_way)))
     await send_market_menu(message, player)
 
 

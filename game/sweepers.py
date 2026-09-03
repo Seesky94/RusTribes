@@ -395,6 +395,14 @@ async def march_sweeper():
                             await db.add_army(march["vk_id"], slot, count)
                 elif march.get("kind") == "estate_capture":
                     await handle_estate_capture_arrival(march)
+                elif march.get("kind") == "return":
+                    for slot, count in march["army"].items():
+                        if count:
+                            await db.add_army(march["vk_id"], slot, count)
+                    await notify(march["vk_id"],
+                                 "🏠 Рать вернулась из похода ({};{}): ".format(march["x"], march["y"]) +
+                                 ", ".join("{} ×{}".format(UNIT_BY_CODE[c].title if UNIT_BY_CODE.get(c) else c, n)
+                                           for c, n in march["army"].items() if n) or "войска не было")
                 else:
                     await resolve_march(march)
         except asyncio.CancelledError:
@@ -446,10 +454,22 @@ async def transfer_sweeper():
         try:
             await asyncio.sleep(10)
             for item in await db.finish_transfers_due(int(time.time())):
-                target = await db.get_city_at(item["x"], item["y"])
-                if target:
-                    await db.apply_loot(target["vk_id"], item["res"])
-                    await notify(item["vk_from"], "🐎 Караван доставлен.")
+                if item.get("kind") == "market":
+                    # Доставка покупки с рынка: товар и обоз с охраной вернулись.
+                    await db.apply_loot(item["vk_from"], item["res"])
+                    for slot, count in (item.get("army") or {}).items():
+                        if count:
+                            await db.add_army(item["vk_from"], slot, count)
+                    got = ", ".join("{} +{}".format(
+                        {"wood": "дерево", "grain": "еда", "stone": "камень",
+                         "iron": "железо", "gold": "золото", "silver": "серебро"}.get(r, r), v)
+                        for r, v in item["res"].items())
+                    await notify(item["vk_from"], "🛒 Обоз с покупкой прибыл: {}.".format(got))
+                else:
+                    target = await db.get_city_at(item["x"], item["y"])
+                    if target:
+                        await db.apply_loot(target["vk_id"], item["res"])
+                        await notify(item["vk_from"], "🐎 Караван доставлен.")
         except asyncio.CancelledError:
             raise
         except Exception as exc:
