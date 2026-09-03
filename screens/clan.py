@@ -27,7 +27,7 @@ def kb_clan_main(role):
     if role in ("leader", "officer"):
         kb.row().add(Text("✉️ Пригласить")).add(Text("🛡 Назначить")).add(Text("🚫 Исключить"))
     if role == "leader":
-        kb.row().add(Text("💥 Распустить"))
+        kb.row().add(Text("💥 Распустить")).add(Text("✏️ Переименовать братчину"))
     kb.row().add(Text("Назад"))
     return kb
 
@@ -473,6 +473,28 @@ async def handle_clan_disband(message, player, clan, sub):
     await send_clan_menu(message, player)
 
 
+async def handle_clan_rename(message, player, clan, name):
+    """Переименование братчины (бесплатно, только глава)."""
+    if _clan_role(clan) != "leader":
+        await message.answer("Переименовать братчину может только глава.")
+        return
+    name = (name or "").strip()
+    if not name:
+        await message.answer("Напиши: «братчина переименовать <название>».")
+        return
+    if len(name) > 40:
+        await message.answer("Название должно быть не длиннее 40 символов.")
+        return
+    existing = await db.get_clan_by_name_ci(name)
+    if existing and int(existing["id"]) != int(clan["id"]):
+        await message.answer("Братчина с таким названием уже существует.")
+        return
+    old_name = clan["name"]
+    await db.rename_clan(clan["id"], name)
+    await notify_clan_members(clan["id"], "✏️ Братчина «{}» переименована в «{}».".format(old_name, name))
+    await send_clan_menu(message, player, await db.get_clan(clan["id"]))
+
+
 async def _try_create_clan(message, player, name):
     name = (name or "").strip()
     if not name or len(name) > 40:
@@ -547,6 +569,10 @@ async def handle_clan(message, player, raw):
         await handle_clan_kick(message, player, clan, sub)
     elif sub.startswith("распустить"):
         await handle_clan_disband(message, player, clan, sub)
+    elif sub.startswith("переименовать"):
+        m = re.match(r"^\s*(?:братчина\s+)?переименовать\s+(.+?)\s*$", raw, flags=re.IGNORECASE)
+        name = m.group(1).strip() if m else ""
+        await handle_clan_rename(message, player, clan, name)
     elif sub.startswith("сбор") or sub in ("вступить войском", "создать сбор", "отменить сбор"):
         await handle_rally(message, player, command)
     elif sub in ("предложить союз",):

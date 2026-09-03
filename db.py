@@ -1837,6 +1837,13 @@ async def get_clan_by_name(name: str):
         return await cur.fetchone()
 
 
+async def rename_clan(clan_id: int, name: str) -> None:
+    """Переименование братчины (глава)."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute("UPDATE clans SET name = ? WHERE id = ?", (name, clan_id))
+        await db.commit()
+
+
 async def get_clan(clan_id: int):
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
