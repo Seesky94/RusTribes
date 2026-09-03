@@ -175,6 +175,18 @@ def spy_resistance(learned: set) -> float:
     return 0.75 if "sledopyt" in learned else 1.0
 
 
+def spy_spread(antispy_level: int, learned: set) -> float:
+    """Разброс шпионского доклада: чем выше Тайная служба, тем грубее доклад.
+
+    «Ясновидение» у лазутчика вдвое сужает разброс, но точность невозможна,
+    пока чужая служба настороже.
+    """
+    spread = min(0.40, 0.10 + 0.05 * max(0, antispy_level))
+    if "yasnoglazie" in learned:
+        spread *= 0.5
+    return spread
+
+
 def sell_gain_multiplier(learned: set) -> float:
     return 1.20 if "pribyl" in learned else 1.0
 

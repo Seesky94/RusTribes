@@ -271,10 +271,22 @@ async def spy_sweeper():
                 army = await db.get_army(target["vk_id"])
                 from game.estates import attack_power
                 from game.raids import defense_power
+                from game.sciences import spy_spread
                 atk = attack_power(army, learned)
                 defense = defense_power(army, tlevels.get("chastokol", {}).get("level", 0), learned=learned)
-                unit_lines = ["  • {}: {}".format(UNIT_BY_CODE.get(slot).title if UNIT_BY_CODE.get(slot) else slot, count)
-                              for slot, count in army.items() if count]
+                # Если Тайная служба настороже — доклад примерный (реальный разброс).
+                if anti:
+                    spread = spy_spread(anti, spy_learned)
+                    spy_army = {s: max(1, round(c * random.uniform(1 - spread, 1 + spread)))
+                                for s, c in army.items() if c}
+                    atk = attack_power(spy_army, learned)
+                    defense = defense_power(spy_army, tlevels.get("chastokol", {}).get("level", 0), learned=learned)
+                else:
+                    spy_army = {s: c for s, c in army.items() if c}
+                unit_lines = ["  • {}: {}{}".format(
+                    UNIT_BY_CODE.get(slot).title if UNIT_BY_CODE.get(slot) else slot,
+                    "~" if anti else "", count)
+                    for slot, count in spy_army.items()]
                 granaries = int(storage_cap(tlevels.get("kleti", {}).get("level", 0)) * storage_multiplier(learned))
                 town_level = tlevels.get("gorodishe", {}).get("level", 0)
                 lines = ["🕵 Лазутчики вернулись с ({},{}):".format(x, y),
@@ -282,7 +294,7 @@ async def spy_sweeper():
                                                     target["name"], target["nation"]),
                          "🏛 Городище: ур. {}".format(town_level),
                          "⚔ Войско по родам:", *unit_lines,
-                         "⚔ Всего: {} (атака ~{}, оборона ~{})".format(sum(army.values()), atk, round(defense)),
+                         "⚔ Всего: {} (атака ~{}, оборона ~{})".format(sum(spy_army.values()), atk, round(defense)),
                          "🌾 Амбары: {}".format(granaries)]
                 if anti:
                     lines.append("🗝 Тайная служба противника настороже (ур. {}) — отчёт примерный.".format(anti))
@@ -594,6 +606,29 @@ async def _fire_event(vk_id, now):
                      "Охрана — примерно {} воинов.\n"
                      "Пока он не ушёл, можешь отправить конницу: «караван разграбить».".format(guards),
                      keyboard=kb.get_json())
+    elif ev.code == "strannik":
+        give_res = random.choice(["wood", "stone"])
+        get_res = random.choice(["iron", "grain"])
+        give_amt = random.randint(80, 160)
+        get_amt = random.randint(60, 130)
+        data = {"give": {give_res: give_amt}, "get": {get_res: get_amt}}
+        await db.set_pending_event(vk_id, "strannik", now + config.EVENT_CHOICE_WINDOW_SEC, data)
+        kb = Keyboard(inline=True)
+        kb.row().add(Text("🤝 Принять обмен")).row().add(Text("🚶 Отказаться"))
+        await notify(vk_id,
+                     "🧑‍🦯 Странник у костра предлагает обмен: отдай {} {}, получишь {} {}.\n"
+                     "«обмен принять» или «обмен отказаться».".format(
+                         give_amt, RES_TITLES[give_res], get_amt, RES_TITLES[get_res]),
+                     keyboard=kb.get_json())
+    elif ev.code == "dan":
+        gold = random.randint(120, 300)
+        await db.set_pending_event(vk_id, "dan", now + config.EVENT_CHOICE_WINDOW_SEC, {"gold": gold})
+        kb = Keyboard(inline=True)
+        kb.row().add(Text("💰 Дать дань")).row().add(Text("🚫 Прогнать ватагу"))
+        await notify(vk_id,
+                     "⚔ Ватага разбойников встала у ворот и требует дань — {} золота.\n"
+                     "«дать дань» или «прогнать ватагу».".format(gold),
+                     keyboard=kb.get_json())
     else:
         text, changes, silver, sp = apply_event(ev.code, player, kleti)
         if text:
@@ -626,6 +661,9 @@ async def event_sweeper():
             expired = await db.cleanup_expired_caravans(now)
             if expired:
                 log.info("event_sweeper: %s караванов ушли неразграбленными", expired)
+            expired_choices = await db.cleanup_expired_pending_events(now)
+            if expired_choices:
+                log.info("event_sweeper: %s событий с выбором истекли", expired_choices)
         except asyncio.CancelledError:
             raise
         except Exception as exc:

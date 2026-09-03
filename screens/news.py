@@ -6,8 +6,6 @@ from vkbottle import Keyboard, Text
 
 import db
 
-from screens.common import kb_menu
-
 
 async def send_notifications_menu(message, player):
     history = await db.get_history(player["vk_id"])
@@ -37,8 +35,10 @@ async def send_notifications_menu(message, player):
         lines.append("Пока пусто: впереди славные дела.")
     if unread:
         lines.append("\n🔔 Непрочитанных: {}".format(unread))
+    kb = Keyboard()
+    kb.row().add(Text("🧹 Очистить известия")).row().add(Text("Назад"))
     await db.mark_notifications_read(player["vk_id"])
-    await message.answer("\n".join(lines), keyboard=kb_menu())
+    await message.answer("\n".join(lines), keyboard=kb.get_json())
     # Важно: выставляем собственное меню, иначе «Назад» (например, после просмотра
     # полного отчёта — menu осталось history:N) зацикливалось на самих «Вестях».
     await db.set_menu(player["vk_id"], "notifications")

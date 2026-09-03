@@ -6,6 +6,7 @@
 
 import logging
 import os
+import time
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
@@ -14,6 +15,10 @@ from vkbottle import Bot
 
 load_dotenv()
 os.makedirs("logs", exist_ok=True)
+
+# Версия бота и момент старта (для «Технического»).
+VERSION = "0.10.0"
+STARTED_AT = time.time()
 # Ротация лога: 5 МБ × 3 файла — чтобы logs/bot.log не рос бесконечно на сервере.
 _handler = RotatingFileHandler("logs/bot.log", maxBytes=5 * 1024 * 1024,
                                backupCount=3, encoding="utf-8")

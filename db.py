@@ -282,6 +282,15 @@ CREATE TABLE IF NOT EXISTS caravan_raids (
 );
 """
 
+_CREATE_EVENT_PENDING = """
+CREATE TABLE IF NOT EXISTS event_pending (
+    vk_id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL,
+    expires_at INTEGER NOT NULL,
+    data_json TEXT NOT NULL
+);
+"""
+
 _CREATE_TREASURY_LOG = """
 CREATE TABLE IF NOT EXISTS clan_treasury_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -402,6 +411,7 @@ async def init_db() -> None:
         await db.execute(_CREATE_CLAN_PENDING)
         await db.execute(_CREATE_EVENT_LOG)
         await db.execute(_CREATE_CARAVAN_RAIDS)
+        await db.execute(_CREATE_EVENT_PENDING)
         await db.execute(_CREATE_TREASURY_LOG)
         await db.execute(_CREATE_PATROLS)
         await db.execute(_CREATE_DISCOVERIES)
@@ -495,6 +505,10 @@ async def init_db() -> None:
             await db.execute(
                 "ALTER TABLE battle_history ADD COLUMN full_text TEXT NOT NULL DEFAULT ''"
             )
+        cur = await db.execute("PRAGMA table_info(transfers)")
+        trcols = {row[1] for row in await cur.fetchall()}
+        if trcols and "created_at" not in trcols:
+            await db.execute("ALTER TABLE transfers ADD COLUMN created_at INTEGER NOT NULL DEFAULT 0")
         cur = await db.execute("PRAGMA table_info(clans)")
         ccols = {row[1] for row in await cur.fetchall()}
         cur = await db.execute("PRAGMA table_info(clan_members)")
@@ -1195,7 +1209,12 @@ async def get_market_orders(resource: str | None = None) -> list:
 
 
 async def create_market_order(vk_id: int, resource: str, amount: int, price: int) -> int:
+    import config as _cfg
     async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute("SELECT COUNT(*) FROM market_orders WHERE seller_vk_id = ? AND remaining > 0", (vk_id,))
+        row = await cur.fetchone()
+        if (row[0] or 0) >= _cfg.MARKET_MAX_LOTS:
+            return -1
         cur = await db.execute(f"UPDATE players SET {resource} = {resource} - ? WHERE vk_id = ? AND {resource} >= ?", (amount, vk_id, amount))
         if cur.rowcount == 0:
             await db.rollback()
@@ -1808,12 +1827,23 @@ async def apply_losses(vk_id: int, losses: dict) -> None:
 async def schedule_transfer(vk_from: int, x: int, y: int, res: dict, ready_at: int) -> int:
     async with aiosqlite.connect(DB_PATH) as db:
         cur = await db.execute(
-            "INSERT INTO transfers (vk_from, x, y, res_json, ready_at)"
-            " VALUES (?, ?, ?, ?, ?)",
-            (vk_from, x, y, json.dumps(res), ready_at),
+            "INSERT INTO transfers (vk_from, x, y, res_json, ready_at, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
+            (vk_from, x, y, json.dumps(res), ready_at, int(time.time())),
         )
         await db.commit()
         return cur.lastrowid
+
+
+async def count_recent_transfers(vk_from: int, window_sec: int = 24 * 3600) -> int:
+    """Сколько караванов игрок отправил за последние сутки."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute(
+            "SELECT COUNT(*) FROM transfers WHERE vk_from = ? AND created_at >= ?",
+            (vk_from, int(time.time()) - window_sec),
+        )
+        row = await cur.fetchone()
+        return row[0] or 0
 
 
 async def get_transfers(vk_from: int) -> list:
@@ -2095,6 +2125,39 @@ async def cleanup_expired_caravans(now: int) -> int:
     """Караваны, не разграбленные в срок, уходят мимо."""
     async with aiosqlite.connect(DB_PATH) as db:
         cur = await db.execute("DELETE FROM caravan_raids WHERE expires_at < ?", (now,))
+        await db.commit()
+        return cur.rowcount or 0
+
+
+# --- События с выбором игрока ---
+
+
+async def set_pending_event(vk_id: int, kind: str, expires_at: int, data: dict) -> None:
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            "INSERT OR REPLACE INTO event_pending (vk_id, kind, expires_at, data_json)"
+            " VALUES (?, ?, ?, ?)",
+            (vk_id, kind, expires_at, json.dumps(data, ensure_ascii=False)),
+        )
+        await db.commit()
+
+
+async def get_pending_event(vk_id: int):
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute("SELECT * FROM event_pending WHERE vk_id = ?", (vk_id,))
+        return await cur.fetchone()
+
+
+async def remove_pending_event(vk_id: int) -> None:
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute("DELETE FROM event_pending WHERE vk_id = ?", (vk_id,))
+        await db.commit()
+
+
+async def cleanup_expired_pending_events(now: int) -> int:
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute("DELETE FROM event_pending WHERE expires_at < ?", (now,))
         await db.commit()
         return cur.rowcount or 0
 

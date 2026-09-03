@@ -61,6 +61,14 @@ async def send_profile(message, player):
     lines.append("⚔ Войско: {} | 🛡 Оборона: {} | 🏞 Владений: {}".format(sum(army.values()), round(defense), len(estates)))
     lines.append("👥 Население: {}/{} | 🌾 Амбары: {}".format(pop, tick.population_capacity(levels), capacity))
     lines.append("📖 Знаний: {}/{}".format(len(learned), len(SCIENCES)))
+    research = await db.get_research(player["vk_id"])
+    if research:
+        from screens.common import fmt_duration
+        from game.sciences import SCIENCE_BY_CODE
+        _sci = SCIENCE_BY_CODE.get(research["code"])
+        _left = max(0, int(research["ready_at"]) - int(__import__("time").time()))
+        lines.append("📜 Изучается: {} — осталось {}".format(
+            _sci.title if _sci else research["code"], fmt_duration(_left)))
     if artefacts:
         lines.append("🧿 Артефакты:")
         from game.artefacts import ARTEFACT_BY_CODE

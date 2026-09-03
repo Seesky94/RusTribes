@@ -82,6 +82,49 @@ ACHIEVEMENTS = [
     },
     {
         "code": "velikiy_knyaz", "title": "Великий князь", "desc": "Достичь чина Великого князя",
-        "check": lambda s, p, lv, ar, sc, es: s["rating"] >= 18000,
+        "check": lambda s, p, lv, ar, sc, es: s["rating"] >= 45000,
+    },
+    # --- Дальние рубежи ---
+    {
+        "code": "sotnik", "title": "Сотник", "desc": "50 побед в PvP",
+        "check": lambda s, p, lv, ar, sc, es: s["wins"] >= 50,
+    },
+    {
+        "code": "geroy", "title": "Герой", "desc": "100 побед в PvP",
+        "check": lambda s, p, lv, ar, sc, es: s["wins"] >= 100,
+    },
+    {
+        "code": "bolshaya_rat", "title": "Большая рать", "desc": "500 воинов в войске",
+        "check": lambda s, p, lv, ar, sc, es: sum(ar.values()) >= 500,
+    },
+    {
+        "code": "nesmetnaya_rat", "title": "Несметная рать", "desc": "1000 воинов в войске",
+        "check": lambda s, p, lv, ar, sc, es: sum(ar.values()) >= 1000,
+    },
+    {
+        "code": "knizhnik", "title": "Книжник", "desc": "1000 очков науки",
+        "check": lambda s, p, lv, ar, sc, es: p["science_points"] >= 1000,
+    },
+    {
+        "code": "krez", "title": "Крез", "desc": "Сумма казны 150000",
+        "check": lambda s, p, lv, ar, sc, es: (
+            p["gold"] + p["wood"] + p["grain"] + p["stone"] + p["iron"] >= 150000
+        ),
+    },
+    {
+        "code": "votchinnik", "title": "Вотчинник", "desc": "10 внешних владений",
+        "check": lambda s, p, lv, ar, sc, es: es >= 10,
+    },
+    {
+        "code": "letopisec_kurganov", "title": "Летописец курганов", "desc": "50 экспедиций к курганам",
+        "check": lambda s, p, lv, ar, sc, es: s["expeditions"] >= 50,
+    },
+    {
+        "code": "kupec", "title": "Купец", "desc": "100 операций на рынке",
+        "check": lambda s, p, lv, ar, sc, es: s.get("market_trades", 0) >= 100,
+    },
+    {
+        "code": "nepristupny", "title": "Неприступный", "desc": "500 воинов в гарнизонах",
+        "check": lambda s, p, lv, ar, sc, es: s.get("garrison_total", 0) >= 500,
     },
 ]

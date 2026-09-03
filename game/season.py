@@ -28,6 +28,11 @@ def resource_multiplier(res: str) -> float:
     return season_multipliers().get(res, 1.0)
 
 
+def march_multiplier() -> float:
+    """Зимой походы идут медленнее (+15% ко времени пути)."""
+    return 1.15 if current_season_key() == "winter" else 1.0
+
+
 def describe() -> str:
     s = SEASONS[current_season_key()]
     ru = {"grain": "еда", "wood": "дерево", "stone": "камень",

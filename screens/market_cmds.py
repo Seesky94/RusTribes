@@ -32,6 +32,9 @@ async def handle_market_sell(message, player, args):
             RES_TITLES[resource], cap))
         return
     order_id = await db.create_market_order(player["vk_id"], resource, amount, price)
+    if order_id == -1:
+        await message.answer("У тебя уже выставлено максимум лотов ({}) — сними старые: «рынок снять <номер>».".format(config.MARKET_MAX_LOTS))
+        return
     if not order_id:
         await message.answer("Недостаточно ресурса для выставления лота.")
         return
@@ -117,6 +120,9 @@ async def try_transfer(message, player, parts):
     amount = int(parts[4])
     if amount <= 0:
         await message.answer("Количество должно быть положительным.")
+        return
+    if await db.count_recent_transfers(player["vk_id"]) >= config.TRANSFER_MAX_PER_DAY:
+        await message.answer("Много караванов за сутки (максимум {}). Повтори позже.".format(config.TRANSFER_MAX_PER_DAY))
         return
     target = await db.get_city_at(x, y)
     if not target:

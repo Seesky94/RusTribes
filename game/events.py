@@ -22,6 +22,8 @@ EVENTS = [
     Event("old_tools", "Забытая кузня", 10),
     Event("hunters", "Удачная охота", 12),
     Event("caravan", "Купеческий караван", 18),
+    Event("strannik", "Странник", 12),
+    Event("dan", "Ватага у ворот", 12),
     # --- Отрицательные ---
     Event("hail", "Град", 14),
     Event("thieves", "Ночные воры", 12),
@@ -136,7 +138,7 @@ def apply_event(event_code: str, player, kleti_level: int) -> tuple:
                 text = "🤒 Мор едва коснулся города — отделались молитвами."
     elif event_code == "quiet":
         text = "🌤 День прошёл тихо: к вечеру над городищем стоял покой."
-    elif event_code == "caravan":
+    elif event_code in ("caravan", "strannik", "dan"):
         return None, {}, 0, 0
     else:
         return None, {}, 0, 0

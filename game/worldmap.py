@@ -220,11 +220,12 @@ def path_multiplier(x0: int, y0: int, x1: int, y1: int, samples: int = 8) -> flo
 def travel_seconds(x0: int, y0: int, x1: int, y1: int,
                    base: int, per_dist: int, speed_mult: float = 1.0) -> int:
     """Время пути: базовое время старта плюс цена каждой пройденной клетки."""
+    from game.season import march_multiplier as _season_march
     d = distance(x0, y0, x1, y1)
     terr = path_multiplier(x0, y0, x1, y1)
     # Одна клетка — отдельный участок пути. Дистанция не может исчезнуть
     # из формулы даже при коротком маршруте или одинаковом базовом времени.
-    return max(30, int((base + max(0, d) * per_dist * terr) * speed_mult))
+    return max(30, int((base + max(0, d) * per_dist * terr) * speed_mult * _season_march()))
 
 
 def movement_seconds(x0: int, y0: int, x1: int, y1: int,

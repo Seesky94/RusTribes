@@ -1,13 +1,17 @@
 """Атомарность finish_transfers_due и pop_due_raids: два конкурентных вызова
 забирают каждую строку ровно один раз (DELETE…RETURNING)."""
 import asyncio
+import os
 import sys
+import tempfile
 import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import db
+
+db.DB_PATH = os.path.join(tempfile.mkdtemp(), "test_atomic.db")
 
 
 async def _clean():
@@ -18,6 +22,7 @@ async def _clean():
 
 
 async def main():
+    await db.init_db()
     await _clean()
 
     # Караваны: 3 строки, два конкурентных вызова.

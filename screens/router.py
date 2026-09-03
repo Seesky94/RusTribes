@@ -34,6 +34,7 @@ from screens.achievements import send_achievements_menu
 from screens.market import send_market_menu
 from screens.science import send_science_menu, send_science_group_menu
 from screens.caravan import handle_caravan_raid
+from screens.events_actions import handle_strannik, handle_dan
 from screens.tasks import send_tasks_menu
 from screens.scrolls import send_scrolls_menu, try_buy_scroll
 from screens.construction import (
@@ -298,11 +299,16 @@ async def handle_navigation_command(message, player, command):
         await db.set_menu(player["vk_id"], "settings")
         return True
     if command == "техническое":
+        from runtime import VERSION, STARTED_AT
+        from screens.common import fmt_duration
+        uptime = fmt_duration(max(0, int(__import__("time").time() - STARTED_AT)))
         await message.answer(
             "🛠 Техническое\n\n"
-            "Ваш ID: {}\n\n"
+            "Ваш ID: {}\n"
+            "Версия: {}\n"
+            "Аптайм бота: {}\n\n"
             "ID нужен, чтобы глава братчины мог пригласить тебя:\n"
-            "«братчина пригласить <ID>».".format(player["vk_id"]),
+            "«братчина пригласить <ID>».".format(player["vk_id"], VERSION, uptime),
             keyboard=kb_settings())
         return True
     if command == "начать заново подтвердить":
@@ -552,6 +558,23 @@ async def route_message(message):
     if command == "караван разграбить":
         if player:
             await handle_caravan_raid(message, player)
+        return
+    # Интерактивные события: обмен со странником, дань ватаге.
+    if command in ("обмен принять", "обмен отказаться"):
+        if player:
+            await handle_strannik(message, player, command == "обмен принять")
+        return
+    if command in ("дать дань", "прогнать ватагу"):
+        if player:
+            await handle_dan(message, player, command == "дать дань")
+        return
+    # Очистка известий («Вести»).
+    if command == "очистить вести":
+        if player:
+            await db.clear_notifications(vk_id)
+            kb = Keyboard().row().add(Text("Назад")).get_json()
+            await message.answer("🧹 Известия очищены.", keyboard=kb)
+            await db.set_menu(vk_id, "notifications")
         return
     # Имя братчины вводится отдельным сообщением после кнопки «Создать братчину».
     if player.get("menu") in ("clan:create", "input:clan_name"):
