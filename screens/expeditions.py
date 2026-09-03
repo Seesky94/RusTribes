@@ -4,6 +4,7 @@
 поэтому вынесен в отдельный модуль без зависимостей от main.
 """
 
+import random
 import time
 
 import config
@@ -64,14 +65,16 @@ async def build_scout_report(vk_id, x, y):
     stockade = tlevels.get("chastokol", {}).get("level", 0)
     lines.append("🛡 Укрепления: Частокол ур. {}".format(stockade))
     army = await db.get_army(city["vk_id"])
-    # Приблизительный доклад: отклонение ±30% по каждому роду.
-    import random
+    # Приблизительный доклад: разброс ±30% по каждому роду.
+    # «Ясновидение» сужает разброс до ±10%, но точное число невозможно никогда.
+    from game.sciences import scout_spread
+    spread = scout_spread(await db.get_sciences(vk_id))
     approx_lines = []
     total_approx = 0
     for slot, count in army.items():
         if not count:
             continue
-        guess = max(1, round(count * random.uniform(0.7, 1.3)))
+        guess = max(1, round(count * random.uniform(1 - spread, 1 + spread)))
         approx_lines.append("  • {}: ~{}".format(UNIT_BY_CODE.get(slot).title if UNIT_BY_CODE.get(slot) else slot, guess))
         total_approx += guess
     if approx_lines:
@@ -87,7 +90,7 @@ async def build_scout_report(vk_id, x, y):
         if int(g.get("owner_vk_id")) != int(city["vk_id"]):
             help_units += sum(g.get("army", {}).values())
     if help_units:
-        lines.append("🛡 Подмога: ~{} воинов извне".format(max(1, round(help_units * random.uniform(0.7, 1.3)))))
+        lines.append("🛡 Подмога: ~{} воинов извне".format(max(1, round(help_units * random.uniform(1 - spread, 1 + spread)))))
     wealth = sum(city.get(k, 0) for k in ("gold", "wood", "grain", "stone", "iron"))
     tier = "богато" if wealth >= 6000 else ("средне" if wealth >= 1500 else "бедно")
     lines.append("Амбары: {}".format(tier))

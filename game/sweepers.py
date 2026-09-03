@@ -258,20 +258,23 @@ async def spy_sweeper():
                     await notify(vk_id, "🕵 Лазутчики вернулись с ({},{}): там глушь — жилья нет.".format(x, y))
                     continue
                 tlevels = await db.get_levels(target["vk_id"])
+                learned = await db.get_sciences(target["vk_id"])
+                from game.sciences import antispy_multiplier, spy_resistance, storage_multiplier
+                spy_learned = await db.get_sciences(vk_id)
                 anti = tlevels.get("antispy_guild", {}).get("level", 0)
-                if anti and random.random() < antispy_catch_chance(anti):
+                catch_chance = antispy_catch_chance(anti) * antispy_multiplier(learned) * spy_resistance(spy_learned)
+                if anti and random.random() < catch_chance:
                     await notify(vk_id, "🕵 Лазутчики не вернулись с ({},{}): их перехватила Тайная служба противника.".format(x, y))
                     await notify(target["vk_id"], "🗝 Твоя Тайная служба поймала чужих лазутчиков у ({},{}).".format(x, y))
                     continue
                 army = await db.get_army(target["vk_id"])
-                learned = await db.get_sciences(target["vk_id"])
                 from game.estates import attack_power
                 from game.raids import defense_power
                 atk = attack_power(army, learned)
                 defense = defense_power(army, tlevels.get("chastokol", {}).get("level", 0), learned=learned)
                 unit_lines = ["  • {}: {}".format(UNIT_BY_CODE.get(slot).title if UNIT_BY_CODE.get(slot) else slot, count)
                               for slot, count in army.items() if count]
-                granaries = storage_cap(tlevels.get("kleti", {}).get("level", 0))
+                granaries = int(storage_cap(tlevels.get("kleti", {}).get("level", 0)) * storage_multiplier(learned))
                 town_level = tlevels.get("gorodishe", {}).get("level", 0)
                 lines = ["🕵 Лазутчики вернулись с ({},{}):".format(x, y),
                          "🏰 «{}» — {}: {}".format(target["city_name"] or "Городище",

@@ -47,17 +47,23 @@ TIER_BY_N = {i + 1: t for i, t in enumerate(CAPTURE_TIERS)}
 
 
 def attack_power(army: dict, learned: set | None = None, artefact_attack: float = 1.0) -> float:
-    from game.sciences import attack_multiplier
+    from game.sciences import attack_multiplier, cavalry_attack_multiplier
 
     power = 0.0
+    cav_power = 0.0
     for code, cnt in army.items():
         u = UNIT_BY_CODE.get(code)
         if u is None or u.attack is None or cnt <= 0:
             continue
         avg = (u.attack[0] + u.attack[1]) / 2
-        power += avg * cnt * (u.health / 10)
+        p = avg * cnt * (u.health / 10)
+        power += p
+        if code == "cavalry":
+            cav_power += p
     if learned:
-        power *= attack_multiplier(learned)
+        base = attack_multiplier(learned)
+        # «Коневодство» усиливает конницу сверх общей прибавки.
+        power = power * base + cav_power * base * (cavalry_attack_multiplier(learned) - 1.0)
     power *= artefact_attack
     return round(power)
 

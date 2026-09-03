@@ -17,7 +17,7 @@ from game import tick
 from game import quests
 from game.buildings import BUILDING_BY_CODE, BUILDING_BY_TITLE, CATEGORIES
 from game.nations import NATIONS
-from game.sciences import SCIENCES
+from game.sciences import SCIENCES, SCIENCE_GROUPS
 from game.units import UNIT_BY_CODE, UNITS
 from screens.commands import norm, MENU_ALIASES, TOP_LEVEL_COMMANDS, INFO_TEXT
 from screens.common import (
@@ -32,7 +32,7 @@ from screens.quests import send_quests_menu
 from screens.news import send_notifications_menu, send_history_entry
 from screens.achievements import send_achievements_menu
 from screens.market import send_market_menu
-from screens.science import send_science_menu
+from screens.science import send_science_menu, send_science_group_menu
 from screens.tasks import send_tasks_menu
 from screens.scrolls import send_scrolls_menu, try_buy_scroll
 from screens.construction import (
@@ -175,7 +175,13 @@ async def handle_navigation_command(message, player, command):
         elif menu.startswith("history:"):
             # Полный отчёт записи: назад к «Вестям».
             await send_notifications_menu(message, player)
-        elif menu in ("army", "research", "market", "estates", "tasks"):
+        elif menu == "research":
+            # Разделы исследований: назад на главный экран.
+            await show_main_menu(message, player)
+        elif menu.startswith("research:"):
+            # Раздел исследований: назад к списку разделов.
+            await send_science_menu(message, player)
+        elif menu in ("army", "market", "estates", "tasks"):
             await show_main_menu(message, player)
         elif menu == "settings":
             # Настройки: назад на главный экран.
@@ -340,8 +346,12 @@ async def menu_select(message, player, n):
             await message.answer("Выбери количество: 1, 5 или 10.")
         return
     if menu == "research":
+        await message.answer("Выбери раздел кнопкой внизу или командой «исследования <раздел>».")
+        return
+    if menu.startswith("research:"):
+        group = menu.split(":", 1)[1]
         done = await db.get_sciences(player["vk_id"])
-        available = [s for s in SCIENCES if s.code not in done]
+        available = [s for s in SCIENCES if s.code not in done and s.group == group]
         if 1 <= n <= len(available):
             await try_research(message, player, available[n - 1].code)
         else:
@@ -527,6 +537,15 @@ async def route_message(message):
         return
     if command in TOP_LEVEL_COMMANDS or command in MENU_ALIASES or command.startswith("⛏ ") or command in ("исследовать", "курганы"):
         if player and await handle_navigation_command(message, player, raw):
+            return
+    # Раздел исследований: «исследования <название группы>».
+    if command.startswith("исследования "):
+        key = command.split(" ", 1)[1]
+        group = next((g for g, t in SCIENCE_GROUPS
+                      if g == key or key == t.split(" ", 1)[-1].lower()), None)
+        if group:
+            if player:
+                await send_science_group_menu(message, player, group)
             return
     # Имя братчины вводится отдельным сообщением после кнопки «Создать братчину».
     if player.get("menu") in ("clan:create", "input:clan_name"):

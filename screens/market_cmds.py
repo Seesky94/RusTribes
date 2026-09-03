@@ -70,6 +70,7 @@ async def handle_market_cancel(message, player, args):
 async def try_sell_dump(message, player, args):
     """«продать 100 дерево» — сбыть ресурс по бросовой цене."""
     from game.market import RESOURCE_NAMES, sell_gain
+    from game.sciences import sell_gain_multiplier
     aliases = {v: k for k, v in RESOURCE_NAMES.items()}
     if len(args) != 2:
         await message.answer("Формат: «продать 100 дерево».")
@@ -87,6 +88,7 @@ async def try_sell_dump(message, player, args):
     if gain < 0:
         await message.answer("По бросовой цене скупают дерево, еду, камень и железо.")
         return
+    gain = int(gain * sell_gain_multiplier(await db.get_sciences(player["vk_id"])))
     if not await db.spend_resources(player["vk_id"], {resource: amount}):
         await message.answer("Не хватает {}.".format(RES_TITLES.get(resource, resource).lower()))
         return

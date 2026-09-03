@@ -134,10 +134,11 @@ async def collect(player):
     delta_h = min((now - last_tick) / 3600.0, MAX_OFFLINE_HOURS)
 
     if delta_h > 0:
-        cap = storage_cap(levels.get("kleti", {}).get("level", 0))
+        learned = await db.get_sciences(vk_id)
+        from game.sciences import storage_multiplier, population_recovery_multiplier
+        cap = int(storage_cap(levels.get("kleti", {}).get("level", 0)) * storage_multiplier(learned))
         army = await db.get_army(vk_id)
         salary = upkeep_per_hour(army)
-        learned = await db.get_sciences(vk_id)
         amult = await artefact_prod_mult(vk_id)
         smult = await harvest_mult(vk_id)
         estates = await db.get_estates(vk_id)
@@ -198,9 +199,10 @@ async def collect(player):
         if sp_gain > 0:
             await db.add_science_points(vk_id, sp_gain)
 
-        # Угнанные в полон жители постепенно возвращаются (~2 человека в час).
+        # Угнанные в полон жители постепенно возвращаются (~2 человека в час;
+        # «Скотоводство» ускоряет восстановление в полтора раза).
         if (player["population_debt"] or 0) > 0 and delta_h > 0:
-            await db.add_population_debt(vk_id, -max(1, int(delta_h * 2)))
+            await db.add_population_debt(vk_id, -max(1, int(delta_h * 2 * population_recovery_multiplier(learned))))
 
         for r, v in salary.items():
             res[r] = res.get(r, 0) - v * delta_h
