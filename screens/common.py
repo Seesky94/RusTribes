@@ -103,6 +103,7 @@ def kb_map_nav():
 def kb_settings():
     return (Keyboard().row().add(Text("✏ Переименовать город")).row()
         .add(Text("📌 Перенести город — 15 серебра")).row()
+        .add(Text("🛠 Техническое")).row()
         .add(Text("💥 Начать заново")).row()
         .add(Text("Назад")).get_json())
 

@@ -53,7 +53,9 @@ async def main():
         await d.commit()
     await send(va, "братчина создать Дружина")
     await send(va, f"братчина пригласить {vb}")
+    await send(vb, "братчина принять приглашение")
     await send(va, f"братчина пригласить {vc}")
+    await send(vc, "братчина принять приглашение")
     await send(va, f"братчина назначить {vb} старшина")
     clan = await db.get_member_clan(va)
     assert clan is not None

@@ -60,7 +60,9 @@ async def main():
     await db.add_army(vd, "melee", 1)
     await send(va, "братчина создать Дружина")
     await send(va, f"братчина пригласить {vb}")
+    await send(vb, "братчина принять приглашение")
     await send(va, f"братчина пригласить {vc}")
+    await send(vc, "братчина принять приглашение")
     clan = await db.get_member_clan(va)
 
     # 0. Инлайн-кнопки сбора маршрутизируются через алиасы.

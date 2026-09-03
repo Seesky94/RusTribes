@@ -290,6 +290,14 @@ async def handle_navigation_command(message, player, command):
         await message.answer("⚙ Настройки\n\nПереименовать город: «переименовать <название>»\nПеренести город: «перенести X Y» — 15 серебра", keyboard=kb_settings())
         await db.set_menu(player["vk_id"], "settings")
         return True
+    if command == "техническое":
+        await message.answer(
+            "🛠 Техническое\n\n"
+            "Ваш ID: {}\n\n"
+            "ID нужен, чтобы глава братчины мог пригласить тебя:\n"
+            "«братчина пригласить <ID>».".format(player["vk_id"]),
+            keyboard=kb_settings())
+        return True
     if command == "начать заново подтвердить":
         await do_restart(message, player, confirm=True)
         return True

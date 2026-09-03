@@ -55,6 +55,7 @@ async def main():
 
     # 2. Приглашение участника.
     out = await send(va, f"братчина пригласить {vb}")
+    await send(vb, "братчина принять приглашение")
     assert "вступил" in out or "Участников: 2" in out or "Участники" in out, out
     member = await db.get_member_clan(vb)
     assert member is not None and member["id"] == (await db.get_member_clan(va))["id"]

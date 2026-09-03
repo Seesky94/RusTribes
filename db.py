@@ -255,6 +255,17 @@ CREATE TABLE IF NOT EXISTS rallies (
 );
 """
 
+_CREATE_CLAN_PENDING = """
+CREATE TABLE IF NOT EXISTS clan_pending (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    clan_id INTEGER NOT NULL,
+    vk_id INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    UNIQUE(clan_id, vk_id, kind)
+);
+"""
+
 _CREATE_TREASURY_LOG = """
 CREATE TABLE IF NOT EXISTS clan_treasury_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -368,6 +379,7 @@ async def init_db() -> None:
         await db.execute(_CREATE_GARRISONS)
         await db.execute(_CREATE_SPIES)
         await db.execute(_CREATE_RALLIES)
+        await db.execute(_CREATE_CLAN_PENDING)
         await db.execute(_CREATE_TREASURY_LOG)
         await db.execute(_CREATE_PATROLS)
         await db.execute(_CREATE_DISCOVERIES)
@@ -1940,6 +1952,62 @@ async def leave_clan(vk_id: int) -> int | None:
         await db.execute("DELETE FROM clan_members WHERE vk_id = ?", (vk_id,))
         await db.commit()
         return row[0]
+
+
+# --- Приглашения и заявки в братчину (clan_pending) ---
+# kind: 'invite' — глава пригласил игрока; 'apply' — игрок подал заявку.
+
+
+async def add_clan_pending(clan_id: int, vk_id: int, kind: str) -> bool:
+    """Создать приглашение/заявку. False, если такая уже есть."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        try:
+            await db.execute(
+                "INSERT INTO clan_pending (clan_id, vk_id, kind, created_at) VALUES (?, ?, ?, ?)",
+                (clan_id, vk_id, kind, int(time.time())),
+            )
+            await db.commit()
+            return True
+        except Exception:
+            return False
+
+
+async def get_clan_pending(clan_id: int, kind: str) -> list:
+    """Ожидающие заявки/приглашения братчины (новые первыми)."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "SELECT * FROM clan_pending WHERE clan_id = ? AND kind = ? ORDER BY id",
+            (clan_id, kind),
+        )
+        return [dict(r) for r in await cur.fetchall()]
+
+
+async def get_pending_for_player(vk_id: int, kind: str) -> list:
+    """Приглашения/заявки игрока (новые первыми)."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "SELECT * FROM clan_pending WHERE vk_id = ? AND kind = ? ORDER BY id DESC",
+            (vk_id, kind),
+        )
+        return [dict(r) for r in await cur.fetchall()]
+
+
+async def remove_clan_pending(pending_id: int) -> None:
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute("DELETE FROM clan_pending WHERE id = ?", (pending_id,))
+        await db.commit()
+
+
+async def cleanup_old_pending(now: int, max_age_sec: int = 3 * 86400) -> int:
+    """Чистит протухшие приглашения/заявки старше max_age_sec."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute(
+            "DELETE FROM clan_pending WHERE created_at < ?", (now - max_age_sec,)
+        )
+        await db.commit()
+        return cur.rowcount or 0
 
 
 async def reset_player(vk_id: int) -> None:

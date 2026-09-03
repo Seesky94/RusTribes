@@ -25,7 +25,7 @@ def kb_clan_main(role):
     kb.row().add(Text("💰 Казна")).add(Text("📦 Взнос")).add(Text("👥 Участники"))
     kb.row().add(Text("🚪 Выйти")).add(Text("⚔ Ратный сбор")).add(Text("🤝 Дипломатия"))
     if role in ("leader", "officer"):
-        kb.row().add(Text("✉️ Пригласить")).add(Text("🛡 Назначить")).add(Text("🚫 Исключить"))
+        kb.row().add(Text("✉️ Пригласить")).add(Text("📥 Заявки")).add(Text("🛡 Назначить")).add(Text("🚫 Исключить"))
     if role == "leader":
         kb.row().add(Text("💥 Распустить")).add(Text("✏️ Переименовать братчину"))
     kb.row().add(Text("Назад"))
@@ -376,7 +376,9 @@ async def handle_clan_invite(message, player, clan, sub):
         kb = Keyboard(inline=True)
         kb.row().add(Text("Назад"))
         await message.answer(
-            "✉️ Приглашение\nНапиши: «братчина пригласить <ID игрока>» — игрок сразу вступит.",
+            "✉️ Приглашение\nНапиши: «братчина пригласить <ID игрока>» — "
+            "игрок получит приглашение и сам решит, вступать ли.\n\n"
+            "Свой ID можно узнать в «Настройки → Техническое».",
             keyboard=kb.get_json())
         await db.set_menu(player["vk_id"], "clan:invite")
         return
@@ -387,10 +389,109 @@ async def handle_clan_invite(message, player, clan, sub):
     if await db.get_member_clan(invitee):
         await message.answer("Этот игрок уже в братчине.")
         return
-    await db.join_clan(invitee, clan["id"])
-    await notify_clan_members(clan["id"], "✉️ В братчину вступил новый участник!")
-    await notify(invitee, "🤝 Тебя пригласили в братчину «{}». Напиши «братчина».".format(clan["name"]))
+    if not await db.add_clan_pending(clan["id"], invitee, "invite"):
+        await message.answer("Этому игроку уже отправлено приглашение — жди его решения.")
+        return
+    kb = Keyboard(inline=True)
+    kb.row().add(Text("✅ Принять приглашение"))
+    kb.row().add(Text("❌ Отклонить приглашение"))
+    await notify(invitee,
+                 "🤝 Братчина «{}» приглашает тебя вступить.\n"
+                 "Напиши «братчина принять приглашение» или нажми кнопку.".format(clan["name"]),
+                 keyboard=kb.get_json())
+    await message.answer("✉️ Приглашение отправлено игроку. Он сам решит, вступать ли.")
     await send_clan_menu(message, player, clan)
+
+
+async def handle_clan_invite_response(message, player, accept: bool):
+    """Ответ приглашённого: принять или отклонить приглашение в братчину."""
+    invites = await db.get_pending_for_player(player["vk_id"], "invite")
+    if not invites:
+        await message.answer("У тебя нет приглашений в братчины.")
+        return
+    inv = invites[0]
+    clan = await db.get_clan(inv["clan_id"])
+    await db.remove_clan_pending(inv["id"])
+    if not clan:
+        await message.answer("Эта братчина уже распущена.")
+        return
+    if not accept:
+        await message.answer("Приглашение в «{}» отклонено.".format(clan["name"]))
+        return
+    if await db.get_member_clan(player["vk_id"]):
+        await message.answer("Ты уже состоишь в братчине.")
+        return
+    await db.join_clan(player["vk_id"], clan["id"])
+    await notify_clan_members(clan["id"], "🤝 В братчину «{}» вступил новый участник.".format(clan["name"]))
+    await message.answer("🤝 Ты вступил в братчину «{}»! Напиши «братчина», чтобы открыть её.".format(clan["name"]))
+    await send_clan_menu(message, player, await db.get_member_clan(player["vk_id"]))
+
+
+async def handle_clan_apply(message, player, name):
+    """Игрок подаёт заявку в братчину по названию."""
+    name = (name or "").strip()
+    if not name:
+        await message.answer("Напиши: «братчина заявка <название>».")
+        return
+    target = await db.get_clan_by_name_ci(name)
+    if not target:
+        await message.answer("Нет такой братчины.")
+        return
+    current = await db.get_member_clan(player["vk_id"])
+    if current and int(current["id"]) == int(target["id"]):
+        await message.answer("Ты уже в этой братчине.")
+        return
+    if not await db.add_clan_pending(target["id"], player["vk_id"], "apply"):
+        await message.answer("Заявка в «{}» уже подана — жди решения главы.".format(target["name"]))
+        return
+    await notify(int(target["leader_vk_id"]),
+                 "📥 {} просится в братчину «{}».\nЗаявки: «братчина заявки».".format(
+                     player.get("name", "Игрок"), target["name"]))
+    await message.answer("📥 Заявка в «{}» отправлена. Глава рассмотрит её.".format(target["name"]))
+
+
+async def send_clan_requests(message, player, clan):
+    """Заявки в братчину: глава и старшины принимают или отклоняют."""
+    if _clan_role(clan) not in ("leader", "officer"):
+        await message.answer("Заявки может принимать глава или старшина.")
+        return
+    requests = await db.get_clan_pending(clan["id"], "apply")
+    lines = ["📥 Заявки в братчину «{}»".format(clan["name"])]
+    if not requests:
+        lines.append("Пока нет заявок.")
+    kb = Keyboard()
+    for i, r in enumerate(requests, 1):
+        p = await db.get_player(r["vk_id"])
+        lines.append("{}. {} ({})".format(i, p["name"] if p else "Игрок", r["vk_id"]))
+        kb.row().add(Text("братчина принять заявку {}".format(i))).add(Text("братчина отклонить заявку {}".format(i)))
+    kb.row().add(Text("Назад"))
+    await message.answer("\n".join(lines), keyboard=kb.get_json())
+    await db.set_menu(player["vk_id"], "clan:requests")
+
+
+async def handle_clan_request_action(message, player, clan, sub, accept: bool):
+    """Глава/старшина принимает или отклоняет заявку по номеру."""
+    if _clan_role(clan) not in ("leader", "officer"):
+        await message.answer("Заявки может принимать глава или старшина.")
+        return
+    args = sub.split()
+    if len(args) < 3 or not args[-1].isdigit():
+        await message.answer("Формат: «братчина принять заявку <номер>».")
+        return
+    requests = await db.get_clan_pending(clan["id"], "apply")
+    idx = int(args[-1]) - 1
+    if not (0 <= idx < len(requests)):
+        await message.answer("Нет такой заявки.")
+        return
+    r = requests[idx]
+    await db.remove_clan_pending(r["id"])
+    if accept:
+        await db.join_clan(r["vk_id"], clan["id"])
+        await notify(r["vk_id"], "🤝 Твоя заявка в «{}» принята! Напиши «братчина».".format(clan["name"]))
+        await notify_clan_members(clan["id"], "🤝 В братчину вступил новый участник.")
+    else:
+        await notify(r["vk_id"], "🚫 Твоя заявка в «{}» отклонена.".format(clan["name"]))
+    await send_clan_requests(message, player, clan)
 
 
 async def handle_clan_promote(message, player, clan, sub):
@@ -541,6 +642,10 @@ async def handle_clan(message, player, raw):
                 await prompt_clan_name(message, player)
                 return
             await _try_create_clan(message, player, name)
+        elif sub.startswith("заявка"):
+            await handle_clan_apply(message, player, sub[len("заявка"):].strip())
+        elif sub in ("принять приглашение", "отклонить приглашение"):
+            await handle_clan_invite_response(message, player, sub == "принять приглашение")
         else:
             await send_clan_menu(message, player)
         return
@@ -563,6 +668,12 @@ async def handle_clan(message, player, raw):
         await handle_clan_leave(message, player, clan)
     elif sub.startswith("пригласить"):
         await handle_clan_invite(message, player, clan, sub)
+    elif sub.startswith("принять заявку"):
+        await handle_clan_request_action(message, player, clan, sub, True)
+    elif sub.startswith("отклонить заявку"):
+        await handle_clan_request_action(message, player, clan, sub, False)
+    elif sub.startswith("заявки"):
+        await send_clan_requests(message, player, clan)
     elif sub.startswith("назначить"):
         await handle_clan_promote(message, player, clan, sub)
     elif sub.startswith("исключить"):
