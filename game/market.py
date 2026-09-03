@@ -26,6 +26,15 @@ def sell_gain(res: str, amount: int) -> int:
     return int(amount * rate)
 
 
+def market_max_price(resource: str) -> int:
+    """Потолок цены лота: справочная цена × MARKET_MAX_PRICE_MULT.
+
+    Игроки сами двигают экономику рынка, но абсурдных цен не будет.
+    """
+    import config
+    return int(config.MARKET_PRICES.get(resource, 100) * config.MARKET_MAX_PRICE_MULT)
+
+
 def army_value(army: dict) -> int:
     return sum(
         sum(UNIT_BY_CODE[code].cost.values()) * cnt

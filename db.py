@@ -266,6 +266,22 @@ CREATE TABLE IF NOT EXISTS clan_pending (
 );
 """
 
+_CREATE_EVENT_LOG = """
+CREATE TABLE IF NOT EXISTS event_log (
+    vk_id INTEGER PRIMARY KEY,
+    next_at INTEGER NOT NULL DEFAULT 0
+);
+"""
+
+_CREATE_CARAVAN_RAIDS = """
+CREATE TABLE IF NOT EXISTS caravan_raids (
+    vk_id INTEGER PRIMARY KEY,
+    expires_at INTEGER NOT NULL,
+    loot_json TEXT NOT NULL,
+    guards INTEGER NOT NULL
+);
+"""
+
 _CREATE_TREASURY_LOG = """
 CREATE TABLE IF NOT EXISTS clan_treasury_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -357,6 +373,10 @@ def _default_levels() -> dict:
 async def init_db() -> None:
     async with aiosqlite.connect(DB_PATH) as db:
         await db.execute("PRAGMA journal_mode=WAL")
+        # WAL + synchronous=NORMAL: быстрые записи фоновых задач при сохранной
+        # целостности (журнал в WAL переживает падение без потери транзакций).
+        await db.execute("PRAGMA synchronous=NORMAL")
+        await db.execute("PRAGMA busy_timeout=5000")
         await db.execute(_CREATE_PLAYERS)
         await db.execute(_CREATE_BUILDINGS)
         await db.execute(_CREATE_ARMIES)
@@ -380,6 +400,8 @@ async def init_db() -> None:
         await db.execute(_CREATE_SPIES)
         await db.execute(_CREATE_RALLIES)
         await db.execute(_CREATE_CLAN_PENDING)
+        await db.execute(_CREATE_EVENT_LOG)
+        await db.execute(_CREATE_CARAVAN_RAIDS)
         await db.execute(_CREATE_TREASURY_LOG)
         await db.execute(_CREATE_PATROLS)
         await db.execute(_CREATE_DISCOVERIES)
@@ -771,6 +793,11 @@ async def create_player(vk_id: int, name: str, nation: str) -> None:
             (vk_id, name, nation, res["gold"], res["wood"], res["grain"],
              res["stone"], res["iron"], res["silver"], now, "Новое городище", "main",
              __import__("game.nations", fromlist=["START_SCIENCE"]).START_SCIENCE),
+        )
+        # Первое случайное событие — через 30–60 минут после старта.
+        await db.execute(
+            "INSERT OR IGNORE INTO event_log (vk_id, next_at) VALUES (?, ?)",
+            (vk_id, now + random.randint(1800, 3600)),
         )
         for code, data in _default_levels().items():
             await db.execute(
@@ -2006,6 +2033,68 @@ async def cleanup_old_pending(now: int, max_age_sec: int = 3 * 86400) -> int:
         cur = await db.execute(
             "DELETE FROM clan_pending WHERE created_at < ?", (now - max_age_sec,)
         )
+        await db.commit()
+        return cur.rowcount or 0
+
+
+# --- События и караваны ---
+
+
+async def ensure_event_row(vk_id: int, next_at: int) -> None:
+    """Первая запись расписания событий для игрока."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            "INSERT OR IGNORE INTO event_log (vk_id, next_at) VALUES (?, ?)",
+            (vk_id, next_at),
+        )
+        await db.commit()
+
+
+async def get_event_candidates(now: int) -> list:
+    """Игроки, которым пора выдать случайное событие."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute("SELECT vk_id FROM event_log WHERE next_at <= ?", (now,))
+        return [r[0] for r in await cur.fetchall()]
+
+
+async def reschedule_event(vk_id: int, next_at: int) -> None:
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            "INSERT INTO event_log (vk_id, next_at) VALUES (?, ?)"
+            " ON CONFLICT(vk_id) DO UPDATE SET next_at = excluded.next_at",
+            (vk_id, next_at),
+        )
+        await db.commit()
+
+
+async def spawn_caravan(vk_id: int, expires_at: int, loot: dict, guards: int) -> None:
+    """Купеческий караван у ворот: ждёт решения, пока не уйдёт."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            "INSERT OR REPLACE INTO caravan_raids (vk_id, expires_at, loot_json, guards)"
+            " VALUES (?, ?, ?, ?)",
+            (vk_id, expires_at, json.dumps(loot, ensure_ascii=False), guards),
+        )
+        await db.commit()
+
+
+async def get_caravan(vk_id: int):
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute("SELECT * FROM caravan_raids WHERE vk_id = ?", (vk_id,))
+        return await cur.fetchone()
+
+
+async def remove_caravan(vk_id: int) -> None:
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute("DELETE FROM caravan_raids WHERE vk_id = ?", (vk_id,))
+        await db.commit()
+
+
+async def cleanup_expired_caravans(now: int) -> int:
+    """Караваны, не разграбленные в срок, уходят мимо."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute("DELETE FROM caravan_raids WHERE expires_at < ?", (now,))
         await db.commit()
         return cur.rowcount or 0
 

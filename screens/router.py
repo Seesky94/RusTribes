@@ -33,6 +33,7 @@ from screens.news import send_notifications_menu, send_history_entry
 from screens.achievements import send_achievements_menu
 from screens.market import send_market_menu
 from screens.science import send_science_menu, send_science_group_menu
+from screens.caravan import handle_caravan_raid
 from screens.tasks import send_tasks_menu
 from screens.scrolls import send_scrolls_menu, try_buy_scroll
 from screens.construction import (
@@ -547,6 +548,11 @@ async def route_message(message):
             if player:
                 await send_science_group_menu(message, player, group)
             return
+    # Разграбление купеческого каравана конницей.
+    if command == "караван разграбить":
+        if player:
+            await handle_caravan_raid(message, player)
+        return
     # Имя братчины вводится отдельным сообщением после кнопки «Создать братчину».
     if player.get("menu") in ("clan:create", "input:clan_name"):
         await _try_create_clan(message, player, raw)

@@ -54,8 +54,6 @@ SCIENCES = [
             80, {}, 10800, "ratnoe"),
     Science("druzhina", "Дружинная выучка", "+15% атака войска",
             110, {}, 14400, "ratnoe"),
-    Science("strelkovoe", "Стрелковое дело", "+20% атака дальнобойных",
-            95, {}, 12600, "ratnoe"),
     Science("voinstvo", "Воинство", "+10% здоровье всех воинов",
             100, {}, 13200, "ratnoe"),
     Science("konnoe", "Коневодство", "+15% атака конницы",
@@ -76,15 +74,9 @@ SCIENCES = [
             130, {}, 16800, "pokhody"),
     Science("yasnoglazie", "Ясновидение", "Разведка точнее: разброс войска втрое меньше",
             90, {}, 12600, "pokhody"),
-    Science("podslushka", "Подслушка", "Шпионаж на 40% быстрее",
-            70, {}, 9600, "pokhody"),
     Science("sledopyt", "Следопытство", "Лазутчики на 25% реже попадаются",
             80, {}, 12000, "pokhody"),
     # --- 💰 Торговля ---
-    Science("gostiny_dvor", "Гостиный двор", "+25% к продаже на рынке",
-            80, {}, 11400, "torgovlya"),
-    Science("kupechestvo", "Купечество", "-20% цен покупки на рынке",
-            95, {}, 13200, "torgovlya"),
     Science("pribyl", "Торговая прибыль", "+20% золота от бросовой продажи ресурсов",
             75, {}, 10800, "torgovlya"),
     # --- 🎖 Войско (многоуровневая, дорогая; каждый уровень +1 очередь) ---
@@ -129,13 +121,6 @@ def attack_multiplier(learned: set) -> float:
     return mult
 
 
-def ranged_attack_multiplier(learned: set) -> float:
-    mult = attack_multiplier(learned)
-    if "strelkovoe" in learned:
-        mult += 0.20
-    return mult
-
-
 def cavalry_attack_multiplier(learned: set) -> float:
     return 1.0 + (0.15 if "konnoe" in learned else 0.0)
 
@@ -151,10 +136,6 @@ def march_multiplier(learned: set) -> float:
     if "putevoe" in learned:
         mult *= 0.7
     return max(0.3, mult)
-
-
-def loot_share_bonus(learned: set) -> float:
-    return 0.10 if "osadnoe" in learned else 0.0
 
 
 def science_rate_multiplier(learned: set) -> float:

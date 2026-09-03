@@ -24,6 +24,7 @@ from game.resolve import (
     station_garrison, handle_estate_capture_arrival,
 )
 from screens.common import RES_TITLES, ru_name, _as_dict, fmt_duration
+from vkbottle import Keyboard, Text
 
 
 async def build_sweeper():
@@ -569,3 +570,63 @@ async def market_sweeper():
             raise
         except Exception as exc:
             log.exception("market_sweeper: %s", exc)
+
+
+async def _fire_event(vk_id, now):
+    """Одно случайное событие игроку: ресурсы/серебро/наука или караван."""
+    player = await db.get_player(vk_id)
+    if not player:
+        await db.reschedule_event(vk_id, now + random.randint(config.EVENT_MIN_GAP_SEC, config.EVENT_MAX_GAP_SEC))
+        return
+    levels = await db.get_levels(vk_id)
+    kleti = levels.get("kleti", {}).get("level", 0)
+    from game.events import pick_event, apply_event
+    ev = pick_event()
+    if ev.code == "caravan":
+        guards = random.randint(200, 700)
+        loot = {"gold": random.randint(400, 900),
+                random.choice(["wood", "grain", "stone", "iron"]): random.randint(120, 300)}
+        await db.spawn_caravan(vk_id, now + config.CARAVAN_WINDOW_SEC, loot, guards)
+        kb = Keyboard(inline=True)
+        kb.row().add(Text("🛡 Разграбить караван"))
+        await notify(vk_id,
+                     "🐎 Мимо твоих земель идёт купеческий караван с добром. "
+                     "Охрана — примерно {} воинов.\n"
+                     "Пока он не ушёл, можешь отправить конницу: «караван разграбить».".format(guards),
+                     keyboard=kb.get_json())
+    else:
+        text, changes, silver, sp = apply_event(ev.code, player, kleti)
+        if text:
+            if changes:
+                neg = {r: -v for r, v in changes.items() if v < 0}
+                pos = {r: v for r, v in changes.items() if v > 0}
+                if neg:
+                    await db.deduct_resources(vk_id, {r: v for r, v in neg.items()})
+                if pos:
+                    await db.apply_loot(vk_id, pos)
+            if silver:
+                await db.apply_loot(vk_id, {"silver": silver})
+            if sp:
+                await db.add_science_points(vk_id, sp)
+            await notify(vk_id, text)
+    await db.reschedule_event(vk_id, now + random.randint(config.EVENT_MIN_GAP_SEC, config.EVENT_MAX_GAP_SEC))
+
+
+async def event_sweeper():
+    """Случайные события каждые ~1.5–2 часа на игрока + караваны."""
+    while True:
+        try:
+            await asyncio.sleep(config.EVENT_CHECK_SEC)
+            now = int(time.time())
+            for vk_id in await db.get_event_candidates(now):
+                try:
+                    await _fire_event(vk_id, now)
+                except Exception:
+                    log.exception("event_sweeper: игрок %s", vk_id)
+            expired = await db.cleanup_expired_caravans(now)
+            if expired:
+                log.info("event_sweeper: %s караванов ушли неразграбленными", expired)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log.exception("event_sweeper: %s", exc)

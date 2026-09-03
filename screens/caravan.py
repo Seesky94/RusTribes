@@ -1,0 +1,50 @@
+"""Разграбление купеческого каравана конницей.
+
+Событие «Караван» приходит фоном: пока караван стоит у ворот (около получаса),
+игрок может отправить конницу на налёт.
+"""
+import json
+import random
+import time
+
+import db
+
+_LOOT_NAMES = {
+    "gold": "золото", "wood": "дерево", "grain": "еда",
+    "stone": "камень", "iron": "железо", "silver": "серебро",
+}
+
+
+def _fmt_loot(loot: dict) -> str:
+    return ", ".join("{} +{}".format(_LOOT_NAMES.get(r, r), v) for r, v in loot.items())
+
+
+async def handle_caravan_raid(message, player):
+    car = await db.get_caravan(player["vk_id"])
+    if not car:
+        await message.answer("Караванов поблизости нет. Случайные события приходят сами.")
+        return
+    if int(car["expires_at"]) < int(time.time()):
+        await db.remove_caravan(player["vk_id"])
+        await message.answer("Караван уже ушёл за поворот — поздно.")
+        return
+    army = await db.get_army(player["vk_id"])
+    cav = int(army.get("cavalry", 0))
+    if cav <= 0:
+        await message.answer("Некого послать: для налёта на караван нужна конница. Найми её в «Конюшне».")
+        return
+    guards = int(car["guards"])
+    loot = json.loads(car["loot_json"])
+    learned = await db.get_sciences(player["vk_id"])
+    from game.estates import attack_power
+    atk = attack_power({"cavalry": cav}, learned)
+    await db.remove_caravan(player["vk_id"])
+    if atk >= guards:
+        await db.apply_loot(player["vk_id"], loot)
+        await message.answer("🏇 Конница налетела с тыла! Охрана смята ({} против {}).\nДобыча: {}.".format(
+            atk, guards, _fmt_loot(loot)))
+    else:
+        lost = max(1, int(cav * random.uniform(0.3, 0.6)))
+        await db.add_army(player["vk_id"], "cavalry", -lost)
+        await message.answer("🏇 Конница атаковала, но охрана ({}) отбила налёт ({}).\nПотери: конница -{}.".format(
+            guards, atk, lost))

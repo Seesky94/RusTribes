@@ -5,7 +5,10 @@ venv/
 .venv/
 data/reference/ml_wiki_raw/
 data/*.db*
-logs/boot_test.log
-logs/my_rpg.stderr.log
-backups/snapshots/
-__pycache__/
+logs/
+backups/
+.freebuff/
+.vkbottle/
+*.log
+pyc_structure.txt
+.parts/

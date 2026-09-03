@@ -10,7 +10,7 @@ from screens.market import send_market_menu
 
 
 async def handle_market_sell(message, player, args):
-    from game.market import RESOURCE_NAMES
+    from game.market import RESOURCE_NAMES, market_max_price
     aliases = {v: k for k, v in RESOURCE_NAMES.items()}
     if len(args) != 3:
         await message.answer("Формат: «рынок выставить дерево 100 3».")
@@ -25,6 +25,11 @@ async def handle_market_sell(message, player, args):
     amount, price = int(args[1]), int(args[2])
     if amount <= 0 or price <= 0:
         await message.answer("Количество и цена должны быть положительными.")
+        return
+    cap = market_max_price(resource)
+    if price > cap:
+        await message.answer("Цена слишком высокая: для {} потолок {} золота за 1 ед.".format(
+            RES_TITLES[resource], cap))
         return
     order_id = await db.create_market_order(player["vk_id"], resource, amount, price)
     if not order_id:
