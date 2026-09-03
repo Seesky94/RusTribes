@@ -97,8 +97,8 @@ def test_counter_bonus_in_modifiers():
                             march_kind='attack')
     txt_def = b.format_for_defender(report, 'Муром')
     txt_atk = b.format_for_attacker(report, 'Муром', 'Фёдор')
-    assert 'Знать против неприятеля:' in txt_def
-    assert 'Знать против неприятеля:' in txt_atk
+    assert 'Весь бой:' in txt_def
+    assert 'Весь бой:' in txt_atk
     assert 'Перевес в умении:' in txt_def
     assert 'Перевес в умении:' in txt_atk
     print('test_counter_bonus_in_modifiers: OK')

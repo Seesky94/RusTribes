@@ -50,9 +50,12 @@ async def try_attack(message, player, x, y, requested=None, march_kind="attack",
         if rel and rel["kind"] == "alliance":
             await message.answer("🤝 «{}» — союзная братчина. Нельзя нападать на союзников.".format(tclan["name"]))
             return
-    if march_kind == "rob" and await db.count_recent_raids(player["vk_id"], x, y, 24 * 3600) >= config.ROB_MAX_PER_DAY:
-        await message.answer("На этот город уже было {} грабежа за сутки.".format(config.ROB_MAX_PER_DAY))
-        return
+    if march_kind in ("rob", "slaves"):
+        limit = config.ROB_MAX_PER_DAY if march_kind == "rob" else config.SLAVE_MAX_PER_DAY
+        if await db.count_recent_raids(player["vk_id"], x, y, 24 * 3600) >= limit:
+            what = "грабежа" if march_kind == "rob" else "набега за полоном"
+            await message.answer("На этот город уже было {} {} за сутки.".format(limit, what))
+            return
     army = await db.get_army(player["vk_id"])
     busy = await db.get_army_busy(player["vk_id"])
     free = {s: max(0, army.get(s, 0) - busy.get(s, 0)) for s in army}
@@ -72,7 +75,7 @@ async def try_attack(message, player, x, y, requested=None, march_kind="attack",
             await db.add_army(player["vk_id"], slot, cnt)
         await message.answer("Не удалось отправить поход: войско сохранено.")
         return
-    if march_kind == "rob":
+    if march_kind in ("rob", "slaves"):
         await db.log_raid(player["vk_id"], target["vk_id"], x, y)
     emoji, title, _ = KIND_LABELS.get(march_kind, KIND_LABELS["attack"])
     await message.answer("{} {} на «{}» выступил. Состав: {}. Путь {}.".format(

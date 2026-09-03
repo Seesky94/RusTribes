@@ -340,11 +340,12 @@ async def resolve_march(march):
             ", ".join("{} ×{}".format(RES_TITLES[r], v) for r, v in tithe.items()))
     a_text = format_for_attacker(report, target["city_name"], target["name"]) + tithe_txt
     d_text = format_for_defender(report, target["city_name"])
+    city_label = target["city_name"] or "Новое городище"
     # Летопись хранит полный отчёт; уведомление несёт только его начало.
     _mt_t2 = mt.title
-    a_id = await db.add_history(march["vk_id"], kind, "⚔", "{} на «{}» — {}".format(_mt_t2, target["city_name"], "победа" if report.get("won") else "поражение"),
+    a_id = await db.add_history(march["vk_id"], kind, "⚔", "{} на «{}» — {}".format(_mt_t2, city_label, "победа" if report.get("won") else "поражение"),
                                 _history_battle_result(report), full=a_text)
-    d_id = await db.add_history(target["vk_id"], kind, "🛡", "{} на «{}» — {}".format(_mt_t2, target["city_name"], "поражение" if report.get("won") else "победа"),
+    d_id = await db.add_history(target["vk_id"], kind, "🛡", "{} на «{}» — {}".format(_mt_t2, city_label, "поражение" if report.get("won") else "победа"),
                                 _history_battle_result(report), full=d_text)
     await notify_battle(march["vk_id"], a_text, a_id)
     await notify_battle(target["vk_id"], d_text, d_id)
@@ -352,8 +353,8 @@ async def resolve_march(march):
         now = int(time.time())
         await db.create_siege(march["vk_id"], target["vk_id"], march["x"], march["y"], march["army"], now, now + 6 * 3600, 100)
         report["siege_started"] = True
-        await notify(march["vk_id"], "⚔ Городище «{}» взято в кольцо. Началась осада на срок до 6 часов.".format(target["city_name"]))
-        await notify(target["vk_id"], "🔥 Вокруг городища «{}» сомкнулось осадное кольцо.".format(target["city_name"]))
+        await notify(march["vk_id"], "⚔ Городище «{}» взято в кольцо. Началась осада на срок до 6 часов.".format(city_label))
+        await notify(target["vk_id"], "🔥 Вокруг городища «{}» сомкнулось осадное кольцо.".format(city_label))
 
 
 async def resolve_rally(rally):
@@ -446,7 +447,7 @@ async def resolve_rally(rally):
             ", ".join("{} ×{}".format(RES_TITLES[r], v) for r, v in total_tithe.items()))
     r_a_text = format_for_attacker(report, target["city_name"], target["name"]) + tithe_txt
     r_d_text = format_for_defender(report, target["city_name"])
-    r_title = "Ратный сбор на «{}»".format(target["city_name"])
+    r_title = "Ратный сбор на «{}»".format(target["city_name"] or "Новое городище")
     r_a_id = await db.add_history(rally["initiator"], "rally", "⚔", r_title + " — {}".format(
         "победа" if report.get("won") else "поражение"), _history_battle_result(report), full=r_a_text)
     r_d_id = await db.add_history(target["vk_id"], "rally", "🛡", r_title + " — {}".format(

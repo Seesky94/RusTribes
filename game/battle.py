@@ -731,21 +731,33 @@ TERRAIN_LINES = [
 ]
 
 
-def _counter_pair_lines(turns: list[dict], attacker: bool) -> list[str]:
-    """Контр-бонусы обеих сторон — один раз, в духе «знать против неприятеля»."""
+_COUNTER_ACCUSATIVE = {
+    "melee": "пехоту", "cavalry": "конницу", "ranged": "стрелков",
+    "flying": "ловчих птиц", "healer": "целителей", "caster": "жрецов",
+    "mercenary": "наёмников", "carrier": "обозников",
+}
+
+
+def _battlewide_lines(turns: list[dict], attacker: bool) -> list[str]:
+    """Модификаторы, действующие весь бой: контр-перевес родов войск.
+
+    Вместо сухой таблицы «Стрелки>Пехота +15%» — живое описание постоянного
+    перевеса, плюс итоговый перевес в умении обеих сторон.
+    """
     if not turns:
         return []
     seen: set = set()
-    pairs = []
+    parts = []
     for s, d, v in turns[0].get("counter_a", []) + turns[0].get("counter_d", []):
         key = (ru_name(s).lower(), ru_name(d).lower())
         if key in seen:
             continue
         seen.add(key)
-        pairs.append(f"{ru_name(s).capitalize()}>{ru_name(d).capitalize()} +{v}%")
-    if not pairs:
-        return []
-    lines = ["  Знать против неприятеля: " + "; ".join(pairs)]
+        parts.append("{} бьют {} на +{}%".format(
+            ru_name(s), _COUNTER_ACCUSATIVE.get(d, ru_name(d)), v))
+    lines = []
+    if parts:
+        lines.append("  ⚔ Весь бой: " + "; ".join(parts) + ".")
     b_a = turns[0].get("bonus_a", 0)
     b_d = turns[0].get("bonus_d", 0)
     if b_a or b_d:
@@ -758,12 +770,12 @@ def _counter_pair_lines(turns: list[dict], attacker: bool) -> list[str]:
 
 
 def _modifiers_lines(turns: list[dict], attacker: bool) -> list[str]:
-    """Модификаторы ратного поля: погода, местность и знание противника."""
+    """Модификаторы ратного поля: погода, местность и перевес всего боя."""
     if not turns:
         return []
     return (["🌀 Модификаторы ратного поля:",
              "  " + _pick_seq(*WEATHER_LINES) + " " + _pick_seq(*TERRAIN_LINES)]
-            + _counter_pair_lines(turns, attacker))
+            + _battlewide_lines(turns, attacker))
 
 
 PHASE_OPENERS = {
@@ -1330,6 +1342,7 @@ _TAKE_NO_BATTLE_A = [
 
 
 def format_for_attacker(report: dict, city_name: str, owner: str) -> str:
+    city_name = city_name or "Городище"
     # Город без защитников: победа без боя — без расстановки, начала боя и потерь.
     if _is_undefended(report):
         verdict = _pick_seq(*[s.format(city_name) for s in _TAKE_NO_BATTLE_A])
@@ -1361,6 +1374,9 @@ def format_for_attacker(report: dict, city_name: str, owner: str) -> str:
         lines.append(_survival_line(report["army_a_total"], report.get("losses_a", {})))
     if report.get("loot"):
         lines.append("📦 Добыча: " + ", ".join(f"{RES_NAMES.get(r, r)} +{v}" for r, v in report["loot"].items()))
+    if report.get("slaves"):
+        lines.append("⛓ В полон уведено: {} жителей — проданы за {} золота".format(
+            report["slaves"], report.get("slave_gold", 0)))
     if report.get("pursuit"):
         # Преследует только победитель: если мы бежали, гонится вражеская конница.
         if report["won"]:
@@ -1380,6 +1396,7 @@ _TAKE_NO_BATTLE_D = [
 
 
 def format_for_defender(report: dict, city_name: str) -> str:
+    city_name = city_name or "Городище"
     # Город без защитников: враг вошёл без боя — короткое известие о сдаче.
     if _is_undefended(report):
         verdict = _pick_seq(*[s.format(city_name) for s in _TAKE_NO_BATTLE_D])
@@ -1409,6 +1426,8 @@ def format_for_defender(report: dict, city_name: str) -> str:
         lines.append("💚 Лекари вернули в строй: " + ", ".join(f"{ru_name(c)} +{n}" for c, n in report["saved_d"].items()))
     if report.get("army_d_total"):
         lines.append(_survival_line(report["army_d_total"], report.get("losses_d", {})))
+    if report.get("slaves"):
+        lines.append("⛓ В полон угнано: {} жителей".format(report["slaves"]))
     if report.get("pursuit"):
         # Для защитника «won» — это победа атакующего: преследуем мы, только если отбили приступ.
         if not report["won"]:
