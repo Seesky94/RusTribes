@@ -238,6 +238,21 @@ async def spy_sweeper():
         try:
             await asyncio.sleep(5)
             for vk_id, x, y in await db.finish_spy_missions_due(int(time.time())):
+                camp = await db.get_camp_at(x, y)
+                if camp:
+                    # Шпионаж за лагерем ватаги: составная рать разбойников.
+                    from game.raids import camp_army, camp_guards, camp_loot
+                    guards = camp_army(camp["power"])
+                    guard_lines = ["  • {}: {}".format(
+                        UNIT_BY_CODE.get(s).title if UNIT_BY_CODE.get(s) else s, n)
+                        for s, n in guards.items() if n]
+                    lines = ["🕵 Лазутчики вернулись с ({},{}):".format(x, y),
+                             "🔥 Лагерь ватаги! Охрана (~{} воинов):".format(camp_guards(camp["power"]))] \
+                        + guard_lines
+                    lines.append("Добыча при разорении: {} золота.".format(
+                        camp_loot(camp["power"])["gold"]))
+                    await notify(vk_id, "\n".join(lines))
+                    continue
                 target = await db.get_city_at(x, y)
                 if not target:
                     await notify(vk_id, "🕵 Лазутчики вернулись с ({},{}): там глушь — жилья нет.".format(x, y))

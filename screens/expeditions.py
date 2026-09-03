@@ -37,13 +37,17 @@ async def try_scout(message, player, x, y):
 
 async def build_scout_report(vk_id, x, y):
     from game.nations import NATIONS
+    from game.units import UNIT_BY_CODE
     terrain = worldmap.terrain_at(x, y)
     lines = ["👁 Птицы вернулись с ({};{}):".format(x, y),
              "Местность: {} — {}".format(terrain, worldmap.terrain_name(terrain))]
     camp = await db.get_camp_at(x, y)
     if camp:
-        from game.raids import camp_guards
-        lines.append("🔥 Лагерь ватаги! Охрана: ~{} воинов.".format(camp_guards(camp["power"])))
+        from game.raids import camp_army
+        army = camp_army(camp["power"])
+        guard_txt = ", ".join("{} ×{}".format(UNIT_BY_CODE[s].title if UNIT_BY_CODE.get(s) else s, n)
+                              for s, n in army.items()) or "пусто"
+        lines.append("🔥 Лагерь ватаги! Охрана (~{} воинов): {}".format(sum(army.values()), guard_txt))
         lines.append("Уничтожь его: «разорить лагерь {} {}».".format(x, y))
         return "\n".join(lines)
     city = await db.get_city_at(x, y)

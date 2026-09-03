@@ -10,16 +10,18 @@ from game.units import UNIT_BY_CODE
 
 async def send_map(message, player, cx=None, cy=None):
     from game.worldmap import frame_bounds, render_viewport, biome_name, biome_square
-    x0 = int(cx if cx is not None else player.get('map_x') or 100)
-    y0 = int(cy if cy is not None else player.get('map_y') or 100)
+    px = player.get('map_x')
+    py = player.get('map_y')
+    x0 = int(cx if cx is not None else (px if px is not None else 100))
+    y0 = int(cy if cy is not None else (py if py is not None else 100))
     bx0, by0, bx1, by1 = frame_bounds(x0, y0)
     foreign = [c for c in await db.get_cities_in_area(bx0, by0, bx1, by1) if int(c['vk_id']) != int(player['vk_id'])]
     await db.cleanup_estates_in_area(bx0, by0, bx1, by1)
     estates = await db.get_estates_in_area(bx0, by0, bx1, by1)
     camps = await db.get_camps_in_area(bx0, by0, bx1, by1)
     discoveries = await db.get_discoveries(player['vk_id'])
-    my_x = player.get('map_x') or 100
-    my_y = player.get('map_y') or 100
+    my_x = px if px is not None else 100
+    my_y = py if py is not None else 100
     cities = {(c['map_x'], c['map_y']): True for c in foreign}
     kurgans = {(d['x'], d['y']): True for d in discoveries if bx0 <= d['x'] <= bx1 and by0 <= d['y'] <= by1}
     estate_marks = {(e['x'], e['y']): True for e in estates if bx0 <= e['x'] <= bx1 and by0 <= e['y'] <= by1}

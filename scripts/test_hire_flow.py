@@ -32,6 +32,13 @@ async def reset(vk):
         await d.commit()
 
 
+async def boost_storage(vk):
+    """Клети ур.10: чтобы амбарный лимит (5000 на 0 ур.) не срезал золото на тике."""
+    async with aiosqlite.connect(db.DB_PATH) as d:
+        await d.execute("UPDATE buildings SET level = 10 WHERE vk_id = ? AND code = 'kleti'", (vk,))
+        await d.commit()
+
+
 async def main():
     db.DB_PATH = os.path.join(tempfile.mkdtemp(), "test_hire.db")
     await db.init_db()
@@ -46,6 +53,7 @@ async def main():
     # 2. Игрок с меню unit:ranged нанимает стрелков по «Нанять 50».
     await db.create_player(vk, "Лучник", "polyane")
     await db.set_coords(vk, 50, 50)
+    await boost_storage(vk)
     await db.start_construction(vk, "strelkovy_dvor", 1, int(time.time()) - 1)
     await db.finish_constructions(vk, int(time.time()))
     await db.save_resources(vk, {"gold": 10000, "wood": 10000, "grain": 10000,
@@ -62,6 +70,7 @@ async def main():
     await reset(vk)
     await db.create_player(vk, "Лучник", "polyane")
     await db.set_coords(vk, 50, 50)
+    await boost_storage(vk)
     await db.start_construction(vk, "strelkovy_dvor", 1, int(time.time()) - 1)
     await db.finish_constructions(vk, int(time.time()))
     await db.save_resources(vk, {"gold": 10000, "wood": 10000, "grain": 10000,
@@ -76,6 +85,7 @@ async def main():
     await reset(vk)
     await db.create_player(vk, "Богач", "polyane")
     await db.set_coords(vk, 50, 50)
+    await boost_storage(vk)
     await db.start_construction(vk, "strelkovy_dvor", 1, int(time.time()) - 1)
     await db.finish_constructions(vk, int(time.time()))
     await db.save_resources(vk, {"gold": 5000, "wood": 10000, "grain": 10000,

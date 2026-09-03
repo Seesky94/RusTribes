@@ -75,8 +75,39 @@ def avg_attack(u) -> float:
 
 
 def camp_guards(power: int) -> int:
-    """Охрана лагеря в пехотинцах: оборона ≈ power × 1.25."""
+    """Общая численность охраны лагеря: оборона ≈ power × 1.25."""
     return max(5, round(power / CAMP_GUARD_DIV))
+
+
+def camp_army(power: int) -> dict:
+    """Составная рать лагеря ватаги: пехотинцы, стрелки, конница, ловчие.
+
+    Роды появляются с ростом силы лагеря, общая численность равна
+    camp_guards(power). Используется и в бою, и в разведке/шпионаже, чтобы
+    игрок видел внятную армию, а не «30 пехотинцев».
+    """
+    total = camp_guards(power)
+    healers = max(1, round(total * 0.05)) if power >= 500 else 0
+    rest = total - healers
+    melee = max(3, int(rest * 0.55))
+    rest -= melee
+    army = {"melee": melee}
+    if power >= 60 and rest > 0:
+        ranged = min(rest, max(1, round(total * 0.25)))
+        army["ranged"] = ranged
+        rest -= ranged
+    if power >= 120 and rest > 0:
+        cavalry = min(rest, max(1, round(total * 0.15)))
+        army["cavalry"] = cavalry
+        rest -= cavalry
+    if power >= 250 and rest > 0:
+        army["flying"] = rest
+        rest = 0
+    if rest > 0:
+        army["melee"] = army.get("melee", 0) + rest
+    if healers:
+        army["healer"] = healers
+    return {k: v for k, v in army.items() if v > 0}
 
 
 def camp_loot(power: int) -> dict:

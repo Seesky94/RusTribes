@@ -20,16 +20,19 @@ async def show_camp_card(message, player, x, y):
     if not camp:
         await message.answer("Здесь нет лагеря ватаги.")
         return
-    guards = raid_mod.camp_guards(camp["power"])
+    guards = raid_mod.camp_army(camp["power"])
     loot = raid_mod.camp_loot(camp["power"])
     threatened = await _raid_candidates(int(x), int(y))
     density = len(threatened)
     chance = raid_mod.camp_raid_chance(density)
     avg_gap = int(raid_mod.RAID_CHECK_INTERVAL_SEC / max(chance, 0.01))
+    guard_txt = ", ".join("{} {}".format(
+        UNIT_BY_CODE.get(s).title if UNIT_BY_CODE.get(s) else s, n)
+        for s, n in guards.items()) or "пусто"
     lines = [
         "🔥 Лагерь ватаги ({},{})".format(x, y),
         "Разбойники осели надолго: грабят караваны и города вокруг.",
-        "🛡 Охрана: ~{} воинов".format(guards),
+        "🛡 Охрана (~{} воинов): {}".format(sum(guards.values()), guard_txt),
         "💰 Добыча при разорении: {}".format(", ".join("{} {}".format(RES_TITLES[r], v) for r, v in loot.items())),
         "⚠ Радиус угрозы: {} клеток · городов в зоне: {}".format(raid_mod.RAID_RADIUS, density),
         "⚔ Набег в среднем: каждые ~{}".format(fmt_duration(avg_gap)),

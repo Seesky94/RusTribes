@@ -29,7 +29,7 @@ async def station_garrison(march):
 async def resolve_camp_destroy(march):
     """Прибытие к лагерю: бой с охраной, при победе лагерь исчезает."""
     from game.battle import split_army, resolve_pvp
-    from game.raids import camp_guards, camp_loot
+    from game.raids import camp_loot
     camp = await db.get_camp_at(march["x"], march["y"])
     player = await db.get_player(march["vk_id"])
     if not player:
@@ -40,13 +40,14 @@ async def resolve_camp_destroy(march):
         await notify(march["vk_id"], "🔥 Лагерь ({},{}) уже разорён — войско вернулось домой.".format(march["x"], march["y"]))
         return
     combat, support = split_army(march["army"])
-    guards = camp_guards(camp["power"])
+    from game.raids import camp_army
+    guards = camp_army(camp["power"])
     learned = await db.get_sciences(march["vk_id"])
     from game.artefacts import artefact_bonuses as _art_bonus
     _a_art = _art_bonus(await db.get_artefacts(march["vk_id"]))
     _a_vol = await _volkhvy_buffs_for(march["vk_id"])
     report = resolve_pvp(
-        combat, support, {"melee": guards}, 0,
+        combat, support, guards, 0,
         atk_learned=learned,
         def_resources=camp_loot(camp["power"]),
         loot_share=1.0,
