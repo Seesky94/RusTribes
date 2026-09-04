@@ -19,7 +19,7 @@ async def handle_estate_card(message, player, x, y):
     if not estate:
         await message.answer("Владение исчезло или уже захвачено.")
         return
-    from game.estates import TYPE_BY_CODE, estate_income
+    from game.estates import TYPE_BY_CODE, estate_income, estate_tier_income
     typ = TYPE_BY_CODE.get(estate.get("type"))
     if not typ:
         await message.answer("Это владение имеет неизвестный тип.")
@@ -28,7 +28,7 @@ async def handle_estate_card(message, player, x, y):
     total_g = sum(sum(g.get("army", {}).values()) for g in garrisons)
     owner = estate.get("vk_id")
     guard_txt = "🛡 Охрана: дикая ватага ({} воинов)".format(total_g) if not owner else "🛡 Гарнизон: {} воинов".format(total_g)
-    lines = ["🏞 {} · уровень {}".format(typ.title, estate.get("tier", 1)), "📍 Координаты: ({}; {})".format(x, y), typ.desc, "💰 Доход: {} +{}/ч".format(RES_TITLES.get(typ.resource, typ.resource), typ.prod_per_tier * estate.get("tier", 1)), guard_txt]
+    lines = ["🏞 {} · уровень {}".format(typ.title, estate.get("tier", 1)), "📍 Координаты: ({}; {})".format(x, y), typ.desc, "💰 Доход: {} +{}/ч".format(RES_TITLES.get(typ.resource, typ.resource), estate_tier_income(typ, estate.get("tier", 1))), guard_txt]
     if owner:
         lines.append("👑 Владелец: {}".format("ты" if int(owner) == int(player["vk_id"]) else "другой игрок"))
     else:
@@ -54,7 +54,7 @@ async def show_estate_capture_planner(message, player, x, y):
     if not estate:
         await message.answer("Владение исчезло или уже захвачено.")
         return
-    from game.estates import TYPE_BY_CODE
+    from game.estates import TYPE_BY_CODE, estate_tier_income
     typ = TYPE_BY_CODE.get(estate.get("type"))
     if not typ:
         await message.answer("Это владение имеет неизвестный тип.")
@@ -69,7 +69,7 @@ async def show_estate_capture_planner(message, player, x, y):
     lines = [
         "⚔ Захват владения — {} · ур.{}".format(typ.title, estate.get("tier", 1)),
         "📍 Координаты: ({}; {})".format(x, y),
-        "💰 Доход: {} +{}/ч".format(RES_TITLES.get(typ.resource, typ.resource), typ.prod_per_tier * estate.get("tier", 1)),
+        "💰 Доход: {} +{}/ч".format(RES_TITLES.get(typ.resource, typ.resource), estate_tier_income(typ, estate.get("tier", 1))),
         "🛡 Гарнизон: {} воинов · 👑 Владелец: {}".format(total_g, owner_txt),
         "",
         "Выбери состав похода:",
@@ -195,7 +195,7 @@ async def handle_estate_garrison_return(message, player):
 
 
 async def send_estates_menu(message, player):
-    from game.estates import TYPE_BY_CODE, estate_income
+    from game.estates import TYPE_BY_CODE, estate_income, estate_tier_income
     estates = await db.get_estates(player["vk_id"])
     income = estate_income(estates)
     lines = ["🏞 Внешние владения — {}".format(city_of(player)), "Доход владений:"]
@@ -207,7 +207,7 @@ async def send_estates_menu(message, player):
         garrison = sum(sum(g["army"].values()) for g in await db.get_garrisons_at(e["x"], e["y"]) if g["owner_vk_id"] == player["vk_id"])
         lines.append("\n{}. {} · ур.{}".format(i, typ.title if typ else e.get("type"), e.get("tier", 1)))
         lines.append("   📍 ({}, {}) · ⏳ {}".format(e.get("x"), e.get("y"), fmt_duration(left)))
-        lines.append("   💰 {} +{}/ч · 🛡 Гарнизон: {}".format(RES_TITLES.get(typ.resource, typ.resource) if typ else "ресурс", typ.prod_per_tier * e.get("tier", 1) if typ else 0, garrison))
+        lines.append("   💰 {} +{}/ч · 🛡 Гарнизон: {}".format(RES_TITLES.get(typ.resource, typ.resource) if typ else "ресурс", estate_tier_income(typ, e.get("tier", 1)) if typ else 0, garrison))
     if not estates:
         lines.append("Пока никаких внешних владений нет.")
     lines.append("\nОткрой владение на карте, чтобы отправить или вернуть гарнизон.")

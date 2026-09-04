@@ -126,7 +126,7 @@ async def collect(player):
         frac = {}
     for k in CAPPED_RESOURCES:
         res[k] += float(frac.get(k, 0) or 0)
-    # Серебро тоже копим без потерь: варницы дают < 1 серебра/ч, и на
+    # Серебро тоже копим без потерь: младшие варницы дают < 1 серебра/ч, и на
     # коротких тиках доля иначе терялась бы на округлении.
     res["silver"] += float(frac.get("silver", 0) or 0)
 

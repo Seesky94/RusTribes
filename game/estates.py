@@ -14,16 +14,30 @@ class EstateType:
 
 
 ESTATE_TYPES = [
-    EstateType("kop", "Копь", "gold", 24.0, "Древнее копьё: приносит золото главному городу."),
-    EstateType("vyrubka", "Вырубка", "wood", 30.0, "Лесная делянка даёт дерево."),
-    EstateType("pastbische", "Пастбище", "grain", 36.0, "Стада снабжают город едой."),
-    EstateType("kamenolomnya", "Каменоломня", "stone", 27.0, "Каменистый склон даёт камень."),
-    EstateType("shtolnya", "Штольня", "iron", 21.0, "Рудная жила даёт железо."),
-    EstateType("varnitsa", "Варница", "silver", 1.5, "Редкая варница добывает серебро."),
-    EstateType("solyanaya_varnitsa", "Соляная варница", "silver", 0.5, "Старое название редкого серебряного промысла."),
+    EstateType("kop", "Копь", "gold", 32.0, "Древнее копьё: приносит золото главному городу."),
+    EstateType("vyrubka", "Вырубка", "wood", 42.0, "Лесная делянка даёт дерево."),
+    EstateType("pastbische", "Пастбище", "grain", 48.0, "Стада снабжают город едой."),
+    EstateType("kamenolomnya", "Каменоломня", "stone", 38.0, "Каменистый склон даёт камень."),
+    EstateType("shtolnya", "Штольня", "iron", 30.0, "Рудная жила даёт железо."),
+    EstateType("varnitsa", "Варница", "silver", 2.2, "Редкая варница добывает серебро."),
+    EstateType("solyanaya_varnitsa", "Соляная варница", "silver", 0.8, "Старое название редкого серебряного промысла."),
 ]
 
 TYPE_BY_CODE = {e.code: e for e in ESTATE_TYPES}
+
+# Множитель дохода за уровень владения: старшие уровни — настоящий приз,
+# ради которого стоит драться с сильной охраной и соседями.
+TIER_MULT = {1: 1.0, 2: 2.3, 3: 3.9}
+
+
+def estate_tier_income(typ: EstateType | str | None, tier: int) -> float:
+    """Часовой доход владения с учётом уровня. Единая точка расчёта."""
+    if isinstance(typ, str):
+        typ = TYPE_BY_CODE.get(typ)
+    if typ is None:
+        return 0.0
+    tier = max(1, min(3, int(tier or 1)))
+    return round(typ.prod_per_tier * TIER_MULT.get(tier, float(tier)), 2)
 
 
 @dataclass(frozen=True)
@@ -141,6 +155,6 @@ def estate_income(estates: list) -> dict:
         if e is None:
             # Легаси/битый тип владения не должен ломать тик и экран.
             continue
-        per_hour = e.prod_per_tier * estate["tier"]
+        per_hour = estate_tier_income(e, estate["tier"])
         out[e.resource] = round(out.get(e.resource, 0) + per_hour, 2)
     return out

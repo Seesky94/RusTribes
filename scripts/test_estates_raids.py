@@ -69,7 +69,7 @@ async def main():
     estates = await db.get_estates(vk)
     income = estate_income(estates)
     print(f"5. доход с варницы: {income}")
-    assert income.get("silver") == 0.5
+    assert income.get("silver") == 0.8
 
     past = int(time.time()) - 7200
     async with aiosqlite.connect(db.DB_PATH) as d:
@@ -86,7 +86,7 @@ async def main():
     frac = _json.loads(fresh["res_frac"] or "{}")
     silver_gain = (fresh["silver"] - 3) + frac.get("silver", 0)
     print(f"6. серебро с варницы за 2ч: {silver_gain:.2f} (видимое {fresh['silver'] - 3}, frac {frac.get('silver', 0):.2f})")
-    assert silver_gain >= 0.29
+    assert silver_gain >= 0.8
 
     lvl_total = sum(d["level"] for d in (await db.get_levels(vk)).values())
     pw = roll_raid_power(lvl_total)
