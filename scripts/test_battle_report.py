@@ -23,7 +23,7 @@ first = report["turns"][0]
 assert abs(first["power_a"] - report["power_a"]) <= max(1, report["power_a"] * 0.2), (
     first["power_a"], report["power_a"])
 
-# Контр-система: стрелки контрят пехоту (+20% при равных силах).
+# Контр-система: стрелки эффективны против пехоты (+20% при равных силах).
 r = resolve_pvp({"ranged": 60}, {}, {"melee": 60}, 0)
 assert r["turns"][0]["bonus_a"] >= 20, r["turns"][0]
 assert r["turns"][0]["bonus_d"] == 0, r["turns"][0]
@@ -61,7 +61,7 @@ assert buffed["power_a"] > base["power_a"], (base["power_a"], buffed["power_a"])
 assert buffed.get("caster_bonus") == 10
 assert "Жрецы" in format_for_attacker(buffed, "Град", "Враг")  # поддержка видна в расстановке
 
-# Наёмники и жрецы больше никого не контрят (и в таблице, и в бою).
+# Наёмники и жрецы больше ни против кого не эффективны (и в таблице, и в бою).
 from game.battle import counter_details
 for code in ("mercenary", "caster"):
     assert not counter_details({code: 20}, {"melee": 50, "cavalry": 30, "ranged": 20, "flying": 10}), code

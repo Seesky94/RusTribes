@@ -43,7 +43,7 @@ def test_flying_suppresses_counters():
     """Птицы «Глаз князя»: контр-бонус АТАКУЮЩЕГО приглушён, когда птицы на стороне обороны."""
     no_bird = resolve_pvp({"melee": 60}, {}, {"cavalry": 60}, 0)
     with_bird = resolve_pvp({"melee": 60}, {}, {"cavalry": 60, "flying": 20}, 0)
-    # Пехота контрит конницу → атакующий получает контр-бонус 20.
+    # Пехота эффективна против конницы → атакующий получает контр-бонус 20.
     assert no_bird["turns"][0]["bonus_a"] >= 20, no_bird["turns"][0]
     assert with_bird["turns"][0]["bonus_a"] < no_bird["turns"][0]["bonus_a"], (
         with_bird["turns"][0], no_bird["turns"][0])

@@ -43,16 +43,16 @@ def counter_matchup(code: str) -> str:
 
 
 def counter_hint(code: str) -> str:
-    """Эффективность юнита против контр-типов: «контрит X (+N% атаки)»."""
+    """Эффективность юнита против других родов: «⚔ против конницы +20%»."""
     from game.battle import COUNTERS
-    accusative = {
-        "melee": "пехоту", "cavalry": "конницу", "ranged": "стрелков",
+    genitive = {
+        "melee": "пехоты", "cavalry": "конницы", "ranged": "стрелков",
         "flying": "ловчих птиц", "healer": "целителей", "caster": "жрецов",
         "mercenary": "наёмников", "carrier": "обозников",
     }
     parts = []
     for dst, mult in COUNTERS.get(code, {}).items():
-        parts.append("контрит {} (+{}% атаки)".format(accusative.get(dst, dst), int(mult * 100)))
+        parts.append("⚔ против {} +{}%".format(genitive.get(dst, dst), int(mult * 100)))
     return " — " + ", ".join(parts) if parts else ""
 
 
