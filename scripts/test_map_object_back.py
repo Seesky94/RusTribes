@@ -25,7 +25,7 @@ async def main():
     p=await db.get_player(vk)
     msg=await press(vk,'карта 50 50')
     assert msg.keyboards[-1]
-    for button, marker, menu in [('⛏ Курган ур.1 51 51','Мелкий курган','kurgan'),('🏞 Вырубка ур.1 53 53','Вырубка','estate'),('🔥 Лагерь 52 52','Лагерь ватаги','camp')]:
+    for button, marker, menu in [('⛏ Мелкий курган ур.1 (51;51)','Мелкий курган','kurgan'),('🏞 Вырубка ур.1 53 53','Вырубка','estate'),('🔥 Лагерь 52 52','Лагерь ватаги','camp')]:
         msg=await press(vk,button)
         assert marker in ' '.join(msg.answers), (button,msg.answers)
         assert await db.get_player(vk)

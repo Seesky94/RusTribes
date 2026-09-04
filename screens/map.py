@@ -48,7 +48,8 @@ def kb_map_keyboard(foreign, kurgans, estates, camps=None):
             name = (row.get("city_name") or "Город")[:16]
             kb.row().add(Text("🏰 {} ({};{})".format(name, x, y)))
     for row in kurgans or []:
-        kb.row().add(Text("⛏ Курган ур.{} {} {}".format(row.get("tier", 1), row["x"], row["y"])))
+        tier = next((t for t in TIERS if t.tier == row.get("tier", 1)), TIERS[0])
+        kb.row().add(Text("⛏ {} ур.{} ({};{})".format(tier.title, tier.tier, row["x"], row["y"])))
     for row in estates or []:
         from game.estates import TYPE_BY_CODE
         typ = TYPE_BY_CODE.get(row.get("type"))
