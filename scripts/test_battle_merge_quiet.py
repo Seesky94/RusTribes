@@ -15,7 +15,7 @@ def _find_merged(report, attacker: bool) -> list[str]:
     return [ln for ln in text.splitlines() if ln.startswith("Ходы ")]
 
 
-# Вялый бой равных ратей без контр: ходы идут подряд без перемен — обязаны слиться.
+# Вялый бой равных ратей без преимуществ: ходы идут подряд без перемен — обязаны слиться.
 r = resolve_pvp({"melee": 300, "carrier": 200}, {}, {"melee": 300, "carrier": 200}, 0)
 merged = _find_merged(r, True)
 assert merged, "тихие ходы должны схлопываться в «Ходы N–M»"

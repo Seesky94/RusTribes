@@ -10,7 +10,7 @@ report = resolve_pvp({"melee": 20}, {}, {"ranged": 10}, 0)
 assert report["formation_a"] and report["formation_d"]
 assert report["turns"]
 
-# В каждом ходе — сила сторон и контр-бонусы (новая колонка отчёта).
+# В каждом ходе — сила сторон и бонусы против родов (новая колонка отчёта).
 for row in report["turns"]:
     assert "power_a" in row and "power_d" in row, row
     assert "bonus_a" in row and "bonus_d" in row, row
@@ -23,12 +23,12 @@ first = report["turns"][0]
 assert abs(first["power_a"] - report["power_a"]) <= max(1, report["power_a"] * 0.2), (
     first["power_a"], report["power_a"])
 
-# Контр-система: стрелки эффективны против пехоты (+20% при равных силах).
+# Система преимуществ: стрелки эффективны против пехоты (+20% при равных силах).
 r = resolve_pvp({"ranged": 60}, {}, {"melee": 60}, 0)
 assert r["turns"][0]["bonus_a"] >= 20, r["turns"][0]
 assert r["turns"][0]["bonus_d"] == 0, r["turns"][0]
 
-# Компактный формат: контры печатаются один раз в «Весь бой» («стрелки бьют
+# Компактный формат: бонусы против родов печатаются один раз в «Весь бой» («стрелки бьют
 # пехоту на +20%»), без повторения на каждом ходу.
 atk_text = format_for_attacker(r, "Град", "Враг")
 def_text = format_for_defender(r, "Град")
@@ -65,7 +65,7 @@ assert "Жрецы" in format_for_attacker(buffed, "Град", "Враг")  # п
 from game.battle import counter_details
 for code in ("mercenary", "caster"):
     assert not counter_details({code: 20}, {"melee": 50, "cavalry": 30, "ranged": 20, "flying": 10}), code
-# Наёмники (боевой род) в бою против летунов не получают контр-бонуса.
+# Наёмники (боевой род) в бою против летунов не получают бонуса против рода.
 assert resolve_pvp({"mercenary": 20}, {}, {"flying": 20}, 0)["turns"][0]["bonus_a"] == 0
 
 # Наёмники — стеклянная пушка: 1 здоровья, бьют первыми (урон виден в 1-м ходе).
@@ -84,4 +84,4 @@ assert mixed["losses_a"].get("mercenary", 0) == 40, mixed["losses_a"]
 assert "mercenary" not in mixed.get("saved_a", {}), mixed.get("saved_a")
 assert mixed["losses_a"].get("melee", 0) < 80, mixed["losses_a"]  # остальная рать — по ранам, не вся
 
-print("Стратегический отчёт боя: сила сторон и контр-бонусы по ходам: OK")
+print("Стратегический отчёт боя: сила сторон и бонусы против родов по ходам: OK")
