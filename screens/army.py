@@ -64,19 +64,22 @@ async def send_army_menu(message, player):
     from game.raids import defense_power
     total = sum(army.values())
     banner = "🏳 Знамя рати: поднято · поддерживает дух войска" if total else "🏳 Знамя рати: нет войска"
-    lines = ["⚔ Армия — {}".format(city_of(player)), banner, "⚔ Сила атаки: {} | 🛡 Оборона: {} | 👥 Воинов: {}".format(attack_power(army, learned), round(defense_power(army, levels.get("chastokol", {}).get("level", 0), learned=learned)), total), "Выбери род войск:"]
+    lines = ["⚔ Армия — {}".format(city_of(player)), banner, "⚔ Сила атаки: {} | 🛡 Оборона: {} | 👥 Воинов: {}".format(attack_power(army, learned), round(defense_power(army, levels.get("chastokol", {}).get("level", 0), learned=learned)), total)]
     now = int(time.time())
     for i, u in enumerate(UNITS, 1):
         count = army.get(u.code, 0)
-        lines.append("{}. {} — в наличии: {}. ✅{}".format(i, u.title, count, counter_hint(u.code)))
-        lines.append("   {}".format(unit_stats_line(u)))
+        if count > 0:
+            lines.append("{}. {} ×{}{}".format(i, u.title, count, counter_hint(u.code)))
+        else:
+            # Ненанятые — одной строкой без счёта; статы и цена живут в карточке юнита.
+            lines.append("{}. {}{}".format(i, u.title, counter_hint(u.code)))
     salary = tick.upkeep_per_hour(army)
     if salary:
-        lines.append("\nЖалование всего: {}".format(", ".join("{} -{}/ч".format(RES_TITLES[r], round(v, 1)) for r, v in salary.items())))
+        lines.append("\n💰 Жалование: {}".format(", ".join("{} -{}/ч".format(RES_TITLES[r], round(v, 1)) for r, v in salary.items())))
     for training in await db.get_trainings(player["vk_id"]):
         lines.append("⏳ Найм: {} ×{} — {}".format(ru_name(training["slot"]), training["count"], fmt_duration(max(0, training["ready_at"] - now))))
     limit = await training_queue_limit(player["vk_id"])
-    lines.append("\n📋 Очереди найма: {}/{} · Выбери юнит цифрой для найма:".format(len(await db.get_trainings(player["vk_id"])), limit))
+    lines.append("\n📋 Очереди найма: {}/{} · Выбери юнит цифрой для подробностей и найма:".format(len(await db.get_trainings(player["vk_id"])), limit))
     lines.append("💸 «Распустить <род>» — вернуть 20% затрат на войско.")
     has_troops = [u.code for u in UNITS if army.get(u.code, 0) > 0]
     await message.answer("\n".join(lines), keyboard=kb_army(has_troops))
