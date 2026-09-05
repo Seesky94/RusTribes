@@ -1,6 +1,6 @@
 from pathlib import Path
 
-text = Path('db.py').read_text(encoding='utf-8')
+text = Path('db_queries.py').read_text(encoding='utf-8')
 assert 'async def return_expedition_army' in text
 start = text.index('async def apply_expedition_rewards')
 end = text.index('async def get_estates', start)

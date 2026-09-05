@@ -1,0 +1,799 @@
+"""Схема БД: CREATE TABLE, миграции, аудит целостности.
+Отделено от запросов (db_queries); db.py остаётся фасадом.
+"""
+import json
+import random
+import time
+from typing import Optional
+
+import aiosqlite
+
+from game.nations import START_RESOURCES
+from game.buildings import BUILDINGS
+
+
+def _path() -> str:
+    """Актуальный путь к БД: читаем из фасада db (его правят тесты)."""
+    import db
+    return db.DB_PATH
+
+
+_CREATE_PLAYERS = """
+CREATE TABLE IF NOT EXISTS players (
+    vk_id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    nation TEXT NOT NULL,
+    gold INTEGER NOT NULL,
+    wood INTEGER NOT NULL,
+    grain INTEGER NOT NULL,
+    stone INTEGER NOT NULL,
+    iron INTEGER NOT NULL,
+    silver INTEGER NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+"""
+
+_CREATE_BUILDINGS = """
+CREATE TABLE IF NOT EXISTS buildings (
+    vk_id INTEGER NOT NULL,
+    code TEXT NOT NULL,
+    level INTEGER NOT NULL DEFAULT 0,
+    target_level INTEGER,
+    ready_at INTEGER,
+    PRIMARY KEY (vk_id, code)
+);
+"""
+
+_CREATE_ARMIES = """
+CREATE TABLE IF NOT EXISTS armies (
+    vk_id INTEGER NOT NULL,
+    slot TEXT NOT NULL,
+    count INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (vk_id, slot)
+);
+"""
+
+_CREATE_TRAININGS = """
+CREATE TABLE IF NOT EXISTS trainings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    vk_id INTEGER NOT NULL,
+    slot TEXT NOT NULL,
+    count INTEGER NOT NULL,
+    ready_at INTEGER NOT NULL
+);
+"""
+
+_CREATE_SCIENCES = """
+CREATE TABLE IF NOT EXISTS sciences (
+    vk_id INTEGER NOT NULL,
+    code TEXT NOT NULL,
+    PRIMARY KEY (vk_id, code)
+);
+"""
+
+_CREATE_RESEARCHES = """
+CREATE TABLE IF NOT EXISTS researches (
+    vk_id INTEGER PRIMARY KEY,
+    code TEXT NOT NULL,
+    ready_at INTEGER NOT NULL
+);
+"""
+
+_CREATE_EXPEDITIONS = """
+CREATE TABLE IF NOT EXISTS expeditions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    vk_id INTEGER NOT NULL,
+    tier INTEGER NOT NULL,
+    ready_at INTEGER NOT NULL,
+    army_json TEXT NOT NULL DEFAULT '{}',
+    x INTEGER,
+    y INTEGER
+);
+"""
+
+_CREATE_ARTEFACTS = """
+CREATE TABLE IF NOT EXISTS artefacts (
+    vk_id INTEGER NOT NULL,
+    code TEXT NOT NULL,
+    count INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (vk_id, code)
+);
+"""
+
+_CREATE_ESTATES = """
+CREATE TABLE IF NOT EXISTS estates (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    vk_id INTEGER NOT NULL,
+    type TEXT NOT NULL,
+    tier INTEGER NOT NULL,
+    x INTEGER,
+    y INTEGER,
+    expires_at INTEGER,
+    garrison_json TEXT NOT NULL DEFAULT '{}'
+);
+"""
+
+_CREATE_RAIDS = """
+CREATE TABLE IF NOT EXISTS raids (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    vk_id INTEGER NOT NULL,
+    power INTEGER NOT NULL,
+    arrive_at INTEGER NOT NULL,
+    x INTEGER NOT NULL DEFAULT 0,
+    y INTEGER NOT NULL DEFAULT 0
+);
+"""
+
+_CREATE_CAMPS = """
+CREATE TABLE IF NOT EXISTS camps (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    x INTEGER NOT NULL,
+    y INTEGER NOT NULL,
+    power INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+);
+"""
+
+_CREATE_SCOUTS = """
+CREATE TABLE IF NOT EXISTS scouts (
+    vk_id INTEGER PRIMARY KEY,
+    x INTEGER NOT NULL,
+    y INTEGER NOT NULL,
+    ready_at INTEGER NOT NULL
+);
+"""
+
+_CREATE_MARCHES = """
+CREATE TABLE IF NOT EXISTS marches (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    vk_id INTEGER NOT NULL,
+    x INTEGER NOT NULL,
+    y INTEGER NOT NULL,
+    army_json TEXT NOT NULL,
+    ready_at INTEGER NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'attack'
+);
+"""
+
+_CREATE_SIEGES = """
+CREATE TABLE IF NOT EXISTS sieges (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    attacker_vk_id INTEGER NOT NULL,
+    target_vk_id INTEGER NOT NULL,
+    x INTEGER NOT NULL,
+    y INTEGER NOT NULL,
+    army_json TEXT NOT NULL,
+    started_at INTEGER NOT NULL,
+    ends_at INTEGER NOT NULL,
+    supplies INTEGER NOT NULL DEFAULT 100,
+    status TEXT NOT NULL DEFAULT 'active'
+);
+"""
+
+_CREATE_TRANSFERS = """
+CREATE TABLE IF NOT EXISTS transfers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    vk_from INTEGER NOT NULL,
+    x INTEGER NOT NULL,
+    y INTEGER NOT NULL,
+    res_json TEXT NOT NULL,
+    ready_at INTEGER NOT NULL,
+    created_at INTEGER NOT NULL DEFAULT 0,
+    kind TEXT NOT NULL DEFAULT 'transfer',
+    army_json TEXT NOT NULL DEFAULT '{}'
+);
+"""
+
+_CREATE_CLANS = """
+CREATE TABLE IF NOT EXISTS clans (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE,
+    leader_vk_id INTEGER NOT NULL,
+    gold INTEGER NOT NULL DEFAULT 0,
+    wood INTEGER NOT NULL DEFAULT 0,
+    grain INTEGER NOT NULL DEFAULT 0,
+    stone INTEGER NOT NULL DEFAULT 0,
+    iron INTEGER NOT NULL DEFAULT 0,
+    silver INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+"""
+
+_CREATE_CLAN_MEMBERS = """
+CREATE TABLE IF NOT EXISTS clan_members (
+    vk_id INTEGER PRIMARY KEY,
+    clan_id INTEGER NOT NULL,
+    role TEXT NOT NULL DEFAULT 'member',
+    joined_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+"""
+
+_CREATE_ARCH_KURGAN = """
+CREATE TABLE IF NOT EXISTS arch_kurgan_state (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    state TEXT NOT NULL
+);
+"""
+
+_CREATE_DIPLOMACY = """
+CREATE TABLE IF NOT EXISTS clan_diplomacy (
+    clan_a INTEGER NOT NULL,
+    clan_b INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    requested_by INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (clan_a, clan_b)
+);
+"""
+
+_CREATE_BUFFS = """
+CREATE TABLE IF NOT EXISTS buffs (
+    vk_id INTEGER NOT NULL,
+    code TEXT NOT NULL,
+    until INTEGER NOT NULL,
+    PRIMARY KEY (vk_id, code)
+);
+"""
+
+_CREATE_ACHIEVEMENTS = """
+CREATE TABLE IF NOT EXISTS achievements (
+    vk_id INTEGER NOT NULL,
+    code TEXT NOT NULL,
+    earned_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (vk_id, code)
+);
+"""
+
+_CREATE_BANNERS = """
+CREATE TABLE IF NOT EXISTS banners (
+    vk_id INTEGER NOT NULL,
+    code TEXT NOT NULL,
+    earned_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (vk_id, code)
+);
+"""
+
+_CREATE_GARRISONS = """
+CREATE TABLE IF NOT EXISTS garrisons (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner_vk_id INTEGER NOT NULL,
+    x INTEGER NOT NULL,
+    y INTEGER NOT NULL,
+    army_json TEXT NOT NULL
+);
+"""
+
+_CREATE_SPIES = """
+CREATE TABLE IF NOT EXISTS spies (
+    vk_id INTEGER PRIMARY KEY,
+    x INTEGER NOT NULL,
+    y INTEGER NOT NULL,
+    ready_at INTEGER NOT NULL
+);
+"""
+
+_CREATE_RALLIES = """
+CREATE TABLE IF NOT EXISTS rallies (
+    clan_id INTEGER PRIMARY KEY,
+    x INTEGER NOT NULL,
+    y INTEGER NOT NULL,
+    initiator_vk_id INTEGER NOT NULL,
+    arrive_at INTEGER NOT NULL,
+    contributions_json TEXT NOT NULL DEFAULT '[]'
+);
+"""
+
+_CREATE_ARCH_RALLIES = """
+CREATE TABLE IF NOT EXISTS arch_rallies (
+    clan_id INTEGER PRIMARY KEY,
+    initiator_vk_id INTEGER NOT NULL,
+    arrive_at INTEGER NOT NULL,
+    contributions_json TEXT NOT NULL DEFAULT '[]'
+);
+"""
+
+_CREATE_CLAN_PENDING = """
+CREATE TABLE IF NOT EXISTS clan_pending (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    clan_id INTEGER NOT NULL,
+    vk_id INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    UNIQUE(clan_id, vk_id, kind)
+);
+"""
+
+_CREATE_EVENT_LOG = """
+CREATE TABLE IF NOT EXISTS event_log (
+    vk_id INTEGER PRIMARY KEY,
+    next_at INTEGER NOT NULL DEFAULT 0
+);
+"""
+
+_CREATE_CARAVAN_RAIDS = """
+CREATE TABLE IF NOT EXISTS caravan_raids (
+    vk_id INTEGER PRIMARY KEY,
+    expires_at INTEGER NOT NULL,
+    loot_json TEXT NOT NULL,
+    guards INTEGER NOT NULL
+);
+"""
+
+_CREATE_EVENT_PENDING = """
+CREATE TABLE IF NOT EXISTS event_pending (
+    vk_id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL,
+    expires_at INTEGER NOT NULL,
+    data_json TEXT NOT NULL
+);
+"""
+
+_CREATE_TREASURY_LOG = """
+CREATE TABLE IF NOT EXISTS clan_treasury_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    clan_id INTEGER NOT NULL,
+    ts INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    vk_id INTEGER,
+    target_vk_id INTEGER,
+    resource TEXT,
+    amount INTEGER,
+    note TEXT
+);
+"""
+
+_CREATE_PATROLS = """
+CREATE TABLE IF NOT EXISTS patrols (
+    vk_id INTEGER PRIMARY KEY,
+    x INTEGER NOT NULL,
+    y INTEGER NOT NULL,
+    ready_at INTEGER NOT NULL
+);
+"""
+
+_CREATE_NOTIFICATIONS = """
+CREATE TABLE IF NOT EXISTS notifications (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    vk_id INTEGER NOT NULL,
+    text TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    is_read INTEGER NOT NULL DEFAULT 0
+);
+"""
+
+_CREATE_BATTLE_HISTORY = """
+CREATE TABLE IF NOT EXISTS battle_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    vk_id INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    icon TEXT NOT NULL DEFAULT '⚔',
+    title TEXT NOT NULL,
+    result TEXT NOT NULL DEFAULT '',
+    full_text TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL
+);
+"""
+
+_CREATE_MARKET_ORDERS = """
+CREATE TABLE IF NOT EXISTS market_orders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    seller_vk_id INTEGER NOT NULL,
+    resource TEXT NOT NULL,
+    amount INTEGER NOT NULL CHECK(amount > 0),
+    remaining INTEGER NOT NULL CHECK(remaining >= 0),
+    price INTEGER NOT NULL CHECK(price > 0),
+    created_at INTEGER NOT NULL
+);
+"""
+
+_CREATE_RAID_LOG = """
+CREATE TABLE IF NOT EXISTS raid_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    vk_id INTEGER NOT NULL,
+    target_vk_id INTEGER NOT NULL,
+    x INTEGER NOT NULL,
+    y INTEGER NOT NULL,
+    ts INTEGER NOT NULL
+);
+"""
+
+_CREATE_DISCOVERIES = """
+CREATE TABLE IF NOT EXISTS discoveries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    vk_id INTEGER NOT NULL,
+    x INTEGER NOT NULL,
+    y INTEGER NOT NULL,
+    tier INTEGER NOT NULL,
+    found_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+"""
+
+
+async def init_db() -> None:
+    async with aiosqlite.connect(_path()) as db:
+        await db.execute("PRAGMA journal_mode=WAL")
+        # WAL + synchronous=NORMAL: быстрые записи фоновых задач при сохранной
+        # целостности (журнал в WAL переживает падение без потери транзакций).
+        await db.execute("PRAGMA synchronous=NORMAL")
+        await db.execute("PRAGMA busy_timeout=5000")
+        await db.execute(_CREATE_PLAYERS)
+        await db.execute(_CREATE_BUILDINGS)
+        await db.execute(_CREATE_ARMIES)
+        await db.execute(_CREATE_TRAININGS)
+        await db.execute(_CREATE_SCIENCES)
+        await db.execute(_CREATE_RESEARCHES)
+        await db.execute(_CREATE_EXPEDITIONS)
+        await db.execute(_CREATE_ARTEFACTS)
+        await db.execute(_CREATE_ESTATES)
+        await db.execute(_CREATE_RAIDS)
+        await db.execute(_CREATE_SCOUTS)
+        await db.execute(_CREATE_MARCHES)
+        await db.execute(_CREATE_TRANSFERS)
+        await db.execute(_CREATE_SIEGES)
+        await db.execute(_CREATE_CLANS)
+        await db.execute(_CREATE_ARCH_KURGAN)
+        await db.execute(_CREATE_CLAN_MEMBERS)
+        await db.execute(_CREATE_DIPLOMACY)
+        await db.execute(_CREATE_BUFFS)
+        await db.execute(_CREATE_ACHIEVEMENTS)
+        await db.execute(_CREATE_BANNERS)
+        await db.execute(_CREATE_GARRISONS)
+        await db.execute(_CREATE_SPIES)
+        await db.execute(_CREATE_RALLIES)
+        await db.execute(_CREATE_ARCH_RALLIES)
+        await db.execute(_CREATE_CLAN_PENDING)
+        await db.execute(_CREATE_EVENT_LOG)
+        await db.execute(_CREATE_CARAVAN_RAIDS)
+        await db.execute(_CREATE_EVENT_PENDING)
+        await db.execute(_CREATE_TREASURY_LOG)
+        await db.execute(_CREATE_PATROLS)
+        await db.execute(_CREATE_DISCOVERIES)
+        await db.execute(_CREATE_MARKET_ORDERS)
+        await db.execute(_CREATE_RAID_LOG)
+        await db.execute(_CREATE_CAMPS)
+        await db.execute(_CREATE_NOTIFICATIONS)
+        await db.execute(_CREATE_BATTLE_HISTORY)
+        await _cleanup_estate_location_overflow(db)
+        await _thin_wild_estates(db)
+        await _migrate_trainings(db)
+        cur = await db.execute("PRAGMA table_info(players)")
+        cols = {row[1] for row in await cur.fetchall()}
+        if "last_tick" not in cols:
+            await db.execute("ALTER TABLE players ADD COLUMN last_tick INTEGER")
+        if "res_frac" not in cols:
+            await db.execute("ALTER TABLE players ADD COLUMN res_frac TEXT DEFAULT '{}'")
+        if "city_name" not in cols:
+            await db.execute("ALTER TABLE players ADD COLUMN city_name TEXT")
+        if "menu" not in cols:
+            await db.execute("ALTER TABLE players ADD COLUMN menu TEXT DEFAULT 'main'")
+        if "map_x" not in cols:
+            await db.execute("ALTER TABLE players ADD COLUMN map_x INTEGER")
+        if "map_y" not in cols:
+            await db.execute("ALTER TABLE players ADD COLUMN map_y INTEGER")
+        if "quest_step" not in cols:
+            await db.execute(
+                "ALTER TABLE players ADD COLUMN quest_step INTEGER NOT NULL DEFAULT 0"
+            )
+        if "expeditions_done" not in cols:
+            await db.execute(
+                "ALTER TABLE players ADD COLUMN expeditions_done INTEGER NOT NULL DEFAULT 0"
+            )
+        if "scouts_done" not in cols:
+            await db.execute(
+                "ALTER TABLE players ADD COLUMN scouts_done INTEGER NOT NULL DEFAULT 0"
+            )
+        if "wins" not in cols:
+            await db.execute("ALTER TABLE players ADD COLUMN wins INTEGER NOT NULL DEFAULT 0")
+        if "last_daily" not in cols:
+            await db.execute("ALTER TABLE players ADD COLUMN last_daily TEXT")
+        if "daily_streak" not in cols:
+            await db.execute(
+                "ALTER TABLE players ADD COLUMN daily_streak INTEGER NOT NULL DEFAULT 0"
+            )
+        cur = await db.execute("PRAGMA table_info(marches)")
+        mcols = {row[1] for row in await cur.fetchall()}
+        if mcols and "kind" not in mcols:
+            await db.execute(
+                "ALTER TABLE marches ADD COLUMN kind TEXT NOT NULL DEFAULT 'attack'"
+            )
+        # Старые установки имели marches с vk_id PRIMARY KEY (один поход на игрока).
+        # Пересоздаём таблицу с автоинкрементным id, сохраняя активные походы.
+        if mcols and "id" not in mcols:
+            await db.execute("ALTER TABLE marches RENAME TO marches_legacy")
+            await db.execute(_CREATE_MARCHES)
+            await db.execute(
+                "INSERT INTO marches (vk_id, x, y, army_json, ready_at, kind) "
+                "SELECT vk_id, x, y, army_json, ready_at, kind FROM marches_legacy"
+            )
+            await db.execute("DROP TABLE marches_legacy")
+        if "science_points" not in cols:
+            await db.execute(
+                "ALTER TABLE players ADD COLUMN science_points REAL NOT NULL DEFAULT 0"
+            )
+        cur = await db.execute("PRAGMA table_info(raids)")
+        rcols = {row[1] for row in await cur.fetchall()}
+        if rcols and "x" not in rcols:
+            await db.execute("ALTER TABLE raids ADD COLUMN x INTEGER NOT NULL DEFAULT 0")
+            await db.execute("ALTER TABLE raids ADD COLUMN y INTEGER NOT NULL DEFAULT 0")
+        cur = await db.execute("PRAGMA table_info(expeditions)")
+        ecols = {row[1] for row in await cur.fetchall()}
+        if ecols and "x" not in ecols:
+            await db.execute("ALTER TABLE expeditions ADD COLUMN x INTEGER")
+            await db.execute("ALTER TABLE expeditions ADD COLUMN y INTEGER")
+        # Старые установки имели expeditions с vk_id PRIMARY KEY.
+        # Пересоздаём только эту техническую таблицу, сохраняя активные походы.
+        if ecols and "id" not in ecols:
+            await db.execute("ALTER TABLE expeditions RENAME TO expeditions_legacy")
+            await db.execute(_CREATE_EXPEDITIONS)
+            await db.execute(
+                "INSERT INTO expeditions (vk_id, tier, ready_at, army_json, x, y) "
+                "SELECT vk_id, tier, ready_at, army_json, x, y FROM expeditions_legacy"
+            )
+            await db.execute("DROP TABLE expeditions_legacy")
+        if ecols and "army_json" not in ecols:
+            await db.execute("ALTER TABLE expeditions ADD COLUMN army_json TEXT NOT NULL DEFAULT '{}'")
+        cur = await db.execute("PRAGMA table_info(battle_history)")
+        hcols = {row[1] for row in await cur.fetchall()}
+        if hcols and "full_text" not in hcols:
+            await db.execute(
+                "ALTER TABLE battle_history ADD COLUMN full_text TEXT NOT NULL DEFAULT ''"
+            )
+        cur = await db.execute("PRAGMA table_info(transfers)")
+        trcols = {row[1] for row in await cur.fetchall()}
+        if trcols and "created_at" not in trcols:
+            await db.execute("ALTER TABLE transfers ADD COLUMN created_at INTEGER NOT NULL DEFAULT 0")
+        if trcols and "kind" not in trcols:
+            await db.execute("ALTER TABLE transfers ADD COLUMN kind TEXT NOT NULL DEFAULT 'transfer'")
+        if trcols and "army_json" not in trcols:
+            await db.execute("ALTER TABLE transfers ADD COLUMN army_json TEXT NOT NULL DEFAULT '{}'")
+        cur = await db.execute("PRAGMA table_info(clans)")
+        ccols = {row[1] for row in await cur.fetchall()}
+        cur = await db.execute("PRAGMA table_info(clan_members)")
+        cmcols = {row[1] for row in await cur.fetchall()}
+        if cmcols and "role" not in cmcols:
+            await db.execute(
+                "ALTER TABLE clan_members ADD COLUMN role TEXT NOT NULL DEFAULT 'member'"
+            )
+        if "population_debt" not in cols:
+            await db.execute(
+                "ALTER TABLE players ADD COLUMN population_debt INTEGER NOT NULL DEFAULT 0"
+            )
+        if "market_trades" not in cols:
+            await db.execute(
+                "ALTER TABLE players ADD COLUMN market_trades INTEGER NOT NULL DEFAULT 0"
+            )
+        # Строения, добавленные после регистрации игрока (например, Золотой
+        # прииск), раньше не имели строк в buildings — UPDATE постройки молча
+        # ничего не делал. Гарантируем строку на каждое здание каждого игрока.
+        for b in BUILDINGS:
+            await db.execute(
+                "INSERT OR IGNORE INTO buildings (vk_id, code, level) "
+                "SELECT vk_id, ?, 0 FROM players",
+                (b.code,),
+            )
+        # Битые ряды зданий (коды, убранные/переименованные в игре) чистим:
+        # они роняли тик игрока (KeyError в tick.collect) и замораживали
+        # фоновые задачи — войско выглядело вечно «в походе».
+        await db.execute(
+            "DELETE FROM buildings WHERE code NOT IN ({})".format(
+                ",".join("?" * len(BUILDINGS))),
+            [b.code for b in BUILDINGS],
+        )
+        cur = await db.execute("PRAGMA table_info(estates)")
+        ecols = {row[1] for row in await cur.fetchall()}
+        for name, definition in (("x", "INTEGER"), ("y", "INTEGER"), ("expires_at", "INTEGER"), ("garrison_json", "TEXT NOT NULL DEFAULT '{}'")):
+            if name not in ecols:
+                await db.execute(f"ALTER TABLE estates ADD COLUMN {name} {definition}")
+        if ccols and "detinets_level" not in ccols:
+            await db.execute(
+                "ALTER TABLE clans ADD COLUMN detinets_level INTEGER NOT NULL DEFAULT 0"
+            )
+        # Автозащита от битых членств: ряды в clan_members, ссылающиеся на уже
+        # удалённый клан, иначе роняли создание/вступление в братчину (UNIQUE).
+        await db.execute(
+            "DELETE FROM clan_members"
+            " WHERE NOT EXISTS (SELECT 1 FROM clans c WHERE c.id = clan_members.clan_id)"
+        )
+        # Самопроверка целостности: осиротевшие марши, караваны, владения,
+        # гарнизоны и прочие ряды, ссылающиеся на несуществующих игроков.
+        await integrity_audit(db)
+        # Индексы для горячих запросов: рендер карты, летопись, рынок.
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_players_coords ON players(map_x, map_y)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_estates_coords ON estates(x, y)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_battle_history_vk ON battle_history(vk_id, id)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_market_active ON market_orders(remaining)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_notifications_vk ON notifications(vk_id, id)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_trainings_vk ON trainings(vk_id, ready_at)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_marches_vk ON marches(vk_id, id)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_expeditions_vk ON expeditions(vk_id)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_transfers_vk ON transfers(vk_from, id)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_sieges_target ON sieges(target_vk_id, status)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_garrisons_owner ON garrisons(owner_vk_id)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_clan_members_vk ON clan_members(vk_id)")
+        await db.commit()
+
+
+async def _migrate_trainings(db) -> None:
+    """Раньше у игрока была одна очередь найма (vk_id PRIMARY KEY).
+    Пересобираем таблицу, чтобы хранить несколько одновременных наймов."""
+    cur = await db.execute("PRAGMA table_info(trainings)")
+    cols = await cur.fetchall()
+    if not cols:
+        return
+    has_pk = any(bool(row[5]) for row in cols)
+    if has_pk:
+        await db.execute(
+            "CREATE TABLE IF NOT EXISTS trainings_old AS "
+            "SELECT vk_id, slot, count, ready_at FROM trainings")
+        await db.execute("DROP TABLE trainings")
+        await db.execute(_CREATE_TRAININGS)
+        await db.execute(
+            "INSERT INTO trainings (vk_id, slot, count, ready_at) "
+            "SELECT vk_id, slot, count, ready_at FROM trainings_old")
+        await db.execute("DROP TABLE trainings_old")
+        await db.commit()
+
+
+async def _cleanup_estate_location_overflow(db) -> int:
+    """Оставляет максимум три старейших активных владения в каждой локации 10x10."""
+    now = int(time.time())
+    cur = await db.execute(
+        "SELECT id, x, y FROM estates "
+        "WHERE x IS NOT NULL AND y IS NOT NULL "
+        "AND (expires_at IS NULL OR expires_at > ?) "
+        "ORDER BY id ASC",
+        (now,),
+    )
+    rows = await cur.fetchall()
+    kept: dict[tuple[int, int], int] = {}
+    remove: list[int] = []
+    for row in rows:
+        location = ((int(row[1]) // 10) * 10, (int(row[2]) // 10) * 10)
+        kept[location] = kept.get(location, 0) + 1
+        if kept[location] > 3:
+            remove.append(int(row[0]))
+    if remove:
+        coords = []
+        cur2 = await db.execute(
+            "SELECT id, x, y FROM estates WHERE id IN ({})".format(",".join("?" * len(remove))),
+            remove,
+        )
+        for row in await cur2.fetchall():
+            coords.append((int(row[1]), int(row[2])))
+        await db.executemany("DELETE FROM estates WHERE id = ?", [(estate_id,) for estate_id in remove])
+        if coords:
+            await db.executemany("DELETE FROM garrisons WHERE x = ? AND y = ?", coords)
+        await db.commit()
+        import logging
+        logging.getLogger(__name__).info("estate overflow cleanup removed %d records", len(remove))
+    return len(remove)
+
+
+async def cleanup_estate_location_overflow() -> int:
+    async with aiosqlite.connect(_path()) as db:
+        return await _cleanup_estate_location_overflow(db)
+
+
+WILD_ESTATE_BUDGET = 100
+
+
+async def _thin_wild_estates(db, cap: int = WILD_ESTATE_BUDGET) -> int:
+    """Дикие (не захваченные) владения не должны зарастать по всей карте.
+
+    Оставляем `cap` самых старых диких владений, свежие сверх квоты удаляем.
+    Захваченные игроками владения не трогаем.
+    """
+    now = int(time.time())
+    cur = await db.execute(
+        "SELECT id FROM estates WHERE vk_id = 0 "
+        "AND (expires_at IS NULL OR expires_at > ?) ORDER BY id ASC",
+        (now,),
+    )
+    ids = [int(row[0]) for row in await cur.fetchall()]
+    remove = ids[cap:]
+    if remove:
+        coords = []
+        cur2 = await db.execute(
+            "SELECT id, x, y FROM estates WHERE id IN ({})".format(",".join("?" * len(remove))),
+            remove,
+        )
+        for row in await cur2.fetchall():
+            coords.append((int(row[1]), int(row[2])))
+        await db.executemany("DELETE FROM estates WHERE id = ?", [(i,) for i in remove])
+        if coords:
+            await db.executemany("DELETE FROM garrisons WHERE x = ? AND y = ?", coords)
+        await db.commit()
+        import logging
+        logging.getLogger(__name__).info("wild estates thinned: removed %d", len(remove))
+    return len(remove)
+
+
+async def backup_to(path: str) -> None:
+    import sqlite3
+
+    src = sqlite3.connect(_path())
+    dst = sqlite3.connect(path)
+    with dst:
+        src.backup(dst)
+    src.close()
+    dst.close()
+
+
+# Таблицы со ссылкой на игрока: (таблица, колонка-владелец, минимальный vk_id).
+# Для estates минимум 1: дикие владения (vk_id=0) легитимны и не трогаются.
+_ORPHAN_TABLES = (
+    ("marches", "vk_id", 1),
+    ("transfers", "vk_from", 1),
+    ("estates", "vk_id", 1),
+    ("garrisons", "owner_vk_id", 1),
+    ("raids", "vk_id", 1),
+    ("scouts", "vk_id", 1),
+    ("spies", "vk_id", 1),
+    ("patrols", "vk_id", 1),
+    ("expeditions", "vk_id", 1),
+    ("market_orders", "seller_vk_id", 1),
+    ("notifications", "vk_id", 1),
+    ("battle_history", "vk_id", 1),
+    ("trainings", "vk_id", 1),
+    ("researches", "vk_id", 1),
+    ("artefacts", "vk_id", 1),
+    ("buffs", "vk_id", 1),
+    ("achievements", "vk_id", 1),
+    ("discoveries", "vk_id", 1),
+)
+
+
+async def integrity_audit(db) -> int:
+    """Самопроверка целостности при старте: удаляет ряды, ссылающиеся на
+    несуществующих игроков (осиротевшие марши, караваны, владения, гарнизоны,
+    экспедиции и т.д.). Принимает открытое соединение (для init_db).
+    Возвращает число удалённых рядов. Дикие владения (vk_id=0) не трогает."""
+    removed = 0
+    for table, col, min_vk in _ORPHAN_TABLES:
+        try:
+            cur = await db.execute(
+                f"DELETE FROM {table} WHERE {col} >= ?"
+                " AND NOT EXISTS (SELECT 1 FROM players p WHERE p.vk_id ="
+                f" {table}.{col})",
+                (min_vk,),
+            )
+            removed += cur.rowcount or 0
+        except Exception:
+            continue  # таблицы может не быть в очень старой базе — не роняем старт
+    # Юниты, удалённые из игры (например, «Уникальное войско»): чистим их следы,
+    # чтобы старые данные не ломали тики и рендеринг армии.
+    try:
+        from game.units import UNIT_BY_CODE
+        slots = tuple(UNIT_BY_CODE)
+        placeholders = ",".join("?" * len(slots))
+        for table in ("armies", "trainings"):
+            cur = await db.execute(
+                f"DELETE FROM {table} WHERE slot NOT IN ({placeholders})", slots
+            )
+            removed += cur.rowcount or 0
+        for table, col in (("marches", "army_json"), ("garrisons", "army_json")):
+            cur = await db.execute(f"SELECT id, {col} FROM {table}")
+            for row_id, js in await cur.fetchall():
+                if not js or "unique" not in js:
+                    continue
+                try:
+                    data = json.loads(js)
+                except Exception:
+                    continue
+                changed = False
+                for slot in list(data):
+                    if slot not in UNIT_BY_CODE:
+                        data.pop(slot, None)
+                        changed = True
+                if changed:
+                    await db.execute(
+                        f"UPDATE {table} SET {col} = ? WHERE id = ?",
+                        (json.dumps(data, ensure_ascii=False), row_id),
+                    )
+                    removed += 1
+    except Exception:
+        pass
+    await db.commit()
+    return removed
+
+

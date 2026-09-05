@@ -24,7 +24,7 @@ if str(ROOT) not in sys.path:
 SNAPSHOTS_DIR = ROOT / "backups" / "snapshots"
 KEEP_LAST = 20
 
-CODE_FILES = ["main.py", "db.py", "config.py", "requirements.txt", "runtime.py", ".env"]
+CODE_FILES = ["main.py", "db.py", "db_schema.py", "db_queries.py", "config.py", "requirements.txt", "runtime.py", ".env"]
 CODE_DIRS = ["game", "scripts", "screens", "docs"]
 
 
@@ -68,7 +68,7 @@ def make_snapshot() -> Path:
         "1. Останови бота (закрой процесс python main.py).\n"
         "2. Скопируй папку проекта в резервное место, чтобы не потерять текущее состояние.\n"
         "3. Верни файлы из этого снапшота на место:\n"
-        "   - main.py, db.py, config.py, requirements.txt, .env — в корень проекта\n"
+        "   - main.py, db.py, db_schema.py, db_queries.py, config.py, requirements.txt, .env — в корень проекта\n"
         "   - game/, scripts/, docs/ — в корень проекта (слить поверх)\n"
         "   - data/game.db — в data/\n"
         "4. Запусти бота: python main.py\n",

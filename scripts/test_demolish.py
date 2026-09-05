@@ -1,6 +1,6 @@
 from pathlib import Path
 
-source = Path("db.py").read_text(encoding="utf-8")
+source = Path("db_queries.py").read_text(encoding="utf-8")
 assert "async def demolish_building" in source
 assert "int(amount * 0.8)" in source
 assert "🧱 Снести здание" in Path("screens/construction.py").read_text(encoding="utf-8")

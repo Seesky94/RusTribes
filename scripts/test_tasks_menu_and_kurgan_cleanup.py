@@ -1,7 +1,7 @@
 from pathlib import Path
 
 text = Path("screens/expeditions.py").read_text(encoding="utf-8")
-db_text = Path("db.py").read_text(encoding="utf-8")
+db_text = Path("db_queries.py").read_text(encoding="utf-8")
 tasks_text = Path("screens/tasks.py").read_text(encoding="utf-8")
 
 # 1. Курган удаляется из разведанных после успешного старта экспедиции.

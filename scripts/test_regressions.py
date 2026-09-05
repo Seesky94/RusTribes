@@ -17,7 +17,7 @@ def test_expedition_report_uses_sent_army():
 
 
 def test_expedition_schema_has_single_id_column():
-    text = Path("db.py").read_text(encoding="utf-8")
+    text = Path("db_schema.py").read_text(encoding="utf-8")
     schema = text.split("_CREATE_EXPEDITIONS =", 1)[1].split('"""', 2)[1]
     assert schema.count("id INTEGER PRIMARY KEY") == 1
 
