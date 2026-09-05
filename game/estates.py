@@ -60,7 +60,8 @@ CAPTURE_TIERS = [
 TIER_BY_N = {i + 1: t for i, t in enumerate(CAPTURE_TIERS)}
 
 
-def attack_power(army: dict, learned: set | None = None, artefact_attack: float = 1.0) -> float:
+def attack_power(army: dict, learned: set | None = None, artefact_attack: float = 1.0,
+                 banner_attack: float = 1.0) -> float:
     from game.sciences import attack_multiplier, cavalry_attack_multiplier
 
     power = 0.0
@@ -79,6 +80,7 @@ def attack_power(army: dict, learned: set | None = None, artefact_attack: float 
         # «Коневодство» усиливает конницу сверх общей прибавки.
         power = power * base + cav_power * base * (cavalry_attack_multiplier(learned) - 1.0)
     power *= artefact_attack
+    power *= banner_attack
     return round(power)
 
 
@@ -133,13 +135,14 @@ def resolve_player_capture(tier: CaptureTier, army: dict, defender: dict, learne
     return {"won": won, "power": power, "guard": guard, "losses": losses}
 
 
-def format_capture(report: dict, estate_title: str | None) -> str:
+def format_capture(report: dict, estate_title: str | None, is_wild: bool = True) -> str:
     title = estate_title or "владение"
-    verdict = (
-        f"⚔ Ватага разбита! «{title}» теперь работает на тебя."
-        if report["won"]
-        else f"⚔ Дикое племя отбилось (их сила {report['guard']} против твоих {report['power']}). Отряд отступил."
-    )
+    if report["won"]:
+        verdict = f"⚔ Ватага разбита! «{title}» теперь работает на тебя."
+    elif is_wild:
+        verdict = f"⚔ Дикое племя отбилось (их сила {report['guard']} против твоих {report['power']}). Отряд отступил."
+    else:
+        verdict = f"⚔ Владелец отбил атаку (его сила {report['guard']} против твоих {report['power']}). Отряд отступил."
     lines = [f"Поход на «{title}»:", f"  {verdict}"]
     if report["losses"]:
         from game.units import ru_name

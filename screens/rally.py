@@ -18,12 +18,31 @@ async def send_rally_menu(message, player, clan, rally=None):
     role = _clan_role(clan)
     lines = ["⚔ Ратный сбор — братчина «{}»".format(clan["name"])]
     kb = Keyboard(inline=True)
-    if not rally:
+    arch_rally = await db.get_arch_rally(clan["id"]) if not rally else None
+    if not rally and not arch_rally:
         lines.append("Сбора нет. Создай дружину на вражеской точке.")
         lines.append("Напиши: «сбор X Y» — объявить сбор у (X;Y).")
+        lines.append("💀 Или «сбор архикурган» — собрать братчину против Архикургана.")
         lines.append("🤝 На город союзной братчины сбор объявить нельзя.")
         if role in ("leader", "officer"):
-            kb.row().add(Text("⚔ Создать сбор"))
+            kb.row().add(Text("⚔ Создать сбор")).add(Text("⚔ Сбор на Архикурган"))
+    elif arch_rally:
+        left = max(0, int(arch_rally["arrive_at"]) - int(time.time()))
+        lines.append("💀 Сбор против Архикургана (100;100)")
+        lines.append("⏳ До выступления: {}".format(fmt_duration(left)))
+        total = 0
+        for c in arch_rally["contributions"]:
+            cnt = sum(c["army"].values())
+            total += cnt
+            who = await db.get_player(c["vk"])
+            lines.append("• {} — {} воинов".format(who["name"] if who else "Кто-то", cnt))
+        lines.append("Всего: {} воинов".format(total))
+        if left <= 0:
+            lines.append("⚠ Дружина уже выступила — жди исхода.")
+        else:
+            kb.row().add(Text("⚔ Вступить в сбор"))
+        if role in ("leader", "officer"):
+            kb.row().add(Text("🚫 Отменить сбор"))
     else:
         left = max(0, int(rally["arrive_at"]) - int(time.time()))
         lines.append("📍 Точка: ({}, {})".format(rally["x"], rally["y"]))
@@ -75,6 +94,9 @@ async def handle_rally(message, player, command):
     if args[0].isdigit() and len(args) >= 2 and args[1].isdigit():
         await create_rally_cmd(message, player, clan, int(args[0]), int(args[1]))
         return
+    if args[0] in ("архикурган", "арх", "архи"):
+        await create_arch_rally_cmd(message, player, clan)
+        return
     await send_rally_menu(message, player, clan)
 
 
@@ -112,19 +134,59 @@ async def create_rally_cmd(message, player, clan, x, y):
     await send_rally_menu(message, player, clan)
 
 
+async def create_arch_rally_cmd(message, player, clan):
+    """Объявить ратный сбор братчины против Архикургана."""
+    import time
+    import config
+    from game import worldmap
+    from game.archkurgan import ARCHKURGAN_X, ARCHKURGAN_Y
+    from screens.clan import _clan_role
+
+    role = _clan_role(clan)
+    if role not in ("leader", "officer"):
+        await message.answer("Только глава и старшины собирают дружину.")
+        return
+    raw = await db.get_arch_kurgan_state()
+    from game.archkurgan import ArchkurganState
+    state = ArchkurganState(**raw) if raw else ArchkurganState()
+    if not state.alive or not state.spawn_time or time.time() < (state.grace_end or 0):
+        await message.answer("🛡 Архикурган сейчас не готов к бою (покой или повержен) — сбор объявить нельзя.")
+        return
+    if await db.get_arch_rally(clan["id"]):
+        await message.answer("У братчины уже есть ратный сбор против Архикургана.")
+        return
+    army = await db.get_army(player["vk_id"])
+    combat, _ = split_army_local(army)
+    chosen = {code: count for code, count in combat.items() if count > 0}
+    if not chosen:
+        await message.answer("Сначала найми боевых воинов — собирать сбор нечем.")
+        return
+    dur = 120 + worldmap.travel_seconds(
+        player["map_x"], player["map_y"], ARCHKURGAN_X, ARCHKURGAN_Y,
+        config.MARCH_BASE_ATTACK, config.MARCH_PER_DIST_ATTACK)
+    for code, count in chosen.items():
+        await db.add_army(player["vk_id"], code, -count)
+    await db.create_arch_rally(clan["id"], player["vk_id"], int(time.time()) + dur, chosen)
+    from game.messaging import notify_clan_members
+    await notify_clan_members(clan["id"], "⚔ Ратный сбор против Архикургана объявлен! Вступи: «сбор в бой».")
+    await send_rally_menu(message, player, clan)
+
+
 async def join_rally(message, player, rest=None):
     clan = await db.get_member_clan(player["vk_id"])
     if not clan:
         await message.answer("Ты не состоишь в братчине.")
         return
     rally = await db.get_rally(clan["id"])
-    if not rally:
+    arch_rally = await db.get_arch_rally(clan["id"]) if not rally else None
+    if not rally and not arch_rally:
         await message.answer("Активного ратного сбора нет.")
         return
-    if int(rally["arrive_at"]) <= int(time.time()):
+    target = rally if rally else arch_rally
+    if int(target["arrive_at"]) <= int(time.time()):
         await message.answer("Сбор уже выступил — вступить нельзя.")
         return
-    if any(int(c["vk"]) == int(player["vk_id"]) for c in rally["contributions"]):
+    if any(int(c["vk"]) == int(player["vk_id"]) for c in target["contributions"]):
         await message.answer("Ты уже участвуешь в этом сборе.")
         return
     army = await db.get_army(player["vk_id"])
@@ -142,7 +204,9 @@ async def join_rally(message, player, rest=None):
         return
     for code, count in chosen.items():
         await db.add_army(player["vk_id"], code, -count)
-    if not await db.join_rally(clan["id"], player["vk_id"], chosen):
+    joined = (await db.join_rally(clan["id"], player["vk_id"], chosen)
+              if rally else await db.join_arch_rally(clan["id"], player["vk_id"], chosen))
+    if not joined:
         for code, count in chosen.items():
             await db.add_army(player["vk_id"], code, count)
         await message.answer("Ты уже участвуешь в этом сборе.")
@@ -156,12 +220,17 @@ async def cancel_rally(message, player, clan):
     from screens.clan import _clan_role
     role = _clan_role(clan)
     rally = await db.get_rally(clan["id"])
-    if not rally:
+    arch_rally = await db.get_arch_rally(clan["id"]) if not rally else None
+    if not rally and not arch_rally:
         await message.answer("Активного ратного сбора нет.")
         return
-    if role not in ("leader", "officer") and int(rally["initiator"]) != int(player["vk_id"]):
+    target = rally if rally else arch_rally
+    if role not in ("leader", "officer") and int(target["initiator"]) != int(player["vk_id"]):
         await message.answer("Ты не можешь отменить сбор — это может глава, старшина или тот, кто его объявил.")
         return
-    await db.cancel_rally_refund(clan["id"])
+    if rally:
+        await db.cancel_rally_refund(clan["id"])
+    else:
+        await db.cancel_arch_rally_refund(clan["id"])
     await notify_clan_members(clan["id"], "🏳 Ратный сбор отменён — войско возвращается домой.")
     await send_rally_menu(message, player, clan)

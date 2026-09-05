@@ -1,0 +1,335 @@
+"""Архикурган — фиксированное место (100;100) с ордой диких племен.
+
+Минимальная реализация: спавн, grace week, эскалация, атаки.
+Полные механики (урон армии, города, награды) интегрируются через
+resolve_pvp и battlle движок.
+"""
+
+from dataclasses import dataclass, field
+from typing import Dict, Optional, Tuple
+import random
+import time
+
+ARCHKURGAN_X = 100
+ARCHKURGAN_Y = 100
+
+# Кулдаун между ударами одного игрока по Архикургану (секунды).
+ARCHKURGAN_ATTACK_CD = 1800  # 30 минут
+
+# Сколько лучших бойцов получают награды при падении орды.
+ARCHKURGAN_REWARD_TOP = 3
+
+# --- Юниты орды ---
+
+@dataclass(frozen=True)
+class ArchUnit:
+    code: str
+    title: str
+    attack: Tuple[int, int]  # (min, max)
+    health: int
+    defense: int
+    role: str  # "melee", "ranged", "support"
+
+ARCH_UNITS: Tuple[ArchUnit, ...] = (
+    # 40% infantry
+    ArchUnit("arch_inf", "Дикарь-пехотинца", (2, 3), 10, 6, "melee"),
+    # 25% riders
+    ArchUnit("arch_rid", "Дикарь-пращник", (15, 20), 5, 1, "ranged"),
+    # 20% berserkers
+    ArchUnit("arch_ber", "Дикарь-берсерк", (3, 4), 13, 5, "melee"),
+    # 10% shamans
+    ArchUnit("arch_sha", "Дикарь-шаман", (2, 3), 6, 3, "support"),
+    # 5% chiefs (elite)
+    ArchUnit("arch_chf", "Дикарь-вождь", (5, 7), 25, 10, "melee"),
+)
+
+# Proportions for random selection
+ARCH_PROPORTIONS = [40, 25, 20, 10, 5]
+
+# Соответствие юнитов орды боевым родам игрока: движок боя (game.battle)
+# знает только роды игрока, а орда хранится своими кодами arch_*.
+HORDE_SLOT_MAP = {
+    "arch_inf": "melee",
+    "arch_ber": "melee",
+    "arch_rid": "ranged",
+    "arch_sha": "caster",
+    "arch_chf": "cavalry",
+}
+
+
+@dataclass
+class ArchkurganState:
+    """Встояние Архикургана."""
+    spawn_time: Optional[float] = None      # когда сповался (Unix timestamp)
+    grace_end: Optional[float] = None       # когда заканчивается неделя покоя
+    fallen_time: Optional[float] = None     # когда пал (если был)
+    arch_power: int = 5000                  # мощь орды (минимум 5000)
+    remaining_army: Optional[Dict[str, int]] = None  # текущая армия
+    escalation: float = 1.0               # множитель урона с течением дней
+    last_escalation_update: float = field(default_factory=time.time)
+    alive: bool = True
+    last_attack_cycle: float = 0
+    hit_cities_this_wave: set = field(default_factory=set)
+    player_attack_cd: Dict[str, float] = field(default_factory=dict)  # vk_id -> время последнего удара
+    player_damage: Dict[str, int] = field(default_factory=dict)  # vk_id -> всего урона орде (воинов)
+
+
+def generate_army_from_proportions(total_count: int) -> Dict[str, int]:
+    """Генерирует армию Архикургана заданного общего размера по пропорциям."""
+    army: Dict[str, int] = {}
+    remaining = total_count
+    counts = {}
+    for i, unit in enumerate(ARCH_UNITS):
+        weight = ARCH_PROPORTIONS[i]
+        count = max(1, round(total_count * weight / 100)) if total_count > 0 else 0
+        counts[unit.code] = count
+        remaining -= count
+
+    # Adjust to match total_count exactly
+    if remaining != 0:
+        fractions = {}
+        for i, unit in enumerate(ARCH_UNITS):
+            weight = ARCH_PROPORTIONS[i]
+            exact = total_count * weight / 100 if total_count > 0 else 0
+            fractions[unit.code] = exact - counts.get(unit.code, 0)
+        sorted_codes = sorted(fractions.keys(), key=lambda c: fractions[c], reverse=True)
+        for code in sorted_codes:
+            if remaining == 0:
+                break
+            counts[code] = counts.get(code, 0) + 1
+            remaining -= 1
+
+    army.update(counts)
+    return army
+
+
+def compute_arch_power(total_server_attack: int) -> int:
+    """Мощь Архикургана: 40% от общей атаки сервера, минимум 5000."""
+    p = int(0.4 * total_server_attack)
+    return max(p, 5000)
+
+
+def compute_city_attack_power(arch_power: int, escalation: float) -> int:
+    """Мощь атаки на один город: int(arch_power × 0.05) × escalation."""
+    return int(arch_power * 0.05) * escalation
+
+
+def army_attack_power(army: Dict[str, int]) -> int:
+    """Считает общую атакующую мощь армии."""
+    power = 0
+    for code, cnt in army.items():
+        # Берем среднюю атаку из определения юнита (заглушка - используйте ARCH_UNITS)
+        power += cnt  # упрощенно: каждый солдат = 1 атака
+    return power
+
+
+def random_reward_artefact() -> str:
+    """Случайный артефакт для награды за урон орде (всегда что-то выпадает)."""
+    pool = ["obereg_rod"] * 3 + ["obereg_okhoty"] * 2 + ["mech_askolda"] * 2 + ["kolchuga_ratibora"] * 2
+    return random.choice(pool)
+
+
+def archkurgan_fall_rewards(state: "ArchkurganState") -> list:
+    """Награды топ-3 по урону орде при падении Архикургана.
+
+    Возвращает список (vk_id, урон, серебро, код артефакта), отсортированный
+    по урону по убыванию. Серебро делится из пула 50/30/20.
+    """
+    dmg = state.player_damage or {}
+    top = sorted(((int(k), v) for k, v in dmg.items() if v > 0),
+                 key=lambda x: -x[1])[:ARCHKURGAN_REWARD_TOP]
+    pool = int(state.arch_power * max(1.0, state.escalation) * 0.10)
+    shares = [0.5, 0.3, 0.2]
+    return [(pid, d, int(pool * shares[i]), random_reward_artefact())
+            for i, (pid, d) in enumerate(top)]
+
+
+def player_attack_remaining(state: "ArchkurganState", vk_id: int, now: float = None) -> float:
+    """Секунд до разрешённого следующего удара игрока; 0 — можно атаковать."""
+    now = time.time() if now is None else now
+    last = (state.player_attack_cd or {}).get(str(vk_id), 0)
+    left = ARCHKURGAN_ATTACK_CD - (now - last)
+    return max(0.0, left)
+
+
+def horde_power(state: "ArchkurganState") -> int:
+    """Мощь орды в бою: базовая мощь × эскалация."""
+    return int(state.arch_power * state.escalation)
+
+
+def arch_army_to_slots(remaining_army: Optional[Dict[str, int]]) -> Dict[str, int]:
+    """Переводит армию орды (arch_*) в боевые рода игрока для движка боя."""
+    out: Dict[str, int] = {}
+    for code, count in (remaining_army or {}).items():
+        if count <= 0:
+            continue
+        slot = HORDE_SLOT_MAP.get(code, "melee")
+        out[slot] = out.get(slot, 0) + count
+    return out
+
+
+def apply_horde_losses(remaining_army: Dict[str, int], losses_d: Dict[str, int]) -> Dict[str, int]:
+    """Списывает потери орды (в родах игрока) с остатка армии arch_*.
+
+    Потери каждого рода распределяются по юнитам орды, отображённым в этот род,
+    пропорционально их доле в остатке.
+    """
+    remaining = dict(remaining_army or {})
+    by_slot: Dict[str, list] = {}
+    for code in remaining:
+        by_slot.setdefault(HORDE_SLOT_MAP.get(code, "melee"), []).append(code)
+    for slot, lost in losses_d.items():
+        codes = [c for c in by_slot.get(slot, []) if remaining.get(c, 0) > 0]
+        if not codes or lost <= 0:
+            continue
+        total = sum(remaining[c] for c in codes)
+        left = min(total, lost)
+        for index, code in enumerate(codes):
+            if left <= 0:
+                break
+            if index == len(codes) - 1:
+                take = left  # остаток — последнему роду, чтобы списать ровно lost
+            else:
+                take = min(remaining[code], int(left * remaining[code] / total))
+            remaining[code] = max(0, remaining[code] - take)
+            left -= take
+    return {c: n for c, n in remaining.items() if n > 0}
+
+
+def split_rally_losses(contrib_armies: list, losses_a: Dict[str, int]) -> list:
+    """Раскладывает потери рати по участникам ратного сбора.
+
+    Возвращает список той же длины, что и contrib_armies: для каждого
+    участника словарь «слот: сколько воинов он потерял». Потери каждого
+    слота делятся между теми, кто вёл этот слот, пропорционально вкладу,
+    с точным списанием (сумма по слоту ровно равна loss, остаток по
+    largest remainder раздаётся самым «дробным» долям).
+    """
+    out = [{} for _ in contrib_armies]
+    for slot, lost in (losses_a or {}).items():
+        if lost <= 0:
+            continue
+        idxs = [i for i, a in enumerate(contrib_armies) if a.get(slot, 0) > 0]
+        if not idxs:
+            continue
+        weights = [contrib_armies[i].get(slot, 0) for i in idxs]
+        total = sum(weights)
+        if total <= 0:
+            continue
+        exact = [lost * w / total for w in weights]
+        takes = [int(v) for v in exact]
+        remain = lost - sum(takes)
+        # Остаток — по одному тем, у кого дробная часть больше.
+        order = sorted(range(len(idxs)), key=lambda k: (exact[k] - takes[k], k), reverse=True)
+        for k in order:
+            if remain <= 0:
+                break
+            takes[k] += 1
+            remain -= 1
+        for k, i in enumerate(idxs):
+            out[i][slot] = takes[k]
+    return out
+
+
+def archkurgan_loot(state: "ArchkurganState") -> Dict[str, int]:
+    """Добыча за победу над ордой: золото и серебро, растут с эскалацией."""
+    mult = max(1.0, state.escalation)
+    return {
+        "gold": max(100, int(state.arch_power * 0.03 * mult)),
+        "silver": max(1, int(state.arch_power * 0.004 * mult)),
+    }
+
+
+def resolve_archkurgan_battle(state: "ArchkurganState", army: Dict[str, int], my_power: int) -> dict:
+    """Мгновенный штурм Архикургана всей свободной ратью.
+
+    Использует общий движок боя (turn_battle): рать против переведённой в роды
+    армии орды. Возвращает отчёт с потерями обеих сторон и исходом.
+    """
+    from game.battle import MAX_ROUNDS, apply_wounds, turn_battle
+
+    horde = arch_army_to_slots(state.remaining_army)
+    if not horde:
+        horde = {"melee": max(2000, state.arch_power // 5)}
+    def_power = horde_power(state)
+    tactical = turn_battle(dict(army), horde, max(1, my_power), max(1, def_power), MAX_ROUNDS)
+
+    def _sum(key: str) -> Dict[str, int]:
+        out: Dict[str, int] = {}
+        for row in tactical.get("turns", []):
+            for code, count in (row.get(key) or {}).items():
+                out[code] = out.get(code, 0) + count
+        return out
+
+    losses_a = _sum("sector_losses_a")
+    losses_d = _sum("sector_losses_d")
+    for code, count in (tactical.get("pre_loss_a") or {}).items():
+        losses_a[code] = losses_a.get(code, 0) + count
+    for code, count in (tactical.get("pre_loss_d") or {}).items():
+        losses_d[code] = losses_d.get(code, 0) + count
+    if tactical.get("mercenary_lost_a"):
+        losses_a["mercenary"] = losses_a.get("mercenary", 0) + tactical["mercenary_lost_a"]
+    if tactical.get("mercenary_lost_d"):
+        losses_d["mercenary"] = losses_d.get("mercenary", 0) + tactical["mercenary_lost_d"]
+
+    losses_a, saved_a = apply_wounds(losses_a, army)
+    losses_d, saved_d = apply_wounds(losses_d, horde)
+
+    won = bool(army) and not tactical["retreat_a"] and (
+        tactical["retreat_d"] or tactical["attackers_left"] >= tactical["defenders_left"]
+    )
+
+    return {
+        "won": won,
+        "power_a": round(my_power),
+        "power_d": def_power,
+        "losses_a": losses_a,
+        "saved_a": saved_a,
+        "losses_d": losses_d,
+        "saved_d": saved_d,
+        "turns": tactical["turns"],
+    }
+
+
+def tick_archkurgan(state: ArchkurganState, now: float, total_server_attack: Optional[float] = None) -> ArchkurganState:
+    """Ежечасовой тик: обновление эскалации, grace week, спавн."""
+    # Если орда еще не spawned — ждем 10 дней после старта сервера
+    if state.spawn_time is None:
+        # spawn_time устанавливается при старте бота или первым тиком
+        # Пока возвращаем текущее состояние без изменений
+        return state
+
+    # Если Архикурган уже разрушен — возможно возрождение через 10-14 дней
+    if not state.alive and state.fallen_time:
+        if now - state.fallen_time > random.randint(10, 14) * 86400:
+            # Возрождение!
+            state.alive = True
+            state.spawn_time = now
+            state.grace_end = now + 7 * 86400  # 7 дней grace
+            state.arch_power = 5000  # сброс минимальной мощности
+            state.remaining_army = generate_army_from_proportions(2000)  # примерный размер
+            state.escalation = 1.0
+            state.last_escalation_update = now
+            state.hit_cities_this_wave = set()
+            state.player_attack_cd = {}
+            state.player_damage = {}
+        return state
+
+    # Живой Архикурган
+    if state.spawn_time is not None and state.grace_end is None:
+        # Устанавливаем grace week: 7 дней с момента спавна
+        state.grace_end = state.spawn_time + 7 * 86400
+
+    # Обновляем эскалацию раз в день
+    if now - state.last_escalation_update >= 86400:
+        state.escalation *= 1.06
+        state.last_escalation_update = now
+
+    # Проверяем, ended ли grace week
+    grace_ended = now >= state.grace_end
+
+    # После grace week — можно наносить удары (2 раза в день в 12:00 и 20:00 МСК)
+    # Для реализации проверки времени attacks происходит через внешние команды/планировщик.
+    # Здесь мы просто помечаем, что grace ended, чтобы бот мог инициаровать атаки.
+
+    return state

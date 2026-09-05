@@ -13,6 +13,11 @@ _notification_last_sent = {}
 
 async def notify(vk_id, text, kind="general", keyboard=None):
     global _notification_last_sent
+    # Запись всегда попадает в «Вести» — даже если VK-отправку придержит
+    # частотный лимит. Так важные исходы (захват владения, бой) не теряются.
+    if len(text) > 4000:
+        text = text[:4000] + "\n… (полная версия в «Вестях»)"
+    await db.add_notification(vk_id, text)
     now = time.monotonic()
     key = (int(vk_id), kind)
     last = _notification_last_sent.get(key, 0.0)
@@ -24,11 +29,6 @@ async def notify(vk_id, text, kind="general", keyboard=None):
         cutoff = now - 600
         for k in [k for k, t in _notification_last_sent.items() if t < cutoff]:
             del _notification_last_sent[k]
-    # VK отклоняет сообщения длиннее 4096 символов; полная версия и так
-    # сохранена в «Вестях», поэтому уведомление несёт только начало текста.
-    if len(text) > 4000:
-        text = text[:4000] + "\n… (полная версия в «Вестях»)"
-    await db.add_notification(vk_id, text)
     try:
         await bot.api.messages.send(peer_id=int(vk_id), message=text,
                                     keyboard=keyboard or "",

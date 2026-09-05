@@ -51,7 +51,8 @@ def roll_raid_power(building_levels_total: int) -> int:
 
 
 def defense_power(army: dict, chastokol_level: int, artefact_defense: float = 1.0,
-                  detinets_level: int = 0, learned: set | None = None) -> float:
+                  detinets_level: int = 0, learned: set | None = None,
+                  banner_defense: float = 1.0) -> float:
     from game.sciences import defense_multiplier, health_multiplier
     power = 0.0
     for code, cnt in army.items():
@@ -65,7 +66,7 @@ def defense_power(army: dict, chastokol_level: int, artefact_defense: float = 1.
     power *= (1 + 0.06 * chastokol_level)
     power *= (1 + 0.04 * detinets_level)
     power *= defense_multiplier(learned or set())
-    return round(power * artefact_defense)
+    return round(power * artefact_defense * banner_defense)
 
 
 def avg_attack(u) -> float:
@@ -117,33 +118,81 @@ def camp_loot(power: int) -> dict:
 
 def resolve_raid(raid_power: float, defense: float) -> dict:
     won = defense >= raid_power
+    if won:
+        # Потери защитников зависят от накала боя: оборона, что в разы
+        # сильнее ватаги, разбивает её почти без своих потерь, а равный
+        # бой у стен стоит до VICTORY_TROOP_SHARE войска.
+        pressure = min(1.0, raid_power / max(1.0, defense))
+        troop_share = round(VICTORY_TROOP_SHARE * pressure, 4)
+    else:
+        # Прорыв: чем сильнее ватага подавила оборону, тем тяжелее потери
+        # (до удвоенной доли при двойном перевесе).
+        overrun = min(2.0, max(1.0, raid_power / max(1.0, defense)))
+        troop_share = round(DEFEAT_TROOP_SHARE * overrun, 4)
     return {
         "raid_power": round(raid_power),
         "defense": round(defense),
         "won": won,
         "loot_share": 0 if won else DEFEAT_LOOT_SHARE,
-        "troop_share": VICTORY_TROOP_SHARE if won else DEFEAT_TROOP_SHARE,
+        "troop_share": troop_share,
         "silver_trophy": bool(won and random.random() < SILVER_TROPHY_CHANCE),
     }
 
 
+RES_LABELS = {
+    "gold": "золото", "wood": "дерево", "grain": "еда",
+    "stone": "камень", "iron": "железо", "silver": "серебро",
+}
+
+
+def _unit_list(d: dict, sign: str) -> str:
+    """«Пехота −3, Стрелки −1» из {слот: число}."""
+    return ", ".join(
+        "{} {} {}".format(
+            UNIT_BY_CODE[c].title if UNIT_BY_CODE.get(c) else c, sign, n)
+        for c, n in d.items() if n)
+
+
+def _res_list(d: dict, sign: str) -> str:
+    """«золото −45, дерево −20» из {ресурс: число}."""
+    return ", ".join(
+        "{} {} {}".format(RES_LABELS.get(r, r), sign, n)
+        for r, n in d.items() if n)
+
+
 def format_raid(report: dict, city_name: str) -> str:
+    losses = report.get("losses") or {}
+    saved = report.get("saved") or {}
+    loot = report.get("loot") or {}
     if report["won"]:
         lines = [
             f"🛡 Нападение на «{city_name}» отбито!",
             f"  Наши: {report['defense']} против ватаги {report['raid_power']}.",
         ]
+        if losses:
+            lines.append("  ⚰ Потери: " + _unit_list(losses, "−"))
+        elif not saved:
+            lines.append("  🛡 Отбились без потерь — ватага разбита у стен.")
+        if saved:
+            lines.append("  💚 Лекари вернули в строй: " + _unit_list(saved, "+"))
         if report["silver_trophy"]:
             lines.append("  💠 В догонку враги обронили серебро (+1).")
-        if report["troop_share"] > 0:
-            lines.append(f"  Раненых немного (~{int(report['troop_share'] * 100)}% войска).")
     else:
         lines = [
             f"🔥 «{city_name}» не устоял!",
             f"  Ватага {report['raid_power']} смяла оборону {report['defense']}.",
-            f"  Разграблено ~{int(report['loot_share'] * 100)}% казны, потеряно ~{int(report['troop_share'] * 100)}% войска.",
-            "  Строй Частокол и держи больше войска дома.",
         ]
+        if losses:
+            lines.append("  ⚰ Потери: " + _unit_list(losses, "−"))
+        elif saved:
+            lines.append("  ⚰ Раненых немного, лекари вытащили почти всех.")
+        if saved:
+            lines.append("  💚 Лекари вернули в строй: " + _unit_list(saved, "+"))
+        if loot:
+            lines.append("  📦 Разграблено: " + _res_list(loot, "−"))
+        else:
+            lines.append("  📦 Разграблено ~{}% казны.".format(int(report['loot_share'] * 100)))
+        lines.append("  Строй Частокол и держи больше войска дома.")
     return "\n".join(lines)
 
 

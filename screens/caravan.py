@@ -37,7 +37,9 @@ async def handle_caravan_raid(message, player):
     loot = json.loads(car["loot_json"])
     learned = await db.get_sciences(player["vk_id"])
     from game.estates import attack_power
-    atk = attack_power({"cavalry": cav}, learned)
+    from game.banners import banner_effects as _banner_eff
+    atk = attack_power({"cavalry": cav}, learned,
+                       banner_attack=_banner_eff(await db.get_banners(player["vk_id"]))["attack"])
     await db.remove_caravan(player["vk_id"])
     if atk >= guards:
         await db.apply_loot(player["vk_id"], loot)

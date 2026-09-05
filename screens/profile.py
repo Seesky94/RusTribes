@@ -80,7 +80,6 @@ async def send_profile(message, player):
         lines.append("🧿 Артефакты:")
     lines.append("⭐ Рейтинг: {} ({})".format(rating, progress_line(rating)))
     lines.append("🏛 Городище: ур. {}".format(city_level))
-    lines.append("🏳 Знамя рати: {}".format("поднято" if sum(army.values()) else "не выставлено"))
     from game.scrolls import SCROLL_BY_CODE as _SBC, time_left as _scroll_time
     _buffs = await db.get_active_buffs(player["vk_id"])
     if _buffs:

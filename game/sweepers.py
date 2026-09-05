@@ -92,6 +92,9 @@ async def _bg_tick_player(vk_id: int) -> None:
             if nxt:
                 text += "\n📋 Следующее: {}".format(nxt["title"])
             await db.add_notification(vk_id, text)
+    if ev.get("banners"):
+        for title in ev["banners"]:
+            await db.add_notification(vk_id, "🏳 Получено знамя: «{}»!".format(title))
     if ev.get("expedition"):
         _exp = ev["expedition"]
         await notify(vk_id, __import__("game.kurgans", fromlist=["format_report"]).format_report(_exp), kind="expedition")
@@ -434,6 +437,181 @@ async def siege_sweeper():
             log.exception("siege_sweeper: %s", exc)
 
 
+async def _resolve_arch_rally(rally):
+    """Дружина дошла до Архикургана: общий штурм орды всей братчиной."""
+    from dataclasses import asdict
+    from game.archkurgan import (
+        ARCHKURGAN_X, ARCHKURGAN_Y, ArchkurganState, apply_horde_losses,
+        archkurgan_fall_rewards, archkurgan_loot, resolve_archkurgan_battle,
+        split_rally_losses,
+    )
+    from game.artefacts import ARTEFACT_BY_CODE, artefact_bonuses
+    from game.banners import banner_effects
+    from game.buildings import volkhvy_buffs
+    from game.estates import attack_power
+    from game.messaging import notify, notify_clan_members
+    from game.resolve import _schedule_returns
+
+    contribs = rally["contributions"]
+    now = time.time()
+    raw = await db.get_arch_kurgan_state()
+    state = ArchkurganState(**raw) if raw else ArchkurganState()
+
+    # Орды нет или она в покое — дружина возвращается домой.
+    if not state.alive or not state.spawn_time or now < (state.grace_end or 0):
+        await _schedule_returns([(c["vk"], dict(c["army"])) for c in contribs],
+                                ARCHKURGAN_X, ARCHKURGAN_Y)
+        await notify_clan_members(rally["clan_id"],
+                                  "🏳 Ратный сбор против Архикургана распущен — орды нет или она в покое. Войско возвращается домой.")
+        return
+
+    combined = {}
+    for c in contribs:
+        for slot, cnt in c["army"].items():
+            combined[slot] = combined.get(slot, 0) + cnt
+    if not combined:
+        await _schedule_returns([(c["vk"], dict(c["army"])) for c in contribs],
+                                ARCHKURGAN_X, ARCHKURGAN_Y)
+        await notify_clan_members(rally["clan_id"],
+                                  "🏳 Ратный сбор против Архикургана распущен — некому драться. Войско возвращается домой.")
+        return
+
+    # Сила общего войска: науки всех участников, реликвии/знамёна инициатора.
+    init = int(rally["initiator"])
+    learned = set()
+    for c in contribs:
+        learned |= await db.get_sciences(c["vk"])
+    arts = artefact_bonuses(await db.get_artefacts(init))
+    banners = banner_effects(await db.get_banners(init))
+    levels = await db.get_levels(init)
+    vol = volkhvy_buffs(levels.get("dvor_volkhvov", {}).get("level", 0))
+    my_power = attack_power(combined, learned, artefact_attack=arts["attack"],
+                            banner_attack=banners["attack"])
+    my_power = round(my_power * (1 + vol.get("attack", 0)) * (1 + vol.get("health", 0)))
+
+    report = resolve_archkurgan_battle(state, combined, my_power)
+
+    # Урон орде (реально истреблённые воины) и запись вклада каждого участника.
+    prev_horde = sum((state.remaining_army or {}).values())
+    state.remaining_army = apply_horde_losses(state.remaining_army or {}, report["losses_d"])
+    dealt = max(0, prev_horde - sum(state.remaining_army.values()))
+    state.player_damage = state.player_damage or {}
+    shares = [(c["vk"], sum(c["army"].values())) for c in contribs]
+    total_units = sum(s for _, s in shares) or 1
+    left_dmg = dealt
+    for i, (vk, share) in enumerate(shares):
+        part = left_dmg if i == len(shares) - 1 else int(dealt * share / total_units)
+        left_dmg -= part
+        state.player_damage[str(vk)] = state.player_damage.get(str(vk), 0) + part
+
+    # Потери рати: каждый род делим между теми, кто его вёл, пропорционально
+    # вкладу и ровно в объёме потерь (раньше каждый участник терял минимум
+    # одного бойца, и при малых потерях отчёт расходился с базой).
+    for c, slot_losses in zip(contribs, split_rally_losses(
+            [c["army"] for c in contribs], report["losses_a"])):
+        for slot, lost in slot_losses.items():
+            my = c["army"].get(slot, 0)
+            c["army"][slot] = max(0, my - lost)
+            if c["army"][slot] == 0:
+                c["army"].pop(slot, None)
+
+    slain = report["won"] and sum(state.remaining_army.values()) <= 0
+    rewards = []
+    banner_granted = None
+    if slain:
+        state.alive = False
+        state.fallen_time = now
+        state.remaining_army = {}
+        state.last_attack_cycle = now
+        rewards = archkurgan_fall_rewards(state)
+        for pid, _d, silver, art in rewards:
+            await db.apply_robbery_loot(pid, {"silver": silver})
+            await db.add_artefact(pid, art, 1)
+        if await db.grant_banner(init, "ordy"):
+            banner_granted = "Знамя Орды"
+
+    # Общий удар ставит кулдаун всем участникам, как одиночный штурм.
+    for c in contribs:
+        state.player_attack_cd[str(c["vk"])] = now
+    await db.set_arch_kurgan_state(asdict(state))
+
+    # Добыча по долям войска; 10% каждой доли — в казну братчины.
+    total_tithe = {}
+    loot = {}
+    if report["won"]:
+        loot = archkurgan_loot(state)
+        for res, amount in loot.items():
+            remaining = amount
+            for i, (vk, share) in enumerate(shares):
+                part = remaining if i == len(shares) - 1 else int(amount * share / total_units)
+                remaining -= part
+                if part > 0:
+                    t = await db.apply_robbery_loot(vk, {res: part})
+                    for r, v in t.items():
+                        total_tithe[r] = total_tithe.get(r, 0) + v
+
+    # Выжившие возвращаются домой.
+    await _schedule_returns([(c["vk"], dict(c["army"])) for c in contribs],
+                            ARCHKURGAN_X, ARCHKURGAN_Y)
+
+    # Отчёт.
+    lines = ["💀 Ратный сбор против Архикургана — ({};{})".format(ARCHKURGAN_X, ARCHKURGAN_Y)]
+    if report["won"]:
+        lines.append("🔥 Победа! Орда отступила, понеся тяжёлые потери.")
+    else:
+        lines.append("💔 Поражение: рать дрогнула и отступила с потерями.")
+    lines.append("  Наши: {} · Орда: {}".format(report["power_a"], report["power_d"]))
+    if report["losses_a"]:
+        lines.append("  ⚰ Потери: {}".format(", ".join(
+            "{} -{}".format(UNIT_BY_CODE[c].title if UNIT_BY_CODE.get(c) else c, n)
+            for c, n in report["losses_a"].items())))
+    if report.get("saved_a"):
+        lines.append("  💚 Лекари выходили раненых: {}".format(", ".join(
+            "{} +{}".format(UNIT_BY_CODE[c].title if UNIT_BY_CODE.get(c) else c, n)
+            for c, n in report["saved_a"].items())))
+    if report["won"]:
+        lines.append("  👹 Орды осталось: {} воинов".format(sum(state.remaining_army.values())))
+        if loot:
+            lines.append("  📦 Добыча: {}".format(", ".join(
+                "{} +{}".format(RES_TITLES.get(r, r), v) for r, v in loot.items())))
+        if total_tithe:
+            lines.append("  💰 В казну братчины: {}".format(", ".join(
+                "{} ×{}".format(RES_TITLES.get(r, r), v) for r, v in total_tithe.items())))
+    if slain:
+        lines.append("🏴 Архикурган ПАЛ! Орда рассеяна по степям — до её возрождения.")
+    if banner_granted:
+        lines.append("🏳 Братчине досталось знамя: «{}»! (+10% к атаке)".format(banner_granted))
+    if slain and rewards:
+        medals = ["🥇", "🥈", "🥉"]
+        lines.append("")
+        lines.append("🏆 Награды за урон орде (топ-{}):".format(len(rewards)))
+        for i, (pid, d, silver, art) in enumerate(rewards):
+            who = _as_dict(await db.get_player(pid))
+            name = (who or {}).get("name") or "Воин"
+            art_title = ARTEFACT_BY_CODE[art].title if art in ARTEFACT_BY_CODE else art
+            lines.append("{} {} — {} урона: {} серебра и «{}»".format(
+                medals[i], name, d, silver, art_title))
+    full = "\n".join(lines)
+    result = "; ".join("{} -{}".format(
+        UNIT_BY_CODE[c].title if UNIT_BY_CODE.get(c) else c, n)
+        for c, n in report["losses_a"].items())
+    entry_id = await db.add_history(init, "rally", "💀",
+                                    "Ратный сбор на Архикурган — {}".format(
+                                        "победа" if report["won"] else "поражение"),
+                                    result, full=full)
+    await notify_clan_members(rally["clan_id"],
+                              "⚔ Ратный сбор ударил по Архикургану!\n{}".format(full))
+    # Награды — отдельным видом уведомлений, чтобы их не съел лимит
+    # после только что отправленного отчёта братчине.
+    for pid, d, silver, art in rewards:
+        art_title = ARTEFACT_BY_CODE[art].title if art in ARTEFACT_BY_CODE else art
+        await notify(pid,
+                     "🏆 Архикурган ПАЛ! Ты вошёл в топ-{} по урону орде ({} воинов).\n"
+                     "🎁 Награда: {} серебра и артефакт «{}».".format(
+                         len(rewards), d, silver, art_title),
+                     kind="arch_reward")
+
+
 async def rally_sweeper():
     while True:
         try:
@@ -443,6 +621,11 @@ async def rally_sweeper():
                     await resolve_rally(rally)
                 except Exception as exc:
                     log.exception("resolve_rally: %s", exc)
+            for rally in await db.pop_due_arch_rallies(int(time.time())):
+                try:
+                    await _resolve_arch_rally(rally)
+                except Exception as exc:
+                    log.exception("_resolve_arch_rally: %s", exc)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -548,15 +731,22 @@ async def _raid_tick():
             detinets_level=levels.get("detinets", {}).get("level", 0),
             learned=learned,
             artefact_defense=_d_art["defense"],
+            banner_defense=__import__("game.banners", fromlist=["banner_effects"]).banner_effects(await db.get_banners(vk_id))["defense"],
         )
         defense = (defense + _v["armor"] * max(0, sum(army.values()))) * (1 + _v["health"])
         report = raid_mod.resolve_raid(power, defense)
         fresh = await db.apply_raid_result(vk_id, report)
         await notify(vk_id, raid_mod.format_raid(report, player["city_name"]))
         _v = "отбит" if report["won"] else "разграблен"
+        _res = "ватага {} против обороны {}".format(report["raid_power"], report["defense"])
+        _losts = report.get("losses") or {}
+        if _losts:
+            _res += "; потери: " + ", ".join(
+                "{} -{}".format(UNIT_BY_CODE[c].title if UNIT_BY_CODE.get(c) else c, n)
+                for c, n in _losts.items())
         await db.add_history(vk_id, "raid", "🔥",
                              "Набег ватаги на «{}» — {}".format(player["city_name"], _v),
-                             "ватага {} против обороны {}".format(report["raid_power"], report["defense"]))
+                             _res, full=raid_mod.format_raid(report, player["city_name"]))
         if fresh.get("lost_estate"):
             await notify(vk_id, "🏞 Ватага разорила одно из твоих внешних владений.")
 
@@ -688,3 +878,121 @@ async def event_sweeper():
             raise
         except Exception as exc:
             log.exception("event_sweeper: %s", exc)
+
+async def _arch_kurgan_tick():
+    """Ежечасовой тик Архикургана: спавн, эскалация, grace week, атаки 2×/день."""
+    import time as _time
+    from game.archkurgan import (
+        ArchkurganState, generate_army_from_proportions,
+        tick_archkurgan,
+    )
+    now = _time.time()
+    raw = await db.get_arch_kurgan_state()
+    state = ArchkurganState(**raw) if raw else ArchkurganState()
+
+    # Первый тик после запуска бота: Архикурган пробуждается на 10-й день
+    # с неделей покоя (все волны атак начинаются только после grace_end).
+    if state.spawn_time is None:
+        state.spawn_time = now
+        state.grace_end = now + 7 * 86400
+        state.remaining_army = generate_army_from_proportions(2000)
+        state.arch_power = max(state.arch_power, 5000)
+        state.last_escalation_update = now
+        state.hit_cities_this_wave = set()
+
+    state = tick_archkurgan(state, now)
+
+    if state.alive and state.spawn_time and now >= (state.grace_end or 0):
+        import datetime
+        utc_now = datetime.datetime.utcfromtimestamp(now)
+        hour = utc_now.hour
+        minute = utc_now.minute
+
+        attack_hours = {9, 17}
+        notify_hours = {8, 16}
+        notify_minutes = {30}
+
+        if hour in attack_hours and minute < 5:
+            wave_key = "{}-{}".format(utc_now.date(), hour)
+            if wave_key not in state.hit_cities_this_wave:
+                state.hit_cities_this_wave.add(wave_key)
+                await _arch_kurgan_attack_wave(state)
+
+        if hour in notify_hours and minute in notify_minutes:
+            notify_key = "notify-{}-{}".format(utc_now.date(), hour)
+            if notify_key not in state.hit_cities_this_wave:
+                state.hit_cities_this_wave.add(notify_key)
+                await _arch_kurgan_notify_wave(state)
+
+    from dataclasses import asdict
+    await db.set_arch_kurgan_state(asdict(state))
+
+
+async def _arch_kurgan_attack_wave(state):
+    """Волна атак Архикургана на ~30% городов."""
+    from game.archkurgan import compute_city_attack_power
+    import random
+
+    players = await db.get_all_players()
+    targets = [p for p in players if p.get("map_x") is not None and p.get("map_y") is not None]
+    if not targets:
+        return
+
+    num_targets = max(1, int(len(targets) * 0.3))
+    hit_players = random.sample(targets, min(num_targets, len(targets)))
+
+    city_power = compute_city_attack_power(state.arch_power, state.escalation)
+
+    log.info("Archkurgan wave: %d cities hit, power=%d", len(hit_players), city_power)
+
+    for p in hit_players:
+        vk_id = p["vk_id"]
+        levels = await db.get_levels(vk_id)
+        from game.raids import defense_power
+        from game.units import UNITS
+        army = await db.get_army(vk_id)
+        def_power = defense_power(army, levels.get("chastokol", {}).get("level", 0))
+
+        damage_mult = max(0.2, 1.0 - def_power / max(1, city_power))
+        grain_loss = int(p.get("grain", 0) * 0.05 * damage_mult)
+        wood_loss = int(p.get("wood", 0) * 0.03 * damage_mult)
+
+        if grain_loss > 0:
+            await db.execute_update("UPDATE players SET grain = MAX(0, grain - ?) WHERE vk_id = ?", (grain_loss, vk_id))
+        if wood_loss > 0:
+            await db.execute_update("UPDATE players SET wood = MAX(0, wood - ?) WHERE vk_id = ?", (wood_loss, vk_id))
+
+        losses = []
+        if grain_loss > 0:
+            losses.append("зерно −{}".format(grain_loss))
+        if wood_loss > 0:
+            losses.append("дерево −{}".format(wood_loss))
+
+        from game.messaging import notify
+        msg = "💀 Архикурган обрушил волну на твой город!"
+        if losses:
+            msg += "\nПотери: {}".format(", ".join(losses))
+        msg += "\nСила орды: {} · Твоя оборона: {}".format(city_power, round(def_power))
+        await notify(vk_id, msg)
+
+
+async def _arch_kurgan_notify_wave(state):
+    """Уведомление за 30 мин до волны атак."""
+    from game.messaging import notify
+
+    players = await db.get_all_players()
+    for p in players:
+        if p.get("map_x") is not None:
+            await notify(p["vk_id"], "💀 Через 30 минут Архикурган обрушит волну атак! Укрепляй оборону.")
+
+
+async def arch_kurgan_sweeper():
+    """Фоновая задача Архикургана: тик каждые 5 минут (атаки 2×/день)."""
+    while True:
+        try:
+            await asyncio.sleep(300)
+            await _arch_kurgan_tick()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log.exception("arch_kurgan_sweeper: %s", exc)

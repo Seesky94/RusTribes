@@ -106,13 +106,36 @@ async def handle_estate_capture(message, player, x, y, full=False, selected=None
     busy = await db.get_army_busy(player["vk_id"])
     free = {s: max(0, army.get(s, 0) - busy.get(s, 0)) for s in army}
     free = {s: c for s, c in free.items() if c > 0}
-    sent = dict(free) if full else select_army(free, selected or {}, True)
+    if full:
+        sent = dict(free)
+        auto_full = False
+    else:
+        requested = selected or {}
+        sent = select_army(free, requested, True)
+        # Если запрошенные роды сейчас в походе, но есть другие свободные
+        # боевые воины — набираем то же число бойцов из них, а не отвечаем
+        # «нет войск» при полном городе.
+        auto_full = False
+        want_combat = sum(v for k, v in requested.items() if k != "carrier")
+        have_combat = sum(v for k, v in sent.items() if k != "carrier")
+        if have_combat < want_combat and requested:
+            from game.battle import COMBAT_SLOTS
+            extra = want_combat - have_combat
+            for code in list(COMBAT_SLOTS) + ["healer", "caster"]:
+                if extra <= 0:
+                    break
+                avail = free.get(code, 0) - sent.get(code, 0)
+                if avail > 0:
+                    take = min(avail, extra)
+                    sent[code] = sent.get(code, 0) + take
+                    extra -= take
+            auto_full = True
     combat = {k: v for k, v in sent.items() if k != "carrier" and v > 0}
     if not combat:
         if not any(free.values()):
             await message.answer("Всё войско уже в походе. Дождись возвращения.")
         else:
-            await message.answer("В городе нет свободных боевых воинов для захвата.")
+            await message.answer("В городе нет свободных боевых воинов для захвата — свободны только обозники.")
         return
     for slot, count in sent.items():
         await db.add_army(player["vk_id"], slot, -count)
@@ -131,7 +154,12 @@ async def handle_estate_capture(message, player, x, y, full=False, selected=None
     _title = _t.title if _t else estate.get("type", "владение")
     remain = {code: army.get(code, 0) - sent.get(code, 0) for code in army}
     remain_txt = ", ".join("{} ×{}".format(UNIT_BY_CODE[k].title, v) for k, v in remain.items() if v > 0) if any(remain.values()) else "город остался без войска"
-    await message.answer("⚔ Отряд выступил на захват владения «{}» ({}, {}).\nСостав: {}.\n🏠 В городе осталось: {}.\nВ пути {}. Владение захвачено после прибытия и боя.".format(_title, x, y, ", ".join("{} ×{}".format(UNIT_BY_CODE[k].title, v) for k, v in sent.items()), remain_txt, fmt_duration(dur)))
+    sent_txt = ", ".join("{} ×{}".format(UNIT_BY_CODE[k].title, v) for k, v in sent.items())
+    if auto_full:
+        head = "Выбранные роды в походе — захват идёт свободным войском:"
+    else:
+        head = "Состав:"
+    await message.answer("⚔ Отряд выступил на захват владения «{}» ({}, {}).\n{} {}.\n🏠 В городе осталось: {}.\nВ пути {}. Владение захвачено после прибытия и боя.".format(_title, x, y, head, sent_txt, remain_txt, fmt_duration(dur)))
 
 
 async def handle_estate_garrison(message, player, x, y, full=False, selected=None):
@@ -160,7 +188,26 @@ async def handle_estate_garrison(message, player, x, y, full=False, selected=Non
     busy = await db.get_army_busy(player["vk_id"])
     free = {s: max(0, army.get(s, 0) - busy.get(s, 0)) for s in army}
     free = {s: c for s, c in free.items() if c > 0}
-    sent = dict(free) if full else select_army(free, selected or {}, True)
+    if full:
+        sent = dict(free)
+    else:
+        requested = selected or {}
+        sent = select_army(free, requested, True)
+        # Запрошенный род занят, но есть другие свободные боевые воины —
+        # набираем то же число бойцов из них.
+        want_combat = sum(v for k, v in requested.items() if k != "carrier")
+        have_combat = sum(v for k, v in sent.items() if k != "carrier")
+        if have_combat < want_combat and requested:
+            from game.battle import COMBAT_SLOTS
+            extra = want_combat - have_combat
+            for code in list(COMBAT_SLOTS) + ["healer", "caster"]:
+                if extra <= 0:
+                    break
+                avail = free.get(code, 0) - sent.get(code, 0)
+                if avail > 0:
+                    take = min(avail, extra)
+                    sent[code] = sent.get(code, 0) + take
+                    extra -= take
     if not sent:
         await message.answer("Нет свободного войска для гарнизона — всё уже в походе.")
         return

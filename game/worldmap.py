@@ -68,6 +68,7 @@ CITY_MARK = "🏰"
 TARGET_MARK = "🎯"
 ENEMY_MARK = "⚔"
 KURGAN_MARK = "⛏"
+ARCHKURGAN_MARK = "💀"
 
 VIEW_RADIUS = 5
 LOCATION_SIZE = 10
@@ -127,6 +128,7 @@ def render_viewport(
     kurgans: dict | None = None,
     estates: dict | None = None,
     camps: dict | None = None,
+    archkurgan_xy: tuple | None = None,
 ) -> str:
     """Рисует область 10×10 вокруг центра (cx-5..cx+4) в рамке."""
     xs = [x for x in range(cx - 5, cx + 5) if 0 <= x < SIZE] or [cx]
@@ -141,6 +143,8 @@ def render_viewport(
         for i in xs:
             if enemy_xy == (i, j):
                 ch = ENEMY_MARK
+            elif archkurgan_xy == (i, j):
+                ch = ARCHKURGAN_MARK
             elif marker_xy == (i, j):
                 ch = TARGET_MARK
             elif home_xy == (i, j):
@@ -192,7 +196,7 @@ def random_free_coords(occupied=None, min_dist: int = 6) -> tuple:
 def legend() -> str:
     return (
         f"{HOME_MARK} твой город | {CITY_MARK} чужой город | {KURGAN_MARK} курган | "
-        f"{TARGET_MARK} цель\n"
+        f"{ARCHKURGAN_MARK} архикурган | {TARGET_MARK} цель\n"
         f"🟩 луга | 🌲 лес | ⛰ горы | 🌊 вода | "
         f"⬜ тундра (север) | 🟨 степь (юг)"
     )

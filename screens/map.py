@@ -1,5 +1,7 @@
 """Экраны карты, курганов и навигация «назад» по карте."""
 
+import time
+
 from vkbottle import Keyboard, Text
 
 import db
@@ -10,6 +12,7 @@ from game.units import UNIT_BY_CODE
 
 async def send_map(message, player, cx=None, cy=None):
     from game.worldmap import frame_bounds, render_viewport, biome_name, biome_square
+    from game.archkurgan import ARCHKURGAN_X, ARCHKURGAN_Y
     px = player.get('map_x')
     py = player.get('map_y')
     x0 = int(cx if cx is not None else (px if px is not None else 100))
@@ -26,10 +29,11 @@ async def send_map(message, player, cx=None, cy=None):
     kurgans = {(d['x'], d['y']): True for d in discoveries if bx0 <= d['x'] <= bx1 and by0 <= d['y'] <= by1}
     estate_marks = {(e['x'], e['y']): True for e in estates if bx0 <= e['x'] <= bx1 and by0 <= e['y'] <= by1}
     camp_marks = {(c['x'], c['y']): True for c in camps}
-    viewport = render_viewport(bx0 + 5, by0 + 5, cities, home_xy=(my_x, my_y), kurgans=kurgans, estates=estate_marks, camps=camp_marks)
+    arch_xy = (ARCHKURGAN_X, ARCHKURGAN_Y) if bx0 <= ARCHKURGAN_X <= bx1 and by0 <= ARCHKURGAN_Y <= by1 else None
+    viewport = render_viewport(bx0 + 5, by0 + 5, cities, home_xy=(my_x, my_y), kurgans=kurgans, estates=estate_marks, camps=camp_marks, archkurgan_xy=arch_xy)
     visible_discoveries = [d for d in discoveries if bx0 <= d['x'] <= bx1 and by0 <= d['y'] <= by1]
     visible_estates = [e for e in estates if bx0 <= e['x'] <= bx1 and by0 <= e['y'] <= by1]
-    kb = kb_map_keyboard(foreign, visible_discoveries, visible_estates, camps)
+    kb = kb_map_keyboard(foreign, visible_discoveries, visible_estates, camps, show_archkurgan=arch_xy is not None)
     header = '🗺 Карта мира — участок {}–{} × {}–{}\n'.format(bx0, bx1, by0, by1)
 
     coords = '📍 Центр: ({};{}) · биом: {} {}\n\n'.format(my_x, my_y, biome_name(my_y), biome_square(my_y))
@@ -37,11 +41,13 @@ async def send_map(message, player, cx=None, cy=None):
     await db.set_menu(player["vk_id"], 'map:{}:{}'.format(bx0, by0))
 
 
-def kb_map_keyboard(foreign, kurgans, estates, camps=None):
+def kb_map_keyboard(foreign, kurgans, estates, camps=None, show_archkurgan=False):
     kb = Keyboard()
     kb.row().add(Text("⬅")).add(Text("⬆")).add(Text("➡"))
     kb.row().add(Text("⬇")).add(Text("🏠 домой"))
     kb.row().add(Text("🔍 Исследовать")).add(Text("⛏ Курганы"))
+    if show_archkurgan:
+        kb.row().add(Text("💀 Архикурган"))
     for row in foreign or []:
         x, y = row.get("map_x"), row.get("map_y")
         if x is not None and y is not None:
@@ -129,3 +135,245 @@ async def _back_to_map(message, player, menu, prefix):
         await send_map(message, player, vp[0] + 5, vp[1] + 5)
     else:
         await send_map(message, player)
+
+
+async def show_archkurgan_card(message, player):
+    """Карточка Архикургана на карте."""
+    from game.archkurgan import ARCHKURGAN_X, ARCHKURGAN_Y, ArchkurganState, player_attack_remaining
+    from screens.common import _as_dict, fmt_duration
+
+    raw = await db.get_arch_kurgan_state()
+    state = ArchkurganState(**raw) if raw else ArchkurganState()
+    now = time.time()
+
+    lines = ["💀 Архикурган — ({};{})".format(ARCHKURGAN_X, ARCHKURGAN_Y)]
+
+    if not state.alive:
+        if state.fallen_time:
+            days_since = int((now - state.fallen_time) / 86400)
+            lines.append("🔥 Уничтожен {} д. назад".format(days_since))
+            respawn_min = 10 - days_since
+            respawn_max = 14 - days_since
+            if respawn_min > 0:
+                lines.append("⏳ Возрождение через {}–{} дн.".format(respawn_min, respawn_max))
+            else:
+                lines.append("⏳ Мог возродиться в любой момент")
+        else:
+            lines.append("💤 Ещё не пробудился")
+    elif state.spawn_time and now < (state.grace_end or 0):
+        left = int((state.grace_end or 0) - now)
+        lines.append("🛡 Неделя покоя — осталось {}".format(fmt_duration(left)))
+        lines.append("⚔ Атаки начнутся после окончания покоя")
+    else:
+        lines.append("⚔ Активен! Эскалация: ×{:.1f}".format(state.escalation))
+        horde_power_now = int(state.arch_power * state.escalation)
+        if state.remaining_army:
+            total = sum(state.remaining_army.values())
+            lines.append("👹 Армия орды: {} воинов · мощь: {}".format(total, horde_power_now))
+        else:
+            lines.append("👹 Армия орды: неизвестна · мощь: {}".format(horde_power_now))
+        lines.append("⏰ Атаки: 12:00 и 20:00 МСК")
+
+    cd_left = player_attack_remaining(state, player["vk_id"], now)
+    if state.alive and state.spawn_time and now >= (state.grace_end or 0) and cd_left > 0:
+        lines.append("⏳ Твой следующий удар через {}".format(fmt_duration(int(cd_left))))
+
+    # Таблица рекордов: топ-5 по урону орде за эту жизнь Архикургана.
+    dmg = state.player_damage or {}
+    if dmg:
+        lines.append("")
+        lines.append("🏆 Рекорды штурма (урон орде):")
+        top = sorted(((int(k), v) for k, v in dmg.items() if v > 0), key=lambda x: -x[1])[:5]
+        for i, (pid, d) in enumerate(top, 1):
+            name = (_as_dict(await db.get_player(pid)) or {}).get("name") or "Воин"
+            prefix = "🥇" if i == 1 else "🥈" if i == 2 else "🥉" if i == 3 else "{}.".format(i)
+            lines.append("{} {} — {} воинов".format(prefix, name, d))
+        mine = dmg.get(str(player["vk_id"]), 0)
+        if mine > 0:
+            lines.append("Твой вклад: {} воинов орды".format(mine))
+
+    army = await db.get_army(player["vk_id"])
+    levels = await db.get_levels(player["vk_id"])
+    from game.estates import attack_power
+    my_power = attack_power(army)
+    lines.append("")
+    lines.append("⚔ Твоя сила: {}".format(round(my_power)))
+
+    # Ратный сбор братчины против Архикургана: статус + кнопки.
+    clan = await db.get_member_clan(player["vk_id"])
+    arch_rally = await db.get_arch_rally(clan["id"]) if clan else None
+    from screens.clan import _clan_role
+    role = _clan_role(clan) if clan else None
+    rally_left = int(arch_rally["arrive_at"]) - now if arch_rally else 0
+    rally_joined = bool(arch_rally) and any(
+        int(c["vk"]) == int(player["vk_id"]) for c in arch_rally["contributions"])
+    if arch_rally and rally_left > 0:
+        total = sum(sum(c["army"].values()) for c in arch_rally["contributions"])
+        lines.append("")
+        lines.append("💀 Сбор братчины: {} воинов · выступление через {}".format(
+            total, fmt_duration(rally_left)))
+
+    kb = Keyboard().row()
+    if state.alive and state.spawn_time and now >= (state.grace_end or 0) and cd_left <= 0:
+        kb.add(Text("⚔ Атаковать Архикурган"))
+    kb.add(Text("Назад"))
+    horde_ready = state.alive and state.spawn_time and now >= (state.grace_end or 0)
+    if horde_ready and clan and role in ("leader", "officer") and not arch_rally:
+        kb.row().add(Text("⚔ Сбор на Архикурган"))
+    if arch_rally and rally_left > 0 and not rally_joined:
+        kb.row().add(Text("⚔ Вступить в сбор"))
+
+    await message.answer("\n".join(lines), keyboard=kb.get_json())
+    await db.set_menu(player["vk_id"], "archkurgan")
+
+
+async def try_archkurgan_attack(message, player):
+    """Штурм Архикургана всей свободной ратью (мгновенный бой)."""
+    from dataclasses import asdict
+    from game.archkurgan import (
+        ARCHKURGAN_ATTACK_CD, ARCHKURGAN_X, ARCHKURGAN_Y, ArchkurganState,
+        apply_horde_losses, archkurgan_fall_rewards, archkurgan_loot,
+        player_attack_remaining, resolve_archkurgan_battle,
+    )
+    from game.artefacts import ARTEFACT_BY_CODE, artefact_bonuses
+    from game.banners import banner_effects
+    from game.buildings import volkhvy_buffs
+    from game.estates import attack_power
+    from game.messaging import notify
+    from screens.common import RES_TITLES, _as_dict, fmt_duration
+
+    raw = await db.get_arch_kurgan_state()
+    state = ArchkurganState(**raw) if raw else ArchkurganState()
+    now = time.time()
+    if not state.alive:
+        await message.answer("💀 Архикурган уже повержен. Орда возродится через несколько дней.")
+        return
+    if not state.spawn_time or now < (state.grace_end or 0):
+        await message.answer("🛡 Архикурган ещё в неделе покоя — атаковать нельзя.")
+        return
+
+    vk_id = player["vk_id"]
+    # Кулдаун между ударами: один игрок не может выносить орду серией штурмов.
+    # Чистим протухшие записи заодно, чтобы не копить мусор в состоянии.
+    state.player_attack_cd = {k: t for k, t in (state.player_attack_cd or {}).items()
+                              if now - t < ARCHKURGAN_ATTACK_CD}
+    cd_left = player_attack_remaining(state, vk_id, now)
+    if cd_left > 0:
+        await message.answer("⏳ Рать отдыхает после прошлого удара. Следующий штурм через {}.".format(
+            fmt_duration(int(cd_left))))
+        return
+    army = await db.get_army(vk_id)
+    busy = await db.get_army_busy(vk_id)
+    free = {s: max(0, army.get(s, 0) - busy.get(s, 0)) for s in army}
+    free = {s: c for s, c in free.items() if c > 0}
+    if not free:
+        await message.answer("Нет свободного войска для удара по Архикургану: всё уже в походе.")
+        return
+
+    learned = await db.get_sciences(vk_id)
+    levels = await db.get_levels(vk_id)
+    arts = artefact_bonuses(await db.get_artefacts(vk_id))
+    banners = banner_effects(await db.get_banners(vk_id))
+    vol = volkhvy_buffs(levels.get("dvor_volkhvov", {}).get("level", 0))
+    my_power = attack_power(free, learned, artefact_attack=arts["attack"],
+                            banner_attack=banners["attack"])
+    my_power = round(my_power * (1 + vol.get("attack", 0)) * (1 + vol.get("health", 0)))
+
+    report = resolve_archkurgan_battle(state, free, my_power)
+
+    # Потери рати списываются из свободного войска; лекари вернули раненых.
+    for slot, loss in report["losses_a"].items():
+        await db.add_army(vk_id, slot, -loss)
+
+    # Потери орды списываются с остатка; урон игрока — реально истреблённые
+    # воины орды. Записываем до проверки на падение, чтобы финальный удар
+    # тоже вошёл в зачёт таблицы рекордов.
+    prev_horde = sum((state.remaining_army or {}).values())
+    state.remaining_army = apply_horde_losses(state.remaining_army or {}, report["losses_d"])
+    dealt = max(0, prev_horde - sum(state.remaining_army.values()))
+    state.player_damage = state.player_damage or {}
+    state.player_damage[str(vk_id)] = state.player_damage.get(str(vk_id), 0) + dealt
+    slain = report["won"] and sum(state.remaining_army.values()) <= 0
+    rewards = []
+    if slain:
+        state.alive = False
+        state.fallen_time = now
+        state.remaining_army = {}
+        state.last_attack_cycle = now
+        # Награды топ-3 по урону орде: серебро (50/30/20) + артефакт каждому.
+        rewards = archkurgan_fall_rewards(state)
+        for pid, _dmg, silver, art in rewards:
+            await db.apply_robbery_loot(pid, {"silver": silver})
+            await db.add_artefact(pid, art, 1)
+
+    if report["won"]:
+        loot = ({"gold": max(500, int(state.arch_power * 0.12)),
+                 "silver": max(10, int(state.arch_power * 0.012))}
+                if slain else archkurgan_loot(state))
+        tithe = await db.apply_robbery_loot(vk_id, loot)
+    else:
+        loot, tithe = {}, {}
+
+    banner_granted = None
+    if slain and await db.grant_banner(vk_id, "ordy"):
+        banner_granted = "Знамя Орды"
+
+    # Кулдаун фиксируем после любого удара: даже проигранный штурм режет орду.
+    state.player_attack_cd[str(vk_id)] = now
+    await db.set_arch_kurgan_state(asdict(state))
+
+    lines = ["💀 Штурм Архикургана — ({};{})".format(ARCHKURGAN_X, ARCHKURGAN_Y)]
+    if report["won"]:
+        lines.append("🔥 Победа! Орда отступила, понеся тяжёлые потери.")
+    else:
+        lines.append("💔 Поражение: рать дрогнула и отступила с потерями.")
+    lines.append("  Наши: {} · Орда: {}".format(report["power_a"], report["power_d"]))
+    if report["losses_a"]:
+        lines.append("  ⚰ Наши потери: {}".format(", ".join(
+            "{} -{}".format(UNIT_BY_CODE[c].title if UNIT_BY_CODE.get(c) else c, n)
+            for c, n in report["losses_a"].items())))
+    if report.get("saved_a"):
+        lines.append("  💚 Лекари выходили раненых: {}".format(", ".join(
+            "{} +{}".format(UNIT_BY_CODE[c].title if UNIT_BY_CODE.get(c) else c, n)
+            for c, n in report["saved_a"].items())))
+    if report["won"]:
+        lines.append("  👹 Орды осталось: {} воинов".format(sum(state.remaining_army.values())))
+        if loot:
+            lines.append("  📦 Добыча: {}".format(", ".join(
+                "{} +{}".format(RES_TITLES.get(r, r), v) for r, v in loot.items())))
+        if tithe:
+            lines.append("  💰 Десятина в казну братчины: {}".format(", ".join(
+                "{} ×{}".format(RES_TITLES.get(r, r), v) for r, v in tithe.items())))
+    if slain:
+        lines.append("🏴 Архикурган ПАЛ! Орда рассеяна по степям — до её возрождения.")
+    if banner_granted:
+        lines.append("🏳 Получено знамя: «{}»! (+10% к атаке)".format(banner_granted))
+    if slain and rewards:
+        medals = ["🥇", "🥈", "🥉"]
+        lines.append("")
+        lines.append("🏆 Награды за урон орде (топ-{}):".format(len(rewards)))
+        for i, (pid, d, silver, art) in enumerate(rewards):
+            name = (_as_dict(await db.get_player(pid)) or {}).get("name") or "Воин"
+            art_title = ARTEFACT_BY_CODE[art].title if art in ARTEFACT_BY_CODE else art
+            lines.append("{} {} — {} урона: {} серебра и «{}»".format(
+                medals[i], name, d, silver, art_title))
+        my_reward = next((r for r in rewards if r[0] == vk_id), None)
+        if my_reward:
+            art_title = ARTEFACT_BY_CODE[my_reward[3]].title if my_reward[3] in ARTEFACT_BY_CODE else my_reward[3]
+            lines.append("Твоя награда: +{} серебра и артефакт «{}»".format(my_reward[2], art_title))
+        # Остальным победителям — уведомление в «Вести» и личку.
+        for pid, d, silver, art in rewards:
+            if pid != vk_id:
+                art_title = ARTEFACT_BY_CODE[art].title if art in ARTEFACT_BY_CODE else art
+                await notify(pid,
+                             "🏆 Архикурган ПАЛ! Ты вошёл в топ-{} по урону орде ({} воинов).\n"
+                             "🎁 Награда: {} серебра и артефакт «{}».".format(
+                                 len(rewards), d, silver, art_title),
+                             kind="general")
+    full = "\n".join(lines)
+    result = "; ".join("{} -{}".format(
+        UNIT_BY_CODE[c].title if UNIT_BY_CODE.get(c) else c, n)
+        for c, n in report["losses_a"].items())
+    await db.add_history(vk_id, "archkurgan", "💀", "Штурм Архикургана",
+                         result, full=full)
+    await message.answer(full)

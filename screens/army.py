@@ -63,8 +63,7 @@ async def send_army_menu(message, player):
     from game.estates import attack_power
     from game.raids import defense_power
     total = sum(army.values())
-    banner = "🏳 Знамя рати: поднято · поддерживает дух войска" if total else "🏳 Знамя рати: нет войска"
-    lines = ["⚔ Армия — {}".format(city_of(player)), banner, "⚔ Сила атаки: {} | 🛡 Оборона: {} | 👥 Воинов: {}".format(attack_power(army, learned), round(defense_power(army, levels.get("chastokol", {}).get("level", 0), learned=learned)), total)]
+    lines = ["⚔ Армия — {}".format(city_of(player)), "⚔ Сила атаки: {} | 🛡 Оборона: {} | 👥 Воинов: {}".format(attack_power(army, learned), round(defense_power(army, levels.get("chastokol", {}).get("level", 0), learned=learned)), total)]
     now = int(time.time())
     for i, u in enumerate(UNITS, 1):
         count = army.get(u.code, 0)

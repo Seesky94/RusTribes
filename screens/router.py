@@ -27,6 +27,7 @@ from screens.common import (
 from screens.profile import send_profile
 from screens.map import (
     send_map, send_kurgans_menu, show_kurgan_card, _menu_map_viewport, _back_to_map,
+    show_archkurgan_card,
 )
 from screens.quests import send_quests_menu
 from screens.news import send_notifications_menu, send_history_entry
@@ -255,8 +256,15 @@ async def handle_navigation_command(message, player, command):
     if command in ("курганы", "⛏ курганы"):
         await send_kurgans_menu(message, player)
         return True
+    if command in ("архикурган", "💀 архикурган"):
+        await show_archkurgan_card(message, player)
+        return True
     if command == "достижения":
         await send_achievements_menu(message, player)
+        return True
+    if command in ("знамёна", "🏳 знамёна"):
+        from screens.banners import send_banners_screen
+        await send_banners_screen(message, player)
         return True
     if command == "братчина":
         await handle_clan(message, player, command)
@@ -526,6 +534,9 @@ async def route_message(message):
             await message.answer("📋 Следующее поручение: {}\n💡 {}".format(nxt["title"], nxt["hint"]))
         else:
             await message.answer("📜 Все поручения выполнены! Ты — опытный воевода.")
+    # Знамёна засчитываются в tick.collect; здесь только объявляем новые.
+    for btitle in ev.get("banners", []):
+        await message.answer("🏳 Получено знамя: «{}»!".format(btitle))
     # Экспедиция могла завершиться прямо в этом тике (например, атака всей
     # армией по кургану): показываем отчёт, иначе фоновый задачник его уже
     # не вернёт (миссия забрана атомарно).
@@ -549,7 +560,9 @@ async def route_message(message):
     if command.startswith("исследования "):
         key = command.split(" ", 1)[1]
         group = next((g for g, t in SCIENCE_GROUPS
-                      if g == key or key == t.split(" ", 1)[-1].lower()), None)
+                      if g == key
+                      or key == t.split(" ", 1)[-1].lower()
+                      or key in t.split(" ", 1)[-1].lower().split()), None)
         if group:
             if player:
                 await send_science_group_menu(message, player, group)
@@ -571,9 +584,12 @@ async def route_message(message):
     # Очистка известий («Вести»).
     if command == "очистить вести":
         if player:
+            # Чистим и известия, и летопись — «Вести» показывают оба раздела,
+            # иначе записи об экспедициях/походах оставались после «очистить».
             await db.clear_notifications(vk_id)
+            await db.clear_history(vk_id)
             kb = Keyboard().row().add(Text("Назад")).get_json()
-            await message.answer("🧹 Известия очищены.", keyboard=kb)
+            await message.answer("🧹 Известия и летопись очищены.", keyboard=kb)
             await db.set_menu(vk_id, "notifications")
         return
     # Имя братчины вводится отдельным сообщением после кнопки «Создать братчину».
@@ -711,6 +727,10 @@ async def route_message(message):
             await try_reinforce(message, player, int(parts[-2]), int(parts[-1]), full=full)
         except (ValueError, IndexError):
             await message.answer("Формат: «подмога X Y».")
+        return
+    if command == "⚔ атаковать архикурган":
+        from screens.map import try_archkurgan_attack
+        await try_archkurgan_attack(message, player)
         return
     if command.startswith(("⚔ атака ", "⚔ атаковать город ", "⚔ атаковать ")) and not command.startswith("⚔ атаковать владение "):
         if len(parts) < 3 or not parts[-2].isdigit() or not parts[-1].isdigit():

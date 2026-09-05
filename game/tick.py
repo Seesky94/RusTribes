@@ -136,6 +136,8 @@ async def collect(player):
     if delta_h > 0:
         learned = await db.get_sciences(vk_id)
         from game.sciences import storage_multiplier, population_recovery_multiplier
+        from game.banners import banner_effects as _banner_eff
+        beff = _banner_eff(await db.get_banners(vk_id))
         cap = int(storage_cap(levels.get("kleti", {}).get("level", 0)) * storage_multiplier(learned))
         army = await db.get_army(vk_id)
         salary = upkeep_per_hour(army)
@@ -158,7 +160,11 @@ async def collect(player):
                 res[r] = res.get(r, 0) + per_hour * delta_h
 
         for code, data in levels.items():
-            b = BUILDING_BY_CODE[code]
+            # Битый ряд здания (код убран/переименован в игре) не должен
+            # ронять тик и замораживать фоновые задачи игрока.
+            b = BUILDING_BY_CODE.get(code)
+            if b is None:
+                continue
             gain = prod_for(b, data["level"], nation) * delta_h
             if gain <= 0:
                 continue
@@ -290,6 +296,18 @@ async def collect(player):
             if await db.grant_achievement(vk_id, a["code"]):
                 achievements_earned.append(a["title"])
 
+    # Знамёна рати: те же статы, что у достижений. «Знамя Орды» (архикурган)
+    # выдаётся отдельно за падение Архикургана и условий по статам не имеет.
+    from game.banners import BANNERS as _BANNERS, banner_earned as _banner_earned
+    have_banners = await db.get_banners(vk_id)
+    banners_earned = []
+    for b in _BANNERS:
+        if b["code"] in have_banners or not b.get("stat"):
+            continue
+        if _banner_earned(b, stats, estates_count):
+            if await db.grant_banner(vk_id, b["code"]):
+                banners_earned.append(b["title"])
+
     fresh = await db.get_player(vk_id)
     return fresh, {
         "builds": done_builds,
@@ -298,4 +316,5 @@ async def collect(player):
         "nation": nation,
         "quests": quests_completed,
         "achievements": achievements_earned,
+        "banners": banners_earned,
     }

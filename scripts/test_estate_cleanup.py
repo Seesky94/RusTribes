@@ -15,6 +15,7 @@ async def main():
         db.DB_PATH = str(Path(td) / "game.db")
         async with aiosqlite.connect(db.DB_PATH) as conn:
             await conn.execute("CREATE TABLE estates (id INTEGER PRIMARY KEY, vk_id INTEGER, type TEXT, tier INTEGER, x INTEGER, y INTEGER, expires_at INTEGER)")
+            await conn.execute("CREATE TABLE IF NOT EXISTS garrisons (id INTEGER PRIMARY KEY, owner_vk_id INTEGER, x INTEGER, y INTEGER, army_json TEXT)")
             await conn.executemany(
                 "INSERT INTO estates (vk_id,type,tier,x,y,expires_at) VALUES (0,'vyrubka',1,?,?,9999999999)",
                 [(1, 1), (2, 2), (3, 3), (4, 4)],

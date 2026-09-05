@@ -23,6 +23,8 @@ def test_expedition_schema_has_single_id_column():
 
 
 def test_route_aliases_are_present():
-    text = Path("main.py").read_text(encoding="utf-8")
-    assert 'raw.startswith("⏳ текущие дела")' in text
-    assert '"🏞 владения"' in text or '"🏞 владения"' in text
+    """Маршрутизация переехала из main.py в screens/: проверяем там."""
+    router = Path("screens/router.py").read_text(encoding="utf-8")
+    commands = Path("screens/commands.py").read_text(encoding="utf-8")
+    assert "⏳ текущие дела" in router
+    assert '"🏞 владения"' in commands

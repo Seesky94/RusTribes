@@ -89,7 +89,7 @@ def kb_menu():
         .add(Text("🏆 Списки")).add(Text("📜 Свитки")).row()
         .add(Text("🤝 Братчина")).add(Text("📜 Вести")).row()
         .add(Text("📚 Поручения")).add(Text("🏅 Достижения")).row()
-        .add(Text("Назад")).get_json())
+        .add(Text("🏳 Знамёна")).add(Text("Назад")).get_json())
 
 
 def kb_map_nav():

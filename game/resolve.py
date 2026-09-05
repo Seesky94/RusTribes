@@ -298,6 +298,9 @@ async def resolve_march(march):
     _d_art = _art_bonus(await db.get_artefacts(target["vk_id"]))
     _a_vol = await _volkhvy_buffs_for(march["vk_id"])
     _d_vol = await _volkhvy_buffs_for(target["vk_id"])
+    from game.banners import banner_effects as _banner_eff
+    _a_banner = _banner_eff(await db.get_banners(march["vk_id"]))
+    _d_banner = _banner_eff(await db.get_banners(target["vk_id"]))
     report = resolve_pvp(
         combat, support, defender,
         tlevels.get("chastokol", {}).get("level", 0),
@@ -307,6 +310,8 @@ async def resolve_march(march):
         def_learned=def_learned,
         loot_share=share,
         atk_power_mult=mt.attack_multiplier * war_bonus,
+        atk_banner_mult=_a_banner["attack"],
+        def_banner_mult=_d_banner["defense"],
         march_kind=kind,
         defender_contingents=defender_contingents,
         atk_art_attack=_a_art["attack"],
@@ -412,6 +417,9 @@ async def resolve_rally(rally):
     _d_art = _art_bonus(await db.get_artefacts(target["vk_id"]))
     _a_vol = await _volkhvy_buffs_for(rally["initiator"])
     _d_vol = await _volkhvy_buffs_for(target["vk_id"])
+    from game.banners import banner_effects as _banner_eff
+    _a_banner = _banner_eff(await db.get_banners(rally["initiator"]))
+    _d_banner = _banner_eff(await db.get_banners(target["vk_id"]))
     report = resolve_pvp(
         combat, {}, defender,
         tlevels.get("chastokol", {}).get("level", 0),
@@ -427,6 +435,8 @@ async def resolve_rally(rally):
         def_art_defense=_d_art["defense"],
         atk_buffs=_a_vol,
         def_buffs=_d_vol,
+        atk_banner_mult=_a_banner["attack"],
+        def_banner_mult=_d_banner["defense"],
     )
     shares = [(c["vk"], sum(c["army"].values())) for c in rally["contributions"]]
     total_units = sum(s for _, s in shares) or 1
@@ -493,14 +503,17 @@ async def handle_estate_capture_arrival(march):
     _a_art = _art_bonus(await db.get_artefacts(march["vk_id"]))
     _a_vol = await _volkhvy_buffs_for(march["vk_id"])
     _d_vol = await _volkhvy_buffs_for(owner) if owner else {"attack": 0, "health": 0, "armor": 0}
+    from game.banners import banner_effects as _banner_eff
+    _a_banner = _banner_eff(await db.get_banners(march["vk_id"]))
     report = resolve_player_capture(
         tier, march["army"], defender, artefact_attack=_a_art["attack"],
-        buff_mult=(1 + _a_vol["attack"]) * (1 + _a_vol["health"]),
+        buff_mult=(1 + _a_vol["attack"]) * (1 + _a_vol["health"]) * _a_banner["attack"],
         def_health_mult=1 + _d_vol["health"],
         def_armor=_d_vol["armor"],
     )
     for slot, loss in report.get("losses", {}).items():
         march["army"][slot] = max(0, march["army"].get(slot, 0) - loss)
+    claimed = False
     if report.get("won"):
         if owner:
             claimed = await db.transfer_estate(estate["id"], owner, march["vk_id"])
@@ -511,8 +524,17 @@ async def handle_estate_capture_arrival(march):
         else:
             report["won"] = False
             report["guard"] = max(report.get("guard", 0), 1)
-    await _schedule_returns([(march["vk_id"], march["army"])], march["x"], march["y"])
-    await notify(march["vk_id"], format_capture(report, TYPE_BY_CODE.get(estate.get("type"), type("T", (), {"title": "владение"})()).title))
+    surviving = {s: c for s, c in march["army"].items() if c}
+    if report.get("won") and claimed and surviving:
+        # Победившая рать занимает владение и остаётся в нём гарнизоном;
+        # вернуть её домой можно кнопкой «🏠 Вернуть гарнизон».
+        await db.add_garrison(march["vk_id"], march["x"], march["y"], surviving)
+    else:
+        await _schedule_returns([(march["vk_id"], march["army"])], march["x"], march["y"])
+    capture_txt = format_capture(report, TYPE_BY_CODE.get(estate.get("type"), type("T", (), {"title": "владение"})()).title, is_wild=(not owner))
+    if report.get("won") and claimed and sum(surviving.values()):
+        capture_txt += "\n🛡 Рать осталась в гарнизоне владения ({} воинов).".format(sum(surviving.values()))
+    await notify(march["vk_id"], capture_txt)
     _title = TYPE_BY_CODE.get(estate.get("type"), type("T", (), {"title": "владение"})()).title
     _verdict = "захвачено" if report.get("won") else "не захвачено"
     _res = ""

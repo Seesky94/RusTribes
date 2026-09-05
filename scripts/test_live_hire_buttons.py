@@ -79,7 +79,7 @@ async def main():
     msg = Msg(vk, "армия")
     await m.route_message(msg)
     last = msg.answers[-1]
-    assert "⚔ Армия —" in last and "Выбери род войск" in last, last
+    assert "⚔ Армия —" in last and "Выбери юнит" in last, last
     assert "1" in _kb_labels(msg.keyboards), _kb_labels(msg.keyboards)
     print("1. кнопка «армия» открыла экран Армии — ок")
 

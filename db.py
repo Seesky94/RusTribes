@@ -1,6 +1,7 @@
 import json
 import random
 import time
+from typing import Optional
 
 import aiosqlite
 
@@ -199,6 +200,13 @@ CREATE TABLE IF NOT EXISTS clan_members (
 );
 """
 
+_CREATE_ARCH_KURGAN = """
+CREATE TABLE IF NOT EXISTS arch_kurgan_state (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    state TEXT NOT NULL
+);
+"""
+
 _CREATE_DIPLOMACY = """
 CREATE TABLE IF NOT EXISTS clan_diplomacy (
     clan_a INTEGER NOT NULL,
@@ -221,6 +229,15 @@ CREATE TABLE IF NOT EXISTS buffs (
 
 _CREATE_ACHIEVEMENTS = """
 CREATE TABLE IF NOT EXISTS achievements (
+    vk_id INTEGER NOT NULL,
+    code TEXT NOT NULL,
+    earned_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (vk_id, code)
+);
+"""
+
+_CREATE_BANNERS = """
+CREATE TABLE IF NOT EXISTS banners (
     vk_id INTEGER NOT NULL,
     code TEXT NOT NULL,
     earned_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -252,6 +269,15 @@ CREATE TABLE IF NOT EXISTS rallies (
     clan_id INTEGER PRIMARY KEY,
     x INTEGER NOT NULL,
     y INTEGER NOT NULL,
+    initiator_vk_id INTEGER NOT NULL,
+    arrive_at INTEGER NOT NULL,
+    contributions_json TEXT NOT NULL DEFAULT '[]'
+);
+"""
+
+_CREATE_ARCH_RALLIES = """
+CREATE TABLE IF NOT EXISTS arch_rallies (
+    clan_id INTEGER PRIMARY KEY,
     initiator_vk_id INTEGER NOT NULL,
     arrive_at INTEGER NOT NULL,
     contributions_json TEXT NOT NULL DEFAULT '[]'
@@ -404,13 +430,16 @@ async def init_db() -> None:
         await db.execute(_CREATE_TRANSFERS)
         await db.execute(_CREATE_SIEGES)
         await db.execute(_CREATE_CLANS)
+        await db.execute(_CREATE_ARCH_KURGAN)
         await db.execute(_CREATE_CLAN_MEMBERS)
         await db.execute(_CREATE_DIPLOMACY)
         await db.execute(_CREATE_BUFFS)
         await db.execute(_CREATE_ACHIEVEMENTS)
+        await db.execute(_CREATE_BANNERS)
         await db.execute(_CREATE_GARRISONS)
         await db.execute(_CREATE_SPIES)
         await db.execute(_CREATE_RALLIES)
+        await db.execute(_CREATE_ARCH_RALLIES)
         await db.execute(_CREATE_CLAN_PENDING)
         await db.execute(_CREATE_EVENT_LOG)
         await db.execute(_CREATE_CARAVAN_RAIDS)
@@ -541,6 +570,14 @@ async def init_db() -> None:
                 "SELECT vk_id, ?, 0 FROM players",
                 (b.code,),
             )
+        # Битые ряды зданий (коды, убранные/переименованные в игре) чистим:
+        # они роняли тик игрока (KeyError в tick.collect) и замораживали
+        # фоновые задачи — войско выглядело вечно «в походе».
+        await db.execute(
+            "DELETE FROM buildings WHERE code NOT IN ({})".format(
+                ",".join("?" * len(BUILDINGS))),
+            [b.code for b in BUILDINGS],
+        )
         cur = await db.execute("PRAGMA table_info(estates)")
         ecols = {row[1] for row in await cur.fetchall()}
         for name, definition in (("x", "INTEGER"), ("y", "INTEGER"), ("expires_at", "INTEGER"), ("garrison_json", "TEXT NOT NULL DEFAULT '{}'")):
@@ -565,6 +602,13 @@ async def init_db() -> None:
         await db.execute("CREATE INDEX IF NOT EXISTS idx_battle_history_vk ON battle_history(vk_id, id)")
         await db.execute("CREATE INDEX IF NOT EXISTS idx_market_active ON market_orders(remaining)")
         await db.execute("CREATE INDEX IF NOT EXISTS idx_notifications_vk ON notifications(vk_id, id)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_trainings_vk ON trainings(vk_id, ready_at)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_marches_vk ON marches(vk_id, id)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_expeditions_vk ON expeditions(vk_id)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_transfers_vk ON transfers(vk_from, id)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_sieges_target ON sieges(target_vk_id, status)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_garrisons_owner ON garrisons(owner_vk_id)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_clan_members_vk ON clan_members(vk_id)")
         await db.commit()
 
 
@@ -590,7 +634,7 @@ async def _migrate_trainings(db) -> None:
 
 
 async def _cleanup_estate_location_overflow(db) -> int:
-    """Оставляет максимум три старейших активных владения в каждой локации 10×10."""
+    """Оставляет максимум три старейших активных владения в каждой локации 10x10."""
     now = int(time.time())
     cur = await db.execute(
         "SELECT id, x, y FROM estates "
@@ -608,7 +652,16 @@ async def _cleanup_estate_location_overflow(db) -> int:
         if kept[location] > 3:
             remove.append(int(row[0]))
     if remove:
+        coords = []
+        cur2 = await db.execute(
+            "SELECT id, x, y FROM estates WHERE id IN ({})".format(",".join("?" * len(remove))),
+            remove,
+        )
+        for row in await cur2.fetchall():
+            coords.append((int(row[1]), int(row[2])))
         await db.executemany("DELETE FROM estates WHERE id = ?", [(estate_id,) for estate_id in remove])
+        if coords:
+            await db.executemany("DELETE FROM garrisons WHERE x = ? AND y = ?", coords)
         await db.commit()
         import logging
         logging.getLogger(__name__).info("estate overflow cleanup removed %d records", len(remove))
@@ -638,7 +691,16 @@ async def _thin_wild_estates(db, cap: int = WILD_ESTATE_BUDGET) -> int:
     ids = [int(row[0]) for row in await cur.fetchall()]
     remove = ids[cap:]
     if remove:
+        coords = []
+        cur2 = await db.execute(
+            "SELECT id, x, y FROM estates WHERE id IN ({})".format(",".join("?" * len(remove))),
+            remove,
+        )
+        for row in await cur2.fetchall():
+            coords.append((int(row[1]), int(row[2])))
         await db.executemany("DELETE FROM estates WHERE id = ?", [(i,) for i in remove])
+        if coords:
+            await db.executemany("DELETE FROM garrisons WHERE x = ? AND y = ?", coords)
         await db.commit()
         import logging
         logging.getLogger(__name__).info("wild estates thinned: removed %d", len(remove))
@@ -736,8 +798,16 @@ async def unread_notifications_count(vk_id: int) -> int:
 
 
 async def clear_notifications(vk_id: int) -> None:
+    """Очищает известия (уведомления) игрока."""
     async with aiosqlite.connect(DB_PATH) as db:
         await db.execute("DELETE FROM notifications WHERE vk_id = ?", (vk_id,))
+        await db.commit()
+
+
+async def clear_history(vk_id: int) -> None:
+    """Очищает летопись (записи о боях, походах и экспедициях) игрока."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute("DELETE FROM battle_history WHERE vk_id = ?", (vk_id,))
         await db.commit()
 
 
@@ -1331,6 +1401,8 @@ async def remove_random_estate(vk_id: int) -> dict | None:
         if row is None:
             return None
         await db.execute("DELETE FROM estates WHERE id = ?", (row["id"],))
+        if row["x"] is not None and row["y"] is not None:
+            await db.execute("DELETE FROM garrisons WHERE x = ? AND y = ?", (row["x"], row["y"]))
         await db.commit()
         return dict(row)
 
@@ -1436,7 +1508,10 @@ async def cleanup_estates_in_area(x0: int, y0: int, x1: int, y1: int) -> int:
             if seen[key] > 3:
                 remove.append((row['id'],))
         if remove:
+            coords = [(row['x'], row['y']) for row in rows if row['id'] in [r[0] for r in remove]]
             await conn.executemany("DELETE FROM estates WHERE id = ?", remove)
+            if coords:
+                await conn.executemany("DELETE FROM garrisons WHERE x = ? AND y = ?", coords)
             await conn.commit()
         return len(remove)
 
@@ -1452,6 +1527,21 @@ async def get_players_ids(min_created_hours: float = 0) -> list:
         else:
             cur = await db.execute("SELECT vk_id FROM players")
         return [r[0] for r in await cur.fetchall()]
+
+
+async def get_all_players() -> list:
+    """Возвращает список всех игроков (dict)."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute("SELECT * FROM players")
+        return [dict(r) for r in await cur.fetchall()]
+
+
+async def execute_update(sql: str, params: tuple = ()) -> None:
+    """Выполняет UPDATE/DELETE запрос."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(sql, params)
+        await db.commit()
 
 
 async def get_players_with_pending(now: int) -> list:
@@ -1574,17 +1664,52 @@ async def pop_due_raids(now: int) -> list:
     return out
 
 
+def _raid_slot_losses(army: dict, total_lost: int) -> dict:
+    """Распределяет total_lost потерь по родам войск пропорционально составу.
+
+    Слабый род с парой бойцов может потерять ноль — бой не выкашивает
+    «по одному с каждого рода»: потери ложатся на самые многочисленные ряды.
+    """
+    if total_lost <= 0:
+        return {}
+    present = {s: c for s, c in army.items() if c > 0}
+    total = sum(present.values())
+    if total <= 0:
+        return {}
+    total_lost = min(total_lost, total)
+    exact = {s: c * total_lost / total for s, c in present.items()}
+    base = {s: int(v) for s, v in exact.items()}
+    remain = total_lost - sum(base.values())
+    order = sorted(exact, key=lambda s: (exact[s] - int(exact[s]), random.random()), reverse=True)
+    for s in order:
+        if remain <= 0:
+            break
+        if base[s] < present[s]:
+            base[s] += 1
+            remain -= 1
+    return {s: n for s, n in base.items() if n > 0}
+
+
 async def apply_raid_result(vk_id: int, report: dict) -> dict:
-    """Применяет исход набега: грабёж казны и потери войска."""
+    """Применяет исход набега: грабёж казны и потери войска.
+
+    В report дополнительно кладутся фактические потери и лечение
+    (report['losses'], report['saved']) и разграбленное (report['loot']),
+    чтобы отчёт игроку совпадал со списанным из базы.
+    """
     player = await get_player(vk_id)
     share = report["loot_share"]
     troop_share = report["troop_share"]
     res = {}
+    loot = {}
     if not report["won"]:
         for k in ("gold", "wood", "grain", "stone", "iron"):
             res[k] = int(player[k] * (1 - share))
+            if res[k] < player[k]:
+                loot[k] = player[k] - res[k]
     else:
         res = {k: player[k] for k in ("gold", "wood", "grain", "stone", "iron")}
+    report["loot"] = loot
     new_silver = player["silver"] + (1 if report.get("silver_trophy") else 0)
     keys = list(res.keys())
     sets = ", ".join(f"{k} = ?" for k in keys)
@@ -1595,10 +1720,27 @@ async def apply_raid_result(vk_id: int, report: dict) -> dict:
         )
         await db.commit()
     army = await get_army(vk_id)
-    for slot, cnt in army.items():
-        lost = max(1, int(cnt * troop_share)) if random.random() < 0.8 else 0
+    total = sum(army.values())
+    losses = {}
+    if troop_share > 0 and total > 0:
+        # Округление потерь: у целой армии урон ложится честной долей,
+        # а не «процентом с каждого рода по отдельности».
+        lost_total = int(round(total * troop_share))
+        if random.random() < (total * troop_share - int(total * troop_share)):
+            lost_total += 1
+        if not report["won"]:
+            lost_total = max(1, lost_total)  # разгром не бывает бескровным
+        losses = _raid_slot_losses(army, lost_total)
+    saved = {}
+    if losses:
+        # Лекари в городе вытаскивают раненых из сечи — как в обычном бою.
+        from game.battle import apply_wounds
+        losses, saved = apply_wounds(losses, army)
+    for slot, lost in losses.items():
         if lost > 0:
-            await add_army(vk_id, slot, -min(lost, cnt))
+            await add_army(vk_id, slot, -min(lost, army.get(slot, 0)))
+    report["losses"] = losses
+    report["saved"] = saved
     estates_hit = await remove_random_estate(vk_id) if not report["won"] and random.random() < 0.25 else None
     fresh = await get_player(vk_id)
     fresh = dict(fresh)
@@ -2609,6 +2751,53 @@ async def get_achievements(vk_id: int) -> set:
         return {r[0] for r in await cur.fetchall()}
 
 
+async def grant_banner(vk_id: int, code: str) -> bool:
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute(
+            "INSERT OR IGNORE INTO banners (vk_id, code) VALUES (?, ?)",
+            (vk_id, code),
+        )
+        await db.commit()
+        return cur.rowcount > 0
+
+
+async def get_banners(vk_id: int) -> set:
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute(
+            "SELECT code FROM banners WHERE vk_id = ?", (vk_id,)
+        )
+        return {r[0] for r in await cur.fetchall()}
+
+
+async def get_arch_kurgan_state() -> Optional[dict]:
+    """Получить состояние Архикургана из БД."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute(
+            "SELECT state FROM arch_kurgan_state WHERE id = 1"
+        )
+        row = await cur.fetchone()
+        if row:
+            data = json.loads(row[0])
+            # JSON не умеет множества: hit_cities_this_wave приходит списком.
+            if isinstance(data.get("hit_cities_this_wave"), list):
+                data["hit_cities_this_wave"] = set(data["hit_cities_this_wave"])
+            return data
+        return None
+
+
+async def set_arch_kurgan_state(state: dict) -> None:
+    """Сохранить состояние Архикургана в БД."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            "CREATE TABLE IF NOT EXISTS arch_kurgan_state (id INTEGER PRIMARY KEY, state TEXT NOT NULL)"
+        )
+        await db.execute(
+            "INSERT OR REPLACE INTO arch_kurgan_state (id, state) VALUES (1, ?)",
+            (json.dumps(state, ensure_ascii=False, default=list),),
+        )
+        await db.commit()
+
+
 async def add_garrison(owner_vk_id: int, x: int, y: int, army: dict) -> None:
     async with aiosqlite.connect(DB_PATH) as db:
         await db.execute(
@@ -2666,8 +2855,6 @@ async def update_garrison_army(garrison_id: int, army: dict) -> None:
 
 async def damage_random_buildings(vk_id: int, count: int, priority: list[str] | None = None) -> list:
     """Снижает уровень до N зданий на 1; Городище недоступно для разрушения."""
-    import random
-
     damaged = []
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
@@ -2818,6 +3005,84 @@ async def cancel_rally_refund(clan_id: int) -> bool:
         await db.execute("DELETE FROM rallies WHERE clan_id = ?", (clan_id,))
         await db.commit()
     return True
+
+
+async def create_arch_rally(clan_id: int, initiator_vk_id: int, arrive_at: int, army: dict) -> None:
+    contribs = [{"vk": initiator_vk_id, "army": army}]
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            "INSERT INTO arch_rallies (clan_id, initiator_vk_id, arrive_at, contributions_json)"
+            " VALUES (?, ?, ?, ?)"
+            " ON CONFLICT(clan_id) DO UPDATE SET"
+            " initiator_vk_id = ?, arrive_at = ?, contributions_json = ?",
+            (clan_id, initiator_vk_id, arrive_at, json.dumps(contribs),
+             initiator_vk_id, arrive_at, json.dumps(contribs)),
+        )
+        await db.commit()
+
+
+async def join_arch_rally(clan_id: int, vk_id: int, army: dict) -> bool:
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute(
+            "SELECT contributions_json FROM arch_rallies WHERE clan_id = ?", (clan_id,)
+        )
+        row = await cur.fetchone()
+        if row is None:
+            return False
+        contribs = json.loads(row[0])
+        for c in contribs:
+            if c["vk"] == vk_id:
+                return False
+        contribs.append({"vk": vk_id, "army": army})
+        await db.execute(
+            "UPDATE arch_rallies SET contributions_json = ? WHERE clan_id = ?",
+            (json.dumps(contribs), clan_id),
+        )
+        await db.commit()
+        return True
+
+
+async def get_arch_rally(clan_id: int):
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute("SELECT * FROM arch_rallies WHERE clan_id = ?", (clan_id,))
+        row = await cur.fetchone()
+        if row is None:
+            return None
+        row = dict(row)
+        row["initiator"] = row["initiator_vk_id"]
+        row["contributions"] = json.loads(row.pop("contributions_json"))
+        return row
+
+
+async def cancel_arch_rally_refund(clan_id: int) -> bool:
+    rally = await get_arch_rally(clan_id)
+    if rally is None:
+        return False
+    for c in rally["contributions"]:
+        for slot, cnt in c["army"].items():
+            await add_army(c["vk"], slot, cnt)
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute("DELETE FROM arch_rallies WHERE clan_id = ?", (clan_id,))
+        await db.commit()
+    return True
+
+
+async def pop_due_arch_rallies(now: int) -> list:
+    out = []
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute("SELECT * FROM arch_rallies WHERE arrive_at <= ?", (now,))
+        rows = await cur.fetchall()
+        for r in rows:
+            await db.execute("DELETE FROM arch_rallies WHERE clan_id = ?", (r["clan_id"],))
+            out.append({
+                "clan_id": r["clan_id"],
+                "initiator": r["initiator_vk_id"],
+                "contributions": json.loads(r["contributions_json"]),
+            })
+        await db.commit()
+    return out
 
 
 async def start_patrol(vk_id: int, x: int, y: int, ready_at: int) -> None:
