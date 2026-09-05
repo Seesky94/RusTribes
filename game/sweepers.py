@@ -150,6 +150,8 @@ async def _patrol_kurgans(vk_id, locations, cx, cy) -> int:
     а не 2–4 с каждой локации."""
     existing = await db.get_discoveries(vk_id)
     occupied = {(int(d["x"]), int(d["y"])) for d in existing}
+    # Курган не может встать поверх объекта мира: владение, лагерь, чужой город.
+    occupied.update(await db.get_occupied_world_cells())
     target = max(1, min(config.KURGAN_PATROL_MAX,
                         int(len(locations) * random.uniform(config.KURGAN_PATROL_MIN_RATE,
                                                             config.KURGAN_PATROL_MAX_RATE))))
@@ -164,7 +166,8 @@ async def _patrol_kurgans(vk_id, locations, cx, cy) -> int:
         for _attempt in range(20):
             nx = random.randint(lx, min(worldmap.SIZE - 1, lx + worldmap.LOCATION_SIZE - 1))
             ny = random.randint(ly, min(worldmap.SIZE - 1, ly + worldmap.LOCATION_SIZE - 1))
-            if (nx, ny) not in occupied and (nx, ny) != (cx, cy):
+            if (nx, ny) not in occupied and (nx, ny) != (cx, cy) \
+                    and not worldmap.is_special_cell(nx, ny):
                 break
         else:
             continue
@@ -351,7 +354,7 @@ async def _replenish_wild_estates():
         ly = random.randrange(0, worldmap.SIZE, worldmap.LOCATION_SIZE)
         x = random.randint(lx, min(worldmap.SIZE - 1, lx + worldmap.LOCATION_SIZE - 1))
         y = random.randint(ly, min(worldmap.SIZE - 1, ly + worldmap.LOCATION_SIZE - 1))
-        if (x, y) in occupied:
+        if (x, y) in occupied or worldmap.is_special_cell(x, y):
             continue
         is_silver = (silver_now + silver_here < silver_cap) and random.random() < 0.04
         estate_type = random.choice(silver_types) if is_silver else random.choice(common)
@@ -684,12 +687,21 @@ async def _raid_tick():
     from game.raids import raid_candidates as _raid_candidates
     # Новые лагеря: не больше MAX_CAMPS и только там, где есть города в радиусе.
     if (await db.camps_count()) < raid_mod.MAX_CAMPS and random.random() < raid_mod.RAID_SPAWN_CHANCE_PER_CHECK:
-        ox, oy = random.randint(0, worldmap.SIZE - 1), random.randint(0, worldmap.SIZE - 1)
-        candidates = await _raid_candidates(ox, oy)
-        if candidates:
-            totals = [sum(d.get("level", 0) for d in (await db.get_levels(vk)).values())
-                      for vk, _ in candidates]
-            await db.spawn_camp(ox, oy, raid_mod.roll_raid_power(max(totals)))
+        # Лагерь не должен встать на особую клетку (Архикурган, угол карты)
+        # или поверх города/владения/другого лагеря.
+        for _attempt in range(30):
+            ox, oy = random.randint(0, worldmap.SIZE - 1), random.randint(0, worldmap.SIZE - 1)
+            if worldmap.is_special_cell(ox, oy):
+                continue
+            if await db.get_city_at(ox, oy) or await db.get_camp_at(ox, oy) \
+                    or await db.get_estate_at(ox, oy):
+                continue
+            candidates = await _raid_candidates(ox, oy)
+            if candidates:
+                totals = [sum(d.get("level", 0) for d in (await db.get_levels(vk)).values())
+                          for vk, _ in candidates]
+                await db.spawn_camp(ox, oy, raid_mod.roll_raid_power(max(totals)))
+                break
     # Набеги из живых лагерей: гуще население вокруг лагеря — тем чаще он грабит.
     # Дневной лимит: не больше WATAGA_RAID_MAX_PER_DAY набегов на одного игрока.
     for camp in await db.get_camps():

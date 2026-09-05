@@ -1072,6 +1072,25 @@ async def get_all_city_coords() -> dict:
         return {row[0]: (row[1], row[2]) for row in await cur.fetchall()}
 
 
+async def get_occupied_world_cells() -> set:
+    """Клетки, занятые объектами мира: города, владения и лагеря ватаг.
+
+    Нужно при выборе места для нового города (спавн, «дальше», рестарт),
+    чтобы город не оказался поверх владения или лагеря.
+    """
+    cells = {tuple(v) for v in (await get_all_city_coords()).values()}
+    for c in await get_camps():
+        cells.add((c["x"], c["y"]))
+    async with aiosqlite.connect(_path()) as db:
+        now = int(time.time())
+        cur = await db.execute(
+            "SELECT x, y FROM estates WHERE x IS NOT NULL AND y IS NOT NULL"
+            " AND (expires_at IS NULL OR expires_at > ?)", (now,))
+        for row in await cur.fetchall():
+            cells.add((int(row[0]), int(row[1])))
+    return cells
+
+
 async def get_cities_in_area(x0: int, y0: int, x1: int, y1: int) -> list:
     async with aiosqlite.connect(_path()) as db:
         db.row_factory = aiosqlite.Row

@@ -152,6 +152,38 @@ async def check_behavioral() -> int:
     p = await db.get_player(va)
     assert (p["map_x"], p["map_y"]) == (90, 90), (p["map_x"], p["map_y"])
     print("9. «перенести 90 90» за 15 серебра — работает: OK")
+
+    # Перенос города нельзя сделать на особые клетки: Архикурган, углы карты,
+    # владения и лагеря ватаг. Город остаётся на месте, серебро не списывается.
+    silver_before = (await db.get_player(va))["silver"]
+    for cmd, marker in (("перенести 100 100", "Архикурган"),
+                        ("перенести 0 0", "угол карты"),
+                        ("перенести 199 199", "угол карты")):
+        out = await send(va, cmd)
+        assert marker in out, (cmd, out)
+        p = await db.get_player(va)
+        assert (p["map_x"], p["map_y"]) == (90, 90), (cmd, p["map_x"], p["map_y"])
+        assert p["silver"] == silver_before, (cmd, p["silver"])
+    print("10. Перенос на Архикурган и углы карты — запрещён, серебро цело: OK")
+
+    # Владение и лагерь ватаги на клетке — тоже запрещённые цели.
+    import time as _t
+    await db.create_wild_estate(70, 70, "pastbishche", 1, int(_t.time()) + 3600)
+    out = await send(va, "перенести 70 70")
+    assert "владение" in out, out
+    await db.spawn_camp(71, 71, 500)
+    out = await send(va, "перенести 71 71")
+    assert "ватаг" in out, out
+    p = await db.get_player(va)
+    assert (p["map_x"], p["map_y"]) == (90, 90), (p["map_x"], p["map_y"])
+    print("11. Перенос на владение и лагерь ватаги — запрещён: OK")
+
+    # Обычная свободная клетка по-прежнему доступна.
+    out = await send(va, "перенести 40 40")
+    assert "перенесено" in out, out
+    p = await db.get_player(va)
+    assert (p["map_x"], p["map_y"]) == (40, 40), (p["map_x"], p["map_y"])
+    print("12. «перенести 40 40» на свободную клетку — работает: OK")
     return 0
 
 

@@ -173,24 +173,44 @@ def distance(ax: int, ay: int, bx: int, by: int) -> int:
     return max(abs(ax - bx), abs(ay - by))
 
 
-def random_free_coords(occupied=None, min_dist: int = 6) -> tuple:
+def is_special_cell(x: int, y: int) -> bool:
+    """Особые клетки мира: углы карты и место Архикургана (100;100).
+
+    На них нельзя селиться и ставить объекты — иначе карточки накладываются
+    друг на друга (город поверх Архикургана, владение в углу карты и т.п.).
+    """
+    from game.archkurgan import ARCHKURGAN_X, ARCHKURGAN_Y
+    if x == ARCHKURGAN_X and y == ARCHKURGAN_Y:
+        return True
+    return x in (0, SIZE - 1) and y in (0, SIZE - 1)
+
+
+def random_free_coords(occupied=None, min_dist: int = 6, blocked: set | None = None) -> tuple:
     """Свободная точка мира.
 
     Принимает список кортежей (x, y) либо словарь {vk_id: (x, y)} от
     db.get_all_city_coords() — иначе распаковка ключей словаря падала и
     новые игроки оставались без координат.
+    blocked — клетки, которые нельзя занимать точно (владения, лагеря).
+    Особые клетки (Архикурган, углы карты) не выбираются никогда.
     """
     if occupied is None:
         occupied = []
     coords = list(occupied.values()) if isinstance(occupied, dict) else list(occupied)
+    blocked = set(blocked or ())
     for _ in range(1000):
         x = random.randint(4, SIZE - 5)
         y = random.randint(4, SIZE - 5)
+        if is_special_cell(x, y) or (x, y) in blocked:
+            continue
         if all(distance(x, y, ox, oy) >= min_dist for ox, oy in coords):
             return x, y
-    x = random.randint(4, SIZE - 5)
-    y = random.randint(4, SIZE - 5)
-    return x, y
+    for _ in range(1000):
+        x = random.randint(4, SIZE - 5)
+        y = random.randint(4, SIZE - 5)
+        if not is_special_cell(x, y) and (x, y) not in blocked:
+            return x, y
+    return 4, SIZE // 2
 
 
 def legend() -> str:

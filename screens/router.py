@@ -64,13 +64,18 @@ from screens.research import try_research
 from screens.expeditions import try_scout, try_patrol, try_expedition
 
 
+async def _pick_free_city_spot():
+    """Свободная точка под город: не на чужих городах, владениях, лагерях
+    и не на особых клетках (Архикурган, углы карты)."""
+    cities = await db.get_all_city_coords()
+    blocked = await db.get_occupied_world_cells()
+    return worldmap.random_free_coords(cities, blocked=blocked)
+
+
 async def ensure_coords(player):
     if player.get("map_x") is not None:
         return player
-    occupied = await db.get_all_city_coords()
-    x, y = worldmap.random_free_coords(occupied)
-    while (x, y) in occupied.values():
-        x, y = worldmap.random_free_coords(occupied)
+    x, y = await _pick_free_city_spot()
     await db.set_coords(player["vk_id"], x, y)
     player["map_x"] = x
     player["map_y"] = y
@@ -416,7 +421,7 @@ async def do_restart(message, player, confirm=False):
         return
     await db.reset_player(vk)
     await db.create_player(vk, "Игрок", "polyane")
-    x, y = worldmap.random_free_coords(await db.get_all_city_coords())
+    x, y = await _pick_free_city_spot()
     await db.set_coords(vk, x, y)
     await _welcome_start(message, player)
 
@@ -503,7 +508,7 @@ async def route_message(message):
     # Новый игрок: стартует по ЛЮБОМУ сообщению, даже стикеру без текста.
     # Координаты назначаем сразу, имя городища — следующим сообщением.
     if player is None:
-        x, y = worldmap.random_free_coords(await db.get_all_city_coords())
+        x, y = await _pick_free_city_spot()
         await db.create_player(vk_id, "Игрок", "polyane")
         await db.set_coords(vk_id, x, y)
         await message.answer(
@@ -1008,7 +1013,7 @@ async def route_message(message):
         await send_market_menu(message, player)
         return
     if parts[0] == "дальше":
-        x, y = worldmap.random_free_coords(await db.get_all_city_coords())
+        x, y = await _pick_free_city_spot()
         await db.set_coords(vk_id, x, y)
         await message.answer("📍 Место подобрано: ({}, {})".format(x, y), keyboard=kb_main())
         return
@@ -1065,8 +1070,23 @@ async def route_message(message):
         if not (0 <= x < worldmap.SIZE and 0 <= y < worldmap.SIZE):
             await message.answer("Координаты вне карты (0–199).")
             return
+        # Особые клетки, на которые селиться нельзя: углы карты, Архикурган,
+        # чужие города, владения и лагеря ватаг.
+        if x in (0, worldmap.SIZE - 1) and y in (0, worldmap.SIZE - 1):
+            await message.answer("Нельзя перенести город в угол карты — выбери другую точку.")
+            return
+        from game.archkurgan import ARCHKURGAN_X, ARCHKURGAN_Y
+        if x == ARCHKURGAN_X and y == ARCHKURGAN_Y:
+            await message.answer("Там Архикурган — выбери другую точку.")
+            return
         if await db.get_city_at(x, y):
             await message.answer("Там уже чужое городище — выбери другую точку.")
+            return
+        if await db.get_estate_at(x, y):
+            await message.answer("Там владение — выбери другую точку.")
+            return
+        if await db.get_camp_at(x, y):
+            await message.answer("Там лагерь ватаги — выбери другую точку.")
             return
         if not await db.spend_resources(vk_id, {"silver": 15}):
             await message.answer("Не хватает серебра: перенос стоит 15.")
