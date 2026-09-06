@@ -151,6 +151,7 @@ async def collect(player):
                 prod_multiplier(r, learned)
                 * amult
                 * smult
+                * beff["production"]
                 * resource_multiplier(r)
                 * biome_bonus(r, player["map_y"] or 100)
             )
@@ -173,9 +174,14 @@ async def collect(player):
                 gain *= prod_multiplier(r, learned)
                 gain *= amult
                 gain *= smult
+                gain *= beff["production"]
                 gain *= resource_multiplier(r)
                 gain *= biome_bonus(r, player["map_y"] or 100)
                 res[r] = min(res[r] + gain, cap)
+            elif r == "silver":
+                # Варницы: серебро копится без потолка амбаров,
+                # знамёна на добычу усиливают и его.
+                res[r] = res.get(r, 0) + gain * beff["production"]
 
         pop_gold = (
             tax_gold_per_hour(levels, player["population_debt"] or 0)
@@ -183,6 +189,7 @@ async def collect(player):
             * prod_multiplier("gold", learned)
             * amult
             * smult
+            * beff["production"]
             * resource_multiplier("gold")
             * biome_bonus("gold", player["map_y"] or 100)
         )
@@ -196,12 +203,13 @@ async def collect(player):
                 * prod_multiplier("grain", learned)
                 * amult
                 * smult
+                * beff["production"]
                 * resource_multiplier("grain")
                 * biome_bonus("grain", player["map_y"] or 100)
             )
             res["grain"] = min(res["grain"] + grain_gain, cap)
 
-        sp_gain = science_per_hour(levels, learned) * delta_h
+        sp_gain = science_per_hour(levels, learned) * delta_h * beff["science"]
         if sp_gain > 0:
             await db.add_science_points(vk_id, sp_gain)
 
@@ -242,7 +250,10 @@ async def collect(player):
     for done in exp_done:
         tier_cfg = next(t for t in TIERS if t.tier == done["tier"])
         sent_army = done.get("army") or {}
-        exp_report = resolve_expedition(tier_cfg, sent_army, levels["kleti"]["level"])
+        # Знамя «Кладоискатель» усиливает и добычу из экспедиций.
+        from game.banners import banner_effects as _exp_banner
+        _carry_mult = _exp_banner(await db.get_banners(vk_id))["production"]
+        exp_report = resolve_expedition(tier_cfg, sent_army, levels["kleti"]["level"], carry_mult=_carry_mult)
         # Лекари в отряде возвращают раненых из потерь.
         from game.battle import apply_wounds
         final_losses, saved = apply_wounds(exp_report.get("losses", {}), sent_army)

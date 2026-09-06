@@ -817,9 +817,38 @@ async def cleanup_estates_in_area(x0: int, y0: int, x1: int, y1: int) -> int:
         if remove:
             coords = [(row['x'], row['y']) for row in rows if row['id'] in [r[0] for r in remove]]
             await conn.executemany("DELETE FROM estates WHERE id = ?", remove)
+            refunds: dict[int, dict[str, int]] = {}
             if coords:
+                # Гарнизоны с удаляемых клеток возвращаются владельцам, а не
+                # пропадают вместе с владением.
+                gcur = await conn.execute(
+                    "SELECT owner_vk_id, army_json FROM garrisons WHERE "
+                    + " OR ".join("(x = ? AND y = ?)" for _ in coords),
+                    [c for xy in coords for c in xy],
+                )
+                for g in await gcur.fetchall():
+                    bucket = refunds.setdefault(int(g["owner_vk_id"]), {})
+                    for slot, cnt in (json.loads(g["army_json"]) or {}).items():
+                        if cnt:
+                            bucket[slot] = bucket.get(slot, 0) + int(cnt)
                 await conn.executemany("DELETE FROM garrisons WHERE x = ? AND y = ?", coords)
+                await conn.commit()
+                for vk_id, army in refunds.items():
+                    for slot, cnt in army.items():
+                        await conn.execute(
+                            "INSERT INTO armies (vk_id, slot, count) VALUES (?, ?, ?) "
+                            "ON CONFLICT(vk_id, slot) DO UPDATE SET count = count + excluded.count",
+                            (vk_id, slot, cnt),
+                        )
+                    await conn.commit()
             await conn.commit()
+        # Уведомления — после закрытия соединения с чисткой, чтобы не держать блокировку.
+        for vk_id, army in (refunds if remove else {}).items():
+            await add_notification(
+                vk_id,
+                "🏞 Владение было утрачено — гарнизон вернулся домой: "
+                + ", ".join("{} ×{}".format(s, n) for s, n in army.items()),
+            )
         return len(remove)
 
 

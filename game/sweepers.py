@@ -775,16 +775,48 @@ async def raid_sweeper():
             log.exception("raid_sweeper: %s", exc)
 
 
+BACKUP_DIR = Path("data/backups")
+BACKUP_HOUR = 4  # локальное время суток, когда делается ежедневный снимок
+BACKUP_KEEP = 30  # храним месяц ежедневных бэкапов
+
+
+def _backup_due(now: time.struct_time, has_today: bool, first_run: bool) -> bool:
+    """Нужен ли бэкап в этот проход.
+
+    Раз в сутки: ежедневный снимок в BACKUP_HOUR (первые 15 минут часа).
+    При старте бота — сразу, если за сегодня ещё не бэкапили, чтобы после
+    каждого перезапуска был свежий снимок.
+    """
+    if has_today:
+        return False
+    if first_run:
+        return True
+    return now.tm_hour == BACKUP_HOUR and now.tm_min < 15
+
+
+def _prune_backups(path: Path, keep: int = BACKUP_KEEP) -> None:
+    """Удаляет старые бэкапы, оставляя последние keep."""
+    backups = sorted(path.glob("game_*.db"))
+    for old in backups[:-keep]:
+        old.unlink(missing_ok=True)
+
+
 async def backup_sweeper():
+    """Ежедневный бэкап БД в BACKUP_HOUR + свежий снимок при старте бота."""
+    first_run = True
     while True:
         try:
-            await asyncio.sleep(1800)
-            path = Path("data/backups")
-            path.mkdir(parents=True, exist_ok=True)
-            await db.backup_to(str(path / ("game_" + time.strftime("%Y%m%d_%H%M") + ".db")))
-            backups = sorted(path.glob("game_*.db"))
-            for old in backups[:-10]:
-                old.unlink(missing_ok=True)
+            await asyncio.sleep(600)
+            BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+            now = time.localtime()
+            today = time.strftime("%Y%m%d", now)
+            has_today = any(p.name.startswith("game_" + today)
+                            for p in BACKUP_DIR.glob("game_*.db"))
+            if _backup_due(now, has_today, first_run):
+                await db.backup_to(str(BACKUP_DIR / ("game_" + time.strftime("%Y%m%d_%H%M") + ".db")))
+                log.info("backup_sweeper: создан бэкап %s", time.strftime("%Y%m%d_%H%M"))
+                _prune_backups(BACKUP_DIR)
+            first_run = False
         except asyncio.CancelledError:
             raise
         except Exception as exc:

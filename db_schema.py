@@ -636,6 +636,9 @@ async def _migrate_trainings(db) -> None:
 
 async def _cleanup_estate_location_overflow(db) -> int:
     """Оставляет максимум три старейших активных владения в каждой локации 10x10."""
+    import json as _json
+    import db as _dbmod  # параметр db затеняет модуль — тут нужно уведомление
+
     now = int(time.time())
     cur = await db.execute(
         "SELECT id, x, y FROM estates "
@@ -662,10 +665,40 @@ async def _cleanup_estate_location_overflow(db) -> int:
             coords.append((int(row[1]), int(row[2])))
         await db.executemany("DELETE FROM estates WHERE id = ?", [(estate_id,) for estate_id in remove])
         if coords:
+            # Гарнизоны с удаляемых клеток не исчезают бесследно: войско
+            # возвращается владельцам (раньше 300 конницы могли пропасть тут).
+            cur3 = await db.execute(
+                "SELECT owner_vk_id, army_json FROM garrisons WHERE "
+                + " OR ".join("(x = ? AND y = ?)" for _ in coords),
+                [c for xy in coords for c in xy],
+            )
+            refunds: dict[int, dict[str, int]] = {}
+            for g in await cur3.fetchall():
+                bucket = refunds.setdefault(int(g[0]), {})
+                for slot, cnt in (_json.loads(g[1]) or {}).items():
+                    if cnt:
+                        bucket[slot] = bucket.get(slot, 0) + int(cnt)
             await db.executemany("DELETE FROM garrisons WHERE x = ? AND y = ?", coords)
+            await db.commit()
+            for vk_id, army in refunds.items():
+                for slot, cnt in army.items():
+                    await db.execute(
+                        "INSERT INTO armies (vk_id, slot, count) VALUES (?, ?, ?) "
+                        "ON CONFLICT(vk_id, slot) DO UPDATE SET count = count + excluded.count",
+                        (vk_id, slot, cnt),
+                    )
+                await db.commit()
+            await db.commit()
         await db.commit()
         import logging
         logging.getLogger(__name__).info("estate overflow cleanup removed %d records", len(remove))
+        # Уведомления — после закрытия транзакции чистки, чтобы не держать блокировку.
+        for vk_id, army in refunds.items():
+            await _dbmod.add_notification(
+                vk_id,
+                "🏞 Владение было утрачено — гарнизон вернулся домой: "
+                + ", ".join("{} ×{}".format(s, n) for s, n in army.items()),
+            )
     return len(remove)
 
 
@@ -683,6 +716,9 @@ async def _thin_wild_estates(db, cap: int = WILD_ESTATE_BUDGET) -> int:
     Оставляем `cap` самых старых диких владений, свежие сверх квоты удаляем.
     Захваченные игроками владения не трогаем.
     """
+    import json as _json
+    import db as _dbmod  # параметр db затеняет модуль — тут нужно уведомление
+
     now = int(time.time())
     cur = await db.execute(
         "SELECT id FROM estates WHERE vk_id = 0 "
@@ -701,10 +737,39 @@ async def _thin_wild_estates(db, cap: int = WILD_ESTATE_BUDGET) -> int:
             coords.append((int(row[1]), int(row[2])))
         await db.executemany("DELETE FROM estates WHERE id = ?", [(i,) for i in remove])
         if coords:
+            # Гарнизоны с удаляемых клеток возвращаются владельцам.
+            cur3 = await db.execute(
+                "SELECT owner_vk_id, army_json FROM garrisons WHERE "
+                + " OR ".join("(x = ? AND y = ?)" for _ in coords),
+                [c for xy in coords for c in xy],
+            )
+            refunds: dict[int, dict[str, int]] = {}
+            for g in await cur3.fetchall():
+                bucket = refunds.setdefault(int(g[0]), {})
+                for slot, cnt in (_json.loads(g[1]) or {}).items():
+                    if cnt:
+                        bucket[slot] = bucket.get(slot, 0) + int(cnt)
             await db.executemany("DELETE FROM garrisons WHERE x = ? AND y = ?", coords)
+            await db.commit()
+            for vk_id, army in refunds.items():
+                for slot, cnt in army.items():
+                    await db.execute(
+                        "INSERT INTO armies (vk_id, slot, count) VALUES (?, ?, ?) "
+                        "ON CONFLICT(vk_id, slot) DO UPDATE SET count = count + excluded.count",
+                        (vk_id, slot, cnt),
+                    )
+                await db.commit()
+            await db.commit()
         await db.commit()
         import logging
         logging.getLogger(__name__).info("wild estates thinned: removed %d", len(remove))
+        # Уведомления — после закрытия транзакции, чтобы не держать блокировку.
+        for vk_id, army in refunds.items():
+            await _dbmod.add_notification(
+                vk_id,
+                "🏞 Владение было утрачено — гарнизон вернулся домой: "
+                + ", ".join("{} ×{}".format(s, n) for s, n in army.items()),
+            )
     return len(remove)
 
 
