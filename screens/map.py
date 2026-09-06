@@ -224,7 +224,9 @@ async def show_archkurgan_card(message, player):
         kb.row().add(Text("⚔ Вступить в сбор"))
 
     await message.answer("\n".join(lines), keyboard=kb.get_json())
-    await db.set_menu(player["vk_id"], "archkurgan")
+    # «Назад» вернёт на тот кадр карты, откуда открыли карточку.
+    vp = _menu_map_viewport(player)
+    await db.set_menu(player["vk_id"], "archkurgan{}".format(":map={}:{}".format(*vp) if vp else ""))
 
 
 async def try_archkurgan_attack(message, player):

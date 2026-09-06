@@ -124,6 +124,9 @@ async def handle_navigation_command(message, player, command):
                 await send_map(message, player, int(mpart[0]) + 5, int(mpart[1]) + 5)
             else:
                 await send_map(message, player)
+        elif menu.startswith("archkurgan"):
+            # Карточка Архикургана: назад на карту (тот же кадр).
+            await _back_to_map(message, player, menu, prefix="archkurgan")
         elif menu.startswith("camp:"):
             # Карточка лагеря: назад на карту (тот же кадр).
             await _back_to_map(message, player, menu, prefix="camp:")

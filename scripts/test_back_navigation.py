@@ -114,6 +114,17 @@ async def main():
     assert "Карта мира" in out and "участок 60–69" in out, out
     print("E. курган → «Назад» → карта (тот же кадр): OK")
 
+    # --- F. Архикурган: карточка → «Назад» → тот же кадр карты, а не меню.
+    from game.archkurgan import ARCHKURGAN_X, ARCHKURGAN_Y, ArchkurganState
+    now = time.time()
+    await db.set_arch_kurgan_state(ArchkurganState(spawn_time=now - 86400).__dict__)
+    out = await send(vk, "💀 Архикурган")
+    assert "Архикурган" in out, out
+    assert (await menu_of(vk)) == "archkurgan:map=60:60", await menu_of(vk)
+    out = await send(vk, "Назад")
+    assert "Карта мира" in out and "участок 60–69" in out, out
+    print("F. архикурган → «Назад» → карта (тот же кадр): OK")
+
 
 if __name__ == "__main__":
     asyncio.run(main())
