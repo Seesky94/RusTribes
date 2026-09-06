@@ -298,6 +298,18 @@ async def get_army(vk_id: int) -> dict:
         return {row[0]: row[1] for row in await cur.fetchall()}
 
 
+async def get_all_armies() -> dict:
+    """Армии всех игроков сразу: {vk_id: {slot: count}} (только count > 0)."""
+    async with aiosqlite.connect(_path()) as db:
+        cur = await db.execute(
+            "SELECT vk_id, slot, count FROM armies WHERE count > 0"
+        )
+        out: dict = {}
+        for vk_id, slot, count in await cur.fetchall():
+            out.setdefault(int(vk_id), {})[slot] = count
+        return out
+
+
 async def add_army(vk_id: int, slot: str, delta: int) -> None:
     from game.units import UNIT_BY_CODE
     # Юнит мог быть удалён из игры (например, «Уникальное войско»).
@@ -1290,6 +1302,23 @@ async def get_marches(vk_id: int) -> list:
         return out
 
 
+async def get_all_marches() -> list:
+    """Все активные походы всех игроков сразу (army уже распакован)."""
+    async with aiosqlite.connect(_path()) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute("SELECT vk_id, x, y, army_json, kind FROM marches")
+        return [
+            {
+                "vk_id": int(r["vk_id"]),
+                "x": r["x"],
+                "y": r["y"],
+                "kind": r["kind"],
+                "army": json.loads(r["army_json"]),
+            }
+            for r in await cur.fetchall()
+        ]
+
+
 async def get_army_in_marches(vk_id: int) -> dict:
     """Суммарное войско по всем активным походам игрока."""
     total = {}
@@ -2110,6 +2139,22 @@ async def get_own_garrisons(vk_id: int) -> list:
         )
         return [
             {**dict(r), "army": json.loads(r["army_json"])}
+            for r in await cur.fetchall()
+        ]
+
+
+async def get_all_garrisons() -> list:
+    """Все гарнизоны сразу: [{owner_vk_id, x, y, army: {slot: count}}]."""
+    async with aiosqlite.connect(_path()) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute("SELECT owner_vk_id, x, y, army_json FROM garrisons")
+        return [
+            {
+                "owner_vk_id": int(r["owner_vk_id"]),
+                "x": r["x"],
+                "y": r["y"],
+                "army": json.loads(r["army_json"]),
+            }
             for r in await cur.fetchall()
         ]
 

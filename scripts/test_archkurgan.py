@@ -315,6 +315,51 @@ async def _slain():
     assert raw["fallen_time"], raw
 
 
+def test_horde_scales_with_server_power():
+    asyncio.run(_horde_scales())
+
+
+async def _horde_scales():
+    """Мощь орды при спавне = 40% суммарной атаки сервера, размер — от мощи."""
+    import json as _json
+    from game.archkurgan import (
+        compute_arch_power, horde_size_for_power,
+    )
+    from game.estates import attack_power
+    from game.sweepers import compute_server_arch_power
+
+    db.DB_PATH = os.path.join(tempfile.mkdtemp(), "test_arch_scale.db")
+    await db.init_db()
+    # Два игрока с армиями.
+    await setup_player(999910, {"melee": 400})
+    await setup_player(999911, {"melee": 100})
+    a1, a2 = await db.get_army(999910), await db.get_army(999911)
+    expected = compute_arch_power(int(attack_power(a1) + attack_power(a2)))
+    got = await compute_server_arch_power()
+    assert got == expected, (got, expected)
+    # Размер орды: от мощи (мощь // 5, минимум 2000).
+    assert horde_size_for_power(expected) >= 2000
+    assert horde_size_for_power(expected) == max(2000, expected // 5)
+    # Гарнизоны владений тоже входят в общую мощь сервера.
+    await db.add_garrison(999910, 30, 30, {"melee": 50})
+    expected += int(attack_power({"melee": 50}))
+    expected = compute_arch_power(int(attack_power(a1) + attack_power(a2) + attack_power({"melee": 50})))
+    got2 = await compute_server_arch_power()
+    assert got2 == expected, (got2, expected)
+    # И войска в походах — тоже.
+    async with aiosqlite.connect(db.DB_PATH) as d:
+        await d.execute(
+            "INSERT INTO marches (vk_id, x, y, army_json, ready_at, kind) VALUES (?, ?, ?, ?, ?, ?)",
+            (999911, 31, 31, _json.dumps({"ranged": 20}), 0, "estate_capture"),
+        )
+        await d.commit()
+    expected = compute_arch_power(int(
+        attack_power(a1) + attack_power(a2)
+        + attack_power({"melee": 50}) + attack_power({"ranged": 20})))
+    got3 = await compute_server_arch_power()
+    assert got3 == expected, (got3, expected)
+
+
 def test_banner_granted_by_tick():
     asyncio.run(_tick_banner())
 

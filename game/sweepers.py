@@ -923,12 +923,48 @@ async def event_sweeper():
         except Exception as exc:
             log.exception("event_sweeper: %s", exc)
 
+async def compute_server_arch_power() -> int:
+    """Мощь орды Архикургана: 40% суммарной боевой мощи сервера.
+
+    Учитываем все войска игроков: в городах, в походах (marches) и в
+    гарнизонах владений. Наука/артефакты не считаем — только живую силу,
+    чтобы орда росла вместе с ростом армий.
+    """
+    from game.archkurgan import compute_arch_power
+    from game.estates import attack_power
+
+    total = 0.0
+    try:
+        armies = await db.get_all_armies()
+    except Exception as exc:
+        log.exception("compute_server_arch_power: %s", exc)
+        return 5000
+    for army in armies.values():
+        try:
+            total += attack_power(army or {})
+        except Exception:
+            continue
+    try:
+        marches = await db.get_all_marches()
+        for m in marches:
+            total += attack_power(m.get("army") or {})
+    except Exception:
+        pass
+    try:
+        garr = await db.get_all_garrisons()
+        for g in garr:
+            total += attack_power(g.get("army") or {})
+    except Exception:
+        pass
+    return compute_arch_power(int(total))
+
+
 async def _arch_kurgan_tick():
     """Ежечасовой тик Архикургана: спавн, эскалация, grace week, атаки 2×/день."""
     import time as _time
     from game.archkurgan import (
-        ArchkurganState, generate_army_from_proportions,
-        tick_archkurgan,
+        ArchkurganState, army_attack_power, generate_army_from_proportions,
+        horde_size_for_power, tick_archkurgan,
     )
     now = _time.time()
     raw = await db.get_arch_kurgan_state()
@@ -936,15 +972,18 @@ async def _arch_kurgan_tick():
 
     # Первый тик после запуска бота: Архикурган пробуждается на 10-й день
     # с неделей покоя (все волны атак начинаются только после grace_end).
+    # Мощь орды = 40% суммарной атаки сервера (compute_arch_power), а размер
+    # армии масштабируется от мощи, чтобы штурм был по-настоящему тяжёлым.
     if state.spawn_time is None:
         state.spawn_time = now
         state.grace_end = now + 7 * 86400
-        state.remaining_army = generate_army_from_proportions(2000)
-        state.arch_power = max(state.arch_power, 5000)
+        state.arch_power = await compute_server_arch_power()
+        state.remaining_army = generate_army_from_proportions(
+            horde_size_for_power(state.arch_power))
         state.last_escalation_update = now
         state.hit_cities_this_wave = set()
 
-    state = tick_archkurgan(state, now)
+    state = tick_archkurgan(state, now, server_arch_power=await compute_server_arch_power())
 
     if state.alive and state.spawn_time and now >= (state.grace_end or 0):
         import datetime

@@ -109,6 +109,16 @@ def compute_arch_power(total_server_attack: int) -> int:
     return max(p, 5000)
 
 
+def horde_size_for_power(arch_power: int) -> int:
+    """Размер армии орды (воинов), соответствующий заданной мощи.
+
+    Средний воин орды даёт ~5 мощи (средняя атака 2.6 × среднее здоровье
+    11.8 / 10), поэтому размер = мощь // 5, минимум 2000 — при малом
+    сервере орда всё ещё серьёзная сила, которую в соло не вынести.
+    """
+    return max(2000, int(arch_power) // 5)
+
+
 def compute_city_attack_power(arch_power: int, escalation: float) -> int:
     """Мощь атаки на один город: int(arch_power × 0.05) × escalation."""
     return int(arch_power * 0.05) * escalation
@@ -291,23 +301,31 @@ def resolve_archkurgan_battle(state: "ArchkurganState", army: Dict[str, int], my
     }
 
 
-def tick_archkurgan(state: ArchkurganState, now: float, total_server_attack: Optional[float] = None) -> ArchkurganState:
-    """Ежечасовой тик: обновление эскалации, grace week, спавн."""
+def tick_archkurgan(state: ArchkurganState, now: float, server_arch_power: Optional[float] = None) -> ArchkurganState:
+    """Ежечасовой тик: обновление эскалации, grace week, спавн.
+
+    server_arch_power — готовая мощность орды (compute_arch_power: 40%
+    суммарной атаки сервера, минимум 5000); используется при возрождении,
+    чтобы новая орда росла вместе с сервером.
+    """
     # Если орда еще не spawned — ждем 10 дней после старта сервера
     if state.spawn_time is None:
         # spawn_time устанавливается при старте бота или первым тиком
         # Пока возвращаем текущее состояние без изменений
         return state
 
-    # Если Архикурган уже разрушен — возможно возрождение через 10-14 дней
+    # Если Архикурган уже разрушен — возможно возрождение через 10-14 дней.
+    # Новая орда масштабируется от текущей мощи сервера (40%), а размер
+    # армии — от её мощи: сервер растёт — орда растёт.
     if not state.alive and state.fallen_time:
         if now - state.fallen_time > random.randint(10, 14) * 86400:
             # Возрождение!
             state.alive = True
             state.spawn_time = now
             state.grace_end = now + 7 * 86400  # 7 дней grace
-            state.arch_power = 5000  # сброс минимальной мощности
-            state.remaining_army = generate_army_from_proportions(2000)  # примерный размер
+            state.arch_power = max(5000, int(server_arch_power or 0))  # масштаб от сервера
+            state.remaining_army = generate_army_from_proportions(
+                horde_size_for_power(state.arch_power))
             state.escalation = 1.0
             state.last_escalation_update = now
             state.hit_cities_this_wave = set()
