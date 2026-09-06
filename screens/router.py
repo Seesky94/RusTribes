@@ -626,24 +626,16 @@ async def route_message(message):
         else:
             await message.answer("Сколько «{}» распустить? Введи число или «все».".format(u.title), keyboard=kb_dismiss())
         return
-    if command.startswith("🏗 улучшить ") or command.startswith("🧱 снести "):
-        parts = command.split()
-        action = "улучшить" if parts[0] == "🏗" else "снести"
-        label = " ".join(parts[2:])
+    if command.startswith("🏗 улучшить "):
+        label = " ".join(command.split()[2:])
         building = BUILDING_BY_CODE.get(label) or BUILDING_BY_TITLE.get(label)
         if not building:
             await message.answer("Здание не найдено.")
-        elif action == "улучшить":
-            # Улучшение доступно всем зданиям, включая Городище.
-            await try_build(message, player, building)
-        elif building.code == "gorodishe":
-            await message.answer("Городище нельзя снести.")
         else:
-            result = await db.demolish_building(player["vk_id"], building.code)
-            if result:
-                await message.answer("🧱 Здание снесено. Возвращено: {}.".format(fmt_cost(result[0])))
-            else:
-                await message.answer("Это здание нельзя снести.")
+            await try_build(message, player, building)
+        return
+    if command.startswith("🧱 снести "):
+        await message.answer("🧱 Снос зданий убрали: постройка окончательна. Освободить место нельзя — вкладывайся вдумчиво.")
         return
     if command.isdigit():
         await menu_select(message, player, int(command))

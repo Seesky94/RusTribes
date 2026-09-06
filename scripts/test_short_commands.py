@@ -68,14 +68,14 @@ async def main():
     assert "строится до ур. 1" in out, out
     print("2. «🏗 Улучшить Двор дровосека» запускает стройку: OK")
 
-    # 3. «🧱 Снести <название>» из карточки здания сносит с возвратом.
+    # 3. Снос зданий убрали: команда отказывает, здание остаётся.
     await db.start_construction(vk, "dvor_drovoseka", 1, int(time.time()) - 1)
     await db.finish_constructions(vk, int(time.time()))
     out = await send(vk, "🧱 Снести Двор дровосека")
-    assert "снесено" in out, out
+    assert "убрали" in out, out
     levels = await db.get_levels(vk)
-    assert levels["dvor_drovoseka"]["level"] == 0
-    print("3. «🧱 Снести Двор дровосека» сносит здание: OK")
+    assert levels["dvor_drovoseka"]["level"] == 1, levels["dvor_drovoseka"]
+    print("3. Снос зданий убран — команда отказывает, здание цело: OK")
 
     # 4. «свиток N» покупает свиток по номеру.
     out = await send(vk, "📜 Свитки")

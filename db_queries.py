@@ -25,25 +25,6 @@ def _default_levels() -> dict:
     return levels
 
 
-async def demolish_building(vk_id: int, code: str) -> tuple[dict, int] | None:
-    """Совместимый низкоуровневый метод сноса своего здания."""
-    from game.buildings import BUILDING_BY_CODE, cost_for
-    levels = await get_levels(vk_id)
-    data = levels.get(code)
-    building = BUILDING_BY_CODE.get(code)
-    if not data or not building or code == "gorodishe" or data["level"] <= 0 or data.get("ready_at"):
-        return None
-    refund = {}
-    for level in range(1, data["level"] + 1):
-        for resource, amount in cost_for(building, level).items():
-            refund[resource] = refund.get(resource, 0) + int(amount * 0.8)
-    async with aiosqlite.connect(_path()) as db:
-        await db.execute("UPDATE buildings SET level = 0, target_level = NULL, ready_at = NULL WHERE vk_id = ? AND code = ?", (vk_id, code))
-        await db.commit()
-    await apply_loot(vk_id, refund)
-    return refund, data["level"]
-
-
 async def degrade_random_building(vk_id: int) -> tuple | None:
     """Сносит 1 уровень случайного здания (кроме Городища). Возвращает (код, новый уровень)."""
     levels = await get_levels(vk_id)

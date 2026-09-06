@@ -25,7 +25,7 @@ class Building:
 
 BUILDINGS = [
     Building(
-        "gorodishe", "Городище", "🏰", "Княж двор. Чем выше, тем выше потолок уровней прочих зданий.",
+        "gorodishe", "Городище", "🏰", "Княж двор. Наука и дань в казну; прогресс города.",
         None, 0,
         {"wood": 200, "stone": 150}, cost_mult=2.0, max_level=5,
         build_sec_base=3000, build_sec_mult=2.0,

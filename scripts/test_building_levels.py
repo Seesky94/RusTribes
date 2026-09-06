@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Уровни зданий: 10 у всех кроме Городища (5), потолок = ур. Городища × 2,
+"""Уровни зданий: 10 у всех кроме Городища (5), без потолка и лимитов постройки,
 бонусы за уровень (найм, патруль, шпионаж, антишпионаж)."""
 import asyncio
 import os
@@ -85,7 +85,7 @@ async def behavioral():
     await db.save_resources(vk, {"gold": 10 ** 7, "wood": 10 ** 7, "grain": 10 ** 7,
                                  "stone": 10 ** 7, "iron": 10 ** 7, "silver": 100})
 
-    # Потолок: Городище 1 → остальные до 2, дровосек до 3 — отказ с подсказкой.
+    # Лимитов постройки больше нет: третий уровень строится без Городища 2.
     out = await send(vk, "строить dvor_drovoseka")
     assert "строится до ур. 1" in out, out
     await db.start_construction(vk, "dvor_drovoseka", 1, int(__import__("time").time()) - 1)
@@ -95,15 +95,13 @@ async def behavioral():
     await db.start_construction(vk, "dvor_drovoseka", 2, int(__import__("time").time()) - 1)
     await db.finish_constructions(vk, int(__import__("time").time()))
     out = await send(vk, "строить dvor_drovoseka")
-    assert "Городище до ур. 2" in out, out  # 3 > 1×2
-    print("6. потолок 1×2: третий уровень требует Городище 2: OK")
-
-    # Городище до 2 → потолок 4.
-    await db.start_construction(vk, "gorodishe", 2, int(__import__("time").time()) - 1)
-    await db.finish_constructions(vk, int(__import__("time").time()))
-    out = await send(vk, "строить dvor_drovoseka")
     assert "строится до ур. 3" in out, out
-    print("7. Городище 2 → потолок 4, стройка 3-го уровня пошла: OK")
+    await db.start_construction(vk, "dvor_drovoseka", 3, int(__import__("time").time()) - 1)
+    await db.finish_constructions(vk, int(__import__("time").time()))
+    # Городище не мешает дальнейшему росту — сразу 4-й уровень.
+    out = await send(vk, "строить dvor_drovoseka")
+    assert "строится до ур. 4" in out, out
+    print("7. и 4-й уровень тоже: потолков больше нет: OK")
 
     # Карточка здания показывает бонус (военный двор).
     out = await send(vk, "строительство")

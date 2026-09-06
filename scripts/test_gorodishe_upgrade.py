@@ -59,7 +59,7 @@ async def main():
         await d.execute("UPDATE players SET map_x=10, map_y=10 WHERE vk_id=?", (vk,))
         await d.commit()
 
-    # 1. Карточка Городища: есть «Улучшить», нет «Снести».
+    # 1. Карточка Городища: есть «Улучшить», кнопки сноса нет ни у одного здания.
     for step in ("строительство", "1", "1"):
         msg = Msg(vk)
         msg.text = step
@@ -67,7 +67,7 @@ async def main():
     labels = _kb_labels(msg.keyboards)
     print("Кнопки карточки:", labels)
     assert any("Улучшить Городище" in lb for lb in labels), labels
-    assert not any("Снести" in lb for lb in labels), "у Городища не должно быть кнопки сноса"
+    assert not any("Снести" in lb for lb in labels), "кнопки сноса быть не должно"
 
     # 2. Кнопка «🏗 Улучшить Городище» начинает стройку (не снос).
     msg2 = Msg(vk)
@@ -90,12 +90,14 @@ async def main():
     await m.route_message(msg3)
     assert "строится" in msg3.answers[-1].lower(), msg3.answers[-1]
 
-    # 4. «Снести Городище» запрещено.
+    # 4. «Снести Городище» (и любого здания) — снос убран, отказ без изменений в базе.
     msg4 = Msg(vk)
     msg4.text = "🧱 Снести Городище"
     await m.route_message(msg4)
-    assert "нельзя снести" in msg4.answers[-1], msg4.answers[-1]
-    print("3-4. команда «улучшить городище» и запрет сноса — ок")
+    assert "убрали" in msg4.answers[-1], msg4.answers[-1]
+    levels4 = await db.get_levels(vk)
+    assert levels4["gorodishe"]["level"] >= 1, levels4["gorodishe"]
+    print("3-4. команда «улучшить городище» и отказ сноса — ок")
 
     async with aiosqlite.connect(db.DB_PATH) as d:
         for t in ("players", "buildings", "armies"):

@@ -70,12 +70,10 @@ async def send_building_detail(message, player, code, cat=None):
         text.append("Стоимость: {}".format(fmt_cost(cost_for(b, target))))
         text.append("Время: {}".format(fmt_duration(build_time_sec(b, target))))
     if lvl > 0:
-        text.append("\n🧱 Снести здание — вернётся 80% вложений")
+        text.append("\n🧱 Снести здание нельзя — стройка окончательна.")
     keyboard = Keyboard().row()
     if target > lvl:
         keyboard.add(Text("🏗 Улучшить {}".format(b.title)))
-    if lvl > 0 and code != "gorodishe":
-        keyboard.add(Text("🧱 Снести {}".format(b.title)))
     keyboard.row().add(Text("Назад"))
     await message.answer("\n".join(text), keyboard=keyboard.get_json())
     await db.set_menu(player["vk_id"], "building:{}:cat={}".format(code, cat) if cat else "building:{}".format(code))
@@ -85,10 +83,9 @@ def building_parameter_text(b, level, nation):
     if level <= 0:
         return "Параметры: не построено"
     if b.code == "gorodishe":
-        return "Параметр: наука +{}/ч · дань +{}/ч · потолок зданий ур. {}".format(
+        return "Параметр: наука +{}/ч · дань +{}/ч".format(
             round(level * config.SCIENCE_GORODISHE_BASE, 1),
-            round(level * config.TAX_GORODISHE_FLAT, 1),
-            level * 2)
+            round(level * config.TAX_GORODISHE_FLAT, 1))
     if b.prod_resource == "storage":
         return "Параметр: вместимость амбаров {}".format(storage_cap(level))
     if b.prod_resource == "people":
@@ -129,14 +126,6 @@ async def try_build(message, player, b):
     if target > b.max_level:
         await message.answer("{} уже на максимальном уровне {}.".format(b.title, b.max_level))
         return
-    town_level = levels.get("gorodishe", {}).get("level", 1)
-    if b.code != "gorodishe":
-        # Каждый уровень Городища открывает +2 уровня всем остальным постройкам.
-        cap = min(b.max_level, town_level * 2)
-        if target > cap:
-            needed = (target + 1) // 2
-            await message.answer("Сначала подними Городище до ур. {} — тогда «{}» можно будет поднять до ур. {}.".format(needed, b.title, target))
-            return
     current = levels.get(b.code, {}).get("target_level")
     if current:
         await message.answer("⏳ {} уже строится до ур. {}.".format(b.title, current))
