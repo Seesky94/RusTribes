@@ -4,10 +4,10 @@ from pathlib import Path
 source = Path("db_queries.py").read_text(encoding="utf-8")
 assert "async def demolish_building" not in source, "demolish_building должна быть удалена"
 
-# Кнопки сноса больше нет в карточке здания, есть объяснение, что снос убрали.
+# Кнопки сноса и лишних упоминаний сноса в карточке здания больше нет.
 construction = Path("screens/construction.py").read_text(encoding="utf-8")
 assert "🧱 Снести {}" not in construction, "кнопка сноса должна быть удалена"
-assert "Снести здание нельзя" in construction
+assert "Снести здание нельзя" not in construction, "упоминание сноса в карточке не нужно"
 
 # Роутер: ветка сноса отвечает отказом, без вызовов сноса.
 router = Path("screens/router.py").read_text(encoding="utf-8")

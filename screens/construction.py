@@ -69,8 +69,6 @@ async def send_building_detail(message, player, code, cat=None):
         text.append("\n📈 Улучшение: {} → {}".format(lvl, target))
         text.append("Стоимость: {}".format(fmt_cost(cost_for(b, target))))
         text.append("Время: {}".format(fmt_duration(build_time_sec(b, target))))
-    if lvl > 0:
-        text.append("\n🧱 Снести здание нельзя — стройка окончательна.")
     keyboard = Keyboard().row()
     if target > lvl:
         keyboard.add(Text("🏗 Улучшить {}".format(b.title)))
