@@ -68,8 +68,9 @@ async def main():
             await d.execute("UPDATE players SET map_x=10, map_y=10 WHERE vk_id=?", (vk,))
         await d.commit()
 
-    # Защитник: 300 воинов в городе, 80 уже в походе (заняты) → свободно 220.
-    await db.set_army(def_vk, {"melee": 200, "ranged": 100})
+    # Защитник: всего 300 воинов, 80 уже в походе (списаны из города) →
+    # в городе 220, и все они свободны для вылазки.
+    await db.set_army(def_vk, {"melee": 120, "ranged": 100})
     await db.start_march(def_vk, 5, 5, {"melee": 80}, int(time.time()) + 3600, kind="attack")
 
     # Осада: атакующий держит кольцо 6 часов, припасы 73%.
@@ -112,12 +113,12 @@ async def main():
     assert sortie_marches[0]["x"] == 10 and sortie_marches[0]["y"] == 10
     print("2. вылазка по кнопке с составом: марш sortie создан")
 
-    # «Вылазка всей армией» отправляет всё свободное войско (300 − 80 занятых = 220).
+    # «Вылазка всей армией» отправляет всё свободное войско (220 в городе).
     async with aiosqlite.connect(db.DB_PATH) as d:
         await d.execute("DELETE FROM marches WHERE vk_id=?", (def_vk,))
         await d.execute("DELETE FROM armies WHERE vk_id=?", (def_vk,))
         await d.commit()
-    await db.set_army(def_vk, {"melee": 200, "ranged": 100})
+    await db.set_army(def_vk, {"melee": 120, "ranged": 100})
     await db.start_march(def_vk, 5, 5, {"melee": 80}, int(time.time()) + 3600, kind="attack")
     msg3 = Msg(def_vk)
     msg3.text = full_btn[0]

@@ -104,8 +104,10 @@ async def handle_estate_capture(message, player, x, y, full=False, selected=None
         return
     army = await db.get_army(player["vk_id"])
     busy = await db.get_army_busy(player["vk_id"])
-    free = {s: max(0, army.get(s, 0) - busy.get(s, 0)) for s in army}
-    free = {s: c for s, c in free.items() if c > 0}
+    # Войско в походах и экспедициях уже списано из армии города при отправке,
+    # поэтому свободная рать — ровно та, что лежит в городе. busy остаётся
+    # только для диагностики в отказе ниже.
+    free = {s: c for s, c in army.items() if c > 0}
     if full:
         sent = dict(free)
         auto_full = False
@@ -133,7 +135,11 @@ async def handle_estate_capture(message, player, x, y, full=False, selected=None
     combat = {k: v for k, v in sent.items() if k != "carrier" and v > 0}
     if not combat:
         if not any(free.values()):
-            await message.answer("Всё войско уже в походе. Дождись возвращения.")
+            # Диагностика в отказе: игрок видит, где, по мнению бота, его войско.
+            from game.units import UNIT_BY_CODE as _UBC
+            busy_txt = ", ".join("{} ×{}".format(_UBC[c].title if _UBC.get(c) else c, n)
+                                 for c, n in sorted(busy.items()) if n) or "нет"
+            await message.answer("Всё войско уже в походе. Дождись возвращения.\nВ походах сейчас: {}.".format(busy_txt))
         else:
             await message.answer("В городе нет свободных боевых воинов для захвата — свободны только обозники.")
         return
@@ -185,9 +191,8 @@ async def handle_estate_garrison(message, player, x, y, full=False, selected=Non
         vp = _menu_map_viewport(player)
         await db.set_menu(player["vk_id"], "estate_garrison:{}:{}{}".format(x, y, ":map={}:{}".format(*vp) if vp else ""))
         return
-    busy = await db.get_army_busy(player["vk_id"])
-    free = {s: max(0, army.get(s, 0) - busy.get(s, 0)) for s in army}
-    free = {s: c for s, c in free.items() if c > 0}
+    # Войско в походах уже списано из армии города — свободны все, кто дома.
+    free = {s: c for s, c in army.items() if c > 0}
     if full:
         sent = dict(free)
     else:

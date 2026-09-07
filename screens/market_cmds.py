@@ -57,8 +57,8 @@ async def handle_market_buy(message, player, args):
     amount = min(amount, order["remaining"])
     # Доставка: обозники (вместимость 50) + охрана до 10% войска.
     army = await db.get_army(player["vk_id"])
-    busy = await db.get_army_busy(player["vk_id"])
-    free = {s: max(0, army.get(s, 0) - busy.get(s, 0)) for s in army}
+    # Походное войско уже списано из армии города — обоз дома свободен.
+    free = dict(army)
     carriers_needed = max(1, -(-amount // 50))
     free_carriers = int(free.get("carrier", 0))
     if free_carriers < carriers_needed:

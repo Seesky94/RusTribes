@@ -265,9 +265,8 @@ async def try_archkurgan_attack(message, player):
             fmt_duration(int(cd_left))))
         return
     army = await db.get_army(vk_id)
-    busy = await db.get_army_busy(vk_id)
-    free = {s: max(0, army.get(s, 0) - busy.get(s, 0)) for s in army}
-    free = {s: c for s, c in free.items() if c > 0}
+    # Походное войско уже списано из армии города — свободна вся рать дома.
+    free = {s: c for s, c in army.items() if c > 0}
     if not free:
         await message.answer("Нет свободного войска для удара по Архикургану: всё уже в походе.")
         return

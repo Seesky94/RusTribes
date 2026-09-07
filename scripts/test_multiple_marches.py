@@ -66,8 +66,8 @@ async def main():
     marches2 = await db.get_marches(va)
     assert len(marches2) == 2, marches2
 
-    # «Всей армией» отправит только свободное (60 пехоты, 50 обозников),
-    # не трогая войска в двух активных походах.
+    # «Всей армией» отправит всё войско из города (30 пехоты, 50 обозников) —
+    # ушедшие в походы уже списаны из армии города и не задваиваются.
     msg3 = Msg(va)
     await m.try_attack(msg3, dict(await db.get_player(va)), 60, 60, full=True, march_kind="attack")
     marches3 = await db.get_marches(va)

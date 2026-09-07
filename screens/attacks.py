@@ -58,11 +58,15 @@ async def try_attack(message, player, x, y, requested=None, march_kind="attack",
             return
     army = await db.get_army(player["vk_id"])
     busy = await db.get_army_busy(player["vk_id"])
-    free = {s: max(0, army.get(s, 0) - busy.get(s, 0)) for s in army}
-    free = {s: c for s, c in free.items() if c > 0}
+    # Рать в походах и экспедициях уже списана из армии города при отправке,
+    # поэтому свободное войско — ровно то, что лежит в городе. busy нужен
+    # только для диагностики в отказе ниже (и на экране «Армия»).
+    free = {s: c for s, c in army.items() if c > 0}
     sent = dict(free) if full else select_army(free, requested or split_army_local(free)[0], True)
     if not sent:
-        await message.answer("Всё войско уже в походе. Дождись возвращения.")
+        busy_txt = ", ".join("{} ×{}".format(UNIT_BY_CODE[c].title if UNIT_BY_CODE.get(c) else c, n)
+                               for c, n in sorted(busy.items()) if n) or "нет"
+        await message.answer("Всё войско уже в походе. Дождись возвращения.\nВ походах сейчас: {}.".format(busy_txt))
         return
     for slot, cnt in sent.items():
         await db.add_army(player["vk_id"], slot, -cnt)
@@ -94,8 +98,7 @@ async def try_sortie(message, player, x, y, requested=None, full=False):
         await message.answer("Твой город не осаждают — вылазку делают под осадой.")
         return
     army = await db.get_army(player["vk_id"])
-    busy = await db.get_army_busy(player["vk_id"])
-    free = {s: max(0, army.get(s, 0) - busy.get(s, 0)) for s in army if army.get(s, 0) > busy.get(s, 0)}
+    free = {s: c for s, c in army.items() if c > 0}
     sent = dict(free) if full else select_army(free, requested or split_army_local(free)[0], True)
     if not sent:
         await message.answer("Всё войско уже в походе.")
@@ -126,8 +129,7 @@ async def try_relief(message, player, x, y, requested=None, full=False):
         await message.answer("«{}» не под осадой — деблокировать нечего.".format(city["city_name"]))
         return
     army = await db.get_army(player["vk_id"])
-    busy = await db.get_army_busy(player["vk_id"])
-    free = {s: max(0, army.get(s, 0) - busy.get(s, 0)) for s in army if army.get(s, 0) > busy.get(s, 0)}
+    free = {s: c for s, c in army.items() if c > 0}
     sent = dict(free) if full else select_army(free, requested or split_army_local(free)[0], True)
     if not sent:
         await message.answer("Всё войско уже в походе.")
@@ -200,8 +202,7 @@ async def show_city_card(message, player, x, y):
         now = int(time.time())
         left = fmt_duration(max(0, siege["ends_at"] - now))
         if int(target["vk_id"]) == int(player["vk_id"]):
-            busy = await db.get_army_busy(target["vk_id"])
-            free = sum(max(0, army.get(s, 0) - busy.get(s, 0)) for s in army)
+            free = sum(army.values())
             # Сила осадного войска — по разведке, с отклонением ±30% по каждому роду.
             b_lines, b_total = [], 0
             for slot, count in (siege.get("army") or {}).items():

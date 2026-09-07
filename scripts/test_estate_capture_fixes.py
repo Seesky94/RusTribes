@@ -114,12 +114,11 @@ async def _capture_fills_from_free_combat():
     await db.init_db()
     vk = 998813
     await _mk_player(vk)
-    # Убираем стартовое войско, ставим ровно: пехота вся «в походе»,
-    # свободны конница и обозники.
+    # Убираем стартовое войско, ставим ровно: пехота целиком в походе
+    # (в городе её нет), свободны конница и обозники.
     async with aiosqlite.connect(db.DB_PATH) as d:
         await d.execute("DELETE FROM armies WHERE vk_id=?", (vk,))
         await d.commit()
-    await db.add_army(vk, "melee", 10)
     await db.add_army(vk, "cavalry", 10)
     await db.add_army(vk, "carrier", 5)
     await db.start_march(vk, 10, 10, {"melee": 10}, int(time.time()) + 99999,

@@ -72,6 +72,12 @@ async def send_army_menu(message, player):
         else:
             # Ненанятые — одной строкой без счёта; статы и цена живут в карточке юнита.
             lines.append("{}. {}{}".format(i, u.title, counter_hint(u.code)))
+    # Что уже в походах и экспедициях — иначе игрок видит цифры дома и не
+    # понимает, почему часть войска «пропала» при отправке нового похода.
+    busy = await db.get_army_busy(player["vk_id"])
+    if busy:
+        lines.append("\n🚩 В походах и экспедициях: {}".format(
+            ", ".join("{} ×{}".format(ru_name(s).capitalize(), n) for s, n in sorted(busy.items()) if n)))
     salary = tick.upkeep_per_hour(army)
     if salary:
         lines.append("\n💰 Жалование: {}".format(", ".join("{} -{}/ч".format(RES_TITLES[r], round(v, 1)) for r, v in salary.items())))

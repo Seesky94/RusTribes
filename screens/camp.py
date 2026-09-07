@@ -78,9 +78,9 @@ async def try_destroy_camp(message, player, x, y, selected=None, full=False):
     if not army:
         await message.answer("Нет войска для похода.")
         return
-    busy = await db.get_army_busy(player["vk_id"])
-    free = {s: max(0, army.get(s, 0) - busy.get(s, 0)) for s in army}
-    free = {s: c for s, c in free.items() if c > 0}
+    # Походное войско уже списано из армии города при отправке —
+    # свободны все, кто лежит в городе.
+    free = {s: c for s, c in army.items() if c > 0}
     if not any(free.values()):
         await message.answer("Всё войско уже в походе. Дождись возвращения.")
         return
