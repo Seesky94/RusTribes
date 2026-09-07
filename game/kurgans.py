@@ -149,9 +149,19 @@ def recommend_expedition_army(army: dict, tier, storage: int | None = None) -> d
     Добыча генерируется для каждого ресурса кургана, поэтому максимум равен
     len(loot_res) × loot_max. Носильщиков берём ровно столько, чтобы обоз
     покрыл этот максимум (с учётом вместимости амбаров, если передана).
+
+    Без боевого войска отряд не собирается: курган разграбить некому. А если
+    боевая рать есть, но носильщиков не хватает на весь клад, честно берём
+    меньше бойцов? Нет — бой должен выигрываться, поэтому берём положенный
+    минимум бойцов, а для кладоискания стараемся обойтись тем, что есть:
+    максимум добычи в этом случае ограничен вместимостью обоза (это видно
+    в карточке кургана по «Грузоподъёмность»).
     """
     min_army = getattr(tier, "min_army", 1)
-    need = min(min_army, sum(army.get(code, 0) for code in ("melee", "cavalry", "ranged", "flying", "mercenary")))
+    combat_total = sum(army.get(code, 0) for code in ("melee", "cavalry", "ranged", "flying", "mercenary"))
+    if combat_total <= 0:
+        return {}
+    need = min(min_army, combat_total)
     max_loot = len(tier.loot_res) * tier.loot_max
     target = min(max_loot, storage) if storage else max_loot
     carry_needed = max(0, (target - BASE_CARRY + CARRY_PER_CARRIER - 1) // CARRY_PER_CARRIER)

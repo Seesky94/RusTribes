@@ -42,6 +42,9 @@ async def send_map(message, player, cx=None, cy=None):
 
 
 def kb_map_keyboard(foreign, kurgans, estates, camps=None, show_archkurgan=False):
+    # Курганы не добавляем кнопками: они видны на самом поле карты, а полный
+    # список — под кнопкой «⛏ Курганы». Это экономит драгоценные строки
+    # клавиатуры (у VK лимит) под города, владения и лагеря.
     kb = Keyboard()
     kb.row().add(Text("⬅")).add(Text("⬆")).add(Text("➡"))
     kb.row().add(Text("⬇")).add(Text("🏠 домой"))
@@ -53,9 +56,6 @@ def kb_map_keyboard(foreign, kurgans, estates, camps=None, show_archkurgan=False
         if x is not None and y is not None:
             name = (row.get("city_name") or "Город")[:16]
             kb.row().add(Text("🏰 {} ({};{})".format(name, x, y)))
-    for row in kurgans or []:
-        tier = next((t for t in TIERS if t.tier == row.get("tier", 1)), TIERS[0])
-        kb.row().add(Text("⛏ {} ур.{} ({};{})".format(tier.title, tier.tier, row["x"], row["y"])))
     for row in estates or []:
         from game.estates import TYPE_BY_CODE
         typ = TYPE_BY_CODE.get(row.get("type"))
@@ -78,7 +78,11 @@ async def show_kurgan_card(message, player, x, y, back="map"):
     storage = storage_cap(levels.get("kleti", {}).get("level", 0))
     rec = recommend_expedition_army(army, tier, storage)
     rec_txt = ", ".join("{} ×{}".format(UNIT_BY_CODE[k].title, v) for k, v in rec.items()) if rec else "нет доступного войска"
-    text = ["⛏ {} ({},{})".format(tier.title, x, y), tier.desc, "🛡 Охрана: дикое племя", "Минимум воинов: {}".format(tier.min_army), "Рекомендуемый отряд: {}".format(rec_txt), "Грузоподъёмность: {}".format(carry_capacity(rec))]
+    carry = carry_capacity(rec)
+    text = ["⛏ {} ({},{})".format(tier.title, x, y), tier.desc, "🛡 Охрана: дикое племя", "Минимум воинов: {}".format(tier.min_army), "Рекомендуемый отряд: {}".format(rec_txt), "Грузоподъёмность: {}".format(carry)]
+    if rec and not rec.get("carrier"):
+        # Честное предупреждение: без обозников отряд унесёт лишь базовые 350.
+        text.append("⚠ Обозников нет: больше {} добычи отряд не унесёт. Нанимай обозников или отправляй меньше воинов.".format(carry))
     keyboard = Keyboard().row().add(Text("🚩 Отправить отряд {} {}".format(x, y))).add(Text("⚔ Всей армией {} {}".format(x, y))).row().add(Text("Назад"))
     await message.answer("\n".join(text), keyboard=keyboard.get_json())
     # Источник открытия карточки: список курганов или карта.

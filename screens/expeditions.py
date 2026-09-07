@@ -154,6 +154,10 @@ async def try_expedition(message, player, tier, dx=None, dy=None, discovery_id=N
     if sum(sent.values()) > sum(army.values()):
         await message.answer("Не удалось сформировать отряд: в городе недостаточно войска.")
         return
+    # Без обозников курган разгребать бессмысленно: клад не унести (база — 350).
+    # Предупреждаем, но не блокируем: игрок мог сознательно послать рать за
+    # серебром/артефактом, а не за ресурсами.
+    warn_no_carriers = not sent.get("carrier")
     remaining = {code: army.get(code, 0) - sent.get(code, 0) for code in army}
     remain_txt = ", ".join("{} ×{}".format(UNIT_BY_CODE[k].title, v) for k, v in remaining.items() if v > 0) if any(remaining.values()) else "ничего — город остался без войска"
     x = int(dx if dx is not None else player["map_x"])
@@ -178,8 +182,9 @@ async def try_expedition(message, player, tier, dx=None, dy=None, discovery_id=N
             await db.delete_discovery(discovery_id)
         except Exception as exc:
             logging.getLogger("game").warning("discovery cleanup failed: %s", exc)
-    await message.answer("🚩 Отряд выступил к кургану ({},{}): {}.\n🏠 В городе осталось: {}.\nПуть займёт {}.".format(
-        x, y, ", ".join("{} ×{}".format(UNIT_BY_CODE[k].title, v) for k, v in sent.items()), remain_txt, fmt_duration(dur)))
+    await message.answer("🚩 Отряд выступил к кургану ({},{}): {}.\n🏠 В городе осталось: {}.\nПуть займёт {}.{}".format(
+        x, y, ", ".join("{} ×{}".format(UNIT_BY_CODE[k].title, v) for k, v in sent.items()), remain_txt, fmt_duration(dur),
+        "\n⚠ Обозников нет: отряд унесёт не больше {} добычи.".format(carry_capacity(sent)) if warn_no_carriers else ""))
     # Автоматический возврат туда, откуда открыта карточка кургана:
     # из «Курганов» — на список доступных курганов, с карты — на тот же кадр.
     menu = player.get("menu") or ""
