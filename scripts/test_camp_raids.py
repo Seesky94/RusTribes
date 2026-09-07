@@ -99,7 +99,7 @@ async def main():
     # 5. Карточка лагеря: интерактивный объект с радиусом угрозы.
     out = await send(vk, "🔥 Лагерь 50 52")
     assert "Лагерь ватаги" in out and "Радиус угрозы: 30 клеток" in out and "городов в зоне" in out, out
-    assert "Охрана" in out and "Добыча при разорении" in out, out
+    assert "Охрана" in out and "Казна лагеря" in out, out
     assert "Набег в среднем: каждые ~" in out, out
     p = await db.get_player(vk)
     assert p["menu"] == "camp:50:52", p["menu"]

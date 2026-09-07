@@ -90,7 +90,9 @@ async def resolve_camp_destroy(march):
                                        for c, n in report["losses_a"].items())
     if report["won"]:
         await db.remove_camp(camp["id"])
-        loot = camp_loot(camp["power"])
+        # Добычу увозит обоз: движок уже ограничил её грузоподъёмностью
+        # отряда (как у курганов и городов) — берём готовую, не полную казну.
+        loot = report.get("loot") or {}
         tithe = await db.apply_robbery_loot(march["vk_id"], loot)
         lines = ["🔥 Лагерь ватаги ({},{}) разорён!".format(march["x"], march["y"]),
                  "  Наши: {} против охраны {}.".format(

@@ -33,7 +33,7 @@ async def show_camp_card(message, player, x, y):
         "🔥 Лагерь ватаги ({},{})".format(x, y),
         "Разбойники осели надолго: грабят караваны и города вокруг.",
         "🛡 Охрана (~{} воинов): {}".format(sum(guards.values()), guard_txt),
-        "💰 Добыча при разорении: {}".format(", ".join("{} {}".format(RES_TITLES[r], v) for r, v in loot.items())),
+        "💰 Казна лагеря: {} · унесёшь по грузоподъёмности обоза".format(", ".join("{} {}".format(RES_TITLES[r], v) for r, v in loot.items())),
         "⚠ Радиус угрозы: {} клеток · городов в зоне: {}".format(raid_mod.RAID_RADIUS, density),
         "⚔ Набег в среднем: каждые ~{}".format(fmt_duration(avg_gap)),
     ]
@@ -55,7 +55,7 @@ async def show_camp_compose(message, player, x, y):
     if not army:
         await message.answer("Нет войска для похода.", keyboard=kb_map_nav())
         return
-    lines = ["⚔ Поход на лагерь ({},{}): выбери состав".format(x, y), "Укажи положительное количество бойцов и обозников:", ""]
+    lines = ["⚔ Поход на лагерь ({},{}): выбери состав".format(x, y), "Укажи положительное количество бойцов и обозников:", "", "📦 Казну увозит обоз: без обозников унесёшь лишь ~350 серебра, каждый обозник +120."]
     for slot, count in army.items():
         if count:
             lines.append("• {}: {}".format(UNIT_BY_CODE.get(slot).title if UNIT_BY_CODE.get(slot) else slot, count))
