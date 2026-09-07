@@ -1264,6 +1264,33 @@ async def get_active_sieges() -> list:
         return result
 
 
+async def finish_siege_return_army(siege_id: int, attacker_vk_id: int, army: dict) -> bool:
+    """Завершает осаду и возвращает рать домой ОДНОЙ транзакцией.
+
+    Раньше статус менялся, а потом войско добавлялось отдельным вызовом:
+    краш между ними терял рать навсегда (строка уже не «active»), а
+    повторный вызов удваивал её. UPDATE…AND status='active' делает
+    операцию идемпотентной: второй вызов ничего не меняет.
+    """
+    async with aiosqlite.connect(_path()) as db:
+        cur = await db.execute(
+            "UPDATE sieges SET status = 'ended' WHERE id = ? AND status = 'active'",
+            (siege_id,),
+        )
+        if cur.rowcount == 0:
+            await db.commit()
+            return False
+        for slot, count in army.items():
+            if count:
+                await db.execute(
+                    "INSERT INTO armies (vk_id, slot, count) VALUES (?, ?, ?) "
+                    "ON CONFLICT(vk_id, slot) DO UPDATE SET count = count + excluded.count",
+                    (attacker_vk_id, slot, count),
+                )
+        await db.commit()
+        return True
+
+
 async def get_march(vk_id: int):
     """Первый активный поход игрока (для совместимости)."""
     marches = await get_marches(vk_id)
@@ -1323,14 +1350,19 @@ async def get_army_busy(vk_id: int) -> dict:
 
 
 async def finish_marches_due(now: int) -> list:
-    """Возвращает [{vk_id, x, y, army, kind}] созревших походов."""
+    """Возвращает [{vk_id, x, y, army, kind}] созревших походов.
+
+    Атомарно: DELETE…RETURNING — каждый поход достаётся ровно одному
+    вызову. Раньше SELECT-затем-DELETE при двух работающих экземплярах
+    бота разрешал один и тот же поход дважды (удвоение войска).
+    """
     out = []
     async with aiosqlite.connect(_path()) as db:
         db.row_factory = aiosqlite.Row
-        cur = await db.execute("SELECT * FROM marches WHERE ready_at <= ? ORDER BY id", (now,))
-        rows = await cur.fetchall()
-        for r in rows:
-            await db.execute("DELETE FROM marches WHERE id = ?", (r["id"],))
+        cur = await db.execute(
+            "DELETE FROM marches WHERE ready_at <= ? RETURNING vk_id, x, y, army_json, kind", (now,)
+        )
+        for r in await cur.fetchall():
             out.append({
                 "vk_id": r["vk_id"],
                 "x": r["x"],
@@ -2146,6 +2178,31 @@ async def delete_garrison(garrison_id: int) -> None:
         await db.commit()
 
 
+async def return_garrisons_home(vk_id: int) -> int:
+    """Возвращает все гарнизоны игрока домой ОДНОЙ транзакцией.
+
+    Раньше войско добавлялось, а строка удалялась отдельными вызовами:
+    краш между ними — и повторное нажатие «Вернуть гарнизон» удваивало рать.
+    """
+    total = 0
+    async with aiosqlite.connect(_path()) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute("SELECT * FROM garrisons WHERE owner_vk_id = ?", (vk_id,))
+        for g in await cur.fetchall():
+            army = json.loads(g["army_json"])
+            for slot, count in army.items():
+                if count:
+                    await db.execute(
+                        "INSERT INTO armies (vk_id, slot, count) VALUES (?, ?, ?) "
+                        "ON CONFLICT(vk_id, slot) DO UPDATE SET count = count + excluded.count",
+                        (vk_id, slot, count),
+                    )
+                total += count
+            await db.execute("DELETE FROM garrisons WHERE id = ?", (g["id"],))
+        await db.commit()
+    return total
+
+
 async def update_garrison_army(garrison_id: int, army: dict) -> None:
     """Перезаписывает состав гарнизона (после потерь в бою)."""
     async with aiosqlite.connect(_path()) as db:
@@ -2181,7 +2238,11 @@ async def damage_random_buildings(vk_id: int, count: int, priority: list[str] | 
 
 
 async def expire_estates(now: int) -> list:
-    """Удаляет истёкшие владения и возвращает гарнизоны их владельцам."""
+    """Удаляет истёкшие владения и возвращает гарнизоны их владельцам.
+
+    Войско возвращается в ТОЙ ЖЕ транзакции, что и удаление владения:
+    краш между удалением и возвратом больше не теряет гарнизон.
+    """
     expired = []
     async with aiosqlite.connect(_path()) as conn:
         conn.row_factory = aiosqlite.Row
@@ -2191,7 +2252,15 @@ async def expire_estates(now: int) -> list:
             gcur = await conn.execute("SELECT * FROM garrisons WHERE x = ? AND y = ?", (row["x"], row["y"]))
             garrisons = await gcur.fetchall()
             for g in garrisons:
-                expired.append({"vk_id": g["owner_vk_id"], "army": json.loads(g["army_json"]), "x": row["x"], "y": row["y"]})
+                army = json.loads(g["army_json"])
+                expired.append({"vk_id": g["owner_vk_id"], "army": army, "x": row["x"], "y": row["y"]})
+                for slot, count in army.items():
+                    if count:
+                        await conn.execute(
+                            "INSERT INTO armies (vk_id, slot, count) VALUES (?, ?, ?) "
+                            "ON CONFLICT(vk_id, slot) DO UPDATE SET count = count + excluded.count",
+                            (g["owner_vk_id"], slot, count),
+                        )
                 await conn.execute("DELETE FROM garrisons WHERE id = ?", (g["id"],))
             await conn.execute("DELETE FROM estates WHERE id = ?", (row["id"],))
         await conn.commit()
@@ -2279,13 +2348,14 @@ async def get_rally(clan_id: int):
 
 
 async def pop_due_rallies(now: int) -> list:
+    """Забирает созревшие ратные сборы атомарно (DELETE…RETURNING)."""
     out = []
     async with aiosqlite.connect(_path()) as db:
         db.row_factory = aiosqlite.Row
-        cur = await db.execute("SELECT * FROM rallies WHERE arrive_at <= ?", (now,))
-        rows = await cur.fetchall()
-        for r in rows:
-            await db.execute("DELETE FROM rallies WHERE clan_id = ?", (r["clan_id"],))
+        cur = await db.execute(
+            "DELETE FROM rallies WHERE arrive_at <= ? RETURNING *", (now,)
+        )
+        for r in await cur.fetchall():
             out.append({
                 "clan_id": r["clan_id"],
                 "x": r["x"],
@@ -2372,13 +2442,14 @@ async def cancel_arch_rally_refund(clan_id: int) -> bool:
 
 
 async def pop_due_arch_rallies(now: int) -> list:
+    """Забирает созревшие сборы на Архикурган атомарно (DELETE…RETURNING)."""
     out = []
     async with aiosqlite.connect(_path()) as db:
         db.row_factory = aiosqlite.Row
-        cur = await db.execute("SELECT * FROM arch_rallies WHERE arrive_at <= ?", (now,))
-        rows = await cur.fetchall()
-        for r in rows:
-            await db.execute("DELETE FROM arch_rallies WHERE clan_id = ?", (r["clan_id"],))
+        cur = await db.execute(
+            "DELETE FROM arch_rallies WHERE arrive_at <= ? RETURNING *", (now,)
+        )
+        for r in await cur.fetchall():
             out.append({
                 "clan_id": r["clan_id"],
                 "initiator": r["initiator_vk_id"],

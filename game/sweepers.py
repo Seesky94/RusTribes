@@ -376,8 +376,7 @@ async def estate_expiry_sweeper():
             await asyncio.sleep(30)
             expired = await db.expire_estates(int(time.time()))
             for item in expired:
-                for slot, count in item["army"].items():
-                    await db.add_army(item["vk_id"], slot, count)
+                # Гарнизон уже возвращён той же транзакцией, что удалила владение.
                 await notify(item["vk_id"], "🏞 Владение ({}, {}) истекло; гарнизон вернулся домой.".format(item["x"], item["y"]))
         except asyncio.CancelledError:
             raise
@@ -385,32 +384,49 @@ async def estate_expiry_sweeper():
             log.exception("estate_expiry_sweeper: %s", exc)
 
 
+async def _process_march(march) -> None:
+    """Разрешает один поход; при сбое рать возвращается домой целиком.
+
+    Строка похода уже забрана из БД (finish_marches_due), поэтому любой сбой
+    здесь раньше терял войско навсегда. Теперь исключение отдаёт рать домой
+    и сообщает игроку — поход не разрешён, но воины не пропадают.
+    """
+    try:
+        if march.get("kind") == "reinforce":
+            await station_garrison(march)
+        elif march.get("kind") == "estate_garrison":
+            estate = await db.get_estate_at(march["x"], march["y"])
+            if estate and estate.get("vk_id") == march["vk_id"]:
+                await db.add_garrison(march["vk_id"], march["x"], march["y"], march["army"])
+            else:
+                for slot, count in march["army"].items():
+                    await db.add_army(march["vk_id"], slot, count)
+        elif march.get("kind") == "estate_capture":
+            await handle_estate_capture_arrival(march)
+        elif march.get("kind") == "return":
+            for slot, count in march["army"].items():
+                if count:
+                    await db.add_army(march["vk_id"], slot, count)
+            await notify(march["vk_id"],
+                         "🏠 Рать вернулась из похода ({};{}): ".format(march["x"], march["y"]) +
+                         ", ".join("{} ×{}".format(UNIT_BY_CODE[c].title if UNIT_BY_CODE.get(c) else c, n)
+                                   for c, n in march["army"].items() if n) or "войска не было")
+        else:
+            await resolve_march(march)
+    except Exception as exc:
+        log.exception("march_sweeper: %s", exc)
+        for slot, count in (march.get("army") or {}).items():
+            if count:
+                await db.add_army(march["vk_id"], slot, count)
+        await notify(march["vk_id"], "⚔ Поход прервался из-за сбоя — рать вернулась домой.")
+
+
 async def march_sweeper():
     while True:
         try:
             await asyncio.sleep(5)
             for march in await db.finish_marches_due(int(time.time())):
-                if march.get("kind") == "reinforce":
-                    await station_garrison(march)
-                elif march.get("kind") == "estate_garrison":
-                    estate = await db.get_estate_at(march["x"], march["y"])
-                    if estate and estate.get("vk_id") == march["vk_id"]:
-                        await db.add_garrison(march["vk_id"], march["x"], march["y"], march["army"])
-                    else:
-                        for slot, count in march["army"].items():
-                            await db.add_army(march["vk_id"], slot, count)
-                elif march.get("kind") == "estate_capture":
-                    await handle_estate_capture_arrival(march)
-                elif march.get("kind") == "return":
-                    for slot, count in march["army"].items():
-                        if count:
-                            await db.add_army(march["vk_id"], slot, count)
-                    await notify(march["vk_id"],
-                                 "🏠 Рать вернулась из похода ({};{}): ".format(march["x"], march["y"]) +
-                                 ", ".join("{} ×{}".format(UNIT_BY_CODE[c].title if UNIT_BY_CODE.get(c) else c, n)
-                                           for c, n in march["army"].items() if n) or "войска не было")
-                else:
-                    await resolve_march(march)
+                await _process_march(march)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -425,10 +441,11 @@ async def siege_sweeper():
             now = int(time.time())
             for siege in await db.get_active_sieges():
                 if siege["ends_at"] <= now:
-                    await db.update_siege(siege["id"], status="ended")
-                    for slot, count in siege["army"].items():
-                        if count:
-                            await db.add_army(siege["attacker_vk_id"], slot, count)
+                    # Статус и возврат рати — одной транзакцией: ни краш, ни
+                    # повторный запуск не теряют и не удваивают войско.
+                    if not await db.finish_siege_return_army(
+                            siege["id"], siege["attacker_vk_id"], siege["army"]):
+                        continue
                     await notify(siege["attacker_vk_id"], "🏳 Осада у ({},{}) завершена: припасы иссякли или истёк срок. Рать возвращается домой.".format(siege["x"], siege["y"]))
                     await notify(siege["target_vk_id"], "🛡 Осада городища снята: неприятель отступил.")
                     continue
@@ -615,6 +632,14 @@ async def _resolve_arch_rally(rally):
                      kind="arch_reward")
 
 
+async def _refund_rally(rally) -> None:
+    """Возвращает вклады ратного сбора их владельцам (при сбое разрешения)."""
+    for c in rally["contributions"]:
+        for slot, cnt in (c.get("army") or {}).items():
+            if cnt:
+                await db.add_army(c["vk"], slot, cnt)
+
+
 async def rally_sweeper():
     while True:
         try:
@@ -624,15 +649,54 @@ async def rally_sweeper():
                     await resolve_rally(rally)
                 except Exception as exc:
                     log.exception("resolve_rally: %s", exc)
+                    # Сбор уже снят с очереди — без возврата вклады пропали бы.
+                    await _refund_rally(rally)
+                    await notify_clan_members(rally["clan_id"],
+                                              "🏳 Ратный сбор распущен из-за сбоя — войско возвращается домой.")
             for rally in await db.pop_due_arch_rallies(int(time.time())):
                 try:
                     await _resolve_arch_rally(rally)
                 except Exception as exc:
                     log.exception("_resolve_arch_rally: %s", exc)
+                    await _refund_rally(rally)
+                    await notify_clan_members(rally["clan_id"],
+                                              "🏳 Сбор на Архикурган распущен из-за сбоя — войско возвращается домой.")
         except asyncio.CancelledError:
             raise
         except Exception as exc:
             log.exception("rally_sweeper: %s", exc)
+
+
+async def _deliver_transfer(item) -> None:
+    """Доставляет один караван; при сбое груз и войско возвращаются."""
+    try:
+        if item.get("kind") == "market":
+            # Доставка покупки с рынка: товар и обоз с охраной вернулись.
+            await db.apply_loot(item["vk_from"], item["res"])
+            for slot, count in (item.get("army") or {}).items():
+                if count:
+                    await db.add_army(item["vk_from"], slot, count)
+            got = ", ".join("{} +{}".format(
+                {"wood": "дерево", "grain": "еда", "stone": "камень",
+                 "iron": "железо", "gold": "золото", "silver": "серебро"}.get(r, r), v)
+                for r, v in item["res"].items())
+            await notify(item["vk_from"], "🛒 Обоз с покупкой прибыл: {}.".format(got))
+        else:
+            target = await db.get_city_at(item["x"], item["y"])
+            if target:
+                await db.apply_loot(target["vk_id"], item["res"])
+                await notify(item["vk_from"], "🐎 Караван доставлен.")
+    except Exception as exc:
+        log.exception("transfer_sweeper: %s", exc)
+        # Караван уже снят с доставки — возвращаем отправителю всё, что везли.
+        for slot, count in (item.get("army") or {}).items():
+            if count:
+                await db.add_army(item["vk_from"], slot, count)
+        try:
+            await db.apply_loot(item["vk_from"], item["res"])
+        except Exception:
+            log.exception("transfer refund failed")
+        await notify(item["vk_from"], "🐎 Караван прервался из-за сбоя — груз и войско возвращены.")
 
 
 async def transfer_sweeper():
@@ -640,22 +704,7 @@ async def transfer_sweeper():
         try:
             await asyncio.sleep(10)
             for item in await db.finish_transfers_due(int(time.time())):
-                if item.get("kind") == "market":
-                    # Доставка покупки с рынка: товар и обоз с охраной вернулись.
-                    await db.apply_loot(item["vk_from"], item["res"])
-                    for slot, count in (item.get("army") or {}).items():
-                        if count:
-                            await db.add_army(item["vk_from"], slot, count)
-                    got = ", ".join("{} +{}".format(
-                        {"wood": "дерево", "grain": "еда", "stone": "камень",
-                         "iron": "железо", "gold": "золото", "silver": "серебро"}.get(r, r), v)
-                        for r, v in item["res"].items())
-                    await notify(item["vk_from"], "🛒 Обоз с покупкой прибыл: {}.".format(got))
-                else:
-                    target = await db.get_city_at(item["x"], item["y"])
-                    if target:
-                        await db.apply_loot(target["vk_id"], item["res"])
-                        await notify(item["vk_from"], "🐎 Караван доставлен.")
+                await _deliver_transfer(item)
         except asyncio.CancelledError:
             raise
         except Exception as exc:

@@ -248,25 +248,32 @@ async def collect(player):
     exp_report = None
     exp_done = await db.finish_expeditions_due(now, vk_id)
     for done in exp_done:
-        tier_cfg = next(t for t in TIERS if t.tier == done["tier"])
-        sent_army = done.get("army") or {}
-        # Знамя «Кладоискатель» усиливает и добычу из экспедиций.
-        from game.banners import banner_effects as _exp_banner
-        _carry_mult = _exp_banner(await db.get_banners(vk_id))["production"]
-        exp_report = resolve_expedition(tier_cfg, sent_army, levels["kleti"]["level"], carry_mult=_carry_mult)
-        # Лекари в отряде возвращают раненых из потерь.
-        from game.battle import apply_wounds
-        final_losses, saved = apply_wounds(exp_report.get("losses", {}), sent_army)
-        exp_report["losses"] = final_losses
-        if saved:
-            exp_report["saved"] = saved
-        # Войско было списано при отправке. Возвращаем выживших именно из
-        # отправленного состава, а не заменяем ими армию города.
-        returned = dict(sent_army)
-        for slot, lost in exp_report.get("losses", {}).items():
-            returned[slot] = max(0, returned.get(slot, 0) - lost)
-        await db.return_expedition_army(vk_id, sent_army, exp_report.get("losses", {}))
-        fresh_p = await db.apply_expedition_rewards(vk_id, exp_report)
+        try:
+            tier_cfg = next(t for t in TIERS if t.tier == done["tier"])
+            sent_army = done.get("army") or {}
+            # Знамя «Кладоискатель» усиливает и добычу из экспедиций.
+            from game.banners import banner_effects as _exp_banner
+            _carry_mult = _exp_banner(await db.get_banners(vk_id))["production"]
+            exp_report = resolve_expedition(tier_cfg, sent_army, levels["kleti"]["level"], carry_mult=_carry_mult)
+            # Лекари в отряде возвращают раненых из потерь.
+            from game.battle import apply_wounds
+            final_losses, saved = apply_wounds(exp_report.get("losses", {}), sent_army)
+            exp_report["losses"] = final_losses
+            if saved:
+                exp_report["saved"] = saved
+            # Войско было списано при отправке. Возвращаем выживших именно из
+            # отправленного состава, а не заменяем ими армию города.
+            returned = dict(sent_army)
+            for slot, lost in exp_report.get("losses", {}).items():
+                returned[slot] = max(0, returned.get(slot, 0) - lost)
+            await db.return_expedition_army(vk_id, sent_army, exp_report.get("losses", {}))
+            fresh_p = await db.apply_expedition_rewards(vk_id, exp_report)
+        except Exception as exc:
+            # Экспедиция уже снята с очереди — при сбое рать возвращается
+            # целиком, без добычи, но и без потерь.
+            import logging
+            logging.getLogger("game").exception("expedition resolve failed: %s", exc)
+            await db.return_expedition_army(vk_id, done.get("army") or {}, {})
 
     levels = await db.get_levels(vk_id)
     army_now = await db.get_army(vk_id)

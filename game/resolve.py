@@ -526,15 +526,18 @@ async def handle_estate_capture_arrival(march):
             # не распределены — считаем весь старый гарнизон выжившим).
             for g in await db.get_garrisons_at(march["x"], march["y"]):
                 alive = {s: c for s, c in (g.get("army") or {}).items() if c}
-                if not alive:
-                    continue
                 if g.get("owner_vk_id") and int(g["owner_vk_id"]) != int(march["vk_id"]):
-                    for slot, cnt in alive.items():
-                        await db.add_army(g["owner_vk_id"], slot, cnt)
-                    await notify(g["owner_vk_id"], "🏞 Твоё владение отбито — уцелевший гарнизон вернулся домой: "
-                                 + ", ".join("{} ×{}".format(s, n) for s, n in alive.items()))
+                    if alive:
+                        for slot, cnt in alive.items():
+                            await db.add_army(g["owner_vk_id"], slot, cnt)
+                        await notify(g["owner_vk_id"], "🏞 Твоё владение отбито — уцелевший гарнизон вернулся домой: "
+                                     + ", ".join("{} ×{}".format(s, n) for s, n in alive.items()))
+                    # Строка старого гарнизона удаляется, иначе «Вернуть гарнизон»
+                    # вернул бы эти же воины домой ВТОРОЙ раз.
+                    await db.delete_garrison(g["id"])
                 else:
                     await db.add_garrison(march["vk_id"], march["x"], march["y"], alive)
+                    await db.delete_garrison(g["id"])
         else:
             report["won"] = False
             report["guard"] = max(report.get("guard", 0), 1)

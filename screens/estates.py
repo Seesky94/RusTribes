@@ -236,13 +236,9 @@ async def handle_estate_garrison_return(message, player):
     if not garrisons:
         await message.answer("Твоих гарнизонов нет.")
         return
-    total = 0
-    for g in garrisons:
-        army = g.get("army", {})
-        for slot, count in army.items():
-            await db.add_army(player["vk_id"], slot, count)
-        await db.delete_garrison(g["id"])
-        total += sum(army.values())
+    # Возврат и удаление строк — одной транзакцией: краш между ними не
+    # оставит «двойной» гарнизон, который вернул бы войско ещё раз.
+    total = await db.return_garrisons_home(player["vk_id"])
     await message.answer("🏠 Гарнизоны возвращены: {} воинов.".format(total))
 
 
