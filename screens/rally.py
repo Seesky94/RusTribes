@@ -130,6 +130,11 @@ async def create_rally_cmd(message, player, clan, x, y):
     for code, count in chosen.items():
         await db.add_army(player["vk_id"], code, -count)
     await db.create_rally(clan["id"], player["vk_id"], x, y, int(time.time()) + dur, chosen)
+    # Инициатор тоже отдаёт войско: его витязи уходят со сбором.
+    from game.heroes import heroes_for_army
+    codes = heroes_for_army(await db.get_heroes(player["vk_id"]), chosen)
+    if codes:
+        await db.bind_heroes(player["vk_id"], "rally:{}".format(clan["id"]), codes)
     await notify_clan_members(clan["id"], "⚔ Ратный сбор объявлен у ({}, {})! Вступи: «сбор в бой» или кнопкой в разделе.".format(x, y))
     await send_rally_menu(message, player, clan)
 
@@ -211,6 +216,12 @@ async def join_rally(message, player, rest=None):
             await db.add_army(player["vk_id"], code, count)
         await message.answer("Ты уже участвуешь в этом сборе.")
         return
+    # Обычный ратный сбор — PvP: витязи идут с ратью. На Архикурган (PvE) — нет.
+    if rally:
+        from game.heroes import heroes_for_army
+        codes = heroes_for_army(await db.get_heroes(player["vk_id"]), chosen)
+        if codes:
+            await db.bind_heroes(player["vk_id"], "rally:{}".format(clan["id"]), codes)
     await notify_clan_members(clan["id"], "⚔ {} вступил в ратный сбор: {} воинов.".format(
         player.get("name", "Кто-то"), sum(chosen.values())))
     await send_rally_menu(message, player, clan)
@@ -230,6 +241,9 @@ async def cancel_rally(message, player, clan):
         return
     if rally:
         await db.cancel_rally_refund(clan["id"])
+        # Витязи, ушедшие со сбором, освобождаются вместе с войском.
+        for c in rally.get("contributions", []):
+            await db.release_heroes_by_ref(c["vk"], "rally:{}".format(clan["id"]))
     else:
         await db.cancel_arch_rally_refund(clan["id"])
     await notify_clan_members(clan["id"], "🏳 Ратный сбор отменён — войско возвращается домой.")

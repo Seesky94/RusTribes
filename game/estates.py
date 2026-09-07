@@ -61,7 +61,7 @@ TIER_BY_N = {i + 1: t for i, t in enumerate(CAPTURE_TIERS)}
 
 
 def attack_power(army: dict, learned: set | None = None, artefact_attack: float = 1.0,
-                 banner_attack: float = 1.0) -> float:
+                 banner_attack: float = 1.0, hero_mult: dict | None = None) -> float:
     from game.sciences import attack_multiplier, cavalry_attack_multiplier
 
     power = 0.0
@@ -72,6 +72,8 @@ def attack_power(army: dict, learned: set | None = None, artefact_attack: float 
             continue
         avg = (u.attack[0] + u.attack[1]) / 2
         p = avg * cnt * (u.health / 10)
+        # Именной витязь рода усиливает именно свой род (+8% пехоте и т.д.).
+        p *= (hero_mult or {}).get(code, 1.0)
         power += p
         if code == "cavalry":
             cav_power += p
@@ -117,10 +119,13 @@ def resolve_capture(tier: CaptureTier, army: dict, learned: set | None = None) -
 
 def resolve_player_capture(tier: CaptureTier, army: dict, defender: dict, learned: set | None = None,
                            artefact_attack: float = 1.0, buff_mult: float = 1.0,
-                           def_health_mult: float = 1.0, def_armor: int = 0) -> dict:
+                           def_health_mult: float = 1.0, def_armor: int = 0,
+                           hero_attack: dict | None = None,
+                           hero_defense: dict | None = None) -> dict:
     """Рассчитывает бой атакующего с гарнизоном/владельцем."""
-    power = attack_power(army, learned, artefact_attack=artefact_attack) * buff_mult
-    guard = attack_power(defender) * def_health_mult + def_armor * max(0, sum(defender.values()))
+    power = attack_power(army, learned, artefact_attack=artefact_attack,
+                         hero_mult=hero_attack) * buff_mult
+    guard = attack_power(defender, hero_mult=hero_defense) * def_health_mult + def_armor * max(0, sum(defender.values()))
     won = power >= max(1, guard)
     loss_range = tier.win_loss if won else tier.fail_loss
     budget = random.randint(*loss_range)

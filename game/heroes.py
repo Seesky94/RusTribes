@@ -1,0 +1,243 @@
+# -*- coding: utf-8 -*-
+"""Именные витязи: конфиг, подвиги, бафы и флаги механик.
+
+Один витязь на род войск. Открывается подвигом (победы с родом в отряде),
+привязан к роду и участвует только в PvP и обороне города. Подробности —
+в docs/HEROES.md; здесь — рабочий код.
+"""
+from game.units import UNIT_BY_CODE
+
+# Рода, которые держат строй (для правила участия «доля боевого состава»).
+COMBAT_SLOTS = ("melee", "cavalry", "ranged", "flying", "mercenary")
+
+# Минимальная доля рода в боевом составе ИЛИ порог в штуках — иначе витязь
+# не выходит: мелкие рейды героя не трогают.
+MIN_SHARE = 0.25
+MIN_COUNT = 10
+
+# Сколько длится ранение и сколько стоит мгновенный/долгий выкуп.
+WOUND_SECONDS = 8 * 3600
+RANSOM_FAST = 12
+RANSOM_SLOW = 5
+
+HEROES = [
+    {
+        "code": "hoten",
+        "slot": "melee",
+        "title": "Хотен Столбовой",
+        "deed": 10,
+        "deed_desc": "10 побед, где пехота в отряде",
+        "bonus": {"attack": 0.08},
+        "mechanic": "shield",  # «Стена щитов»: щит держит 40% вместо 30%
+    },
+    {
+        "code": "vseslav",
+        "slot": "cavalry",
+        "title": "Всеслав Быконогий",
+        "deed": 10,
+        "deed_desc": "10 побед, где конница в отряде",
+        "bonus": {"attack": 0.08, "defense": 0.08},
+        "mechanic": "disorg",  # «Таран»: дезорганизация 35% вместо 25%, погоня вдвое
+    },
+    {
+        "code": "gorazd",
+        "slot": "ranged",
+        "title": "Горазд Око",
+        "deed": 10,
+        "deed_desc": "10 побед со стрелками в отряде",
+        "bonus": {"attack": 0.08},
+        "mechanic": "volley",  # «Двойной залп»: первый залп бьёт дважды
+    },
+    {
+        "code": "vysogor",
+        "slot": "flying",
+        "title": "Высогор Птицелов",
+        "deed": 5,
+        "deed_desc": "5 побед с ловчими птицами в отряде",
+        "bonus": {"attack": 0.08},
+        "mechanic": "suppress",  # «Глаз князя»: подавление вражеских бонусов 65%
+    },
+    {
+        "code": "taislava",
+        "slot": "healer",
+        "title": "Таислава Знахарка",
+        "deed": 15,
+        "deed_desc": "15 побед с целителями в отряде",
+        "bonus": {"heal": 0.25},
+        "mechanic": "hospital",  # «Полевой госпиталь»: лечение ×1.5, целители живучи
+    },
+    {
+        "code": "zareslav",
+        "slot": "caster",
+        "title": "Зареслав Вещий",
+        "deed": 10,
+        "deed_desc": "10 побед с жрецами в отряде",
+        "bonus": {"caster_cap": 0.12},
+        "mechanic": "banner",  # «Держит знамя»: знамя не падает, мораль ≥ 15
+    },
+    {
+        "code": "torvald",
+        "slot": "mercenary",
+        "title": "Торвальд Бесстрашный",
+        "deed": 5,
+        "deed_desc": "5 побед с наёмниками в отряде",
+        "bonus": {"attack": 0.25},
+        "mechanic": "survive",  # «Не всё решает смерть»: 25% наёмников выживают
+    },
+    {
+        "code": "mikula",
+        "slot": "carrier",
+        "title": "Микула Гужевой",
+        "deed": 30,
+        "deed_desc": "30 успешных походов",
+        "bonus": {"carry": 0.15},
+        "mechanic": "overload",  # «Перегруз»: обоз увозит на 25% сверх предела
+    },
+]
+
+HERO_BY_CODE = {h["code"]: h for h in HEROES}
+
+
+def hero_goes(hero: dict, army: dict) -> bool:
+    """Выходит ли витязь с этой ратью: его род в отряде в достаточной доле.
+
+    Доля считается от боевого состава; для небоевых родов (лекари, жрецы,
+    обоз) — от всего войска. Минимум MIN_COUNT штук или MIN_SHARE доли.
+    """
+    slot = hero["slot"]
+    count = army.get(slot, 0)
+    if count <= 0:
+        return False
+    if count >= MIN_COUNT:
+        return True
+    total = sum(n for c, n in army.items() if n > 0)
+    combat = sum(n for c, n in army.items() if c in COMBAT_SLOTS and n > 0)
+    base = combat if slot in COMBAT_SLOTS else total
+    return base > 0 and count / base >= MIN_SHARE
+
+
+def heroes_for_army(heroes: list, army: dict) -> list:
+    """Коды витязей, которые идут с ратью (дома, здоровы, род в достаточной доле)."""
+    out = []
+    for h in heroes:
+        if h["state"] != "home" or h["dead"]:
+            continue
+        wounded = h.get("wounded_until") or 0
+        if wounded > 0:
+            continue
+        cfg = HERO_BY_CODE.get(h["code"])
+        if cfg and hero_goes(cfg, army):
+            out.append(h["code"])
+    return out
+
+
+def slots_for_army(army: dict) -> list:
+    """Рода, реально участвовавшие в рати (для начисления побед по родам)."""
+    return [c for c, n in army.items() if n > 0]
+
+
+def attack_mult(heroes: list) -> dict:
+    """{slot: множитель атаки} от здоровых витязей (в бою они с ратью)."""
+    mult = {}
+    for h in heroes:
+        if h["dead"] or (h.get("wounded_until") or 0) > 0:
+            continue
+        cfg = HERO_BY_CODE.get(h["code"])
+        if not cfg:
+            continue
+        bonus = cfg.get("bonus", {}).get("attack")
+        if bonus:
+            mult[cfg["slot"]] = 1.0 + bonus
+    return mult
+
+
+def defense_mult(heroes: list) -> dict:
+    """{slot: множитель обороны} от здоровых витязей."""
+    mult = {}
+    for h in heroes:
+        if h["dead"] or (h.get("wounded_until") or 0) > 0:
+            continue
+        cfg = HERO_BY_CODE.get(h["code"])
+        if not cfg:
+            continue
+        bonus = cfg.get("bonus", {}).get("defense")
+        if bonus:
+            mult[cfg["slot"]] = 1.0 + bonus
+    return mult
+
+
+def hero_flags(heroes: list) -> set:
+    """Коды фирменных механик, активных у здоровых витязей."""
+    return {HERO_BY_CODE[h["code"]]["mechanic"] for h in heroes
+            if h["code"] in HERO_BY_CODE and not h["dead"]
+            and not ((h.get("wounded_until") or 0) > 0)}
+
+
+def heal_mult(heroes: list) -> float:
+    """Множитель бюджета лечения (Таислава: баф +25% и госпиталь ×1.5)."""
+    m = 1.0
+    for h in heroes:
+        if h["dead"] or (h.get("wounded_until") or 0) > 0:
+            continue
+        cfg = HERO_BY_CODE.get(h["code"])
+        if not cfg:
+            continue
+        m *= 1.0 + cfg.get("bonus", {}).get("heal", 0.0)
+        if cfg.get("mechanic") == "hospital":
+            m *= 1.5
+    return m
+
+
+def carry_mult(heroes: list) -> float:
+    """Множитель грузоподъёмности (Микула)."""
+    m = 1.0
+    for h in heroes:
+        if h["dead"] or (h.get("wounded_until") or 0) > 0:
+            continue
+        cfg = HERO_BY_CODE.get(h["code"])
+        if cfg:
+            m *= 1.0 + cfg.get("bonus", {}).get("carry", 0.0)
+    return m
+
+
+def caster_cap(heroes: list) -> float:
+    """Предел бонуса жрецов (Зареслав: 12% вместо 10%)."""
+    for h in heroes:
+        if h["dead"] or (h.get("wounded_until") or 0) > 0:
+            continue
+        cfg = HERO_BY_CODE.get(h["code"])
+        if cfg and cfg.get("bonus", {}).get("caster_cap"):
+            return cfg["bonus"]["caster_cap"]
+    return 0.10
+
+
+def pvp_kwargs(heroes: list) -> dict:
+    """Параметры для resolve_pvp от списка активных витязей."""
+    return {
+        "atk_hero_flags": hero_flags(heroes),
+        "atk_hero_mult": attack_mult(heroes),
+        "atk_heal_mult": heal_mult(heroes),
+        "atk_caster_cap": caster_cap(heroes),
+        "atk_carry_mult": carry_mult(heroes),
+    }
+
+
+def def_kwargs(heroes: list) -> dict:
+    """Параметры обороны для resolve_pvp от списка активных витязей."""
+    return {
+        "def_hero_flags": hero_flags(heroes),
+        "def_hero_mult": defense_mult(heroes),
+        "def_heal_mult": heal_mult(heroes),
+        "def_caster_cap": caster_cap(heroes),
+    }
+
+
+def win_slots(army: dict) -> list:
+    """Рода, за которые начисляется победа: всё, что реально было в рати."""
+    return [c for c, n in (army or {}).items() if n > 0]
+
+
+def heroes_participating(heroes: list, army: dict) -> list:
+    """Коды витязей, чей род реально в рати (для ранения при поражении)."""
+    return [h["code"] for h in heroes
+            if h["code"] in HERO_BY_CODE and hero_goes(HERO_BY_CODE[h["code"]], army)]

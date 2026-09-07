@@ -1360,10 +1360,11 @@ async def finish_marches_due(now: int) -> list:
     async with aiosqlite.connect(_path()) as db:
         db.row_factory = aiosqlite.Row
         cur = await db.execute(
-            "DELETE FROM marches WHERE ready_at <= ? RETURNING vk_id, x, y, army_json, kind", (now,)
+            "DELETE FROM marches WHERE ready_at <= ? RETURNING id, vk_id, x, y, army_json, kind", (now,)
         )
         for r in await cur.fetchall():
             out.append({
+                "id": r["id"],
                 "vk_id": r["vk_id"],
                 "x": r["x"],
                 "y": r["y"],
@@ -2018,6 +2019,239 @@ async def add_win(vk_id: int) -> None:
         await db.commit()
 
 
+# ──────────────────────────── Витязи ────────────────────────────
+
+
+async def get_heroes_by_ref(vk_id: int, busy_ref: str) -> list:
+    """Витязи игрока, привязанные к конкретному походу/сбору/гарнизону."""
+    async with aiosqlite.connect(_path()) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "SELECT * FROM heroes WHERE vk_id = ? AND busy_ref = ?", (vk_id, busy_ref)
+        )
+        return [dict(r) for r in await cur.fetchall()]
+
+
+async def get_heroes(vk_id: int) -> list:
+    """Все витязи игрока: [{vk_id, code, state, busy_ref, wounded_until, dead}]."""
+    async with aiosqlite.connect(_path()) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "SELECT * FROM heroes WHERE vk_id = ? ORDER BY code", (vk_id,)
+        )
+        return [dict(r) for r in await cur.fetchall()]
+
+
+async def get_hero(vk_id: int, code: str) -> dict | None:
+    async with aiosqlite.connect(_path()) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "SELECT * FROM heroes WHERE vk_id = ? AND code = ?", (vk_id, code)
+        )
+        row = await cur.fetchone()
+        return dict(row) if row else None
+
+
+async def unlock_hero(vk_id: int, code: str) -> bool:
+    """Открывает витязя (INSERT OR IGNORE): один витязь на род на игрока."""
+    async with aiosqlite.connect(_path()) as db:
+        cur = await db.execute(
+            "INSERT OR IGNORE INTO heroes (vk_id, code) VALUES (?, ?)",
+            (vk_id, code),
+        )
+        await db.commit()
+        return cur.rowcount > 0
+
+
+async def add_win_battles(vk_id: int, slots: list) -> None:
+    """Начисляет победы по родам: {"melee": 3, "carrier": 1, ...}."""
+    if not slots:
+        return
+    async with aiosqlite.connect(_path()) as db:
+        cur = await db.execute(
+            "SELECT win_battles_json FROM players WHERE vk_id = ?", (vk_id,)
+        )
+        row = await cur.fetchone()
+        data = json.loads(row[0]) if row and row[0] else {}
+        for s in slots:
+            data[s] = data.get(s, 0) + 1
+        await db.execute(
+            "UPDATE players SET win_battles_json = ? WHERE vk_id = ?",
+            (json.dumps(data), vk_id),
+        )
+        await db.commit()
+
+
+async def get_win_battles(vk_id: int) -> dict:
+    async with aiosqlite.connect(_path()) as db:
+        cur = await db.execute(
+            "SELECT win_battles_json FROM players WHERE vk_id = ?", (vk_id,)
+        )
+        row = await cur.fetchone()
+        return json.loads(row[0]) if row and row[0] else {}
+
+
+async def bind_heroes(vk_id: int, busy_ref: str, codes: list) -> None:
+    """Привязывает витязей к походу/сбору/гарнизону: state=busy_ref.
+
+    busy_ref вида "march:<id>", "rally:<clan_id>", "garrison:<id>".
+    Витязь, уже занятый другим делом (state != 'home'), не перепривязывается.
+    """
+    if not codes:
+        return
+    async with aiosqlite.connect(_path()) as db:
+        placeholders = ",".join("?" for _ in codes)
+        await db.execute(
+            "UPDATE heroes SET state = ?, busy_ref = ? "
+            "WHERE vk_id = ? AND code IN ({}) AND state = 'home'".format(placeholders),
+            (busy_ref, busy_ref, vk_id, *codes),
+        )
+        await db.commit()
+
+
+async def release_heroes_by_ref(vk_id: int, busy_ref: str) -> list:
+    """Освобождает витязей по ссылке (поход/сбор/гарнизон разрешился).
+
+    Возвращает коды освобождённых — для ранения при поражении.
+    """
+    async with aiosqlite.connect(_path()) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "SELECT code FROM heroes WHERE vk_id = ? AND busy_ref = ?",
+            (vk_id, busy_ref),
+        )
+        codes = [r["code"] for r in await cur.fetchall()]
+        if codes:
+            await db.execute(
+                "UPDATE heroes SET state = 'home', busy_ref = NULL "
+                "WHERE vk_id = ? AND busy_ref = ?",
+                (vk_id, busy_ref),
+            )
+            await db.commit()
+        return codes
+
+
+async def release_heroes_stale() -> list:
+    """Страховка от рассинхрона: витязи, чья ссылка уже не существует.
+
+    Свипер зовёт раз в 5 минут; освобождает витязей, привязанных к
+    походу/сбору/гарнизону, которых больше нет в БД (краш, сброс).
+    Возвращает коды освобождённых (без ранения — исход боя неизвестен).
+    """
+    freed = []
+    async with aiosqlite.connect(_path()) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "SELECT * FROM heroes WHERE state != 'home' AND busy_ref IS NOT NULL"
+        )
+        for h in await cur.fetchall():
+            ref = h["busy_ref"]
+            kind, _, id_part = ref.partition(":")
+            if kind == "march":
+                exist = await db.execute("SELECT 1 FROM marches WHERE id = ?", (int(id_part),))
+            elif kind == "garrison":
+                exist = await db.execute("SELECT 1 FROM garrisons WHERE id = ?", (int(id_part),))
+            elif kind == "rally":
+                exist = await db.execute("SELECT 1 FROM rallies WHERE clan_id = ?", (int(id_part),))
+            elif kind == "arch_rally":
+                exist = await db.execute("SELECT 1 FROM arch_rallies WHERE clan_id = ?", (int(id_part),))
+            else:
+                continue
+            if not await exist.fetchone():
+                await db.execute(
+                    "UPDATE heroes SET state = 'home', busy_ref = NULL WHERE vk_id = ? AND code = ?",
+                    (h["vk_id"], h["code"]),
+                )
+                freed.append(h["code"])
+        await db.commit()
+    return freed
+
+
+async def wound_heroes(vk_id: int, codes: list) -> list:
+    """Ранит витязей на 8 часов; раненого повторно — насмерть.
+
+    Возвращает коды павших (для уведомления). Возврат None не используется.
+    """
+    if not codes:
+        return []
+    now = int(time.time())
+    dead = []
+    async with aiosqlite.connect(_path()) as db:
+        for code in codes:
+            cur = await db.execute(
+                "SELECT wounded_until, dead FROM heroes WHERE vk_id = ? AND code = ?",
+                (vk_id, code),
+            )
+            row = await cur.fetchone()
+            if not row:
+                continue
+            wounded_until, dead_flag = row
+            if dead_flag:
+                continue
+            if wounded_until and wounded_until > now:
+                await db.execute(
+                    "UPDATE heroes SET dead = 1, state = 'home', busy_ref = NULL "
+                    "WHERE vk_id = ? AND code = ?",
+                    (vk_id, code),
+                )
+                dead.append(code)
+            else:
+                await db.execute(
+                    "UPDATE heroes SET wounded_until = ? WHERE vk_id = ? AND code = ?",
+                    (now + 8 * 3600, vk_id, code),
+                )
+        await db.commit()
+    return dead
+
+
+async def heal_heroes_by_win(vk_id: int, codes: list) -> list:
+    """Победа с родом витязя сокращает лечение вдвое."""
+    if not codes:
+        return []
+    healed = []
+    now = int(time.time())
+    async with aiosqlite.connect(_path()) as db:
+        for code in codes:
+            cur = await db.execute(
+                "SELECT wounded_until FROM heroes WHERE vk_id = ? AND code = ?",
+                (vk_id, code),
+            )
+            row = await cur.fetchone()
+            if not row or not row[0]:
+                continue
+            left = row[0] - now
+            if left > 0:
+                new_until = now + max(0, left // 2)
+                await db.execute(
+                    "UPDATE heroes SET wounded_until = ? WHERE vk_id = ? AND code = ?",
+                    (new_until, vk_id, code),
+                )
+                healed.append(code)
+        await db.commit()
+    return healed
+
+
+async def ransom_hero(vk_id: int, code: str, cost: int) -> bool:
+    """Выкуп павшего витязя: серебро → 0, dead → 0, домой здоровым."""
+    async with aiosqlite.connect(_path()) as db:
+        cur = await db.execute(
+            "SELECT silver FROM players WHERE vk_id = ?", (vk_id,)
+        )
+        row = await cur.fetchone()
+        if not row or row[0] < cost:
+            return False
+        await db.execute(
+            "UPDATE players SET silver = silver - ? WHERE vk_id = ?", (cost, vk_id)
+        )
+        await db.execute(
+            "UPDATE heroes SET dead = 0, wounded_until = NULL, state = 'home', busy_ref = NULL "
+            "WHERE vk_id = ? AND code = ?",
+            (vk_id, code),
+        )
+        await db.commit()
+        return True
+
+
 DAILY_REWARDS = [
     {"wood": 200, "stone": 150},
     {"grain": 250},
@@ -2117,13 +2351,15 @@ async def set_arch_kurgan_state(state: dict) -> None:
         await db.commit()
 
 
-async def add_garrison(owner_vk_id: int, x: int, y: int, army: dict) -> None:
+async def add_garrison(owner_vk_id: int, x: int, y: int, army: dict) -> int:
+    """Создаёт гарнизон; возвращает его id (для привязки витязя)."""
     async with aiosqlite.connect(_path()) as db:
-        await db.execute(
+        cur = await db.execute(
             "INSERT INTO garrisons (owner_vk_id, x, y, army_json) VALUES (?, ?, ?, ?)",
             (owner_vk_id, x, y, json.dumps(army)),
         )
         await db.commit()
+        return cur.lastrowid
 
 
 async def delete_garrisons_at(x: int, y: int) -> None:
@@ -2175,6 +2411,12 @@ async def get_all_garrisons() -> list:
 async def delete_garrison(garrison_id: int) -> None:
     async with aiosqlite.connect(_path()) as db:
         await db.execute("DELETE FROM garrisons WHERE id = ?", (garrison_id,))
+        # Витязи, охранявшие удалённый гарнизон, освобождаются (их исход
+        # боя решает вызывающий код — ранение при поражении).
+        await db.execute(
+            "UPDATE heroes SET state = 'home', busy_ref = NULL WHERE busy_ref = ?",
+            ("garrison:{}".format(garrison_id),),
+        )
         await db.commit()
 
 
@@ -2183,6 +2425,7 @@ async def return_garrisons_home(vk_id: int) -> int:
 
     Раньше войско добавлялось, а строка удалялась отдельными вызовами:
     краш между ними — и повторное нажатие «Вернуть гарнизон» удваивало рать.
+    Витязи, уехавшие с гарнизонами, освобождаются вместе с ратью.
     """
     total = 0
     async with aiosqlite.connect(_path()) as db:
@@ -2199,6 +2442,10 @@ async def return_garrisons_home(vk_id: int) -> int:
                     )
                 total += count
             await db.execute("DELETE FROM garrisons WHERE id = ?", (g["id"],))
+            await db.execute(
+                "UPDATE heroes SET state = 'home', busy_ref = NULL WHERE busy_ref = ?",
+                ("garrison:{}".format(g["id"]),),
+            )
         await db.commit()
     return total
 
@@ -2262,6 +2509,11 @@ async def expire_estates(now: int) -> list:
                             (g["owner_vk_id"], slot, count),
                         )
                 await conn.execute("DELETE FROM garrisons WHERE id = ?", (g["id"],))
+                # Витязи истёкшего гарнизона освобождаются вместе с ратью.
+                await conn.execute(
+                    "UPDATE heroes SET state = 'home', busy_ref = NULL WHERE busy_ref = ?",
+                    ("garrison:{}".format(g["id"]),),
+                )
             await conn.execute("DELETE FROM estates WHERE id = ?", (row["id"],))
         await conn.commit()
     return expired

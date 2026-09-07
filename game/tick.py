@@ -326,6 +326,24 @@ async def collect(player):
             if await db.grant_banner(vk_id, b["code"]):
                 banners_earned.append(b["title"])
 
+    # Именные витязи открываются подвигами — победами с родом в отряде.
+    from game.heroes import HEROES as _HEROES
+    from game.heroes import HERO_BY_CODE as _HERO_BY_CODE
+    have_heroes = {h["code"] for h in await db.get_heroes(vk_id)}
+    win_battles = await db.get_win_battles(vk_id)
+    heroes_earned = []
+    for h in _HEROES:
+        if h["code"] in have_heroes:
+            continue
+        # Микула считает общие победы в боях (players.wins), остальные —
+        # победы со своим родом.
+        if h["code"] == "mikula":
+            earned = (player_now["wins"] or 0) >= h["deed"]
+        else:
+            earned = win_battles.get(h["slot"], 0) >= h["deed"]
+        if earned and await db.unlock_hero(vk_id, h["code"]):
+            heroes_earned.append(h["title"])
+
     fresh = await db.get_player(vk_id)
     return fresh, {
         "builds": done_builds,
@@ -335,4 +353,5 @@ async def collect(player):
         "quests": quests_completed,
         "achievements": achievements_earned,
         "banners": banners_earned,
+        "heroes": heroes_earned,
     }

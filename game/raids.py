@@ -52,7 +52,7 @@ def roll_raid_power(building_levels_total: int) -> int:
 
 def defense_power(army: dict, chastokol_level: int, artefact_defense: float = 1.0,
                   detinets_level: int = 0, learned: set | None = None,
-                  banner_defense: float = 1.0) -> float:
+                  banner_defense: float = 1.0, hero_mult: dict | None = None) -> float:
     from game.sciences import defense_multiplier, health_multiplier
     power = 0.0
     for code, cnt in army.items():
@@ -61,7 +61,10 @@ def defense_power(army: dict, chastokol_level: int, artefact_defense: float = 1.
             continue
         # Атака почти не усиливает оборону (делитель 25): стеклянные пушки
         # (стрелки, наёмники) не должны быть лучшими защитниками.
-        power += (u.health + u.defense) * cnt * (1 + avg_attack(u) / 25)
+        p = (u.health + u.defense) * cnt * (1 + avg_attack(u) / 25)
+        # Именной витязь рода усиливает именно свой род и в обороне.
+        p *= (hero_mult or {}).get(code, 1.0)
+        power += p
     power *= health_multiplier(learned or set())
     power *= (1 + 0.06 * chastokol_level)
     power *= (1 + 0.04 * detinets_level)

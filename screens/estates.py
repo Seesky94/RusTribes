@@ -149,12 +149,19 @@ async def handle_estate_capture(message, player, x, y, full=False, selected=None
     dist = distance(player["map_x"], player["map_y"], x, y)
     dur = travel_seconds(player["map_x"], player["map_y"], x, y, config.MARCH_BASE_ATTACK, config.MARCH_PER_DIST_ATTACK)
     try:
-        await db.start_march(player["vk_id"], int(x), int(y), sent, int(time.time()) + dur, kind="estate_capture")
+        m = await db.start_march(player["vk_id"], int(x), int(y), sent, int(time.time()) + dur, kind="estate_capture")
     except Exception:
         for slot, count in sent.items():
             await db.add_army(player["vk_id"], slot, count)
         await message.answer("Не удалось отправить поход: войско возвращено.")
         return
+    # Витязи идут на захват владения, только если оно принадлежит игроку
+    # (PvP). Дикое владение (владелец «никто») — PvE, герой остаётся дома.
+    if estate.get("vk_id"):
+        from game.heroes import heroes_for_army
+        codes = heroes_for_army(await db.get_heroes(player["vk_id"]), sent)
+        if codes:
+            await db.bind_heroes(player["vk_id"], "march:{}".format(m["id"]), codes)
     from game.estates import TYPE_BY_CODE as _TBC
     _t = _TBC.get(estate.get("type"))
     _title = _t.title if _t else estate.get("type", "владение")
@@ -222,12 +229,18 @@ async def handle_estate_garrison(message, player, x, y, full=False, selected=Non
     dist = distance(player["map_x"], player["map_y"], x, y)
     dur = travel_seconds(player["map_x"], player["map_y"], x, y, config.MARCH_BASE_REINFORCE, config.MARCH_PER_DIST_REINFORCE)
     try:
-        await db.start_march(player["vk_id"], int(x), int(y), sent, int(time.time()) + dur, kind="estate_garrison")
+        m = await db.start_march(player["vk_id"], int(x), int(y), sent, int(time.time()) + dur, kind="estate_garrison")
     except Exception:
         for slot, count in sent.items():
             await db.add_army(player["vk_id"], slot, count)
         await message.answer("Не удалось отправить гарнизон: войско возвращено.")
         return
+    # Витязь уезжает с гарнизоном охранять владение (при прибытии он
+    # перепривязывается на сам гарнизон).
+    from game.heroes import heroes_for_army
+    codes = heroes_for_army(await db.get_heroes(player["vk_id"]), sent)
+    if codes:
+        await db.bind_heroes(player["vk_id"], "march:{}".format(m["id"]), codes)
     await message.answer("🛡 Гарнизон выступил к владению ({},{}). Состав: {}. Путь {}.".format(x, y, ", ".join("{} ×{}".format(UNIT_BY_CODE[k].title, v) for k, v in sent.items()), fmt_duration(dur)))
 
 

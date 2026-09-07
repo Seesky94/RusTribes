@@ -274,6 +274,14 @@ async def handle_navigation_command(message, player, command):
         from screens.banners import send_banners_screen
         await send_banners_screen(message, player)
         return True
+    if command in ("витязи", "⚔ витязи", "дружина", "⚔ дружина"):
+        from screens.heroes import send_heroes_screen
+        await send_heroes_screen(message, player)
+        return True
+    if command.startswith("витязь выкупить "):
+        from screens.heroes import handle_hero_ransom
+        await handle_hero_ransom(message, player, command[len("витязь выкупить "):].strip())
+        return True
     if command == "братчина":
         await handle_clan(message, player, command)
         return True

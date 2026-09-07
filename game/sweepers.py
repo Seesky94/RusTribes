@@ -95,6 +95,9 @@ async def _bg_tick_player(vk_id: int) -> None:
     if ev.get("banners"):
         for title in ev["banners"]:
             await db.add_notification(vk_id, "🏳 Получено знамя: «{}»!".format(title))
+    if ev.get("heroes"):
+        for title in ev["heroes"]:
+            await db.add_notification(vk_id, "⚔ К тебе пришёл витязь: «{}»! Смотри раздел «витязи».".format(title))
     if ev.get("expedition"):
         _exp = ev["expedition"]
         await notify(vk_id, __import__("game.kurgans", fromlist=["format_report"]).format_report(_exp), kind="expedition")
@@ -397,7 +400,13 @@ async def _process_march(march) -> None:
         elif march.get("kind") == "estate_garrison":
             estate = await db.get_estate_at(march["x"], march["y"])
             if estate and estate.get("vk_id") == march["vk_id"]:
-                await db.add_garrison(march["vk_id"], march["x"], march["y"], march["army"])
+                gid = await db.add_garrison(march["vk_id"], march["x"], march["y"], march["army"])
+                # Витязи, уехавшие с гарнизоном, перепривязываются на него.
+                march_ref = "march:{}".format(march.get("id")) if march.get("id") else None
+                if march_ref:
+                    codes = await db.release_heroes_by_ref(march["vk_id"], march_ref)
+                    if codes:
+                        await db.bind_heroes(march["vk_id"], "garrison:{}".format(gid), codes)
             else:
                 for slot, count in march["army"].items():
                     await db.add_army(march["vk_id"], slot, count)
@@ -419,6 +428,29 @@ async def _process_march(march) -> None:
             if count:
                 await db.add_army(march["vk_id"], slot, count)
         await notify(march["vk_id"], "⚔ Поход прервался из-за сбоя — рать вернулась домой.")
+        # Витязи, ушедшие с сорвавшимся походом, освобождаются (без ранения:
+        # исход боя неизвестен — рать просто вернулась).
+        march_ref = "march:{}".format(march.get("id")) if march.get("id") else None
+        if march_ref:
+            await db.release_heroes_by_ref(march["vk_id"], march_ref)
+
+
+async def heroes_sweeper():
+    """Страховка витязей: раз в 5 минут освобождает тех, чья ссылка исчезла.
+
+    Витязь привязан к походу/сбору/гарнизону. Если записи больше нет
+    (краш, сброс), герой освобождается — он не может «застрять» в пути.
+    """
+    while True:
+        try:
+            await asyncio.sleep(300)
+            freed = await db.release_heroes_stale()
+            if freed:
+                log.info("heroes_sweeper: освобождено витязей: %s", freed)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log.exception("heroes_sweeper: %s", exc)
 
 
 async def march_sweeper():
@@ -446,6 +478,9 @@ async def siege_sweeper():
                     if not await db.finish_siege_return_army(
                             siege["id"], siege["attacker_vk_id"], siege["army"]):
                         continue
+                    # Витязи, осаждавшие город, освобождаются вместе с ратью.
+                    await db.release_heroes_by_ref(siege["attacker_vk_id"],
+                                                   "siege:{}".format(siege["id"]))
                     await notify(siege["attacker_vk_id"], "🏳 Осада у ({},{}) завершена: припасы иссякли или истёк срок. Рать возвращается домой.".format(siege["x"], siege["y"]))
                     await notify(siege["target_vk_id"], "🛡 Осада городища снята: неприятель отступил.")
                     continue
@@ -786,6 +821,11 @@ async def _raid_tick():
         from game.buildings import volkhvy_buffs as _volkhvy
         _lv = await db.get_levels(vk_id)
         _v = _volkhvy(_lv.get("dvor_volkhvov", {}).get("level", 0))
+        # Именные витязи дома усиливают оборону города (в том числе от ватаг).
+        from game import heroes as hero_mod
+        home_heroes = [h for h in await db.get_heroes(vk_id)
+                       if h["state"] == "home" and not h["dead"]
+                       and not ((h.get("wounded_until") or 0) > int(time.time()))]
         defense = raid_mod.defense_power(
             army,
             levels.get("chastokol", {}).get("level", 0),
@@ -793,9 +833,17 @@ async def _raid_tick():
             learned=learned,
             artefact_defense=_d_art["defense"],
             banner_defense=__import__("game.banners", fromlist=["banner_effects"]).banner_effects(await db.get_banners(vk_id))["defense"],
+            hero_mult=hero_mod.defense_mult(home_heroes),
         )
         defense = (defense + _v["armor"] * max(0, sum(army.values()))) * (1 + _v["health"])
         report = raid_mod.resolve_raid(power, defense)
+        # Оборона города — полноценный бой для витязей: победа даёт подвиги
+        # и лечение, поражение ранит витязей, чьи роды были в армии.
+        from game.resolve import _heroes_outcome_home as _heroes_defeat
+        _raid_won = bool(report.get("won"))
+        await _heroes_defeat(vk_id, army, _raid_won)
+        if _raid_won:
+            await db.add_win(vk_id)
         fresh = await db.apply_raid_result(vk_id, report)
         await notify(vk_id, raid_mod.format_raid(report, player["city_name"]))
         _v = "отбит" if report["won"] else "разграблен"

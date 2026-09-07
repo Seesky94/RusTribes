@@ -78,6 +78,11 @@ async def send_profile(message, player):
                 lines.append("  • {} ×{} — {}".format(item.title, count, item.desc))
     else:
         lines.append("🧿 Артефакты:")
+    # Именные витязи: строка в профиле.
+    heroes = await db.get_heroes(player["vk_id"])
+    if heroes:
+        from game.heroes import HEROES as _HERO_LIST
+        lines.append("⚔ Дружина: {}/{} витязей · «витязи»".format(len(heroes), len(_HERO_LIST)))
     lines.append("⭐ Рейтинг: {} ({})".format(rating, progress_line(rating)))
     lines.append("🏛 Городище: ур. {}".format(city_level))
     from game.scrolls import SCROLL_BY_CODE as _SBC, time_left as _scroll_time

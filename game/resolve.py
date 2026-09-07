@@ -15,6 +15,69 @@ from game.messaging import notify, notify_battle, notify_clan_members, _short_re
 from screens.common import RES_TITLES, RES_ORDER
 
 
+async def _heroes_outcome_after_battle(vk_id: int, busy_ref: str, army: dict, won: bool,
+                                        release: bool = True) -> list:
+    """Исход PvP-боя для привязанных витязей.
+
+    Победа: победы по родам рати + лечение вдвое. Поражение: ранение на
+    8 часов (раненый повторно — пал). По умолчанию витязей освобождаем;
+    release=False оставляет их привязанными (осада — рать остаётся в поле).
+    Возвращает коды участвовавших витязей.
+    """
+    from game import heroes as hero_mod
+    heroes = await db.get_heroes_by_ref(vk_id, busy_ref)
+    if not heroes:
+        return []
+    codes = [h["code"] for h in heroes]
+    if won:
+        await db.add_win_battles(vk_id, hero_mod.win_slots(army))
+        await db.heal_heroes_by_win(vk_id, codes)
+    else:
+        fallen = await db.wound_heroes(vk_id, codes)
+        if fallen:
+            for code in fallen:
+                cfg = hero_mod.HERO_BY_CODE.get(code)
+                if cfg:
+                    await notify(vk_id, "💀 Витязь {} пал в бою! Выкупить: «витязь выкупить {}» — 12 серебра сразу или 5 и 24 часа.".format(cfg["title"], code))
+    if release:
+        await db.release_heroes_by_ref(vk_id, busy_ref)
+    return codes
+
+
+async def _heroes_outcome_home(vk_id: int, army: dict, won: bool) -> None:
+    """Исход обороны города для витязей дома (они не привязаны)."""
+    from game import heroes as hero_mod
+    heroes = [h for h in await db.get_heroes(vk_id)
+              if h["state"] == "home" and not h["dead"]
+              and not ((h.get("wounded_until") or 0) > int(time.time()))]
+    if not heroes:
+        return
+    codes = hero_mod.heroes_participating(heroes, army)
+    if not codes:
+        return
+    if won:
+        await db.add_win_battles(vk_id, hero_mod.win_slots(army))
+        await db.heal_heroes_by_win(vk_id, codes)
+    else:
+        fallen = await db.wound_heroes(vk_id, codes)
+        for code in fallen:
+            cfg = hero_mod.HERO_BY_CODE.get(code)
+            if cfg:
+                await notify(vk_id, "💀 Витязь {} пал, обороняя город! Выкупить: «витязь выкупить {}».".format(cfg["title"], code))
+
+
+async def _hero_kwargs(vk_id: int, busy_ref: str | None, army: dict | None, side: str) -> dict:
+    """Параметры витязей для resolve_pvp: атака (по привязке) или оборона (дома)."""
+    from game import heroes as hero_mod
+    if side == "atk":
+        heroes = await db.get_heroes_by_ref(vk_id, busy_ref) if busy_ref else []
+        return hero_mod.pvp_kwargs(heroes)
+    heroes = [h for h in await db.get_heroes(vk_id)
+              if h["state"] == "home" and not h["dead"]
+              and not ((h.get("wounded_until") or 0) > int(time.time()))]
+    return hero_mod.def_kwargs(heroes)
+
+
 async def _schedule_returns(owner_armies, x: int, y: int) -> None:
     """Войско возвращается из (x,y) домой через время пути.
 
@@ -39,8 +102,15 @@ async def _schedule_returns(owner_armies, x: int, y: int) -> None:
 async def station_garrison(march):
     city = await db.get_city_at(march["x"], march["y"])
     if city:
-        await db.add_garrison(march["vk_id"], march["x"], march["y"], march["army"])
+        gid = await db.add_garrison(march["vk_id"], march["x"], march["y"], march["army"])
         await notify(march["vk_id"], "🛡 Подмога прибыла в город.")
+        # Витязи, ушедшие с подмогой, переезжают на гарнизон (не телепортятся
+        # домой, пока рать стоит в чужом городе).
+        march_ref = "march:{}".format(march.get("id")) if march.get("id") else None
+        if march_ref:
+            codes = await db.release_heroes_by_ref(march["vk_id"], march_ref)
+            if codes:
+                await db.bind_heroes(march["vk_id"], "garrison:{}".format(gid), codes)
     else:
         for slot, count in march["army"].items():
             await db.add_army(march["vk_id"], slot, count)
@@ -154,12 +224,24 @@ async def resolve_sortie(march):
     _d_art = _art_bonus(await db.get_artefacts(siege["attacker_vk_id"]))
     _a_vol = await _volkhvy_buffs_for(march["vk_id"])
     _d_vol = await _volkhvy_buffs_for(siege["attacker_vk_id"])
+    march_ref = "march:{}".format(march.get("id")) if march.get("id") else None
+    atk_hero_kw = await _hero_kwargs(march["vk_id"], march_ref, march["army"], "atk")
+    def_hero_kw = await _hero_kwargs(siege["attacker_vk_id"], "siege:{}".format(siege["id"]), siege["army"], "def")
     report = resolve_pvp(attackers, support, besiegers, 0, march_kind="sortie", atk_power_mult=1.05,
                          atk_art_attack=_a_art["attack"], atk_art_carry=_a_art["carry"],
                          def_art_defense=_d_art["defense"],
-                         atk_buffs=_a_vol, def_buffs=_d_vol)
+                         atk_buffs=_a_vol, def_buffs=_d_vol,
+                         **atk_hero_kw, **def_hero_kw)
     from game.battle import apply_wounds
     report["losses_a"], report["saved_a"] = apply_wounds(report["losses_a"], sortie_army)
+    # Исход витязей: вылазка победила → витязи осаждающего (оборонялись) ранены
+    # и освобождаются вместе с ратью; вылазка отбита → витязи вылазки ранены.
+    hero_won = bool(report.get("won"))
+    if march_ref:
+        await _heroes_outcome_after_battle(march["vk_id"], march_ref, march["army"], hero_won)
+    await _heroes_outcome_after_battle(siege["attacker_vk_id"], "siege:{}".format(siege["id"]),
+                                       siege["army"], not hero_won)
+    await db.add_win(march["vk_id"] if hero_won else siege["attacker_vk_id"])
     for slot, loss in report["losses_a"].items():
         sortie_army[slot] = max(0, sortie_army.get(slot, 0) - loss)
     for slot, count in sortie_army.items():
@@ -196,10 +278,20 @@ async def resolve_relief(march):
     _d_art = _art_bonus(await db.get_artefacts(siege["attacker_vk_id"]))
     _a_vol = await _volkhvy_buffs_for(march["vk_id"])
     _d_vol = await _volkhvy_buffs_for(siege["attacker_vk_id"])
+    march_ref = "march:{}".format(march.get("id")) if march.get("id") else None
+    atk_hero_kw = await _hero_kwargs(march["vk_id"], march_ref, march["army"], "atk")
+    def_hero_kw = await _hero_kwargs(siege["attacker_vk_id"], "siege:{}".format(siege["id"]), siege["army"], "def")
     report = resolve_pvp(relief, support, besiegers, 0, march_kind="relief",
                          atk_art_attack=_a_art["attack"], atk_art_carry=_a_art["carry"],
                          def_art_defense=_d_art["defense"],
-                         atk_buffs=_a_vol, def_buffs=_d_vol)
+                         atk_buffs=_a_vol, def_buffs=_d_vol,
+                         **atk_hero_kw, **def_hero_kw)
+    hero_won = bool(report.get("won"))
+    if march_ref:
+        await _heroes_outcome_after_battle(march["vk_id"], march_ref, march["army"], hero_won)
+    await _heroes_outcome_after_battle(siege["attacker_vk_id"], "siege:{}".format(siege["id"]),
+                                       siege["army"], not hero_won)
+    await db.add_win(march["vk_id"] if hero_won else siege["attacker_vk_id"])
     if report["won"]:
         await db.update_siege(siege["id"], status="broken")
         for slot, count in siege["army"].items():
@@ -303,6 +395,10 @@ async def resolve_march(march):
     from game.banners import banner_effects as _banner_eff
     _a_banner = _banner_eff(await db.get_banners(march["vk_id"]))
     _d_banner = _banner_eff(await db.get_banners(target["vk_id"]))
+    # Именные витязи: атакующий — те, что ушли с маршем; защитник — дома.
+    march_ref = "march:{}".format(march.get("id")) if march.get("id") else None
+    atk_hero_kw = await _hero_kwargs(march["vk_id"], march_ref, march["army"], "atk")
+    def_hero_kw = await _hero_kwargs(target["vk_id"], None, defender, "def")
     report = resolve_pvp(
         combat, support, defender,
         tlevels.get("chastokol", {}).get("level", 0),
@@ -321,7 +417,26 @@ async def resolve_march(march):
         def_art_defense=_d_art["defense"],
         atk_buffs=_a_vol,
         def_buffs=_d_vol,
+        **atk_hero_kw,
+        **def_hero_kw,
     )
+    # Исход для витязей атакующего (поражение → ранение) и защитника (оборона).
+    # При победе осадного марша рать остаётся в осаде — витязей не освобождаем,
+    # а перепривязываем на "siege:<id>" ниже.
+    hero_won = bool(report.get("won"))
+    # Победа в PvP-бою: атакующему при взятии, защитнику при отбитии.
+    # (Счётчик wins оживляет «Первый стяг» и «Сотню» — раньше он
+    # нигде не начислялся.)
+    if hero_won:
+        await db.add_win(march["vk_id"])
+    else:
+        await db.add_win(target["vk_id"])
+    keep_siege = kind == "siege" and hero_won
+    hero_codes = []
+    if march_ref:
+        hero_codes = await _heroes_outcome_after_battle(
+            march["vk_id"], march_ref, march["army"], hero_won, release=not keep_siege)
+    await _heroes_outcome_home(target["vk_id"], defender, not hero_won)
     # Лекари возвращают раненых; оборонительные контингенты уже обработаны отдельно.
     from game.battle import apply_wounds
     report["losses_a"], report["saved_a"] = apply_wounds(report["losses_a"], march["army"])
@@ -377,8 +492,11 @@ async def resolve_march(march):
     await notify_battle(target["vk_id"], d_text, d_id)
     if kind == "siege" and report.get("won"):
         now = int(time.time())
-        await db.create_siege(march["vk_id"], target["vk_id"], march["x"], march["y"], march["army"], now, now + 6 * 3600, 100)
+        siege_id = await db.create_siege(march["vk_id"], target["vk_id"], march["x"], march["y"], march["army"], now, now + 6 * 3600, 100)
         report["siege_started"] = True
+        # Витязи остались с осадной ратью: перепривязываем на осаду.
+        if hero_codes:
+            await db.bind_heroes(march["vk_id"], "siege:{}".format(siege_id), hero_codes)
         await notify(march["vk_id"], "⚔ Городище «{}» взято в кольцо. Началась осада на срок до 6 часов.".format(city_label))
         await notify(target["vk_id"], "🔥 Вокруг городища «{}» сомкнулось осадное кольцо.".format(city_label))
 
@@ -422,6 +540,29 @@ async def resolve_rally(rally):
     from game.banners import banner_effects as _banner_eff
     _a_banner = _banner_eff(await db.get_banners(rally["initiator"]))
     _d_banner = _banner_eff(await db.get_banners(target["vk_id"]))
+    # Именные витязи: у каждого участника сбора свои (привязаны к сбору).
+    rally_ref = "rally:{}".format(rally["clan_id"])
+    atk_hero_kw = {}
+    atk_hero_codes: dict = {}
+    for c in rally["contributions"]:
+        heroes = await db.get_heroes_by_ref(c["vk"], rally_ref)
+        if not heroes:
+            continue
+        from game import heroes as hero_mod
+        for k, v in hero_mod.pvp_kwargs(heroes).items():
+            if k == "atk_hero_mult":
+                merged = dict(atk_hero_kw.get(k) or {})
+                for slot, mult in (v or {}).items():
+                    merged[slot] = merged.get(slot, 1.0) * mult
+                atk_hero_kw[k] = merged
+            elif k == "atk_hero_flags":
+                atk_hero_kw[k] = (atk_hero_kw.get(k) or set()) | v
+            elif k in ("atk_heal_mult", "atk_carry_mult"):
+                atk_hero_kw[k] = atk_hero_kw.get(k, 1.0) * v
+            elif k == "atk_caster_cap":
+                atk_hero_kw[k] = max(atk_hero_kw.get(k, 0.10), v)
+        atk_hero_codes[int(c["vk"])] = [h["code"] for h in heroes]
+    def_hero_kw = await _hero_kwargs(target["vk_id"], None, defender, "def")
     report = resolve_pvp(
         combat, {}, defender,
         tlevels.get("chastokol", {}).get("level", 0),
@@ -439,7 +580,33 @@ async def resolve_rally(rally):
         def_buffs=_d_vol,
         atk_banner_mult=_a_banner["attack"],
         def_banner_mult=_d_banner["defense"],
+        **atk_hero_kw,
+        **def_hero_kw,
     )
+    # Исход для витязей каждого участника и защитника.
+    rally_won = bool(report.get("won"))
+    for c in rally["contributions"]:
+        if rally_won:
+            await db.add_win(c["vk"])
+    if not rally_won:
+        await db.add_win(target["vk_id"])
+    for c in rally["contributions"]:
+        codes = atk_hero_codes.get(int(c["vk"]), [])
+        if not codes:
+            continue
+        from game import heroes as hero_mod
+        if rally_won:
+            await db.add_win_battles(c["vk"], hero_mod.win_slots(c["army"]))
+            await db.heal_heroes_by_win(c["vk"], codes)
+        else:
+            fallen = await db.wound_heroes(c["vk"], codes)
+            for code in fallen:
+                cfg = hero_mod.HERO_BY_CODE.get(code)
+                if cfg:
+                    await notify(c["vk"], "💀 Витязь {} пал в ратном сборе! Выкупить: «витязь выкупить {}».".format(cfg["title"], code))
+    for c in rally["contributions"]:
+        await db.release_heroes_by_ref(c["vk"], rally_ref)
+    await _heroes_outcome_home(target["vk_id"], defender, not rally_won)
     shares = [(c["vk"], sum(c["army"].values())) for c in rally["contributions"]]
     total_units = sum(s for _, s in shares) or 1
     # Потери уже разделены движком поровну между контингентами.
@@ -507,12 +674,50 @@ async def handle_estate_capture_arrival(march):
     _d_vol = await _volkhvy_buffs_for(owner) if owner else {"attack": 0, "health": 0, "armor": 0}
     from game.banners import banner_effects as _banner_eff
     _a_banner = _banner_eff(await db.get_banners(march["vk_id"]))
+    # Именные витязи: атакующий — те, что ушли с маршем; защитник — дома
+    # у владельца (гарнизон — это его же витязи, привязанные к гарнизону).
+    from game import heroes as hero_mod
+    march_ref = "march:{}".format(march.get("id")) if march.get("id") else None
+    atk_heroes = await db.get_heroes_by_ref(march["vk_id"], march_ref) if march_ref else []
+    def_heroes = []
+    if owner:
+        def_heroes = [h for h in await db.get_heroes(owner)
+                      if h["state"] == "home" and not h["dead"]
+                      and not ((h.get("wounded_until") or 0) > int(time.time()))]
+        for g in await db.get_garrisons_at(march["x"], march["y"]):
+            if int(g.get("owner_vk_id")) == int(owner):
+                def_heroes += await db.get_heroes_by_ref(owner, "garrison:{}".format(g["id"]))
     report = resolve_player_capture(
         tier, march["army"], defender, artefact_attack=_a_art["attack"],
         buff_mult=(1 + _a_vol["attack"]) * (1 + _a_vol["health"]) * _a_banner["attack"],
         def_health_mult=1 + _d_vol["health"],
         def_armor=_d_vol["armor"],
+        hero_attack=hero_mod.attack_mult(atk_heroes),
+        hero_defense=hero_mod.defense_mult(def_heroes),
     )
+    # Исход для витязей: атакующий по маршу; защитник-владелец по обороне
+    # (домашние — через _heroes_outcome_home, гарнизонные — отдельно, их
+    # строки удаляются ниже вместе с гарнизоном).
+    hero_won = bool(report.get("won"))
+    if march_ref:
+        await _heroes_outcome_after_battle(march["vk_id"], march_ref, march["army"], hero_won)
+    if owner:
+        await db.add_win(march["vk_id"] if hero_won else owner)
+        await _heroes_outcome_home(owner, defender, not hero_won)
+        garrison_heroes = [h for g in await db.get_garrisons_at(march["x"], march["y"])
+                           if int(g.get("owner_vk_id")) == int(owner)
+                           for h in await db.get_heroes_by_ref(owner, "garrison:{}".format(g["id"]))]
+        if garrison_heroes:
+            g_codes = [h["code"] for h in garrison_heroes]
+            if not hero_won:
+                await db.add_win_battles(owner, hero_mod.win_slots(defender))
+                await db.heal_heroes_by_win(owner, g_codes)
+            else:
+                fallen = await db.wound_heroes(owner, g_codes)
+                for code in fallen:
+                    cfg = hero_mod.HERO_BY_CODE.get(code)
+                    if cfg:
+                        await notify(owner, "💀 Витязь {} пал, защищая владение! Выкупить: «витязь выкупить {}».".format(cfg["title"], code))
     for slot, loss in report.get("losses", {}).items():
         march["army"][slot] = max(0, march["army"].get(slot, 0) - loss)
     claimed = False

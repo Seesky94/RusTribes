@@ -88,7 +88,7 @@ def carry_capacity(marched: dict, carry_mult: float = 1.0) -> int:
     return int((BASE_CARRY + marched.get("carrier", 0) * CARRY_PER_CARRIER) * carry_mult)
 
 
-def apply_healers(losses: dict, army: dict, healers: int) -> dict:
+def apply_healers(losses: dict, army: dict, healers: int, heal_mult: float = 1.0) -> dict:
     if not losses or sum(losses.values()) <= 0:
         return {}
     wounded = {}
@@ -100,7 +100,8 @@ def apply_healers(losses: dict, army: dict, healers: int) -> dict:
         if take:
             wounded[code] = take
             remain -= take
-    budget = max(0, healers) * WOUND_HEAL_HP
+    # «Полевой госпиталь» Таиславы: бюджет лечения растёт (баф +25% и ×1.5).
+    budget = max(0, healers) * WOUND_HEAL_HP * heal_mult
     saved = {}
     for code in sorted(wounded, key=lambda c: -UNIT_TIER.get(c, 0)):
         hp = UNIT_BY_CODE[code].health
@@ -111,14 +112,14 @@ def apply_healers(losses: dict, army: dict, healers: int) -> dict:
     return saved
 
 
-def apply_wounds(losses: dict, army: dict) -> tuple[dict, dict]:
+def apply_wounds(losses: dict, army: dict, heal_mult: float = 1.0) -> tuple[dict, dict]:
     if not losses or sum(losses.values()) <= 0:
         return {}, {}
     # Наёмники-стеклянные пушки погибают в первом ударе целиком и не воскресают
     # лекарями (их нельзя «вернуть в строй» после полной гибели до боя).
     healable = {c: n for c, n in losses.items() if c != "mercenary"}
     merc = losses.get("mercenary", 0)
-    saved = apply_healers(healable, army, army.get("healer", 0))
+    saved = apply_healers(healable, army, army.get("healer", 0), heal_mult=heal_mult)
     final = {code: max(0, count - saved.get(code, 0)) for code, count in healable.items()}
     if merc:
         final["mercenary"] = merc
@@ -303,8 +304,18 @@ def _event(state: BattleState, own: dict, enemy: dict, side: str, first: bool) -
 
 def _battle_engine(atk: dict, deff: dict, atk_power: float, def_power: float,
                    max_rounds: int = MAX_ROUNDS, objective: str = "поход",
-                   atk_support: dict | None = None) -> dict:
+                   atk_support: dict | None = None,
+                   atk_flags: set | None = None, def_flags: set | None = None) -> dict:
     a, d = dict(atk), dict(deff)
+    # Именные витязи меняют константы движка для своей стороны.
+    a_flags = atk_flags or set()
+    d_flags = def_flags or set()
+    shield_a = 0.40 if "shield" in a_flags else INFANTRY_SHIELD
+    shield_d = 0.40 if "shield" in d_flags else INFANTRY_SHIELD
+    disorg_a = 0.35 if "disorg" in a_flags else CAVALRY_DISORG
+    disorg_d = 0.35 if "disorg" in d_flags else CAVALRY_DISORG
+    suppress_a = 0.35 if "suppress" in a_flags else FLYING_COUNTER_SUPPRESS
+    suppress_d = 0.35 if "suppress" in d_flags else FLYING_COUNTER_SUPPRESS
     initial_a, initial_d = dict(a), dict(d)
     # Поддержка сторон (лекари, жрецы) стоит в тылу: в схватке не участвует,
     # но оживляет летопись по ходу боя. У атакующего она приходит отдельно,
@@ -334,11 +345,18 @@ def _battle_engine(atk: dict, deff: dict, atk_power: float, def_power: float,
         a_bonus = sum(v for _, _, v in a_details) / 100
         d_bonus = sum(v for _, _, v in d_details) / 100
         if a.get("flying", 0):
-            d_bonus *= 1 - FLYING_COUNTER_SUPPRESS
+            d_bonus *= 1 - suppress_a
         if d.get("flying", 0):
-            a_bonus *= 1 - FLYING_COUNTER_SUPPRESS
-        strike_d = _pre_strike(a, a_bonus) if state.phase in ("первый удар", "стрельба") else 0
-        strike_a = _pre_strike(d, d_bonus) if state.phase in ("первый удар", "стрельба") else 0
+            a_bonus *= 1 - suppress_d
+        # «Двойной залп» Горазда: первый залп бьёт дважды и давит мораль врага.
+        strike_d = _pre_strike(a, a_bonus) * (2 if "volley" in a_flags else 1) \
+            if state.phase in ("первый удар", "стрельба") else 0
+        strike_a = _pre_strike(d, d_bonus) * (2 if "volley" in d_flags else 1) \
+            if state.phase in ("первый удар", "стрельба") else 0
+        if strike_d and "volley" in a_flags and round_no == 1:
+            state.morale_d = max(0, state.morale_d - 5)
+        if strike_a and "volley" in d_flags and round_no == 1:
+            state.morale_a = max(0, state.morale_a - 5)
         # Залп до сближения — тоже настоящие потери: их нужно учитывать в отчёте,
         # иначе наёмники, убитые встречным залпом, «пропадают» из летописи.
         if strike_d or strike_a:
@@ -356,9 +374,22 @@ def _battle_engine(atk: dict, deff: dict, atk_power: float, def_power: float,
                 if delta > 0:
                     pre_loss_d[code] = pre_loss_d.get(code, 0) + delta
         # Стеклянная пушка: наёмники вложили всю атаку в первый удар и гибнут целиком.
+        # Торвальд «Не всё решает смерть»: 25% наёмников переживают первый удар.
         if round_no == 1:
-            mercenary_lost_a += a.pop("mercenary", 0)
-            mercenary_lost_d += d.pop("mercenary", 0)
+            if "survive" in a_flags and a.get("mercenary"):
+                survived = round(a["mercenary"] * 0.25)
+                mercenary_lost_a += a.pop("mercenary") - survived
+                if survived:
+                    a["mercenary"] = survived
+            else:
+                mercenary_lost_a += a.pop("mercenary", 0)
+            if "survive" in d_flags and d.get("mercenary"):
+                survived = round(d["mercenary"] * 0.25)
+                mercenary_lost_d += d.pop("mercenary") - survived
+                if survived:
+                    d["mercenary"] = survived
+            else:
+                mercenary_lost_d += d.pop("mercenary", 0)
         if _combat_count(a) <= 0 or _combat_count(d) <= 0:
             # Первый удар успел решить исход — всё равно записываем этот ход,
             # чтобы летопись не оказалась пустой (напр. атака одними наёмниками).
@@ -369,17 +400,17 @@ def _battle_engine(atk: dict, deff: dict, atk_power: float, def_power: float,
         damage_to_d = max(1, round(_hp_pool(d) * atk_power / ratio * 0.18 * (1 + a_bonus)))
         if round_no == 1:
             if a.get("cavalry", 0) > d.get("cavalry", 0):
-                damage_to_d = max(1, round(damage_to_d * (1 - CAVALRY_DISORG)))
+                damage_to_d = max(1, round(damage_to_d * (1 - disorg_a)))
             if d.get("cavalry", 0) > a.get("cavalry", 0):
-                damage_to_a = max(1, round(damage_to_a * (1 - CAVALRY_DISORG)))
+                damage_to_a = max(1, round(damage_to_a * (1 - disorg_d)))
         if state.banner_a:
             state.morale_a = min(100, state.morale_a + state.banner_strength_a * 0.20)
         if state.banner_d:
             state.morale_d = min(100, state.morale_d + state.banner_strength_d * 0.20)
         if a.get("melee", 0) * 2 >= d.get("cavalry", 0):
-            damage_to_a = max(1, round(damage_to_a * (1 - INFANTRY_SHIELD)))
+            damage_to_a = max(1, round(damage_to_a * (1 - shield_a)))
         if d.get("melee", 0) * 2 >= a.get("cavalry", 0):
-            damage_to_d = max(1, round(damage_to_d * (1 - INFANTRY_SHIELD)))
+            damage_to_d = max(1, round(damage_to_d * (1 - shield_d)))
         # Удар по крыльям зависит от фактического перевеса конницы и летунов.
         wing_a = a.get("cavalry", 0) + a.get("flying", 0)
         wing_d = d.get("cavalry", 0) + d.get("flying", 0)
@@ -427,12 +458,17 @@ def _battle_engine(atk: dict, deff: dict, atk_power: float, def_power: float,
             state.morale_d = max(0, state.morale_d - 3)
             if "Вражеская рать окружена; её строй охвачен смятением." not in state.events:
                 state.events.append("Вражеская рать окружена; её строй охвачен смятением.")
-        if state.banner_a and state.morale_a < 35 and random.random() < 0.04:
+        # Знамя не может пасть, пока Зареслав Вещий держит строй (мораль ≥ 15).
+        if "banner" in a_flags:
+            state.morale_a = max(15, state.morale_a)
+        if "banner" in d_flags:
+            state.morale_d = max(15, state.morale_d)
+        if state.banner_a and state.morale_a < 35 and random.random() < 0.04 and "banner" not in a_flags:
             state.banner_a = False
             state.banner_lost_a = True
             state.morale_a = max(0, state.morale_a - 15)
             state.events.append("Наше знамя пало; рать дрогнула.")
-        if state.banner_d and state.morale_d < 35 and random.random() < 0.04:
+        if state.banner_d and state.morale_d < 35 and random.random() < 0.04 and "banner" not in d_flags:
             state.banner_d = False
             state.banner_lost_d = True
             state.morale_d = max(0, state.morale_d - 15)
@@ -508,7 +544,9 @@ def _battle_engine(atk: dict, deff: dict, atk_power: float, def_power: float,
         winner = d if retreat_a else a
         fleeing = a if retreat_a else d
         cavalry = winner.get("cavalry", 0)
-        extra = min(sum(fleeing.values()), max(0, round(cavalry * 0.08)))
+        # «Таран» Всеслава: погоня выкашивает вдвое больше бегущих.
+        pursuit_mult = 2 if "disorg" in (a_flags if retreat_a else d_flags) else 1
+        extra = min(sum(fleeing.values()), max(0, round(cavalry * 0.08 * pursuit_mult)))
         if extra:
             _kill_by_health(fleeing, extra * 3)
             state.events.append("Конница бросилась в преследование бегущей рати.")
@@ -518,6 +556,14 @@ def _battle_engine(atk: dict, deff: dict, atk_power: float, def_power: float,
             "mercenary_lost_a": mercenary_lost_a,
             "mercenary_lost_d": mercenary_lost_d,
             "pre_loss_a": pre_loss_a, "pre_loss_d": pre_loss_d}
+
+
+def _apply_hero_loss_nerf(losses: dict, flags: set) -> dict:
+    """Таислава: целители в бою теряют на 80% меньше."""
+    if "hospital" in flags and losses.get("healer"):
+        losses = dict(losses)
+        losses["healer"] = max(1, round(losses["healer"] * 0.2))
+    return losses
 
 
 def turn_battle(atk: dict, deff: dict, atk_power: float, def_power: float, turns: int = MAX_ROUNDS) -> dict:
@@ -535,29 +581,36 @@ def resolve_pvp(atk_combat: dict, atk_support: dict, def_army: dict,
                 attacker_contingents: list[dict] | None = None,
                 defender_contingents: list[dict] | None = None,
                 atk_buffs: dict | None = None, def_buffs: dict | None = None,
-                atk_banner_mult: float = 1.0, def_banner_mult: float = 1.0) -> dict:
+                atk_banner_mult: float = 1.0, def_banner_mult: float = 1.0,
+                atk_hero_flags: set | None = None, def_hero_flags: set | None = None,
+                atk_hero_mult: dict | None = None, def_hero_mult: dict | None = None,
+                atk_heal_mult: float = 1.0, def_heal_mult: float = 1.0,
+                atk_caster_cap: float = 0.10, def_caster_cap: float = 0.10,
+                atk_carry_mult: float = 1.0) -> dict:
     from game.estates import attack_power
     from game.raids import defense_power
     healers = atk_support.get("healer", 0)
     casters = atk_support.get("caster", 0)
-    power_a = attack_power(atk_combat, atk_learned, artefact_attack=atk_art_attack) * atk_power_mult * atk_banner_mult
-    caster_bonus = min(0.10, casters * 0.01)
+    power_a = attack_power(atk_combat, atk_learned, artefact_attack=atk_art_attack,
+                           hero_mult=atk_hero_mult) * atk_power_mult * atk_banner_mult
+    caster_bonus = min(atk_caster_cap, casters * 0.01)
     power_a *= 1 + caster_bonus
     # Усиление рати от «Двора волхвов»: атака и здоровье — множители силы.
     atk_buffs = atk_buffs or {}
     power_a *= (1 + atk_buffs.get("attack", 0.0)) * (1 + atk_buffs.get("health", 0.0))
     power_d = (defense_power(def_army, chastokol_level, artefact_defense=def_art_defense,
-                                  detinets_level=def_detinets, learned=def_learned) + def_extra_power) if defender_alive else 0
+                                  detinets_level=def_detinets, learned=def_learned,
+                                  hero_mult=def_hero_mult) + def_extra_power) if defender_alive else 0
     if defender_alive:
         power_d *= def_banner_mult
-        power_d *= 1 + min(0.10, def_army.get("caster", 0) * 0.01)
+        power_d *= 1 + min(def_caster_cap, def_army.get("caster", 0) * 0.01)
         def_buffs = def_buffs or {}
         # Броня прибавляет защиту каждой рати; здоровье — общий множитель.
         power_d = (power_d + def_buffs.get("armor", 0) * max(0, sum(def_army.values()))) \
             * (1 + def_buffs.get("health", 0.0))
     tactical = _battle_engine(atk_combat, def_army if defender_alive else {}, power_a, power_d,
                                MAX_ROUNDS if march_kind not in ("raid", "rob") else 8, march_kind,
-                               atk_support)
+                               atk_support, atk_flags=atk_hero_flags, def_flags=def_hero_flags)
     # Атакующая поддержка (обоз, лекари, жрецы) не участвует в схватке, но стоит
     # в тылу строя — показываем её в расстановке рати, а не теряем из отчёта.
     if atk_support:
@@ -577,7 +630,7 @@ def resolve_pvp(atk_combat: dict, atk_support: dict, def_army: dict,
         not defender_alive or tactical["retreat_d"]
         or tactical["attackers_left"] >= tactical["defenders_left"])
     report = {"won": won, "power_a": power_a, "power_d": power_d, "losses_a": {}, "losses_d": {},
-              "loot": {}, "carry": carry_capacity(atk_support, atk_art_carry),
+              "loot": {}, "carry": int(carry_capacity(atk_support, atk_art_carry) * atk_carry_mult),
               "objective": march_kind,
               "rounds": len(tactical["turns"]),
               "formation_a": formation(atk_combat), "formation_d": formation(def_army),
@@ -625,7 +678,9 @@ def resolve_pvp(atk_combat: dict, atk_support: dict, def_army: dict,
                 if lost:
                     contingent["losses"][code] = lost
         report["contingent_losses_a"] = [dict(c) for c in attacker_contingents]
-    report["losses_a"], report["saved_a"] = apply_wounds(report["losses_a"], {**atk_combat, **atk_support})
+    report["losses_a"] = _apply_hero_loss_nerf(report["losses_a"], atk_hero_flags or set())
+    report["losses_a"], report["saved_a"] = apply_wounds(
+        report["losses_a"], {**atk_combat, **atk_support}, heal_mult=atk_heal_mult)
     if defender_contingents:
         # Для массовой обороны лечение также считается отдельно у каждого контингента.
         for contingent in defender_contingents:
@@ -641,7 +696,9 @@ def resolve_pvp(atk_combat: dict, atk_support: dict, def_army: dict,
             for code, count in contingent.get("saved", {}).items():
                 report["saved_d"][code] = report["saved_d"].get(code, 0) + count
     else:
-        report["losses_d"], report["saved_d"] = apply_wounds(report["losses_d"], def_army)
+        report["losses_d"] = _apply_hero_loss_nerf(report["losses_d"], def_hero_flags or set())
+        report["losses_d"], report["saved_d"] = apply_wounds(
+            report["losses_d"], def_army, heal_mult=def_heal_mult)
     if defender_contingents:
         n = len(defender_contingents)
         for index, contingent in enumerate(defender_contingents):

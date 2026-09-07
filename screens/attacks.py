@@ -73,12 +73,18 @@ async def try_attack(message, player, x, y, requested=None, march_kind="attack",
     dist = worldmap.distance(player["map_x"], player["map_y"], target["map_x"], target["map_y"])
     dur = worldmap.travel_seconds(player["map_x"], player["map_y"], target["map_x"], target["map_y"], config.MARCH_BASE_ATTACK, config.MARCH_PER_DIST_ATTACK)
     try:
-        await db.start_march(player["vk_id"], target["map_x"], target["map_y"], sent, int(time.time()) + dur, kind=march_kind)
+        m = await db.start_march(player["vk_id"], target["map_x"], target["map_y"], sent, int(time.time()) + dur, kind=march_kind)
     except Exception:
         for slot, cnt in sent.items():
             await db.add_army(player["vk_id"], slot, cnt)
         await message.answer("Не удалось отправить поход: войско сохранено.")
         return
+    # Именные витязи уходят только в PvP-походы (атака, грабёж, рабы, осада, подмога).
+    if march_kind in ("attack", "rob", "slaves", "siege", "reinforce"):
+        from game.heroes import heroes_for_army
+        codes = heroes_for_army(await db.get_heroes(player["vk_id"]), sent)
+        if codes:
+            await db.bind_heroes(player["vk_id"], "march:{}".format(m["id"]), codes)
     if march_kind in ("rob", "slaves"):
         await db.log_raid(player["vk_id"], target["vk_id"], x, y)
     emoji, title, _ = KIND_LABELS.get(march_kind, KIND_LABELS["attack"])
@@ -108,12 +114,16 @@ async def try_sortie(message, player, x, y, requested=None, full=False):
     dur = 120 + worldmap.travel_seconds(player["map_x"], player["map_y"], int(x), int(y),
                                         config.MARCH_BASE_ATTACK, config.MARCH_PER_DIST_ATTACK)
     try:
-        await db.start_march(player["vk_id"], int(x), int(y), sent, int(time.time()) + dur, kind="sortie")
+        m = await db.start_march(player["vk_id"], int(x), int(y), sent, int(time.time()) + dur, kind="sortie")
     except Exception:
         for slot, cnt in sent.items():
             await db.add_army(player["vk_id"], slot, cnt)
         await message.answer("Не удалось выступить: войско сохранено.")
         return
+    from game.heroes import heroes_for_army
+    codes = heroes_for_army(await db.get_heroes(player["vk_id"]), sent)
+    if codes:
+        await db.bind_heroes(player["vk_id"], "march:{}".format(m["id"]), codes)
     await message.answer("🏹 Вылазка выступила. Состав: {}. Путь {}.".format(
         ", ".join("{} ×{}".format(UNIT_BY_CODE[k].title, v) for k, v in sent.items()), fmt_duration(dur)))
 
@@ -139,12 +149,16 @@ async def try_relief(message, player, x, y, requested=None, full=False):
     dur = 120 + worldmap.travel_seconds(player["map_x"], player["map_y"], int(x), int(y),
                                         config.MARCH_BASE_ATTACK, config.MARCH_PER_DIST_ATTACK)
     try:
-        await db.start_march(player["vk_id"], int(x), int(y), sent, int(time.time()) + dur, kind="relief")
+        m = await db.start_march(player["vk_id"], int(x), int(y), sent, int(time.time()) + dur, kind="relief")
     except Exception:
         for slot, cnt in sent.items():
             await db.add_army(player["vk_id"], slot, cnt)
         await message.answer("Не удалось выступить: войско сохранено.")
         return
+    from game.heroes import heroes_for_army
+    codes = heroes_for_army(await db.get_heroes(player["vk_id"]), sent)
+    if codes:
+        await db.bind_heroes(player["vk_id"], "march:{}".format(m["id"]), codes)
     await message.answer("🕊 Деблокада выступила к {}. Состав: {}. Путь {}.".format(
         city["city_name"], ", ".join("{} ×{}".format(UNIT_BY_CODE[k].title, v) for k, v in sent.items()), fmt_duration(dur)))
 

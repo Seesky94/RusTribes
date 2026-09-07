@@ -292,6 +292,18 @@ CREATE TABLE IF NOT EXISTS arch_rallies (
 );
 """
 
+_CREATE_HEROES = """
+CREATE TABLE IF NOT EXISTS heroes (
+    vk_id INTEGER NOT NULL,
+    code TEXT NOT NULL,
+    state TEXT NOT NULL DEFAULT 'home',
+    busy_ref TEXT,
+    wounded_until INTEGER,
+    dead INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (vk_id, code)
+);
+"""
+
 _CREATE_CLAN_PENDING = """
 CREATE TABLE IF NOT EXISTS clan_pending (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -441,6 +453,7 @@ async def init_db() -> None:
         await db.execute(_CREATE_SPIES)
         await db.execute(_CREATE_RALLIES)
         await db.execute(_CREATE_ARCH_RALLIES)
+        await db.execute(_CREATE_HEROES)
         await db.execute(_CREATE_CLAN_PENDING)
         await db.execute(_CREATE_EVENT_LOG)
         await db.execute(_CREATE_CARAVAN_RAIDS)
@@ -484,6 +497,10 @@ async def init_db() -> None:
             )
         if "wins" not in cols:
             await db.execute("ALTER TABLE players ADD COLUMN wins INTEGER NOT NULL DEFAULT 0")
+        if "win_battles_json" not in cols:
+            await db.execute(
+                "ALTER TABLE players ADD COLUMN win_battles_json TEXT NOT NULL DEFAULT '{}'"
+            )
         if "last_daily" not in cols:
             await db.execute("ALTER TABLE players ADD COLUMN last_daily TEXT")
         if "daily_streak" not in cols:
