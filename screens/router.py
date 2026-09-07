@@ -666,7 +666,8 @@ async def route_message(message):
         elif parts[0] == "атака":
             await show_attack_planner(message, player, x, y)
         else:
-            await show_kurgan_card(message, player, x, y)
+            # Карточка кургана по команде «курган X Y»: «Назад» — на карту.
+            await show_kurgan_card(message, player, x, y, back="map")
         return
     if command.startswith("🏹 вылазка всей армией "):
         try:
