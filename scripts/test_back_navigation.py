@@ -95,13 +95,13 @@ async def main():
 
     # --- D. Владение: карточка → захват → «Назад» → карточка → «Назад» → карта.
     out = await send(vk, "🏞 Копь ур.1 64 64")
-    assert "Копь · уровень 1" in out, out
+    assert "🏞 Копь" in out and "уровень" not in out, out
     assert (await menu_of(vk)) == "estate:64:64:map=60:60", await menu_of(vk)
     out = await send(vk, "⚔ Атаковать владение 64 64")
     assert "Захват владения" in out, out
     assert (await menu_of(vk)) == "estatecap:64:64:map=60:60", await menu_of(vk)
     out = await send(vk, "Назад")
-    assert "Копь · уровень 1" in out, out
+    assert "🏞 Копь" in out and "уровень" not in out, out
     out = await send(vk, "Назад")
     assert "Карта мира" in out and "участок 60–69" in out, out
     print("D. владение → захват → «Назад» → карточка → карта: OK")

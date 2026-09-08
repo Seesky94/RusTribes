@@ -7,6 +7,7 @@
 import asyncio
 import random
 import time
+from math import ceil
 from pathlib import Path
 
 import config
@@ -82,6 +83,18 @@ async def _bg_tick_player(vk_id: int) -> None:
     if not player:
         return
     fresh, ev = await tick.collect(_as_dict(player))
+    if ev.get("builds"):
+        # Фоновый тик тоже может забрать созревшую стройку раньше
+        # build_sweeper — иначе уведомление «Стройка завершена» терялось.
+        for code in ev["builds"]:
+            await notify(vk_id, "🏗 Стройка завершена: {}".format(
+                BUILDING_BY_CODE.get(code, type("B", (), {"title": code})()).title))
+    if ev.get("research"):
+        # Та же гонка с research_sweeper: тик забирает исследование из очереди
+        # (наука уже выучена), поэтому уведомление шлём здесь же.
+        for code in ev["research"]:
+            await notify(vk_id, "📜 Исследование завершено: {}".format(
+                SCIENCE_BY_CODE.get(code, type("S", (), {"title": code})()).title))
     if ev.get("quests"):
         nxt = quests.current_task(dict(fresh).get("quest_step") or 0)
         for q in ev["quests"]:
@@ -139,6 +152,9 @@ async def scout_sweeper():
         try:
             await asyncio.sleep(5)
             for vk_id, x, y in await db.finish_scouts_due(int(time.time())):
+                # Птицы наносят локацию на карту дозора («Походы»).
+                lx, ly = (x // 10) * 10, (y // 10) * 10
+                await db.add_scouted_locations(vk_id, [(lx, ly)])
                 report = await build_scout_report(vk_id, x, y)
                 await notify(vk_id, report, kind="scout")
         except asyncio.CancelledError:
@@ -232,6 +248,8 @@ async def patrol_sweeper():
                 }
                 found = await _patrol_kurgans(vk_id, locations, x, y)
                 finds = await _patrol_finds(vk_id, locations)
+                # Патруль открывает тракты для дозора «Походов».
+                await db.add_scouted_locations(vk_id, list(locations))
                 msg = "🔍 Разведка завершена: найдено новых курганов: {}. Новые точки нанесены на карту.".format(found)
                 if finds:
                     msg += "\n🎁 Находки патруля:\n" + "\n".join("• " + f for f in finds)
@@ -615,7 +633,7 @@ async def _resolve_arch_rally(rally):
         lines.append("🔥 Победа! Орда отступила, понеся тяжёлые потери.")
     else:
         lines.append("💔 Поражение: рать дрогнула и отступила с потерями.")
-    lines.append("  Наши: {} · Орда: {}".format(report["power_a"], report["power_d"]))
+    lines.append("  Наши: {} · Орда: {}".format(ceil(report["power_a"]), ceil(report["power_d"])))
     if report["losses_a"]:
         lines.append("  ⚰ Потери: {}".format(", ".join(
             "{} -{}".format(UNIT_BY_CODE[c].title if UNIT_BY_CODE.get(c) else c, n)
@@ -847,7 +865,7 @@ async def _raid_tick():
         fresh = await db.apply_raid_result(vk_id, report)
         await notify(vk_id, raid_mod.format_raid(report, player["city_name"]))
         _v = "отбит" if report["won"] else "разграблен"
-        _res = "ватага {} против обороны {}".format(report["raid_power"], report["defense"])
+        _res = "ватага {} против обороны {}".format(ceil(report["raid_power"]), ceil(report["defense"]))
         _losts = report.get("losses") or {}
         if _losts:
             _res += "; потери: " + ", ".join(

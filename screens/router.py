@@ -194,6 +194,21 @@ async def handle_navigation_command(message, player, command):
             await send_science_menu(message, player)
         elif menu in ("army", "market", "estates", "tasks"):
             await show_main_menu(message, player)
+        elif menu == "heroes":
+            # «Дружина» открыта из раздела «Армия»: назад в Армию.
+            await send_army_menu(message, player)
+        elif menu == "bonuses":
+            # «Бонусы» открыты из «Меню»: назад в меню.
+            await message.answer("📋 Меню", keyboard=kb_menu())
+            await db.set_menu(player["vk_id"], "menu")
+        elif menu.startswith("hero:ransom:confirm:"):
+            # Подтверждение выкупа: назад к деталям витязя.
+            from screens.heroes import send_hero_detail
+            await send_hero_detail(message, player, menu.split(":", 3)[3])
+        elif menu.startswith("hero:ransom:"):
+            # Карточка павшего витязя (выкуп): назад к деталям витязя.
+            from screens.heroes import send_hero_detail
+            await send_hero_detail(message, player, menu.split(":", 2)[2])
         elif menu == "settings":
             # Настройки: назад на главный экран.
             await show_main_menu(message, player)
@@ -273,14 +288,6 @@ async def handle_navigation_command(message, player, command):
     if command in ("знамёна", "🏳 знамёна"):
         from screens.banners import send_banners_screen
         await send_banners_screen(message, player)
-        return True
-    if command in ("витязи", "⚔ витязи", "дружина", "⚔ дружина"):
-        from screens.heroes import send_heroes_screen
-        await send_heroes_screen(message, player)
-        return True
-    if command.startswith("витязь выкупить "):
-        from screens.heroes import handle_hero_ransom
-        await handle_hero_ransom(message, player, command[len("витязь выкупить "):].strip())
         return True
     if command == "братчина":
         await handle_clan(message, player, command)
@@ -572,6 +579,64 @@ async def route_message(message):
     if command in TOP_LEVEL_COMMANDS or command in MENU_ALIASES or command.startswith("⛏ ") or command in ("исследовать", "курганы"):
         if player and await handle_navigation_command(message, player, raw):
             return
+    # Витязи: список, детали, выкуп павших (кнопка в разделе «Армия»).
+    if command in ("витязи", "⚔ витязи", "дружина", "⚔ дружина"):
+        from screens.heroes import send_heroes_screen
+        await send_heroes_screen(message, player)
+        return
+    if command.startswith("витязь выкупить "):
+        from screens.heroes import handle_hero_ransom
+        await handle_hero_ransom(message, player, command[len("витязь выкупить "):].strip())
+        return
+    if command == "💫 выкупить (12 💠)":
+        # Кнопка в карточке павшего витязя — шаг подтверждения.
+        from screens.heroes import send_hero_ransom_confirm
+        await send_hero_ransom_confirm(message, player)
+        return
+    if command == "✅ да, выкупить":
+        # Подтверждение выкупа: списываем серебро и оживляем витязя.
+        from screens.heroes import do_hero_ransom_confirm
+        await do_hero_ransom_confirm(message, player)
+        return
+    if command.startswith("витязь "):
+        from screens.heroes import send_hero_detail
+        await send_hero_detail(message, player, command[len("витязь "):].strip())
+        return
+    if command.startswith("⚔ "):
+        # Инлайн-кнопка витязя на экране «Дружина»: «⚔ Хотен» и т.п.
+        from game.heroes import resolve_hero_code
+        code = resolve_hero_code(command[2:].strip())
+        if code:
+            from screens.heroes import send_hero_detail
+            await send_hero_detail(message, player, code)
+            return
+    if command in ("⚡ бонусы", "бонусы"):
+        # Кнопка «Меню»: все активные усиления игрока одним списком.
+        from screens.bonuses import send_bonuses_menu
+        await send_bonuses_menu(message, player)
+        return
+    if command in ("🧿 артефакты", "артефакты"):
+        # Инлайн-кнопка на главном экране: список артефактов и их эффекты.
+        from screens.artefacts import send_artefacts_menu
+        await send_artefacts_menu(message, player)
+        return
+    # «Походы»: дозор Гильдии разведчиков — чужие караваны и рати в пути.
+    if command in ("походы", "🗺 походы", "караваны", "🐎 караваны"):
+        from screens.hunts import send_hunts_screen
+        await send_hunts_screen(message, player)
+        return
+    if command.startswith("перехват "):
+        parts = command[len("перехват "):].split()
+        if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
+            count = int(parts[2]) if len(parts) >= 3 and parts[2].isdigit() else None
+            if count is not None and count <= 0:
+                await message.answer("Число конницы должно быть больше нуля.")
+                return
+            from screens.hunts import try_intercept
+            await try_intercept(message, player, parts[0], parts[1], count=count)
+        else:
+            await message.answer("Формат: «перехват X Y» (вся конница) или «перехват X Y N».")
+        return
     # Раздел исследований: «исследования <название группы>».
     if command.startswith("исследования "):
         key = command.split(" ", 1)[1]

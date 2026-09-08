@@ -1,4 +1,5 @@
 import random
+from math import ceil
 
 import db
 from game import worldmap
@@ -183,7 +184,7 @@ def format_raid(report: dict, city_name: str) -> str:
     else:
         lines = [
             f"🔥 «{city_name}» не устоял!",
-            f"  Ватага {report['raid_power']} смяла оборону {report['defense']}.",
+            f"  Ватага {ceil(report['raid_power'])} смяла оборону {ceil(report['defense'])}.",
         ]
         if losses:
             lines.append("  ⚰ Потери: " + _unit_list(losses, "−"))

@@ -98,6 +98,19 @@ HEROES = [
 HERO_BY_CODE = {h["code"]: h for h in HEROES}
 
 
+def resolve_hero_code(text: str):
+    """Принимает код витязя или его русское имя (полное или по первому слову)."""
+    key = (text or "").strip().lower()
+    if not key:
+        return None
+    if key in HERO_BY_CODE:
+        return key
+    for h in HEROES:
+        if key == h["title"].lower() or key == h["title"].split(" ", 1)[0].lower():
+            return h["code"]
+    return None
+
+
 def hero_goes(hero: dict, army: dict) -> bool:
     """Выходит ли витязь с этой ратью: его род в отряде в достаточной доле.
 

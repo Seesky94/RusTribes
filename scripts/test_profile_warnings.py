@@ -64,12 +64,19 @@ async def main():
     assert "Жалование не покрывается" not in text, text
     print("2. с мельницей и без армии предупреждений нет: OK")
 
-    # 3. Купленный свиток отображается в профиле.
+    # 3. Купленный свиток отображается в профиле, а приход растёт на +30%.
+    before = await profile_text(vb)
     await db.set_buff(vb, "harvest", int(time.time()) + 3600 * 5)
     text = await profile_text(vb)
     assert "📜 Свиток урожая" in text, text
     assert "Свитки: нет" not in text, text
-    print("3. активный свиток виден в профиле: OK")
+    import re
+    def grain_income(t):
+        m = re.search(r"🌾 Еда: [\d.]+ \(\+([\d.]+)", t)
+        return float(m.group(1)) if m else 0.0
+    inc_before, inc_after = grain_income(before), grain_income(text)
+    assert inc_after > inc_before * 1.25, (inc_before, inc_after)
+    print("3. активный свиток виден в профиле, приход +30% ({} → {}): OK".format(inc_before, inc_after))
 
     # 4. Без свитков — строка «нет».
     await reset(vb)

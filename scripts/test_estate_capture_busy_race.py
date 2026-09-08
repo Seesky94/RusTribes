@@ -53,7 +53,7 @@ async def main():
     msg_army = FakeMsg()
     await send_army_menu(msg_army, player)
     joined_army = "\n".join(msg_army.texts)
-    assert "В походах и экспедициях" in joined_army, joined_army
+    assert "В походах, экспедициях и гарнизонах" in joined_army, joined_army
     assert "Пехота ×50" in joined_army, joined_army
 
     # Второй отряд: ещё 50 пехоты. Дома 85 — значит уходит ПОЛНЫЕ 50,

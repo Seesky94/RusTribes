@@ -8,7 +8,7 @@ import config
 import db
 from game.units import UNIT_BY_CODE
 from screens.common import (
-    RES_TITLES, city_of, fmt_duration, kb_main, split_army_local,
+    RES_TITLES, city_of, fmt_army, fmt_duration, kb_main, split_army_local,
 )
 from screens.map import _menu_map_viewport
 from screens.expeditions import select_army
@@ -28,7 +28,8 @@ async def handle_estate_card(message, player, x, y):
     total_g = sum(sum(g.get("army", {}).values()) for g in garrisons)
     owner = estate.get("vk_id")
     guard_txt = "🛡 Охрана: дикая ватага ({} воинов)".format(total_g) if not owner else "🛡 Гарнизон: {} воинов".format(total_g)
-    lines = ["🏞 {} · уровень {}".format(typ.title, estate.get("tier", 1)), "📍 Координаты: ({}; {})".format(x, y), typ.desc, "💰 Доход: {} +{}/ч".format(RES_TITLES.get(typ.resource, typ.resource), estate_tier_income(typ, estate.get("tier", 1))), guard_txt]
+    # Уровень владения игроку не показываем — владения различают по добыче.
+    lines = ["🏞 {}".format(typ.title), "📍 Координаты: ({}; {})".format(x, y), typ.desc, "💰 Доход: {} +{}/ч".format(RES_TITLES.get(typ.resource, typ.resource), estate_tier_income(typ, estate.get("tier", 1))), guard_txt]
     if owner:
         lines.append("👑 Владелец: {}".format("ты" if int(owner) == int(player["vk_id"]) else "другой игрок"))
     else:
@@ -66,11 +67,24 @@ async def show_estate_capture_planner(message, player, x, y):
     garrisons = await db.get_garrisons_at(int(x), int(y))
     total_g = sum(sum(g.get("army", {}).values()) for g in garrisons)
     owner_txt = "никто" if not owner else "другой игрок"
+    # Доступное войско — то, что лежит в городе (в походах уже списано):
+    # игрок видит, что может отправить, и не «щупает» вслепую.
+    army = await db.get_army(player["vk_id"])
+    army_line = "⚔ Доступно войска: {}".format(fmt_army(army)) if any(army.values()) else "⚠ Доступного войска нет — всё в походах и гарнизонах."
     lines = [
-        "⚔ Захват владения — {} · ур.{}".format(typ.title, estate.get("tier", 1)),
+        "⚔ Захват владения — {}".format(typ.title),
         "📍 Координаты: ({}; {})".format(x, y),
         "💰 Доход: {} +{}/ч".format(RES_TITLES.get(typ.resource, typ.resource), estate_tier_income(typ, estate.get("tier", 1))),
         "🛡 Гарнизон: {} воинов · 👑 Владелец: {}".format(total_g, owner_txt),
+        army_line,
+    ]
+    if owner:
+        # Владение защищает только гарнизон — армия владельца в городе не
+        # участвует в обороне. Честная подсказка вместо старой «гарнизон 0»,
+        # за которой пряталась вся армия владельца.
+        lines.append("⚠ Владение защищает только гарнизон{}.".format(
+            " ({} воинов)".format(total_g) if total_g else " — армия владельца его не охраняет"))
+    lines += [
         "",
         "Выбери состав похода:",
         "• «владение захват {} {} пехота 10 обозники 2» — выбранный отряд".format(x, y),
@@ -139,15 +153,17 @@ async def handle_estate_capture(message, player, x, y, full=False, selected=None
             from game.units import UNIT_BY_CODE as _UBC
             busy_txt = ", ".join("{} ×{}".format(_UBC[c].title if _UBC.get(c) else c, n)
                                  for c, n in sorted(busy.items()) if n) or "нет"
-            await message.answer("Всё войско уже в походе. Дождись возвращения.\nВ походах сейчас: {}.".format(busy_txt))
+            await message.answer("Всё войско уже в походе. Дождись возвращения.\nВне города сейчас: {}.".format(busy_txt))
         else:
             await message.answer("В городе нет свободных боевых воинов для захвата — свободны только обозники.")
         return
     for slot, count in sent.items():
         await db.add_army(player["vk_id"], slot, -count)
     from game.worldmap import distance, travel_seconds
+    from game import scrolls as sc_mod
     dist = distance(player["map_x"], player["map_y"], x, y)
-    dur = travel_seconds(player["map_x"], player["map_y"], x, y, config.MARCH_BASE_ATTACK, config.MARCH_PER_DIST_ATTACK)
+    dur = travel_seconds(player["map_x"], player["map_y"], x, y, config.MARCH_BASE_ATTACK, config.MARCH_PER_DIST_ATTACK,
+                         speed_mult=await sc_mod.speed_mult(player["vk_id"]))
     try:
         m = await db.start_march(player["vk_id"], int(x), int(y), sent, int(time.time()) + dur, kind="estate_capture")
     except Exception:
@@ -226,8 +242,10 @@ async def handle_estate_garrison(message, player, x, y, full=False, selected=Non
     for slot, count in sent.items():
         await db.add_army(player["vk_id"], slot, -count)
     from game.worldmap import distance, travel_seconds
+    from game import scrolls as sc_mod
     dist = distance(player["map_x"], player["map_y"], x, y)
-    dur = travel_seconds(player["map_x"], player["map_y"], x, y, config.MARCH_BASE_REINFORCE, config.MARCH_PER_DIST_REINFORCE)
+    dur = travel_seconds(player["map_x"], player["map_y"], x, y, config.MARCH_BASE_REINFORCE, config.MARCH_PER_DIST_REINFORCE,
+                         speed_mult=await sc_mod.speed_mult(player["vk_id"]))
     try:
         m = await db.start_march(player["vk_id"], int(x), int(y), sent, int(time.time()) + dur, kind="estate_garrison")
     except Exception:
@@ -266,7 +284,7 @@ async def send_estates_menu(message, player):
         typ = TYPE_BY_CODE.get(e.get("type"))
         left = max(0, int((e.get("expires_at") or now) - now))
         garrison = sum(sum(g["army"].values()) for g in await db.get_garrisons_at(e["x"], e["y"]) if g["owner_vk_id"] == player["vk_id"])
-        lines.append("\n{}. {} · ур.{}".format(i, typ.title if typ else e.get("type"), e.get("tier", 1)))
+        lines.append("\n{}. {}".format(i, typ.title if typ else e.get("type")))
         lines.append("   📍 ({}, {}) · ⏳ {}".format(e.get("x"), e.get("y"), fmt_duration(left)))
         lines.append("   💰 {} +{}/ч · 🛡 Гарнизон: {}".format(RES_TITLES.get(typ.resource, typ.resource) if typ else "ресурс", estate_tier_income(typ, e.get("tier", 1)) if typ else 0, garrison))
     if not estates:

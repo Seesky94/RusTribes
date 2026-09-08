@@ -1178,16 +1178,19 @@ async def finish_scouts_due(now: int) -> list:
 
 
 async def start_march(vk_id: int, x: int, y: int, army: dict, ready_at: int,
-                      kind: str = "attack") -> dict:
+                      kind: str = "attack", target_kind: str = "",
+                      target_id: int = 0) -> dict:
     async with aiosqlite.connect(_path()) as db:
         cur = await db.execute(
-            "INSERT INTO marches (vk_id, x, y, army_json, ready_at, kind)"
-            " VALUES (?, ?, ?, ?, ?, ?)",
-            (vk_id, x, y, json.dumps(army), ready_at, kind),
+            "INSERT INTO marches (vk_id, x, y, army_json, ready_at, kind, created_at, target_kind, target_id)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (vk_id, x, y, json.dumps(army), ready_at, kind, int(time.time()),
+             target_kind, target_id),
         )
         await db.commit()
         return {"id": cur.lastrowid, "vk_id": vk_id, "x": x, "y": y,
-                "army": dict(army), "ready_at": ready_at, "kind": kind}
+                "army": dict(army), "ready_at": ready_at, "kind": kind,
+                "target_kind": target_kind, "target_id": target_id}
 
 
 async def schedule_return(vk_id: int, x: int, y: int, army: dict, ready_at: int) -> None:
@@ -1337,15 +1340,43 @@ async def get_army_in_marches(vk_id: int) -> dict:
 
 
 async def get_army_busy(vk_id: int) -> dict:
-    """Войско, уже ушедшее в походы и экспедиции (занято)."""
-    import json as _json
+    """Войско вне города: походы, экспедиции, гарнизоны, осады, караваны.
+
+    Нужно для экрана «Армия» и диагностики — чтобы игрок видел всех своих
+    воинов, а не только тех, кто дома. Не участвует в подсчёте свободного
+    войска для новых походов (оно считается по armies города).
+    """
     total = await get_army_in_marches(vk_id)
     for exp in await get_expeditions(vk_id):
-        army = exp.get("army")
-        if army is None and exp.get("army_json"):
-            army = _json.loads(exp["army_json"])
+        army = exp.get("army") or exp.get("army_json")
+        if isinstance(army, str):
+            import json as _json
+            army = _json.loads(army)
         for slot, count in (army or {}).items():
             total[slot] = total.get(slot, 0) + count
+    # Гарнизоны владений — войско стоит вне города и не видно на экране
+    # «Армия»: игроки считали его «пропавшим».
+    for g in await get_own_garrisons(vk_id):
+        for slot, count in (g.get("army") or {}).items():
+            total[slot] = total.get(slot, 0) + count
+    # Рать, ведущая осаду чужого города.
+    async with aiosqlite.connect(_path()) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "SELECT army_json FROM sieges WHERE attacker_vk_id = ? AND status = 'active'", (vk_id,)
+        )
+        for r in await cur.fetchall():
+            army = json.loads(r["army_json"])
+            for slot, count in (army or {}).items():
+                total[slot] = total.get(slot, 0) + count
+    # Караваны (покупка с рынка, дань) — обоз и охрана в пути.
+    async with aiosqlite.connect(_path()) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute("SELECT army_json FROM transfers WHERE vk_from = ?", (vk_id,))
+        for r in await cur.fetchall():
+            army = json.loads(r["army_json"] or "{}")
+            for slot, count in (army or {}).items():
+                total[slot] = total.get(slot, 0) + count
     return total
 
 
@@ -1360,7 +1391,7 @@ async def finish_marches_due(now: int) -> list:
     async with aiosqlite.connect(_path()) as db:
         db.row_factory = aiosqlite.Row
         cur = await db.execute(
-            "DELETE FROM marches WHERE ready_at <= ? RETURNING id, vk_id, x, y, army_json, kind", (now,)
+            "DELETE FROM marches WHERE ready_at <= ? RETURNING id, vk_id, x, y, army_json, kind, created_at, target_kind, target_id", (now,)
         )
         for r in await cur.fetchall():
             out.append({
@@ -1370,6 +1401,9 @@ async def finish_marches_due(now: int) -> list:
                 "y": r["y"],
                 "army": json.loads(r["army_json"]),
                 "kind": r["kind"] if "kind" in r.keys() else "attack",
+                "created_at": r["created_at"] if "created_at" in r.keys() else 0,
+                "target_kind": r["target_kind"] if "target_kind" in r.keys() else "",
+                "target_id": r["target_id"] if "target_id" in r.keys() else 0,
             })
         await db.commit()
     return out
@@ -1458,6 +1492,146 @@ async def finish_transfers_due(now: int) -> list:
         } for r in rows]
         await db.commit()
     return out
+
+
+async def scouted_locations(vk_id: int) -> list:
+    """Разведанные локации 10×10 игрока: [(lx, ly), …]."""
+    out = []
+    async with aiosqlite.connect(_path()) as db:
+        cur = await db.execute(
+            "SELECT lx, ly FROM scouted_locations WHERE vk_id = ? ORDER BY discovered_at DESC",
+            (vk_id,),
+        )
+        for r in await cur.fetchall():
+            out.append((r[0], r[1]))
+    return out
+
+
+async def add_scouted_locations(vk_id: int, points: list, max_count: int = 120) -> None:
+    """Записывает локации 10×10 как разведанные (карта для «Походов»).
+
+    Старые записи сверх лимита срезаются — карта не растёт бесконечно.
+    """
+    import time as _t
+    if not points:
+        return
+    now = int(_t.time())
+    async with aiosqlite.connect(_path()) as db:
+        for lx, ly in points:
+            await db.execute(
+                "INSERT INTO scouted_locations (vk_id, lx, ly, discovered_at) VALUES (?, ?, ?, ?) "
+                "ON CONFLICT(vk_id, lx, ly) DO UPDATE SET discovered_at = excluded.discovered_at",
+                (vk_id, int(lx), int(ly), now),
+            )
+        cur = await db.execute(
+            "SELECT COUNT(*) FROM scouted_locations WHERE vk_id = ?", (vk_id,))
+        total = (await cur.fetchone())[0]
+        if total > max_count:
+            await db.execute(
+                "DELETE FROM scouted_locations WHERE vk_id = ? AND discovered_at IN "
+                "(SELECT discovered_at FROM scouted_locations WHERE vk_id = ? "
+                " ORDER BY discovered_at ASC LIMIT ?)",
+                (vk_id, vk_id, total - max_count),
+            )
+        await db.commit()
+
+
+async def get_active_marches(now: int = 0) -> list:
+    """Все марши игроков, ещё в пути: [{id, vk_id, x, y, army, ready_at,
+    created_at, kind, target_kind, target_id}]."""
+    import time as _t
+    if not now:
+        now = int(_t.time())
+    out = []
+    async with aiosqlite.connect(_path()) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "SELECT * FROM marches WHERE ready_at > ? ORDER BY ready_at", (now,))
+        for r in await cur.fetchall():
+            out.append({
+                "id": r["id"],
+                "vk_id": r["vk_id"],
+                "x": r["x"],
+                "y": r["y"],
+                "army": json.loads(r["army_json"] or "{}"),
+                "ready_at": r["ready_at"],
+                "created_at": r["created_at"] if "created_at" in r.keys() else 0,
+                "kind": r["kind"],
+                "target_kind": r["target_kind"] if "target_kind" in r.keys() else "",
+                "target_id": r["target_id"] if "target_id" in r.keys() else 0,
+            })
+    return out
+
+
+async def get_march_by_id(mid: int):
+    """Активный марш по id или None (армия уже распарсена)."""
+    import time as _t
+    async with aiosqlite.connect(_path()) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "SELECT * FROM marches WHERE id = ? AND ready_at > ?", (mid, int(_t.time())))
+        r = await cur.fetchone()
+        if not r:
+            return None
+        d = dict(r)
+        d["army"] = json.loads(d.get("army_json") or "{}")
+        return d
+
+
+async def delete_march_by_id(mid: int) -> bool:
+    """Отменяет марш (вражеская рать разбита в поле)."""
+    async with aiosqlite.connect(_path()) as db:
+        cur = await db.execute("DELETE FROM marches WHERE id = ?", (mid,))
+        await db.commit()
+        return cur.rowcount > 0
+
+
+async def get_active_transfers(now: int = 0) -> list:
+    """Все караваны, ещё не доставленные: [{id, vk_from, x, y, res, ready_at,
+    created_at, kind, army}] — для списка «караваны» и перехвата."""
+    import time as _t
+    if not now:
+        now = int(_t.time())
+    out = []
+    async with aiosqlite.connect(_path()) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "SELECT * FROM transfers WHERE ready_at > ? ORDER BY ready_at", (now,)
+        )
+        for r in await cur.fetchall():
+            out.append({
+                "id": r["id"],
+                "vk_from": r["vk_from"],
+                "x": r["x"],
+                "y": r["y"],
+                "res": json.loads(r["res_json"]),
+                "ready_at": r["ready_at"],
+                "created_at": r["created_at"] if "created_at" in r.keys() else 0,
+                "kind": r["kind"] if "kind" in r.keys() else "transfer",
+                "army": json.loads(r["army_json"] if "army_json" in r.keys() else "{}"),
+            })
+    return out
+
+
+async def remove_transfer(tid: int) -> bool:
+    """Удаляет караван (разграблен). Возвращает True, если он ещё был в пути."""
+    async with aiosqlite.connect(_path()) as db:
+        cur = await db.execute("DELETE FROM transfers WHERE id = ? AND ready_at > ?",
+                               (tid, int(time.time())))
+        await db.commit()
+        return cur.rowcount > 0
+
+
+async def count_recent_intercepts(vk_id: int, window_sec: int = 24 * 3600) -> int:
+    """Сколько перехватов игрок отправил за последние сутки."""
+    async with aiosqlite.connect(_path()) as db:
+        cur = await db.execute(
+            "SELECT COUNT(*) FROM marches WHERE vk_id = ? AND kind = 'intercept' "
+            "AND created_at >= ?",
+            (vk_id, int(time.time()) - window_sec),
+        )
+        row = await cur.fetchone()
+        return row[0] or 0
 
 
 async def create_clan(leader_vk_id: int, name: str) -> int:
@@ -1932,6 +2106,19 @@ async def get_clan_by_name_ci(name: str):
         if (r["name"] or "").lower() == name:
             return r
     return None
+
+
+async def get_clan_wars(clan_id: int) -> list:
+    """Братчины, с которыми у клана объявлена война (для экрана «Бонусы»)."""
+    async with aiosqlite.connect(_path()) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "SELECT c.id, c.name FROM clan_diplomacy d JOIN clans c ON "
+            "c.id = CASE WHEN d.clan_a = ? THEN d.clan_b ELSE d.clan_a END "
+            "WHERE (d.clan_a = ? OR d.clan_b = ?) AND d.kind = 'war'",
+            (clan_id, clan_id, clan_id),
+        )
+        return [dict(r) for r in await cur.fetchall()]
 
 
 async def get_diplomacy(clan_a: int, clan_b: int):

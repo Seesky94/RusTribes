@@ -1,5 +1,6 @@
 import random
 from dataclasses import dataclass, field
+from math import ceil
 
 from game.units import UNIT_BY_CODE, ru_name
 
@@ -1405,14 +1406,14 @@ def format_for_attacker(report: dict, city_name: str, owner: str) -> str:
     # Город без защитников: победа без боя — без расстановки, начала боя и потерь.
     if _is_undefended(report):
         verdict = _pick_seq(*[s.format(city_name) for s in _TAKE_NO_BATTLE_A])
-        lines = [verdict, f"Наши силы: {round(report['power_a'])} | Оборона: нет защитников"]
+        lines = [verdict, f"Наши силы: {ceil(report['power_a'])} | Оборона: нет защитников"]
         if report.get("army_a_total"):
             lines.append("⚔ Рать: {} воинов вошло в город целым строем.".format(report["army_a_total"]))
         if report.get("loot"):
             lines.append("📦 Добыча: " + ", ".join(f"{RES_NAMES.get(r, r)} +{v}" for r, v in report["loot"].items()))
         return "\n".join(lines)
     verdict = f"⚔ Городище «{city_name}» ({owner}) взято приступом!" if report["won"] else f"🛡 Поход на «{city_name}» завершился неудачей."
-    lines = [verdict, f"Наши силы: {round(report['power_a'])} | Оборона: {round(report['power_d'])}"]
+    lines = [verdict, f"Наши силы: {ceil(report['power_a'])} | Оборона: {ceil(report['power_d'])}"]
     lines.append(_scene_line(True))
     lines += _header_lines(report, True)
     lines.extend(_battle_lines(report, True))
@@ -1459,14 +1460,14 @@ def format_for_defender(report: dict, city_name: str) -> str:
     # Город без защитников: враг вошёл без боя — короткое известие о сдаче.
     if _is_undefended(report):
         verdict = _pick_seq(*[s.format(city_name) for s in _TAKE_NO_BATTLE_D])
-        lines = [verdict, f"Наша оборона: нет защитников | Враг: {round(report['power_a'])}"]
+        lines = [verdict, f"Наша оборона: нет защитников | Враг: {ceil(report['power_a'])}"]
         if report.get("army_a_total"):
             lines.append("⚔ Рать неприятеля: {} воинов вошло в город.".format(report["army_a_total"]))
         if report.get("loot"):
             lines.append("📦 Потеряно: " + ", ".join(f"{RES_NAMES.get(r, r)} −{v}" for r, v in report["loot"].items()))
         return "\n".join(lines)
     lines = [f"🛡 Защита городища «{city_name}» завершена.",
-             f"Наша оборона: {round(report['power_d'])} | Враг: {round(report['power_a'])}"]
+             f"Наша оборона: {ceil(report['power_d'])} | Враг: {ceil(report['power_a'])}"]
     lines.append(_scene_line(False))
     lines += _header_lines(report, False)
     lines.extend(_battle_lines(report, False))

@@ -69,8 +69,16 @@ async def artefact_prod_mult(vk_id: int) -> float:
 
 
 def production_per_hour(
-    levels: dict, nation: str, learned: set | None = None, artefact_mult: float = 1.0
+    levels: dict, nation: str, learned: set | None = None, artefact_mult: float = 1.0,
+    scroll_mult: float = 1.0, banner_mult: float = 1.0,
+    biome_y: int | None = None, estates: dict | None = None,
 ) -> dict:
+    """Почасовой приход в точности как его начисляет тик.
+
+    Считает здания, еду населения и владения, умножая на науки, артефакты,
+    свитки, знамёна, сезон и биом — чтобы экран профиля не расходился
+    с тем, что реально капает в казну.
+    """
     learned = learned or set()
     out = {}
     for code, data in levels.items():
@@ -79,15 +87,26 @@ def production_per_hour(
         if p > 0:
             p *= prod_multiplier(b.prod_resource, learned)
             p *= artefact_mult
+            p *= scroll_mult
+            p *= banner_mult
             p *= resource_multiplier(b.prod_resource)
+            if biome_y is not None:
+                p *= biome_bonus(b.prod_resource, biome_y)
             out[b.prod_resource] = round(out.get(b.prod_resource, 0) + p, 1)
     # Население выращивает зерно сами (пропитание армии), Мельница усиливает.
     pf = pop_food_per_hour(levels)
     if pf > 0:
-        out["grain"] = round(out.get("grain", 0) + pf
-                              * prod_multiplier("grain", learned)
-                              * artefact_mult
-                              * resource_multiplier("grain"), 1)
+        m = (prod_multiplier("grain", learned) * artefact_mult * scroll_mult
+             * banner_mult * resource_multiplier("grain"))
+        if biome_y is not None:
+            m *= biome_bonus("grain", biome_y)
+        out["grain"] = round(out.get("grain", 0) + pf * m, 1)
+    for r, per_hour in (estates or {}).items():
+        m = (prod_multiplier(r, learned) * artefact_mult * scroll_mult
+             * banner_mult * resource_multiplier(r))
+        if biome_y is not None:
+            m *= biome_bonus(r, biome_y)
+        out[r] = round(out.get(r, 0) + per_hour * m, 1)
     return out
 
 
@@ -179,9 +198,9 @@ async def collect(player):
                 gain *= biome_bonus(r, player["map_y"] or 100)
                 res[r] = min(res[r] + gain, cap)
             elif r == "silver":
-                # Варницы: серебро копится без потолка амбаров,
-                # знамёна на добычу усиливают и его.
-                res[r] = res.get(r, 0) + gain * beff["production"]
+                # Варницы: серебро копится без потолка амбаров;
+                # «Свиток урожая» (+30% ко всей добыче) усиливает и его.
+                res[r] = res.get(r, 0) + gain * smult * beff["production"]
 
         pop_gold = (
             tax_gold_per_hour(levels, player["population_debt"] or 0)

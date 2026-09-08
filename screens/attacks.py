@@ -12,7 +12,7 @@ from game.nations import NATIONS
 from game.buildings import spy_speed_mult
 from game.units import UNIT_BY_CODE
 from game.messaging import notify
-from screens.common import _as_dict, fmt_duration, ru_name, split_army_local
+from screens.common import _as_dict, fmt_army, fmt_duration, ru_name, split_army_local
 from screens.map import _menu_map_viewport
 from screens.expeditions import select_army
 from screens.camp import show_camp_card
@@ -66,12 +66,16 @@ async def try_attack(message, player, x, y, requested=None, march_kind="attack",
     if not sent:
         busy_txt = ", ".join("{} ×{}".format(UNIT_BY_CODE[c].title if UNIT_BY_CODE.get(c) else c, n)
                                for c, n in sorted(busy.items()) if n) or "нет"
-        await message.answer("Всё войско уже в походе. Дождись возвращения.\nВ походах сейчас: {}.".format(busy_txt))
+        await message.answer("Всё войско уже в походе. Дождись возвращения.\nВне города сейчас: {}.".format(busy_txt))
         return
     for slot, cnt in sent.items():
         await db.add_army(player["vk_id"], slot, -cnt)
     dist = worldmap.distance(player["map_x"], player["map_y"], target["map_x"], target["map_y"])
-    dur = worldmap.travel_seconds(player["map_x"], player["map_y"], target["map_x"], target["map_y"], config.MARCH_BASE_ATTACK, config.MARCH_PER_DIST_ATTACK)
+    # «Свиток быстрых ног» ускоряет и боевые марши, а не только разведку.
+    from game import scrolls as sc_mod
+    dur = worldmap.travel_seconds(player["map_x"], player["map_y"], target["map_x"], target["map_y"],
+                                  config.MARCH_BASE_ATTACK, config.MARCH_PER_DIST_ATTACK,
+                                  speed_mult=await sc_mod.speed_mult(player["vk_id"]))
     try:
         m = await db.start_march(player["vk_id"], target["map_x"], target["map_y"], sent, int(time.time()) + dur, kind=march_kind)
     except Exception:
@@ -111,8 +115,10 @@ async def try_sortie(message, player, x, y, requested=None, full=False):
         return
     for slot, cnt in sent.items():
         await db.add_army(player["vk_id"], slot, -cnt)
+    from game import scrolls as sc_mod
     dur = 120 + worldmap.travel_seconds(player["map_x"], player["map_y"], int(x), int(y),
-                                        config.MARCH_BASE_ATTACK, config.MARCH_PER_DIST_ATTACK)
+                                        config.MARCH_BASE_ATTACK, config.MARCH_PER_DIST_ATTACK,
+                                        speed_mult=await sc_mod.speed_mult(player["vk_id"]))
     try:
         m = await db.start_march(player["vk_id"], int(x), int(y), sent, int(time.time()) + dur, kind="sortie")
     except Exception:
@@ -146,8 +152,10 @@ async def try_relief(message, player, x, y, requested=None, full=False):
         return
     for slot, cnt in sent.items():
         await db.add_army(player["vk_id"], slot, -cnt)
+    from game import scrolls as sc_mod
     dur = 120 + worldmap.travel_seconds(player["map_x"], player["map_y"], int(x), int(y),
-                                        config.MARCH_BASE_ATTACK, config.MARCH_PER_DIST_ATTACK)
+                                        config.MARCH_BASE_ATTACK, config.MARCH_PER_DIST_ATTACK,
+                                        speed_mult=await sc_mod.speed_mult(player["vk_id"]))
     try:
         m = await db.start_march(player["vk_id"], int(x), int(y), sent, int(time.time()) + dur, kind="relief")
     except Exception:
@@ -267,15 +275,18 @@ async def show_attack_planner(message, player, x, y):
         war_hint = "\n🤝 Это союзная братчина — атака запрещена!"
     elif rel == "war":
         war_hint = "\n🔥 Война с братчиной: сила атаки ×{}".format(config.WAR_ATTACK_BONUS)
+    army = await db.get_army(player["vk_id"])
+    army_line = "⚔ Доступно войска: {}".format(fmt_army(army)) if any(army.values()) else "⚠ Доступного войска нет — всё в походах и гарнизонах."
     text = (
         "⚔ Цель: «{}» ({},{}){}\n"
+        "{}\n"
         "Выбери вид похода:\n"
         "• ⚔ Поход — обычная атака (20% добычи)\n"
         "• 💰 Грабёж — до 50% казны, не чаще 2 раз в день\n"
         "• ⛓ Захват рабов — до 30% жителей в полон (золото по возвращении)\n"
         "📦 Добычу увозит обоз: без обозников унесёшь лишь ~350 единиц, каждый обозник +120.\n"
         "После выбора вида укажешь состав: «поход {} {} пехота 10 обозники 2» или всей армией."
-    ).format(target["city_name"], x, y, war_hint, x, y)
+    ).format(target["city_name"], x, y, war_hint, army_line, x, y)
     kb = Keyboard()
     kb.row().add(Text("⚔ Поход {} {}".format(x, y)))
     kb.row().add(Text("💰 Грабёж {} {}".format(x, y)))
@@ -293,12 +304,14 @@ async def show_attack_compose(message, player, x, y, kind):
         await message.answer("Там глушь — некого атаковать.")
         return
     emoji, title, cmd = KIND_LABELS.get(kind, KIND_LABELS["attack"])
+    army = await db.get_army(player["vk_id"])
+    army_line = "⚔ Доступно войска: {}".format(fmt_army(army)) if any(army.values()) else "⚠ Доступного войска нет — всё в походах и гарнизонах."
     kb = Keyboard()
     kb.row().add(Text("{} {} всей армией {} {}".format(emoji, cmd.capitalize(), x, y)))
     kb.row().add(Text("Назад"))
     await message.answer(
-        "{} {} «{}» ({},{})\n\nСостав текстом:\n«{} {} {} пехота 10 обозники 2»\nили кнопкой «всей армией».".format(
-            emoji, title, target["city_name"], x, y, cmd, x, y),
+        "{} {} «{}» ({},{})\n{}\n\nСостав текстом:\n«{} {} {} пехота 10 обозники 2»\nили кнопкой «всей армией».".format(
+            emoji, title, target["city_name"], x, y, army_line, cmd, x, y),
         keyboard=kb.get_json())
     vp = _menu_map_viewport(player)
     await db.set_menu(player["vk_id"], "attackcompose:{}:{}:{}{}".format(x, y, kind, ":map={}:{}".format(*vp) if vp else ""))
@@ -309,12 +322,14 @@ async def show_reinforce_compose(message, player, x, y):
     if not target:
         await message.answer("Там никого нет.")
         return
+    army = await db.get_army(player["vk_id"])
+    army_line = "⚔ Доступно войска: {}".format(fmt_army(army)) if any(army.values()) else "⚠ Доступного войска нет — всё в походах и гарнизонах."
     kb = Keyboard()
     kb.row().add(Text("🛡 Подмога всей армией {} {}".format(x, y)))
     kb.row().add(Text("Назад"))
     await message.answer(
-        "🛡 Подмога «{}» ({},{})\nСостав: «подмога {} {} пехота 10 обозники 2»\nили всей армией:".format(
-            target["city_name"], x, y, x, y),
+        "🛡 Подмога «{}» ({},{})\n{}\nСостав: «подмога {} {} пехота 10 обозники 2»\nили всей армией:".format(
+            target["city_name"], x, y, army_line, x, y),
         keyboard=kb.get_json())
     vp = _menu_map_viewport(player)
     await db.set_menu(player["vk_id"], "reinforce:{}:{}{}".format(x, y, ":map={}:{}".format(*vp) if vp else ""))

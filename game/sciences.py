@@ -43,12 +43,14 @@ SCIENCES = [
     Science("skotovodstvo", "Скотоводство", "+50% к восстановлению населения",
             75, {}, 10800, "hozyaystvo"),
     # --- 📜 Знания ---
-    Science("pismennost", "Письменность", "+30% очков науки",
+    # Ступени ветки: каждая следующая дороже и заметно сильнее предыдущей.
+    # (Суммарный эффект всех трёх — +110% — не изменился.)
+    Science("pismennost", "Письменность", "+25% очков науки",
             85, {}, 12600, "znaniya"),
+    Science("letopisanie", "Летописание", "+35% очков науки",
+            100, {}, 14400, "znaniya"),
     Science("knizhnica", "Книжная изба", "+50% очков науки",
             120, {}, 16200, "znaniya"),
-    Science("letopisanie", "Летописание", "+25% очков науки",
-            100, {}, 14400, "znaniya"),
     # --- ⚔️ Ратное дело ---
     Science("ratnoe", "Ратное дело", "+10% атака войска",
             80, {}, 10800, "ratnoe"),
@@ -141,11 +143,11 @@ def march_multiplier(learned: set) -> float:
 def science_rate_multiplier(learned: set) -> float:
     mult = 1.0
     if "pismennost" in learned:
-        mult += 0.30
+        mult += 0.25
+    if "letopisanie" in learned:
+        mult += 0.35
     if "knizhnica" in learned:
         mult += 0.50
-    if "letopisanie" in learned:
-        mult += 0.25
     return mult
 
 

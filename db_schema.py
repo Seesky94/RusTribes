@@ -151,7 +151,10 @@ CREATE TABLE IF NOT EXISTS marches (
     y INTEGER NOT NULL,
     army_json TEXT NOT NULL,
     ready_at INTEGER NOT NULL,
-    kind TEXT NOT NULL DEFAULT 'attack'
+    kind TEXT NOT NULL DEFAULT 'attack',
+    created_at INTEGER NOT NULL DEFAULT 0,
+    target_kind TEXT NOT NULL DEFAULT '',
+    target_id INTEGER NOT NULL DEFAULT 0
 );
 """
 
@@ -418,6 +421,19 @@ CREATE TABLE IF NOT EXISTS discoveries (
     tier INTEGER NOT NULL,
     found_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+
+"""
+
+# Разведанные локации 10×10: тракты, по которым игрок видит чужие
+# караваны и войска («Походы» на карте). Пополняются патрулём и птицами.
+_CREATE_SCOUTED = """
+CREATE TABLE IF NOT EXISTS scouted_locations (
+    vk_id INTEGER NOT NULL,
+    lx INTEGER NOT NULL,
+    ly INTEGER NOT NULL,
+    discovered_at INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (vk_id, lx, ly)
+);
 """
 
 
@@ -461,6 +477,7 @@ async def init_db() -> None:
         await db.execute(_CREATE_TREASURY_LOG)
         await db.execute(_CREATE_PATROLS)
         await db.execute(_CREATE_DISCOVERIES)
+        await db.execute(_CREATE_SCOUTED)
         await db.execute(_CREATE_MARKET_ORDERS)
         await db.execute(_CREATE_RAID_LOG)
         await db.execute(_CREATE_CAMPS)
@@ -563,6 +580,16 @@ async def init_db() -> None:
             await db.execute("ALTER TABLE transfers ADD COLUMN kind TEXT NOT NULL DEFAULT 'transfer'")
         if trcols and "army_json" not in trcols:
             await db.execute("ALTER TABLE transfers ADD COLUMN army_json TEXT NOT NULL DEFAULT '{}'")
+        cur = await db.execute("PRAGMA table_info(marches)")
+        mcols = {row[1] for row in await cur.fetchall()}
+        if mcols and "created_at" not in mcols:
+            await db.execute("ALTER TABLE marches ADD COLUMN created_at INTEGER NOT NULL DEFAULT 0")
+            # Старым маршам (перехватам и атакам) проставим примерное время старта,
+            # чтобы суточный лимит перехватов считался честно.
+            await db.execute("UPDATE marches SET created_at = ready_at - 1800 WHERE created_at = 0")
+        if mcols and "target_kind" not in mcols:
+            await db.execute("ALTER TABLE marches ADD COLUMN target_kind TEXT NOT NULL DEFAULT ''")
+            await db.execute("ALTER TABLE marches ADD COLUMN target_id INTEGER NOT NULL DEFAULT 0")
         cur = await db.execute("PRAGMA table_info(clans)")
         ccols = {row[1] for row in await cur.fetchall()}
         cur = await db.execute("PRAGMA table_info(clan_members)")

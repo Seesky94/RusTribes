@@ -117,6 +117,9 @@ async def send_tasks_menu(message, player):
         lines.append("🐎 Караван: {} → ({},{}) — {}".format(
             res_txt, caravan.get("x", "?"), caravan.get("y", "?"),
             fmt_duration(max(0, caravan.get("ready_at", now) - now))))
+    # Разбой на тракте: чужие караваны видны по команде «караваны».
+    if await db.get_active_transfers(int(time.time())):
+        lines.append("🐎 По трактам идут чужие караваны — «караваны»: выследи и перехвати.")
 
     if len(lines) == 1:
         lines.append("Свободно: долгих дел нет.")

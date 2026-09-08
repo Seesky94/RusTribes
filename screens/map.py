@@ -1,6 +1,7 @@
 """Экраны карты, курганов и навигация «назад» по карте."""
 
 import time
+from math import ceil
 
 from vkbottle import Keyboard, Text
 
@@ -48,7 +49,7 @@ def kb_map_keyboard(foreign, kurgans, estates, camps=None, show_archkurgan=False
     kb = Keyboard()
     kb.row().add(Text("⬅")).add(Text("⬆")).add(Text("➡"))
     kb.row().add(Text("⬇")).add(Text("🏠 домой"))
-    kb.row().add(Text("🔍 Исследовать")).add(Text("⛏ Курганы"))
+    kb.row().add(Text("🔍 Исследовать")).add(Text("⛏ Курганы")).add(Text("🗺 Походы"))
     if show_archkurgan:
         kb.row().add(Text("💀 Архикурган"))
     for row in foreign or []:
@@ -59,7 +60,8 @@ def kb_map_keyboard(foreign, kurgans, estates, camps=None, show_archkurgan=False
     for row in estates or []:
         from game.estates import TYPE_BY_CODE
         typ = TYPE_BY_CODE.get(row.get("type"))
-        kb.row().add(Text("🏞 {} ур.{} {} {}".format(typ.title if typ else "Владение", row.get("tier", 1), row["x"], row["y"])))
+        # Уровень владения игрокам не показываем — их отличает только добыча.
+        kb.row().add(Text("🏞 {} {} {}".format(typ.title if typ else "Владение", row["x"], row["y"])))
     for row in camps or []:
         kb.row().add(Text("🔥 Лагерь {} {}".format(row["x"], row["y"])))
     kb.row().add(Text("Назад"))
@@ -95,13 +97,13 @@ async def send_kurgans_menu(message, player):
     lines = ["⛏ Курганы — разведано: {}".format(len(discoveries))]
     for i, d in enumerate(discoveries, 1):
         tier = next((t for t in TIERS if t.tier == d["tier"]), TIERS[0])
-        lines.append("{}. {} ур.{} ({}, {})".format(i, tier.title, d["tier"], d["x"], d["y"]))
+        lines.append("{}. {} ({}, {})".format(i, tier.title, d["x"], d["y"]))
     keyboard = Keyboard()
     # VK ограничивает клавиатуру 10 строками; список остаётся компактным,
     # а полный доступ к точке сохраняется через «курган X Y».
     for index, d in enumerate(discoveries[:7], 1):
         tier = next((t for t in TIERS if t.tier == d["tier"]), TIERS[0])
-        keyboard.row().add(Text("{} ⛏ {} ур.{} ({};{})".format(index, tier.title, d["tier"], d["x"], d["y"])))
+        keyboard.row().add(Text("{} ⛏ {} ({};{})".format(index, tier.title, d["x"], d["y"])))
     keyboard.row().add(Text("🔍 Исследовать")).add(Text("Назад"))
     await message.answer("\n".join(lines) if discoveries else "Пока курганы не найдены. Нажми «Исследовать» на карте.", keyboard=keyboard.get_json())
     # Сохраняем кадр карты, из которого открыт список, чтобы «Назад» вернул
@@ -332,7 +334,7 @@ async def try_archkurgan_attack(message, player):
         lines.append("🔥 Победа! Орда отступила, понеся тяжёлые потери.")
     else:
         lines.append("💔 Поражение: рать дрогнула и отступила с потерями.")
-    lines.append("  Наши: {} · Орда: {}".format(report["power_a"], report["power_d"]))
+    lines.append("  Наши: {} · Орда: {}".format(ceil(report["power_a"]), ceil(report["power_d"])))
     if report["losses_a"]:
         lines.append("  ⚰ Наши потери: {}".format(", ".join(
             "{} -{}".format(UNIT_BY_CODE[c].title if UNIT_BY_CODE.get(c) else c, n)

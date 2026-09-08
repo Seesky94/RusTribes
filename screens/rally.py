@@ -124,9 +124,11 @@ async def create_rally_cmd(message, player, clan, x, y):
     if not chosen:
         await message.answer("Сначала найми боевых воинов — собирать сбор нечем.")
         return
+    from game import scrolls as sc_mod
     dur = 120 + worldmap.travel_seconds(
         player["map_x"], player["map_y"], x, y,
-        config.MARCH_BASE_ATTACK, config.MARCH_PER_DIST_ATTACK)
+        config.MARCH_BASE_ATTACK, config.MARCH_PER_DIST_ATTACK,
+        speed_mult=await sc_mod.speed_mult(player["vk_id"]))
     for code, count in chosen.items():
         await db.add_army(player["vk_id"], code, -count)
     await db.create_rally(clan["id"], player["vk_id"], x, y, int(time.time()) + dur, chosen)

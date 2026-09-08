@@ -36,16 +36,33 @@ async def send_profile(message, player):
         "──────────────────────",
         "💰 Казна + Приход + Расход",
     ]
-    income = tick.production_per_hour(levels, player["nation"], learned)
+    # Тот же расчёт, что и в тике: науки, артефакты, свитки, знамёна, сезон,
+    # биом и владения — чтобы приход на экране совпадал с реальной добычей.
+    from game import scrolls as sc_mod
+    from game.banners import banner_effects as _banner_eff
+    from game.estates import estate_income
+    beff = _banner_eff(await db.get_banners(player["vk_id"]))
+    amult = await tick.artefact_prod_mult(player["vk_id"])
+    smult = await sc_mod.harvest_mult(player["vk_id"])
+    map_y = player.get("map_y") or 100
+    income = tick.production_per_hour(
+        levels, player["nation"], learned,
+        artefact_mult=amult, scroll_mult=smult, banner_mult=beff["production"],
+        biome_y=map_y, estates=estate_income(await db.get_estates(player["vk_id"])))
     expense = tick.upkeep_per_hour(army)
     for res in RES_ORDER:
         inc = income.get(res, 0)
         out = expense.get(res, 0)
         suffix = " ({})/ч".format(" ".join(filter(None, ["+{}".format(round(inc, 1)) if inc else "", "−{}".format(round(out, 1)) if out else ""]))) if inc or out else ""
         lines.append("{} {}: {}{}".format(EMOJI.get(res, "•"), RES_TITLES[res], player.get(res, 0), suffix))
-    science_rate = tick.science_per_hour(levels, learned)
+    science_rate = tick.science_per_hour(levels, learned) * beff["science"]
     lines.append("🧠 Наука: {} (+{}/ч)".format(round(player.get("science_points", 0) or 0, 1), round(science_rate, 2)))
-    lines.append("💰 Налог: +{}/ч".format(round(tick.tax_gold_per_hour(levels, player.get("population_debt", 0) or 0), 1)))
+    tax_show = tick.tax_gold_per_hour(levels, player.get("population_debt", 0) or 0)
+    if tax_show > 0:
+        tax_show *= (tick.prod_multiplier("gold", learned) * amult * smult
+                     * beff["production"] * tick.resource_multiplier("gold"))
+        tax_show *= tick.biome_bonus("gold", map_y)
+    lines.append("💰 Налог: +{}/ч".format(round(tax_show, 1)))
     # Предупреждения о дефиците еды и жалования.
     warnings = []
     grain_deficit = round(expense.get("grain", 0) - income.get("grain", 0), 1)
@@ -69,15 +86,10 @@ async def send_profile(message, player):
         _left = max(0, int(research["ready_at"]) - int(__import__("time").time()))
         lines.append("📜 Изучается: {} — осталось {}".format(
             _sci.title if _sci else research["code"], fmt_duration(_left)))
-    if artefacts:
-        lines.append("🧿 Артефакты:")
-        from game.artefacts import ARTEFACT_BY_CODE
-        for code, count in artefacts.items():
-            item = ARTEFACT_BY_CODE.get(code)
-            if item and count:
-                lines.append("  • {} ×{} — {}".format(item.title, count, item.desc))
-    else:
-        lines.append("🧿 Артефакты:")
+    # Артефакты свёрнуты в одну строку — подробности и эффекты под
+    # инлайн-кнопкой «🧿 Артефакты» (отправляется сразу после профиля).
+    artefact_total = sum(artefacts.values()) if artefacts else 0
+    lines.append("🧿 Артефакты: {}".format("{} шт.".format(artefact_total) if artefact_total else "нет · кнопка ниже"))
     # Именные витязи: строка в профиле.
     heroes = await db.get_heroes(player["vk_id"])
     if heroes:

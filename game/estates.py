@@ -1,5 +1,6 @@
 import random
 from dataclasses import dataclass
+from math import ceil
 
 from game.units import UNIT_BY_CODE
 
@@ -145,9 +146,9 @@ def format_capture(report: dict, estate_title: str | None, is_wild: bool = True)
     if report["won"]:
         verdict = f"⚔ Ватага разбита! «{title}» теперь работает на тебя."
     elif is_wild:
-        verdict = f"⚔ Дикое племя отбилось (их сила {report['guard']} против твоих {report['power']}). Отряд отступил."
+        verdict = f"⚔ Дикое племя отбилось (их сила {ceil(report['guard'])} против твоих {ceil(report['power'])}). Отряд отступил."
     else:
-        verdict = f"⚔ Владелец отбил атаку (его сила {report['guard']} против твоих {report['power']}). Отряд отступил."
+        verdict = f"⚔ Владелец отбил атаку (его сила {ceil(report['guard'])} против твоих {ceil(report['power'])}). Отряд отступил."
     lines = [f"Поход на «{title}»:", f"  {verdict}"]
     if report["losses"]:
         from game.units import ru_name

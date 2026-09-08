@@ -94,8 +94,10 @@ async def try_destroy_camp(message, player, x, y, selected=None, full=False):
     for slot, cnt in sent.items():
         await db.add_army(player["vk_id"], slot, -cnt)
     dist = worldmap.distance(player["map_x"], player["map_y"], x, y)
+    from game import scrolls as sc_mod
     dur = worldmap.travel_seconds(player["map_x"], player["map_y"], x, y,
-                                 config.MARCH_BASE_ATTACK, config.MARCH_PER_DIST_ATTACK)
+                                 config.MARCH_BASE_ATTACK, config.MARCH_PER_DIST_ATTACK,
+                                 speed_mult=await sc_mod.speed_mult(player["vk_id"]))
     try:
         await db.start_march(player["vk_id"], int(x), int(y), sent, int(time.time()) + dur, kind="camp_destroy")
     except Exception:

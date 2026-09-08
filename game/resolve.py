@@ -5,6 +5,7 @@
 """
 
 import time
+from math import ceil
 
 import config
 import db
@@ -166,7 +167,7 @@ async def resolve_camp_destroy(march):
         tithe = await db.apply_robbery_loot(march["vk_id"], loot)
         lines = ["🔥 Лагерь ватаги ({},{}) разорён!".format(march["x"], march["y"]),
                  "  Наши: {} против охраны {}.".format(
-                     round(report["power_a"]), round(report["power_d"]))]
+                     ceil(report["power_a"]), ceil(report["power_d"]))]
         if report["losses_a"]:
             lines.append("  ⚰ Потери: {}.".format(", ".join(
                 "{} -{}".format(UNIT_BY_CODE[c].title, n) for c, n in report["losses_a"].items())))
@@ -185,7 +186,7 @@ async def resolve_camp_destroy(march):
         await notify_battle(march["vk_id"], camp_full, camp_id)
     else:
         camp_lose = "🔥 Лагерь ватаги ({},{}) устоял: охрана {} против наших {}. Войско отступило с потерями.".format(
-            march["x"], march["y"], round(report["power_d"]), round(report["power_a"]))
+            march["x"], march["y"], ceil(report["power_d"]), ceil(report["power_a"]))
         await db.add_history(march["vk_id"], "camp_destroy", "🔥",
                              "Лагерь ватаги ({},{}) устоял".format(march["x"], march["y"]),
                              res, full=camp_lose)
@@ -342,6 +343,11 @@ async def resolve_march(march):
         return
     if march.get("kind") == "relief":
         await resolve_relief(march)
+        return
+    if march.get("kind") == "intercept":
+        # Разбой на тракте: перехват каравана игрока.
+        from game.intercept import resolve_intercept
+        await resolve_intercept(march)
         return
     target = await db.get_city_at(march["x"], march["y"])
     player = await db.get_player(march["vk_id"])
@@ -665,13 +671,14 @@ async def handle_estate_capture_arrival(march):
         for slot, count in g.get("army", {}).items():
             defender[slot] = defender.get(slot, 0) + count
     owner = estate.get("vk_id")
-    if owner:
-        defender_player = await db.get_player(owner)
-        defender.update(await db.get_army(owner))
+    # Владение защищает ТОЛЬКО гарнизон. Армия владельца в городе не
+    # участвует в обороне его владений: иначе одна большая армия держала бы
+    # все владения разом и захват чужих земель был бы невозможен.
     from game.artefacts import artefact_bonuses as _art_bonus
     _a_art = _art_bonus(await db.get_artefacts(march["vk_id"]))
     _a_vol = await _volkhvy_buffs_for(march["vk_id"])
-    _d_vol = await _volkhvy_buffs_for(owner) if owner else {"attack": 0, "health": 0, "armor": 0}
+    # Бафы волхвов владельца — городская защита, на владения не действуют.
+    _d_vol = {"attack": 0, "health": 0, "armor": 0}
     from game.banners import banner_effects as _banner_eff
     _a_banner = _banner_eff(await db.get_banners(march["vk_id"]))
     # Именные витязи: атакующий — те, что ушли с маршем; защитник — дома
@@ -681,9 +688,8 @@ async def handle_estate_capture_arrival(march):
     atk_heroes = await db.get_heroes_by_ref(march["vk_id"], march_ref) if march_ref else []
     def_heroes = []
     if owner:
-        def_heroes = [h for h in await db.get_heroes(owner)
-                      if h["state"] == "home" and not h["dead"]
-                      and not ((h.get("wounded_until") or 0) > int(time.time()))]
+        # Домашние витязи владельца владение не защищают (армия дома не
+        # участвует в обороне) — только витязи, привязанные к гарнизону.
         for g in await db.get_garrisons_at(march["x"], march["y"]):
             if int(g.get("owner_vk_id")) == int(owner):
                 def_heroes += await db.get_heroes_by_ref(owner, "garrison:{}".format(g["id"]))
@@ -703,7 +709,8 @@ async def handle_estate_capture_arrival(march):
         await _heroes_outcome_after_battle(march["vk_id"], march_ref, march["army"], hero_won)
     if owner:
         await db.add_win(march["vk_id"] if hero_won else owner)
-        await _heroes_outcome_home(owner, defender, not hero_won)
+        # Домашние витязи владельца в обороне владения не участвуют (армия
+        # дома не защищает владения) — только гарнизонные, ниже.
         garrison_heroes = [h for g in await db.get_garrisons_at(march["x"], march["y"])
                            if int(g.get("owner_vk_id")) == int(owner)
                            for h in await db.get_heroes_by_ref(owner, "garrison:{}".format(g["id"]))]
@@ -748,6 +755,10 @@ async def handle_estate_capture_arrival(march):
         else:
             report["won"] = False
             report["guard"] = max(report.get("guard", 0), 1)
+    if claimed and owner and int(owner) != int(march["vk_id"]):
+        await notify(owner, "🏞 Твоё владение «{}» ({},{}) захвачено ратью из «{}»!".format(
+            TYPE_BY_CODE.get(estate.get("type"), type("T", (), {"title": "владение"})()).title,
+            march["x"], march["y"], player["city_name"] or "Новое городище"))
     surviving = {s: c for s, c in march["army"].items() if c}
     if report.get("won") and claimed and surviving:
         # Победившая рать занимает владение и остаётся в нём гарнизоном;

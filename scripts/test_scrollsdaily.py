@@ -75,6 +75,21 @@ async def main():
     assert abs(bonuses["carry"] - 1.30) < 1e-9
     print("6. оберег охотника ×3: обоз +30%")
 
+    # 7. Свиток урожая усиливает приход в расчёте профиля (тот же, что в тике),
+    # и свиток быстрых ног ускоряет боевой марш, а не только разведку.
+    from game.tick import production_per_hour
+    await db.start_construction(vk, "melnica", 2, int(time.time()) - 1)
+    await db.finish_constructions(vk, int(time.time()))
+    levels = await db.get_levels(vk)
+    base = production_per_hour(levels, "polyane")
+    boosted = production_per_hour(levels, "polyane", scroll_mult=1.30)
+    assert boosted.get("grain", 0) > base.get("grain", 0), (base, boosted)
+    print(f"7. свиток урожая: еда {base.get('grain', 0)} → {boosted.get('grain', 0)}/ч (+30%): OK")
+    march_base = worldmap.travel_seconds(0, 0, 10, 10, base=90, per_dist=25)
+    march_fast = worldmap.travel_seconds(0, 0, 10, 10, base=90, per_dist=25, speed_mult=smult)
+    assert march_fast <= march_base * 0.65, (march_fast, march_base)
+    print(f"8. быстрые ноги: марш {march_base}с → {march_fast}с (−40%): OK")
+
     await reset([vk])
     print("\nТЕСТЫ СВИТКОВ/ЕЖЕДНЕВКИ/ДОСТИЖЕНИЙ/РЕЛЬЕФА ПРОЙДЕНЫ")
 

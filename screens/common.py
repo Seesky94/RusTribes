@@ -58,6 +58,14 @@ def _as_dict(row):
     return dict(row) if row is not None and hasattr(row, "keys") else (row or {})
 
 
+def fmt_army(army: dict) -> str:
+    """Короткое перечисление войска: «Пехота ×16, Обозники ×337» (только ненулевые)."""
+    return ", ".join(
+        "{} ×{}".format(UNIT_BY_CODE[s].title if UNIT_BY_CODE.get(s) else s, n)
+        for s, n in sorted(army.items()) if n
+    )
+
+
 def fmt_duration(sec):
     if sec >= 3600:
         return f"{sec // 3600} ч {(sec % 3600) // 60} мин"
@@ -87,9 +95,10 @@ def kb_menu():
     return (Keyboard()
         .add(Text("ℹ Инфо")).add(Text("⚙ Настройки")).row()
         .add(Text("🏆 Списки")).add(Text("📜 Свитки")).row()
-        .add(Text("🤝 Братчина")).add(Text("📜 Вести")).row()
-        .add(Text("📚 Поручения")).add(Text("🏅 Достижения")).row()
-        .add(Text("🏳 Знамёна")).add(Text("⚔ Витязи")).add(Text("Назад")).get_json())
+        .add(Text("⚡ Бонусы")).add(Text("🤝 Братчина")).row()
+        .add(Text("📜 Вести")).add(Text("📚 Поручения")).row()
+        .add(Text("🏅 Достижения")).add(Text("🏳 Знамёна")).row()
+        .add(Text("Назад")).get_json())
 
 
 def kb_map_nav():
@@ -97,6 +106,43 @@ def kb_map_nav():
         .add(Text("⬅ влево")).add(Text("⬆ вверх")).add(Text("➡ вправо")).row()
         .add(Text("⬇ вниз")).add(Text("🏠 домой")).row()
         .add(Text("🔍 Исследовать")).add(Text("⛏ Курганы")).row()
+        .add(Text("🗺 Походы")).add(Text("Назад")).get_json())
+
+
+def kb_artefacts():
+    """Инлайн-кнопка «Артефакты» для главного экрана: открывает список эффектов."""
+    return (Keyboard(inline=True)
+        .add(Text("🧿 Артефакты")).get_json())
+
+
+HERO_BTN_NAMES = ("Хотен", "Всеслав", "Горазд", "Высогор",
+                  "Таислава", "Зареслав", "Торвальд", "Микула")
+
+
+def kb_heroes():
+    """Инлайн-клавиатура экрана «Дружина»: кнопка на каждого витязя.
+
+    Кнопка открывает карточку витязя (информация, выкуп павшего).
+    Навигация («⚔ Армия», «Назад») остаётся на обычной клавиатуре.
+    """
+    kb = Keyboard(inline=True)
+    for i, name in enumerate(HERO_BTN_NAMES):
+        if i % 4 == 0:
+            kb.row()
+        kb.add(Text("⚔ {}".format(name)))
+    return kb.get_json()
+
+
+def kb_hero_ransom():
+    """Клавиатура карточки павшего витязя: только мгновенный выкуп."""
+    return (Keyboard(inline=True)
+        .add(Text("💫 Выкупить (12 💠)")).get_json())
+
+
+def kb_hero_ransom_confirm():
+    """Подтверждение выкупа: случайный тап не спишет серебро."""
+    return (Keyboard(inline=True)
+        .add(Text("✅ Да, выкупить")).row()
         .add(Text("Назад")).get_json())
 
 
@@ -129,7 +175,7 @@ def kb_army(has_troops):
         if idx % 2 == 0:
             kb.row()
         kb.add(Text("💸 Распустить {}".format(UNIT_BY_CODE[code].title.lower())))
-    kb.row().add(Text("Назад"))
+    kb.row().add(Text("⚔ Витязи")).add(Text("Назад"))
     return kb.get_json()
 
 
