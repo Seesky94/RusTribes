@@ -171,6 +171,10 @@ async def _patrol_kurgans(vk_id, locations, cx, cy) -> int:
     occupied = {(int(d["x"]), int(d["y"])) for d in existing}
     # Курган не может встать поверх объекта мира: владение, лагерь, чужой город.
     occupied.update(await db.get_occupied_world_cells())
+    # Курганы у всех игроков общие: новый холм не встаёт на уже найденную
+    # кем-то клетку. Два соседа могут прийти к одному кургану — кто первый,
+    # тот и разграбил.
+    occupied.update(await db.get_all_kurgan_cells())
     target = max(1, min(config.KURGAN_PATROL_MAX,
                         int(len(locations) * random.uniform(config.KURGAN_PATROL_MIN_RATE,
                                                             config.KURGAN_PATROL_MAX_RATE))))

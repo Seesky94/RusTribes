@@ -67,7 +67,7 @@ def apply_event(event_code: str, player, kleti_level: int, scale: int = 1) -> tu
         silver = random.randint(1, 2)
         text = "💠 На покосе вскрылся старый тайник: +{} серебра!".format(silver)
     elif event_code == "hail":
-        lost = min(player["grain"], max(80, int(player["grain"] * 0.08)))
+        lost = min(player["grain"], max(60, int(player["grain"] * 0.05)))
         if lost > 0:
             changes["grain"] = -lost
             text = "🌧 Град побил посевы: еда -{}.".format(lost)
@@ -95,7 +95,9 @@ def apply_event(event_code: str, player, kleti_level: int, scale: int = 1) -> tu
         changes["gold"] = amount
         text = "🎪 У стен городища встала ярмарка: золото +{}.".format(amount)
     elif event_code == "pilgrims":
-        sp = random.randint(15, 30) + 15 * (scale - 1)
+        # Наука — ресурс долгого изучения: даже у топа событие даёт скромно
+        # и НЕ растёт с уровнем Городища (иначе топ получает месяцы науки за раз).
+        sp = random.randint(4, 10)
         text = "🧑‍🦯 Странники делились мудростью у костра: очки науки +{}.".format(sp)
     elif event_code == "driftwood":
         amount = random.randint(100, 220) * scale

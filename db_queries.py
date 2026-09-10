@@ -293,7 +293,7 @@ async def get_all_armies() -> dict:
 
 async def add_army(vk_id: int, slot: str, delta: int) -> None:
     from game.units import UNIT_BY_CODE
-    # Юнит мог быть удалён из игры (например, «Уникальное войско»).
+    # Юнит мог быть удалён из игры (например, «Уникальное войско»). 
     # Такие слоты не создаём и не возвращаем, чтобы старые данные не ломали тики.
     if slot not in UNIT_BY_CODE:
         return
@@ -303,6 +303,22 @@ async def add_army(vk_id: int, slot: str, delta: int) -> None:
             " ON CONFLICT(vk_id, slot) DO UPDATE SET count = MAX(0, count + ?)",
             (vk_id, slot, delta, delta),
         )
+        await db.commit()
+
+
+async def add_army_multi(vk_id: int, deltas: dict) -> None:
+    """Меняет несколько родов войск одной транзакцией (списать/вернуть отряд)."""
+    from game.units import UNIT_BY_CODE
+    clean = {s: int(d) for s, d in (deltas or {}).items() if s in UNIT_BY_CODE and d}
+    if not clean:
+        return
+    async with aiosqlite.connect(_path()) as db:
+        for slot, delta in clean.items():
+            await db.execute(
+                "INSERT INTO armies (vk_id, slot, count) VALUES (?, ?, MAX(0, ?))"
+                " ON CONFLICT(vk_id, slot) DO UPDATE SET count = MAX(0, count + ?)",
+                (vk_id, slot, delta, delta),
+            )
         await db.commit()
 
 
@@ -466,14 +482,28 @@ async def get_expeditions(vk_id: int) -> list:
         return [dict(r) for r in await cur.fetchall()]
 
 
-async def start_expedition(vk_id: int, tier: int, ready_at: int, army: dict | None = None, x: int | None = None, y: int | None = None) -> None:
+async def start_expedition(vk_id: int, tier: int, ready_at: int, army: dict | None = None, x: int | None = None, y: int | None = None) -> bool:
+    """Ставит экспедицию в очередь. False — к этому кургану уже вышла чужая рать.
+
+    Курганы общие для всех игроков: холм достаётся тому, кто первым отправил
+    отряд. Проверка чужой экспедиции и вставка — в одной транзакции, поэтому
+    два одновременных клика не пройдут оба: SQLite сериализует запись.
+    """
     army_json = json.dumps(army or {})
     async with aiosqlite.connect(_path()) as db:
+        if x is not None and y is not None:
+            cur = await db.execute(
+                "SELECT 1 FROM expeditions WHERE x = ? AND y = ? AND vk_id != ? LIMIT 1",
+                (x, y, vk_id),
+            )
+            if await cur.fetchone():
+                return False
         await db.execute(
             "INSERT INTO expeditions (vk_id, tier, ready_at, army_json, x, y) VALUES (?, ?, ?, ?, ?, ?)",
             (vk_id, tier, ready_at, army_json, x, y),
         )
         await db.commit()
+    return True
 
 
 async def finish_expeditions_due(now: int, vk_id: int | None = None) -> list:
@@ -2671,6 +2701,39 @@ async def return_garrisons_home(vk_id: int) -> int:
     return total
 
 
+async def return_garrison_at(vk_id: int, x: int, y: int) -> int:
+    """Возвращает домой гарнизон игрока только в конкретной точке (x, y).
+
+    Кнопка «🏠 Вернуть гарнизон X Y» в карточке владения: раньше она звала
+    return_garrisons_home и отзывала войско из ВСЕХ владений разом.
+    Витязи, уехавшие с этим гарнизоном, освобождаются вместе с ратью.
+    """
+    total = 0
+    async with aiosqlite.connect(_path()) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "SELECT * FROM garrisons WHERE owner_vk_id = ? AND x = ? AND y = ?",
+            (vk_id, x, y),
+        )
+        for g in await cur.fetchall():
+            army = json.loads(g["army_json"])
+            for slot, count in army.items():
+                if count:
+                    await db.execute(
+                        "INSERT INTO armies (vk_id, slot, count) VALUES (?, ?, ?) "
+                        "ON CONFLICT(vk_id, slot) DO UPDATE SET count = count + excluded.count",
+                        (vk_id, slot, count),
+                    )
+                total += count
+            await db.execute("DELETE FROM garrisons WHERE id = ?", (g["id"],))
+            await db.execute(
+                "UPDATE heroes SET state = 'home', busy_ref = NULL WHERE busy_ref = ?",
+                ("garrison:{}".format(g["id"]),),
+            )
+        await db.commit()
+    return total
+
+
 async def update_garrison_army(garrison_id: int, army: dict) -> None:
     """Перезаписывает состав гарнизона (после потерь в бою)."""
     async with aiosqlite.connect(_path()) as db:
@@ -2987,10 +3050,33 @@ async def get_discoveries(vk_id: int) -> list:
         return [dict(r) for r in await cur.fetchall()]
 
 
+async def get_all_kurgan_cells() -> set:
+    """{(x, y)} все курганы всех игроков — общий пулл.
+
+    Два игрока могут найти один и тот же курган: кто пришёл первым, того и
+    добыча. Нужно при генерации новых находок, чтобы не дублировать клетку.
+    """
+    async with aiosqlite.connect(_path()) as db:
+        cur = await db.execute("SELECT x, y FROM discoveries")
+        return {(int(r[0]), int(r[1])) for r in await cur.fetchall()}
+
+
 async def delete_discovery(discovery_id: int) -> None:
     async with aiosqlite.connect(_path()) as db:
         await db.execute("DELETE FROM discoveries WHERE id = ?", (discovery_id,))
         await db.commit()
+
+
+async def delete_discoveries_at(x: int, y: int) -> int:
+    """Удаляет находку кургана (x, y) у ВСЕХ игроков. Возвращает число удалённых.
+
+    Курган общий: когда один игрок отправил на него рать, холм должен пропасть
+    из списков остальных — дважды одну и ту же насыпь не грабят.
+    """
+    async with aiosqlite.connect(_path()) as db:
+        cur = await db.execute("DELETE FROM discoveries WHERE x = ? AND y = ?", (x, y))
+        await db.commit()
+        return cur.rowcount if cur.rowcount and cur.rowcount > 0 else 0
 
 
 async def trim_discoveries(vk_id: int, max_count: int) -> int:

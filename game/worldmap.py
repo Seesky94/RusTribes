@@ -242,11 +242,19 @@ def path_multiplier(x0: int, y0: int, x1: int, y1: int, samples: int = 8) -> flo
 
 
 def travel_seconds(x0: int, y0: int, x1: int, y1: int,
-                   base: int, per_dist: int, speed_mult: float = 1.0) -> int:
-    """Время пути: базовое время старта плюс цена каждой пройденной клетки."""
+                   base: int, per_dist: int, speed_mult: float = 1.0,
+                   army: dict | None = None) -> int:
+    """Время пути: базовое время старта плюс цена каждой пройденной клетки.
+
+    army — состав отряда: время считается по его средней скорости
+    (game.units.army_speed). Конница ускоряет поход, обозники замедляют.
+    """
     from game.season import march_multiplier as _season_march
     d = distance(x0, y0, x1, y1)
     terr = path_multiplier(x0, y0, x1, y1)
+    if army:
+        from game.units import army_speed
+        speed_mult = speed_mult * army_speed(army)
     # Одна клетка — отдельный участок пути. Дистанция не может исчезнуть
     # из формулы даже при коротком маршруте или одинаковом базовом времени.
     return max(30, int((base + max(0, d) * per_dist * terr) * speed_mult * _season_march()))

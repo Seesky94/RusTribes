@@ -65,11 +65,15 @@ async def main():
     rich["gold"] = 100000
     lost = -apply_event("thieves", rich, 0, 1)[1]["gold"]
     assert 2000 <= lost <= 5000, lost
-    # Град: не больше 8% еды.
+    # Град: не больше 5% еды.
     grain = dict(player)
     grain["grain"] = 10000
     lost = -apply_event("hail", grain, 0, 1)[1]["grain"]
-    assert lost <= 800, lost
+    assert lost <= 500, lost
+    # Странники: наука не растёт с масштабом — топ не получает месяцы изучения за раз.
+    sp_small = apply_event("pilgrims", player, 0, 1)[3]
+    sp_big = apply_event("pilgrims", player, 0, 5)[3]
+    assert 1 <= sp_small <= 10 and 1 <= sp_big <= 10, (sp_small, sp_big)
     print("баланс: находки масштабируются (×1..×5), потери — проценты от запасов: OK")
 
 

@@ -165,9 +165,19 @@ async def try_expedition(message, player, tier, dx=None, dy=None, discovery_id=N
     dist = worldmap.distance(player["map_x"], player["map_y"], x, y)
     from game import scrolls as sc_mod
     speed = await sc_mod.speed_mult(player["vk_id"]) * await march_science_mult(player)
-    dur = worldmap.travel_seconds(player["map_x"], player["map_y"], x, y, config.MARCH_BASE_EXPEDITION, config.MARCH_PER_DIST_EXPEDITION, speed)
+    dur = worldmap.travel_seconds(player["map_x"], player["map_y"], x, y, config.MARCH_BASE_EXPEDITION, config.MARCH_PER_DIST_EXPEDITION, speed, army=sent)
     try:
-        await db.start_expedition(player["vk_id"], tier_cfg.tier, int(time.time()) + dur, army=sent, x=x, y=y)
+        claimed = await db.start_expedition(player["vk_id"], tier_cfg.tier, int(time.time()) + dur,
+                                            army=sent, x=x, y=y)
+        if not claimed:
+            # Курган общий для всех: пока мы собирались, туда уже вышла чужая рать.
+            if discovery_id:
+                try:
+                    await db.delete_discovery(discovery_id)
+                except Exception as exc:
+                    logging.getLogger("game").warning("discovery cleanup failed: %s", exc)
+            await message.answer("⛏ К этому кургану уже вышла чужая рать — на всех одна насыпь. Ищи новый холм разведкой.")
+            return
         for slot, count in sent.items():
             await db.add_army(player["vk_id"], slot, -count)
     except Exception as exc:
@@ -175,13 +185,13 @@ async def try_expedition(message, player, tier, dx=None, dy=None, discovery_id=N
         logging.getLogger("game").exception("expedition start failed: %s", exc)
         await message.answer("Не удалось отправить экспедицию: войско сохранено. Попробуй ещё раз.")
         return
-    # Курган разграблен: убираем его из разведанных, чтобы нельзя было
-    # отправлять на него бесконечные атаки.
-    if discovery_id:
-        try:
-            await db.delete_discovery(discovery_id)
-        except Exception as exc:
-            logging.getLogger("game").warning("discovery cleanup failed: %s", exc)
+    # Курган разграблен: убираем его из разведанных (у всех игроков — насыпь
+    # одна на всех), чтобы нельзя было отправлять на него бесконечные атаки.
+    try:
+        await db.delete_discoveries_at(x, y)
+    except Exception as exc:
+        import logging
+        logging.getLogger("game").warning("discovery cleanup failed: %s", exc)
     await message.answer("🚩 Отряд выступил к кургану ({},{}): {}.\n🏠 В городе осталось: {}.\nПуть займёт {}.{}".format(
         x, y, ", ".join("{} ×{}".format(UNIT_BY_CODE[k].title, v) for k, v in sent.items()), remain_txt, fmt_duration(dur),
         "\n⚠ Обозников нет: отряд унесёт не больше {} добычи.".format(carry_capacity(sent)) if warn_no_carriers else ""))

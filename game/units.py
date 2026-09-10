@@ -20,6 +20,10 @@ class UnitSlot:
     health: int = 10
     defense: int = 0
     role: str = ""
+    # Скорость хода: множитель времени пути отряда (<1 — быстрее, >1 — медленнее).
+    # Итоговое время марша считается по среднему, взвешенному по числу воинов:
+    # конница тянет отряд вперёд, обоз его придерживает.
+    speed: float = 1.0
 
 
 UNITS = [
@@ -29,6 +33,7 @@ UNITS = [
         train_sec=15, req_building="izby", capacity=50,
         attack=(0, 0), health=8, defense=2,
         role="🛡 Небоевой род: возят добычу из походов, в бою не участвуют.",
+        speed=1.3,
     ),
     UnitSlot(
         "melee", "Пехота", "Основная сила любого ополчения.",
@@ -41,6 +46,7 @@ UNITS = [
         {"gold": 119, "grain": 21, "iron": 18}, {"gold": 0.4, "grain": 0.4},
         train_sec=45, req_building="konushnya", attack=(3, 4), health=15, defense=7,
         role="⚡ Удар с ходу: на первый контакт, если конницы больше, враг дезорганизован — часть его атаки гаснет.",
+        speed=0.6,
     ),
     UnitSlot(
         "ranged", "Стрелки", "Не подпускают врага на шаг: бьют издалека, но хрупкие.",
@@ -53,6 +59,7 @@ UNITS = [
         {"gold": 210, "wood": 40, "grain": 40}, {"gold": 0.5, "grain": 0.3},
         train_sec=60, req_building="ptichy_dvor", attack=(4, 6), health=20, defense=5,
         role="👁 Глаз князя: снижают вражеские бонусы против родов в бою.",
+        speed=0.5,
     ),
     UnitSlot(
         "healer", "Целители", "Возвращают раненых в строй.",
@@ -72,10 +79,33 @@ UNITS = [
         train_sec=30, req_building="torgovye_ryady", req_level=3,
         attack=(18, 24), health=1, defense=0,
         role="⚡ Стеклянная пушка: в первом ударе наносят всю свою атаку и затем погибают целиком, не возвращаясь лекарями. Нанимается только за золото.",
+        speed=0.9,
     ),
 ]
 
 UNIT_BY_CODE = {u.code: u for u in UNITS}
+
+
+def army_speed(army: dict) -> float:
+    """Скорость отряда: средняя по воинам, взвешенная численностью родов.
+
+    Конница тянет отряд вперёд, обозники его придерживают. Поддержка
+    (целители, жрецы) идёт в ногу с ратью. Пример: 10 конных + 10 пешых
+    дадут (0.6 + 1.0) / 2 = 0.8 — путь займёт на пятую часть меньше.
+    """
+    total = 0
+    weighted = 0.0
+    for code, cnt in (army or {}).items():
+        if cnt <= 0:
+            continue
+        u = UNIT_BY_CODE.get(code)
+        if not u:
+            continue
+        total += cnt
+        weighted += cnt * u.speed
+    if total <= 0:
+        return 1.0
+    return weighted / total
 
 RU_FALLBACK = {
     "carrier": "обозники",

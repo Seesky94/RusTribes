@@ -12,6 +12,13 @@ from game.scouting import visible_movements, find_target_in_radius
 from screens.common import fmt_duration
 from screens.expeditions import select_army
 
+
+async def march_speed_mult(player):
+    """Общий множитель скорости марша (свитки, науки) для набега на рать."""
+    from game import scrolls as sc_mod
+    return await sc_mod.speed_mult(player["vk_id"])
+
+
 RES_TITLES_RU = {"gold": "золото", "wood": "дерево", "grain": "еда",
                  "stone": "камень", "iron": "железо", "silver": "серебро"}
 
@@ -30,7 +37,7 @@ async def send_hunts_screen(message, player):
             guild, r, scouted))
     else:
         lines.append("🔍 Гильдия разведчиков не построена: видно только разведанные тракты ({} локаций).".format(scouted))
-    lines.append("Набег — только конницей: «перехват X Y» или «перехват X Y число».")
+    lines.append("Набег: караван — «перехват X Y» (конница); чужая рать — «перехват X Y всей армией» или «перехват X Y пехота 10 обозники 2».")
     lines.append("")
 
     targets = await visible_movements(vk_id, dict(player), now)
@@ -56,9 +63,17 @@ async def send_hunts_screen(message, player):
             lines.append("   идёт на ({},{}): прибудет через {} · в зоне ещё ~{}".format(
                 t["tx"], t["ty"], fmt_duration(t["eta"]), fmt_duration(t["in_zone_left"])))
         if t["reachable"]:
-            dur = worldmap.travel_seconds(player["map_x"], player["map_y"], t["cx"], t["cy"],
-                                          config.MARCH_BASE_ATTACK, config.MARCH_PER_DIST_ATTACK,
-                                          speed_mult=config.INTERCEPT_SPEED_MULT)
+            if t["kind"] == "caravan":
+                # Конный рейд: скорость даёт конница (0.6) через состав отряда.
+                dur = worldmap.travel_seconds(player["map_x"], player["map_y"], t["cx"], t["cy"],
+                                              config.MARCH_BASE_ATTACK, config.MARCH_PER_DIST_ATTACK,
+                                              speed_mult=await march_speed_mult(player), army={"cavalry": 1})
+            else:
+                # Рать бьют походом: скорость по составу своей армии в городе.
+                _free = await db.get_army(player["vk_id"])
+                dur = worldmap.travel_seconds(player["map_x"], player["map_y"], t["cx"], t["cy"],
+                                              config.MARCH_BASE_ATTACK, config.MARCH_PER_DIST_ATTACK,
+                                              army=_free)
             lines.append("   ⚔ «перехват {} {}» — догон ~{}".format(
                 t["cx"], t["cy"], fmt_duration(dur)))
         else:
@@ -66,8 +81,14 @@ async def send_hunts_screen(message, player):
     await message.answer("\n".join(lines))
 
 
-async def try_intercept(message, player, x, y, count=None):
-    """«перехват X Y [N]» — вся свободная конница (или N всадников) в набег."""
+async def try_intercept(message, player, x, y, count=None, selected=None, full=False):
+    """Набег на цель из дозора.
+
+    Караван догоняет ТОЛЬКО конница (пешие не угонятся): «перехват X Y» — вся
+    конница, «перехват X Y N» — N всадников. Чужую рать в поле бьют как
+    обычным походом: «перехват X Y» — вся армия, «перехват X Y пехота 10 …» —
+    выбранный отряд, «перехват X Y всей армией» — явный полный состав.
+    """
     vk_id = player["vk_id"]
     x = int(x)
     y = int(y)
@@ -86,31 +107,57 @@ async def try_intercept(message, player, x, y, count=None):
             "Открой «🗺 Походы»: напасть можно только на то, что видит дозор.")
         return
     army = await db.get_army(vk_id)
-    free = int(army.get("cavalry", 0) or 0)
-    if free <= 0:
-        await message.answer("Некого послать: для набега нужна конница. Найми её в «Конюшне».")
-        return
-    sent_count = min(free, count) if count else free
-    sent = {"cavalry": sent_count}
-    await db.add_army(vk_id, "cavalry", -sent_count)
+    if target["kind"] == "caravan":
+        # Караван: только конница — пехота и обоз не догонят возы.
+        free = int(army.get("cavalry", 0) or 0)
+        if free <= 0:
+            await message.answer("Некого послать: караван догоняет только конница. Найми её в «Конюшне».")
+            return
+        sent_count = min(free, count) if count else free
+        sent = {"cavalry": sent_count}
+        # Скорость конницы (0.6) применит travel_seconds через army=sent;
+        # старый бонус INTERCEPT_SPEED_MULT убран — он давал двойную скидку.
+        speed_mult = await march_speed_mult(player)
+    else:
+        # Рать в поле: полноценный бой, идём всей армией или выбранным отрядом.
+        if full or not selected:
+            sent = {s: c for s, c in army.items() if c > 0}
+        else:
+            from screens.expeditions import select_army as _sel
+            sent = _sel(army, selected, True)
+        if not sent or not any(sent.values()):
+            await message.answer("Всё войско уже в походе. Дождись возвращения.")
+            return
+        if count and "cavalry" in sent:
+            sent["cavalry"] = min(sent["cavalry"], count)
+        speed_mult = await march_speed_mult(player)
+    await db.add_army_multi(vk_id, {s: -c for s, c in sent.items()})
     dur = worldmap.travel_seconds(player["map_x"], player["map_y"], x, y,
                                   config.MARCH_BASE_ATTACK, config.MARCH_PER_DIST_ATTACK,
-                                  speed_mult=config.INTERCEPT_SPEED_MULT)
+                                  speed_mult=speed_mult, army=sent)
     try:
         m = await db.start_march(vk_id, x, y, sent, int(time.time()) + dur,
                                  kind="intercept",
                                  target_kind=target["kind"],
                                  target_id=target["id"])
     except Exception:
-        await db.add_army(vk_id, "cavalry", sent_count)
+        await db.add_army_multi(vk_id, sent)
         await message.answer("Не удалось выйти в набег: войско сохранено.")
         return
-    # Конный рейд — PvP: витязь конницы идёт с ратью.
+    # Рейд — PvP: витязи идут с ратью (кем бы она ни была собрана).
     from game.heroes import heroes_for_army
     codes = heroes_for_army(await db.get_heroes(vk_id), sent)
     if codes:
         await db.bind_heroes(vk_id, "march:{}".format(m["id"]), codes)
-    what = "караван" if target["kind"] == "caravan" else "рать"
-    await message.answer(
-        "🐎 Конница ×{} вышла на перехват {} «{}» к ({},{}). Прибудет через {}.".format(
-            sent_count, what, target["owner_name"], x, y, fmt_duration(dur)))
+    army_txt = ", ".join("{} ×{}".format(UNIT_BY_CODE[s].title if UNIT_BY_CODE.get(s) else s, c)
+                         for s, c in sent.items())
+    what = "караван «{}»".format(target["owner_name"]) if target["kind"] == "caravan" \
+        else "рать «{}»".format(target["owner_name"])
+    if target["kind"] == "caravan":
+        await message.answer(
+            "🐎 Конница ×{} вышла на перехват {} к ({},{}). Прибудет через {}.".format(
+                sent.get("cavalry", 0), what, x, y, fmt_duration(dur)))
+    else:
+        await message.answer(
+            "⚔ Рать вышла на перехват {} к ({},{}).\nСостав: {}.\nПрибудет через {}.".format(
+                what, x, y, army_txt, fmt_duration(dur)))

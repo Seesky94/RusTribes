@@ -97,7 +97,8 @@ async def try_destroy_camp(message, player, x, y, selected=None, full=False):
     from game import scrolls as sc_mod
     dur = worldmap.travel_seconds(player["map_x"], player["map_y"], x, y,
                                  config.MARCH_BASE_ATTACK, config.MARCH_PER_DIST_ATTACK,
-                                 speed_mult=await sc_mod.speed_mult(player["vk_id"]))
+                                 speed_mult=await sc_mod.speed_mult(player["vk_id"]),
+                                 army=sent)
     try:
         await db.start_march(player["vk_id"], int(x), int(y), sent, int(time.time()) + dur, kind="camp_destroy")
     except Exception:

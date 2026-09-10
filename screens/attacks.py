@@ -75,7 +75,8 @@ async def try_attack(message, player, x, y, requested=None, march_kind="attack",
     from game import scrolls as sc_mod
     dur = worldmap.travel_seconds(player["map_x"], player["map_y"], target["map_x"], target["map_y"],
                                   config.MARCH_BASE_ATTACK, config.MARCH_PER_DIST_ATTACK,
-                                  speed_mult=await sc_mod.speed_mult(player["vk_id"]))
+                                  speed_mult=await sc_mod.speed_mult(player["vk_id"]),
+                                  army=sent)
     try:
         m = await db.start_march(player["vk_id"], target["map_x"], target["map_y"], sent, int(time.time()) + dur, kind=march_kind)
     except Exception:
@@ -118,7 +119,8 @@ async def try_sortie(message, player, x, y, requested=None, full=False):
     from game import scrolls as sc_mod
     dur = 120 + worldmap.travel_seconds(player["map_x"], player["map_y"], int(x), int(y),
                                         config.MARCH_BASE_ATTACK, config.MARCH_PER_DIST_ATTACK,
-                                        speed_mult=await sc_mod.speed_mult(player["vk_id"]))
+                                        speed_mult=await sc_mod.speed_mult(player["vk_id"]),
+                                        army=sent)
     try:
         m = await db.start_march(player["vk_id"], int(x), int(y), sent, int(time.time()) + dur, kind="sortie")
     except Exception:
@@ -155,7 +157,8 @@ async def try_relief(message, player, x, y, requested=None, full=False):
     from game import scrolls as sc_mod
     dur = 120 + worldmap.travel_seconds(player["map_x"], player["map_y"], int(x), int(y),
                                         config.MARCH_BASE_ATTACK, config.MARCH_PER_DIST_ATTACK,
-                                        speed_mult=await sc_mod.speed_mult(player["vk_id"]))
+                                        speed_mult=await sc_mod.speed_mult(player["vk_id"]),
+                                        army=sent)
     try:
         m = await db.start_march(player["vk_id"], int(x), int(y), sent, int(time.time()) + dur, kind="relief")
     except Exception:

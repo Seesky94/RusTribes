@@ -146,6 +146,7 @@ async def resolve_camp_destroy(march):
         atk_art_attack=_a_art["attack"],
         atk_art_carry=_a_art["carry"],
         atk_buffs=_a_vol,
+        scale_winner_losses=True,
     )
     # Лекари вытаскивают раненых из потерь — остальное гибнет насовсем.
     from game.battle import apply_wounds
@@ -756,9 +757,10 @@ async def handle_estate_capture_arrival(march):
             report["won"] = False
             report["guard"] = max(report.get("guard", 0), 1)
     if claimed and owner and int(owner) != int(march["vk_id"]):
-        await notify(owner, "🏞 Твоё владение «{}» ({},{}) захвачено ратью из «{}»!".format(
+        await notify(owner, "🏞 Твоё владение «{}» ({},{}) захвачено ратью из «{}» ({},{})!".format(
             TYPE_BY_CODE.get(estate.get("type"), type("T", (), {"title": "владение"})()).title,
-            march["x"], march["y"], player["city_name"] or "Новое городище"))
+            march["x"], march["y"], player["city_name"] or "Новое городище",
+            player["map_x"], player["map_y"]))
     surviving = {s: c for s, c in march["army"].items() if c}
     if report.get("won") and claimed and surviving:
         # Победившая рать занимает владение и остаётся в нём гарнизоном;

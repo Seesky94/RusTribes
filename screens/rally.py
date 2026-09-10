@@ -128,7 +128,7 @@ async def create_rally_cmd(message, player, clan, x, y):
     dur = 120 + worldmap.travel_seconds(
         player["map_x"], player["map_y"], x, y,
         config.MARCH_BASE_ATTACK, config.MARCH_PER_DIST_ATTACK,
-        speed_mult=await sc_mod.speed_mult(player["vk_id"]))
+        speed_mult=await sc_mod.speed_mult(player["vk_id"]), army=chosen)
     for code, count in chosen.items():
         await db.add_army(player["vk_id"], code, -count)
     await db.create_rally(clan["id"], player["vk_id"], x, y, int(time.time()) + dur, chosen)
@@ -170,7 +170,7 @@ async def create_arch_rally_cmd(message, player, clan):
         return
     dur = 120 + worldmap.travel_seconds(
         player["map_x"], player["map_y"], ARCHKURGAN_X, ARCHKURGAN_Y,
-        config.MARCH_BASE_ATTACK, config.MARCH_PER_DIST_ATTACK)
+        config.MARCH_BASE_ATTACK, config.MARCH_PER_DIST_ATTACK, army=chosen)
     for code, count in chosen.items():
         await db.add_army(player["vk_id"], code, -count)
     await db.create_arch_rally(clan["id"], player["vk_id"], int(time.time()) + dur, chosen)

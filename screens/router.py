@@ -130,6 +130,11 @@ async def handle_navigation_command(message, player, command):
         elif menu.startswith("camp:"):
             # Карточка лагеря: назад на карту (тот же кадр).
             await _back_to_map(message, player, menu, prefix="camp:")
+        elif menu.startswith("camp_compose:"):
+            # Состав похода на лагерь: назад к карточке лагеря.
+            rest = menu[len("camp_compose:"):].split(":map=", 1)[0]
+            x, y = (int(v) for v in rest.split(":"))
+            await show_camp_card(message, player, x, y)
         elif menu.startswith("estatecap:"):
             # Планировщик захвата владения: назад к карточке владения.
             rest = menu[len("estatecap:"):].split(":map=", 1)[0]
@@ -628,14 +633,32 @@ async def route_message(message):
     if command.startswith("перехват "):
         parts = command[len("перехват "):].split()
         if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
-            count = int(parts[2]) if len(parts) >= 3 and parts[2].isdigit() else None
+            rest = parts[2:]
+            full = "всей" in rest or "армией" in rest
+            if full:
+                rest = [w for w in rest if w not in ("всей", "армией")]
+            count = int(rest[0]) if rest and rest[0].isdigit() else None
             if count is not None and count <= 0:
-                await message.answer("Число конницы должно быть больше нуля.")
+                await message.answer("Число воинов должно быть больше нуля.")
                 return
+            # Караван догоняет конница («перехват X Y [N]»), чужую рать бьют
+            # всей армией или выбранным отрядом («перехват X Y пехота 10 …»).
+            requested = {}
+            if rest and not full:
+                from game.units import resolve_unit
+                for i in range(0, len(rest) - 1, 2):
+                    u = resolve_unit(rest[i])
+                    if u and rest[i + 1].isdigit():
+                        requested[u.code] = int(rest[i + 1])
             from screens.hunts import try_intercept
-            await try_intercept(message, player, parts[0], parts[1], count=count)
+            await try_intercept(message, player, parts[0], parts[1], count=count,
+                                selected=requested, full=full)
         else:
-            await message.answer("Формат: «перехват X Y» (вся конница) или «перехват X Y N».")
+            await message.answer(
+                "Формат: «перехват X Y» — вся конница на караван;\n"
+                "«перехват X Y N» — N всадников;\n"
+                "«перехват X Y всей армией» — вся армия на чужую рать;\n"
+                "«перехват X Y пехота 10 обозники 2» — выбранный отряд.")
         return
     # Раздел исследований: «исследования <название группы>».
     if command.startswith("исследования "):
@@ -937,6 +960,12 @@ async def route_message(message):
         return
     if command == "🏠 вернуть гарнизон":
         await handle_estate_garrison_return(message, player)
+        return
+    if command.startswith("🏠 вернуть гарнизон "):
+        try:
+            await handle_estate_garrison_return(message, player, int(parts[-2]), int(parts[-1]))
+        except (ValueError, IndexError):
+            await message.answer("Формат: «вернуть гарнизон X Y».")
         return
     if command.startswith("📜 свиток ") or command.startswith("свиток "):
         from game.scrolls import SCROLLS

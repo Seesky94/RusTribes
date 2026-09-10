@@ -587,7 +587,8 @@ def resolve_pvp(atk_combat: dict, atk_support: dict, def_army: dict,
                 atk_hero_mult: dict | None = None, def_hero_mult: dict | None = None,
                 atk_heal_mult: float = 1.0, def_heal_mult: float = 1.0,
                 atk_caster_cap: float = 0.10, def_caster_cap: float = 0.10,
-                atk_carry_mult: float = 1.0) -> dict:
+                atk_carry_mult: float = 1.0,
+                scale_winner_losses: bool = False) -> dict:
     from game.estates import attack_power
     from game.raids import defense_power
     healers = atk_support.get("healer", 0)
@@ -642,7 +643,14 @@ def resolve_pvp(atk_combat: dict, atk_support: dict, def_army: dict,
     if caster_bonus:
         report["caster_bonus"] = round(caster_bonus * 100)
     if report["won"]:
-        report["losses_a"] = _roll_losses(atk_combat, WINNER_TROOP_SHARE * (1 - min(0.35, healers * 0.02)))
+        win_share = WINNER_TROOP_SHARE * (1 - min(0.35, healers * 0.02))
+        if scale_winner_losses:
+            # Разгром слабого врага не должен стоить 12% своей рати: чем меньше
+            # сила врага относительно нашей, тем меньше потери (корень смягчает).
+            # Равный бой — как раньше; десятикратный перевес — ~каждый двадцатый.
+            ratio = min(1.0, (power_d / power_a) if power_a > 0 else 1.0)
+            win_share *= max(0.08, ratio ** 0.5)
+        report["losses_a"] = _roll_losses(atk_combat, win_share)
         report["losses_d"] = _roll_losses(def_army, LOSER_TROOP_SHARE) if defender_alive else {}
         room = report["carry"]
         for resource, amount in (def_resources or {}).items():

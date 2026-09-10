@@ -39,7 +39,9 @@ async def handle_estate_card(message, player, x, y):
         kb.row().add(Text("⚔ Захватить владение {} {}".format(x, y)))
     elif int(owner) == int(player["vk_id"]):
         kb.row().add(Text("🛡 Отправить гарнизон {} {}".format(x, y)))
-        kb.add(Text("🏠 Вернуть гарнизон"))
+        own_g = sum(sum(g.get("army", {}).values()) for g in garrisons if g["owner_vk_id"] == player["vk_id"])
+        if own_g:
+            kb.add(Text("🏠 Вернуть гарнизон {} {}".format(x, y)))
         kb.row().add(Text("🛡 Гарнизон всей армией {} {}".format(x, y)))
     else:
         kb.row().add(Text("⚔ Атаковать владение {} {}".format(x, y)))
@@ -163,7 +165,7 @@ async def handle_estate_capture(message, player, x, y, full=False, selected=None
     from game import scrolls as sc_mod
     dist = distance(player["map_x"], player["map_y"], x, y)
     dur = travel_seconds(player["map_x"], player["map_y"], x, y, config.MARCH_BASE_ATTACK, config.MARCH_PER_DIST_ATTACK,
-                         speed_mult=await sc_mod.speed_mult(player["vk_id"]))
+                         speed_mult=await sc_mod.speed_mult(player["vk_id"]), army=sent)
     try:
         m = await db.start_march(player["vk_id"], int(x), int(y), sent, int(time.time()) + dur, kind="estate_capture")
     except Exception:
@@ -245,7 +247,7 @@ async def handle_estate_garrison(message, player, x, y, full=False, selected=Non
     from game import scrolls as sc_mod
     dist = distance(player["map_x"], player["map_y"], x, y)
     dur = travel_seconds(player["map_x"], player["map_y"], x, y, config.MARCH_BASE_REINFORCE, config.MARCH_PER_DIST_REINFORCE,
-                         speed_mult=await sc_mod.speed_mult(player["vk_id"]))
+                         speed_mult=await sc_mod.speed_mult(player["vk_id"]), army=sent)
     try:
         m = await db.start_march(player["vk_id"], int(x), int(y), sent, int(time.time()) + dur, kind="estate_garrison")
     except Exception:
@@ -262,15 +264,24 @@ async def handle_estate_garrison(message, player, x, y, full=False, selected=Non
     await message.answer("🛡 Гарнизон выступил к владению ({},{}). Состав: {}. Путь {}.".format(x, y, ", ".join("{} ×{}".format(UNIT_BY_CODE[k].title, v) for k, v in sent.items()), fmt_duration(dur)))
 
 
-async def handle_estate_garrison_return(message, player):
+async def handle_estate_garrison_return(message, player, x=None, y=None):
+    # Без координат — старое поведение (вернуть ВСЕ гарнизоны); с координатами —
+    # только гарнизон конкретного владения: игрок жалался, что «вернуть» из одной
+    # вотчины отзывает войска из всех разом.
     garrisons = await db.get_own_garrisons(player["vk_id"])
+    if x is not None and y is not None:
+        garrisons = [g for g in garrisons if int(g["x"]) == int(x) and int(g["y"]) == int(y)]
     if not garrisons:
-        await message.answer("Твоих гарнизонов нет.")
+        await message.answer("Здесь нет твоего гарнизона." if x is not None else "Твоих гарнизонов нет.")
         return
     # Возврат и удаление строк — одной транзакцией: краш между ними не
     # оставит «двойной» гарнизон, который вернул бы войско ещё раз.
-    total = await db.return_garrisons_home(player["vk_id"])
-    await message.answer("🏠 Гарнизоны возвращены: {} воинов.".format(total))
+    if x is not None and y is not None:
+        total = await db.return_garrison_at(player["vk_id"], int(x), int(y))
+        await message.answer("🏠 Гарнизон ({}, {}) возвращён домой: {} воинов.".format(x, y, total))
+    else:
+        total = await db.return_garrisons_home(player["vk_id"])
+        await message.answer("🏠 Гарнизоны возвращены: {} воинов.".format(total))
 
 
 async def send_estates_menu(message, player):
