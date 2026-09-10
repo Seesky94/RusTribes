@@ -23,17 +23,17 @@ class KurganTier:
 
 TIERS = [
     KurganTier(
-        1, "Мелкий курган", "Потревоженный холм у дороги: дикие племена стерегут чужую могилу.",
+        1, "Мелкий курган", "Холм у дороги, что скрывает под дёрном — знает лишь земля да вороны.",
         300, 3, (0, 1), ("wood", "grain", "stone", "gold"), 60, 160,
         0.12, 0.18, 1,
     ),
     KurganTier(
-        2, "Старое городище", "Валы забытого племени хранят богатство, а их старейшины — злобу.",
+        2, "Старое городище", "Старожилы сказывают: город здесь был, да люди ушли, а покидать нажитое не любят.",
         600, 6, (1, 2), ("wood", "grain", "stone", "iron", "gold"), 120, 320,
         0.22, 0.30, 2,
     ),
     KurganTier(
-        3, "Царский курган", "Под ним спит князь с золотыми гривнами, и дикие племена берегут его покой.",
+        3, "Царский курган", "Земля тут издревле золотом брезжит: иные говорят, князь там спит со своей казной — да не один.",
         900, 10, (1, 3), ("wood", "grain", "stone", "iron", "gold"), 220, 550,
         0.35, 0.42, 3,
     ),
@@ -120,7 +120,11 @@ def format_report(report: dict, ru_names: dict | None = None) -> str:
     names = ru_names or RU_FALLBACK
     names_res = {"wood": "дерево", "grain": "еда", "stone": "камень",
                  "iron": "железо", "gold": "золото", "silver": "серебро"}
-    lines = [f"⛏ Экспедиция вернулась из «{report['title']}»:"]
+    # Зачин варьируется по результату: богатый поход, поход с потерями и пустой — каждая история своя.
+    opener = f"⛏ Отряд вернулся с «{report['title']}» и вывалил добычу на траву:"
+    if report["losses"] and not (report["silver"] or report["resources"]):
+        opener = f"⛏ Вернулись с «{report['title']}» не с пустыми руками — с голыми щитами:"
+    lines = [opener]
     if report["silver"]:
         lines.append(f"  💠 Серебро: {report['silver']}")
     if report["resources"]:
@@ -139,7 +143,7 @@ def format_report(report: dict, ru_names: dict | None = None) -> str:
         saved = ", ".join(f"{names.get(code, code)} +{v}" for code, v in report["saved"].items())
         lines.append(f"  💚 Лекари выходили раненых: {saved}")
     if not report["silver"] and not report["resources"]:
-        lines.append("  Курган оказался пустым...")
+        lines.append("  В холме ни зёрнышка — видно, кто-то уж навестил его раньше...")
     return "\n".join(lines)
 
 

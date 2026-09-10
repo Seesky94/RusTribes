@@ -1,0 +1,77 @@
+# -*- coding: utf-8 -*-
+"""Случайные события: старые игроки (без записи в event_log) получают расписание
+и первое событие; событие реально доходит до игрока (notify) и перепланируется."""
+
+import asyncio
+import os
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import aiosqlite
+import db
+import game.sweepers as sw
+
+
+async def main():
+    db.DB_PATH = os.path.join(tempfile.mkdtemp(), "test_events.db")
+    await db.init_db()
+    vk = 999400
+    await db.create_player(vk, "Тест", "polyane")
+
+    # Имитация «старого» игрока, созданного до введения расписания событий.
+    async with aiosqlite.connect(db.DB_PATH) as d:
+        await d.execute("DELETE FROM event_log WHERE vk_id = ?", (vk,))
+        await d.commit()
+    assert vk not in await db.get_event_candidates(int(time.time()))
+
+    # 1. Ленивая инициализация: игрок без расписания попадает в список.
+    assert vk in await db.get_eventless_players(), "игрок без расписания не найден"
+
+    # 2. То, что делает event_sweeper при каждом проходе, выдаёт расписание.
+    now = int(time.time())
+    for v in await db.get_eventless_players():
+        await db.reschedule_event(v, now + 60)
+    assert vk not in await db.get_eventless_players(), "расписание не выдано"
+    assert vk in await db.get_event_candidates(now + 61), "кандидат не созрел"
+
+    # 3. Само событие: notify перехватываем, событие приходит и перепланируется.
+    sent = []
+
+    async def fake_notify(vk_id, text, **kw):
+        sent.append((vk_id, text))
+
+    sw.notify = fake_notify
+    await sw._fire_event(vk, now)
+    assert sent and sent[0][0] == vk and sent[0][1], "событие не доставлено: %r" % sent
+    assert vk not in await db.get_event_candidates(now), "событие не перепланировано"
+
+    # 4. Повторный проход больше не считает игрока «без расписания».
+    assert vk not in await db.get_eventless_players()
+    print("события: расписание старым игрокам выдаётся, событие доставляется: OK")
+    print("пример доставленного:", sent[0][1][:60], "...")
+
+    # --- Баланс: находки растут с развитием, потери — проценты от запасов ---
+    from game.events import apply_event
+    player = await db.get_player(vk)
+    # Ярмарка: топ (scale 5) получает минимум 1000 золота, новичок — до 400.
+    big, small = apply_event("fair", player, 0, 5)[1]["gold"], apply_event("fair", player, 0, 1)[1]["gold"]
+    assert big >= 1000 and small <= 400 and big >= small * 2.5, (big, small)
+    # Воры: крадут 2–5% золота, а не фиксированную сумму — топу ощутимо, но не разоряет.
+    rich = dict(player)
+    rich["gold"] = 100000
+    lost = -apply_event("thieves", rich, 0, 1)[1]["gold"]
+    assert 2000 <= lost <= 5000, lost
+    # Град: не больше 8% еды.
+    grain = dict(player)
+    grain["grain"] = 10000
+    lost = -apply_event("hail", grain, 0, 1)[1]["grain"]
+    assert lost <= 800, lost
+    print("баланс: находки масштабируются (×1..×5), потери — проценты от запасов: OK")
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

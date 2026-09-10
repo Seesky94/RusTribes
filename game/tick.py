@@ -177,7 +177,11 @@ async def collect(player):
             if r in CAPPED_RESOURCES:
                 res[r] = min(res[r] + per_hour * delta_h * mult, cap)
             else:
-                res[r] = res.get(r, 0) + per_hour * delta_h
+                # Серебро варниц копится без потолка амбаров, но с теми же
+                # множителями, что и на экране (Солеварение, артефакты,
+                # свитки, знамёна) — раньше капала голая база, и профиль
+                # показывал больше, чем реально приходило.
+                res[r] = res.get(r, 0) + per_hour * delta_h * mult
 
         for code, data in levels.items():
             # Битый ряд здания (код убран/переименован в игре) не должен
@@ -198,8 +202,10 @@ async def collect(player):
                 gain *= biome_bonus(r, player["map_y"] or 100)
                 res[r] = min(res[r] + gain, cap)
             elif r == "silver":
-                # Варницы: серебро копится без потолка амбаров;
-                # «Свиток урожая» (+30% ко всей добыче) усиливает и его.
+                # Варницы-здания: серебро копится без потолка амбаров.
+                # Усиливается наукой «Солеварение», артефактами, свитками
+                # и знамёнами — теми же множителями, что видит игрок.
+                gain *= prod_multiplier("silver", learned) * amult
                 res[r] = res.get(r, 0) + gain * smult * beff["production"]
 
         pop_gold = (

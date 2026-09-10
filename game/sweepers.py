@@ -961,12 +961,14 @@ async def _fire_event(vk_id, now):
         return
     levels = await db.get_levels(vk_id)
     kleti = levels.get("kleti", {}).get("level", 0)
+    # Масштаб экономики: уровень Городища (1–5) — находки и караваны растут с игроком.
+    scale = max(1, min(5, levels.get("gorodishe", {}).get("level", 1) or 1))
     from game.events import pick_event, apply_event
     ev = pick_event()
     if ev.code == "caravan":
-        guards = random.randint(200, 700)
-        loot = {"gold": random.randint(400, 900),
-                random.choice(["wood", "grain", "stone", "iron"]): random.randint(120, 300)}
+        guards = random.randint(200, 700) * scale
+        loot = {"gold": random.randint(400, 900) * scale,
+                random.choice(["wood", "grain", "stone", "iron"]): random.randint(120, 300) * scale}
         await db.spawn_caravan(vk_id, now + config.CARAVAN_WINDOW_SEC, loot, guards)
         kb = Keyboard(inline=True)
         kb.row().add(Text("🛡 Разграбить караван"))
@@ -999,7 +1001,7 @@ async def _fire_event(vk_id, now):
                      "«дать дань» или «прогнать ватагу».".format(gold),
                      keyboard=kb.get_json())
     else:
-        text, changes, silver, sp = apply_event(ev.code, player, kleti)
+        text, changes, silver, sp = apply_event(ev.code, player, kleti, scale)
         if text:
             if changes:
                 neg = {r: -v for r, v in changes.items() if v < 0}
@@ -1022,6 +1024,9 @@ async def event_sweeper():
         try:
             await asyncio.sleep(config.EVENT_CHECK_SEC)
             now = int(time.time())
+            # Игроки без расписания (созданные до введения событий) — выдаём первое событие.
+            for vk_id in await db.get_eventless_players():
+                await db.reschedule_event(vk_id, now + random.randint(config.EVENT_MIN_GAP_SEC, config.EVENT_MAX_GAP_SEC))
             for vk_id in await db.get_event_candidates(now):
                 try:
                     await _fire_event(vk_id, now)

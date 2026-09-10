@@ -1,6 +1,6 @@
 ACHIEVEMENTS = [
     {
-        "code": "pervaya_krov", "title": "Первая кровь", "desc": "Победа в первом PvP-походе",
+        "code": "pervaya_krov", "title": "Первая кровь", "desc": "Победа в первом походе на чужое городище",
         "check": lambda s, p, lv, ar, sc, es: s["wins"] >= 1,
     },
     {
@@ -18,7 +18,7 @@ ACHIEVEMENTS = [
         "check": lambda s, p, lv, ar, sc, es: sum(ar.values()) >= 50,
     },
     {
-        "code": "uchenyi", "title": "Учёный", "desc": "Изучены все знания",
+        "code": "uchenyi", "title": "Учёный", "desc": "Изучить 10 знаний",
         "check": lambda s, p, lv, ar, sc, es: len(sc) >= 10,
     },
     {
@@ -38,7 +38,7 @@ ACHIEVEMENTS = [
         "check": lambda s, p, lv, ar, sc, es: s["clan_id"] is not None,
     },
     {
-        "code": "boyarin", "title": "Боярская печать", "desc": "Достичь чина Боярина",
+        "code": "boyarin", "title": "Боярская печать", "desc": "Собрать 18000 очков славы (чин Великого князя)",
         "check": lambda s, p, lv, ar, sc, es: s["rating"] >= 18000,
     },
     # --- Новые достижения ---
@@ -73,7 +73,7 @@ ACHIEVEMENTS = [
         "check": lambda s, p, lv, ar, sc, es: s.get("market_trades", 0) >= 10,
     },
     {
-        "code": "voin", "title": "Воин", "desc": "10 побед в PvP",
+        "code": "voin", "title": "Воин", "desc": "10 побед в походах на соседей",
         "check": lambda s, p, lv, ar, sc, es: s["wins"] >= 10,
     },
     {
@@ -81,16 +81,16 @@ ACHIEVEMENTS = [
         "check": lambda s, p, lv, ar, sc, es: s["expeditions"] >= 20,
     },
     {
-        "code": "velikiy_knyaz", "title": "Великий князь", "desc": "Достичь чина Великого князя",
+        "code": "velikiy_knyaz", "title": "Великий князь", "desc": "Собрать 45000 очков славы",
         "check": lambda s, p, lv, ar, sc, es: s["rating"] >= 45000,
     },
     # --- Дальние рубежи ---
     {
-        "code": "sotnik", "title": "Сотник", "desc": "50 побед в PvP",
+        "code": "sotnik", "title": "Сотник", "desc": "50 побед в походах на соседей",
         "check": lambda s, p, lv, ar, sc, es: s["wins"] >= 50,
     },
     {
-        "code": "geroy", "title": "Герой", "desc": "100 побед в PvP",
+        "code": "geroy", "title": "Герой", "desc": "100 побед в походах на соседей",
         "check": lambda s, p, lv, ar, sc, es: s["wins"] >= 100,
     },
     {

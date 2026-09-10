@@ -1839,6 +1839,15 @@ async def get_event_candidates(now: int) -> list:
         return [r[0] for r in await cur.fetchall()]
 
 
+async def get_eventless_players() -> list:
+    """Игроки без расписания событий — им надо выдать первое событие."""
+    async with aiosqlite.connect(_path()) as db:
+        cur = await db.execute(
+            "SELECT vk_id FROM players WHERE vk_id NOT IN (SELECT vk_id FROM event_log)"
+        )
+        return [r[0] for r in await cur.fetchall()]
+
+
 async def reschedule_event(vk_id: int, next_at: int) -> None:
     async with aiosqlite.connect(_path()) as db:
         await db.execute(
@@ -2534,6 +2543,31 @@ async def set_arch_kurgan_state(state: dict) -> None:
         await db.execute(
             "INSERT OR REPLACE INTO arch_kurgan_state (id, state) VALUES (1, ?)",
             (json.dumps(state, ensure_ascii=False, default=list),),
+        )
+        await db.commit()
+
+
+async def get_top_snapshot() -> Optional[dict]:
+    """Снапшот ратных списков: время обновления и строки топа (JSON)."""
+    async with aiosqlite.connect(_path()) as db:
+        cur = await db.execute(
+            "SELECT updated_at, data FROM top_snapshot WHERE id = 1"
+        )
+        row = await cur.fetchone()
+        if not row:
+            return None
+        return {"updated_at": int(row[0]), "data": json.loads(row[1])}
+
+
+async def set_top_snapshot(updated_at: int, rows: list) -> None:
+    """Сохранить снапшот ратных списков (перезаписывается раз в сутки)."""
+    async with aiosqlite.connect(_path()) as db:
+        await db.execute(
+            "CREATE TABLE IF NOT EXISTS top_snapshot (id INTEGER PRIMARY KEY, updated_at INTEGER NOT NULL, data TEXT NOT NULL)"
+        )
+        await db.execute(
+            "INSERT OR REPLACE INTO top_snapshot (id, updated_at, data) VALUES (1, ?, ?)",
+            (int(updated_at), json.dumps(rows, ensure_ascii=False)),
         )
         await db.commit()
 

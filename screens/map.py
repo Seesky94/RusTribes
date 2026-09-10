@@ -81,7 +81,7 @@ async def show_kurgan_card(message, player, x, y, back="map"):
     rec = recommend_expedition_army(army, tier, storage)
     rec_txt = ", ".join("{} ×{}".format(UNIT_BY_CODE[k].title, v) for k, v in rec.items()) if rec else "нет доступного войска"
     carry = carry_capacity(rec)
-    text = ["⛏ {} ({},{})".format(tier.title, x, y), tier.desc, "🛡 Охрана: дикое племя", "Минимум воинов: {}".format(tier.min_army), "Рекомендуемый отряд: {}".format(rec_txt), "Грузоподъёмность: {}".format(carry)]
+    text = ["⛏ {} ({},{})".format(tier.title, x, y), tier.desc, "🛡 Охрана: у холма сидят дикие люди — чужаков не любят", "Минимум воинов: {}".format(tier.min_army), "Рекомендуемый отряд: {}".format(rec_txt), "Грузоподъёмность: {}".format(carry)]
     if rec and not rec.get("carrier"):
         # Честное предупреждение: без обозников отряд унесёт лишь базовые 350.
         text.append("⚠ Обозников нет: больше {} добычи отряд не унесёт. Нанимай обозников или отправляй меньше воинов.".format(carry))

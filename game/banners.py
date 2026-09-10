@@ -5,9 +5,9 @@
 """
 
 BANNERS = [
-    {"code": "pervaya", "title": "Первый стяг", "desc": "Победа в первом PvP-походе",
+    {"code": "pervaya", "title": "Первый стяг", "desc": "Победа в первом походе на чужое городище",
      "stat": "wins", "need": 1, "bonus": {"attack": 0.03}},
-    {"code": "sotnya", "title": "Сотня", "desc": "50 побед в PvP",
+    {"code": "sotnya", "title": "Сотня", "desc": "50 побед в походах на соседей",
      "stat": "wins", "need": 50, "bonus": {"attack": 0.05}},
     {"code": "kladoiskatel", "title": "Кладоискатель", "desc": "Первая экспедиция к кургану",
      "stat": "expeditions", "need": 1, "bonus": {"production": 0.05}},

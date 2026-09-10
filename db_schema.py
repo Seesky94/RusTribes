@@ -389,6 +389,14 @@ CREATE TABLE IF NOT EXISTS battle_history (
 );
 """
 
+_CREATE_TOP_SNAPSHOT = """
+CREATE TABLE IF NOT EXISTS top_snapshot (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    updated_at INTEGER NOT NULL,
+    data TEXT NOT NULL
+);
+"""
+
 _CREATE_MARKET_ORDERS = """
 CREATE TABLE IF NOT EXISTS market_orders (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -483,6 +491,7 @@ async def init_db() -> None:
         await db.execute(_CREATE_CAMPS)
         await db.execute(_CREATE_NOTIFICATIONS)
         await db.execute(_CREATE_BATTLE_HISTORY)
+        await db.execute(_CREATE_TOP_SNAPSHOT)
         await _cleanup_estate_location_overflow(db)
         await _thin_wild_estates(db)
         await _migrate_trainings(db)

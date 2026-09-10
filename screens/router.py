@@ -1177,20 +1177,35 @@ async def dispatcher(message):
             log.exception("failed to send error notice")
 
 
+TOP_REFRESH_SEC = 86400  # ратные списки обновляются раз в сутки
+
+
 async def top_players(limit=10):
-    from game.ranks import compute_rating, title_for
-    rows = []
-    for vk_id in await db.get_players_ids():
-        p = await db.get_player(vk_id)
-        if not p:
-            continue
-        lv = await db.get_levels(vk_id)
-        sc = await db.get_sciences(vk_id)
-        p = _as_dict(p)
-        rating = compute_rating(p, lv, sc)
-        rows.append((rating, p.get("city_name") or "Новое городище", p.get("name") or "Игрок"))
-    rows.sort(reverse=True)
-    lines = ["🏆 Ратные списки", "Лучшие города мира:"]
+    """Ратные списки: снапшот раз в 24 часа (не пересчитывается на каждом тапе)."""
+    import time
+    from game.ranks import compute_rating
+    now = int(time.time())
+    snap = await db.get_top_snapshot()
+    if snap and now - snap["updated_at"] < TOP_REFRESH_SEC:
+        rows = snap["data"]
+        updated_at = snap["updated_at"]
+    else:
+        rows = []
+        for vk_id in await db.get_players_ids():
+            p = await db.get_player(vk_id)
+            if not p:
+                continue
+            lv = await db.get_levels(vk_id)
+            sc = await db.get_sciences(vk_id)
+            p = _as_dict(p)
+            rating = compute_rating(p, lv, sc)
+            rows.append((rating, p.get("city_name") or "Новое городище", p.get("name") or "Игрок"))
+        rows.sort(reverse=True)
+        await db.set_top_snapshot(now, rows)
+        updated_at = now
+    lines = ["🏆 Ратные списки", "Лучшие города мира:",
+             "🔄 Обновляются раз в сутки · последнее обновление {}".format(
+                 time.strftime("%d.%m %H:%M", time.localtime(updated_at)))]
     if not rows:
         lines.append("Пока на сервере нет игроков.")
     for i, (rating, city, name) in enumerate(rows[:limit], 1):
