@@ -154,15 +154,20 @@ async def main():
     assert (await menu_of(vk)) == "build", (await menu_of(vk), out[:200])
     print("8. Строительство: категория → здание → Назад → категория → Назад: OK")
 
-    # 9. Армия: юнит → «Назад» → армия.
+    # 9. Армия: подменю → Найм → юнит → «Назад» → Найм → «Назад» → Армия.
     await press(vk, "⚔ Армия")
+    out = await press(vk, "⚔ Найм")
+    no_break(out, "экран найма")
+    assert (await menu_of(vk)) == "hire", (await menu_of(vk), out[:200])
     out = await press(vk, "1")
     no_break(out, "карточка юнита")
     assert (await menu_of(vk)).startswith("unit:"), (await menu_of(vk), out[:200])
     out = await press(vk, "Назад")
     no_break(out, "назад из юнита")
+    assert (await menu_of(vk)) == "hire", (await menu_of(vk), out[:200])
+    out = await press(vk, "Назад")
     assert (await menu_of(vk)) == "army", (await menu_of(vk), out[:200])
-    print("9. Армия: юнит → Назад → армия: OK")
+    print("9. Армия: подменю → Найм → юнит → Назад → Найм → Назад → Армия: OK")
 
     # 10. Карта: открытие → карточка города с карты → «Назад» на карту (тот же кадр).
     await press(vk, "🗺 Карта")

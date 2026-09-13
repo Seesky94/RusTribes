@@ -96,7 +96,9 @@ async def main():
 
         # ============ 1. Карточка наёмников с предупреждением ============
         out, kb = await send(a, "армия")
-        assert "⚔ Армия —" in out and "Наёмники" in out, out
+        assert "⚔ Армия —" in out, out
+        out, kb = await send(a, "⚔ Найм")
+        assert "Наёмники" in out, out
         # Наёмники — 8-й род в списке UNITS.
         out, kb = await send(a, "8")
         assert "Наёмники" in out and "Цена:" in out, out

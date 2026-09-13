@@ -164,8 +164,17 @@ def kb_numbers(count):
     return kb.get_json()
 
 
-def kb_army(has_troops):
-    """Клавиатура экрана Армии: цифры для найма + кнопки роспуска под родами."""
+def kb_army_hub():
+    """Раздел «Армия»: подменю — найм, гарнизоны, витязи. Так кнопок меньше,
+    чем в прежней простыне из найма, роспуска и возврата гарнизонов сразу."""
+    return (Keyboard()
+        .row().add(Text("⚔ Найм")).add(Text("🏠 Гарнизоны"))
+        .row().add(Text("⚔ Витязи"))
+        .row().add(Text("Назад")).get_json())
+
+
+def kb_hire_menu(has_troops):
+    """Экран «Найм»: цифры для выбора рода + кнопки роспуска под родами."""
     kb = Keyboard()
     for i in range(1, len(UNITS) + 1):
         if (i - 1) % 4 == 0:
@@ -175,7 +184,21 @@ def kb_army(has_troops):
         if idx % 2 == 0:
             kb.row()
         kb.add(Text("💸 Распустить {}".format(UNIT_BY_CODE[code].title.lower())))
-    kb.row().add(Text("⚔ Витязи")).add(Text("Назад"))
+    kb.row().add(Text("Назад"))
+    return kb.get_json()
+
+
+def kb_garrisons(garrisons):
+    """Экран «Гарнизоны»: возврат по кнопке на гарнизон (не больше трёх, чтобы
+    клавиатура не разрослась), а при большем числе — одна кнопка «вернуть все»."""
+    kb = Keyboard()
+    if garrisons:
+        if len(garrisons) <= 3:
+            for g in garrisons:
+                kb.row().add(Text("🏠 Вернуть гарнизон {} {}".format(g["x"], g["y"])))
+        else:
+            kb.row().add(Text("🏠 Вернуть все гарнизоны"))
+    kb.row().add(Text("Назад"))
     return kb.get_json()
 
 

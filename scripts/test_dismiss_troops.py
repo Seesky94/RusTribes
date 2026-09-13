@@ -1,11 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Роспуск войск с экрана Армии.
+"""Роспуск войск с экрана «Найм» (подраздел раздела «Армия»).
 
 Проверяем живым роутером (route_message):
-  * на экране Армии под родами с войском есть кнопки «💸 Распустить <род>»;
+  * раздел «Армия» — это подменю (Найм, Гарнизоны, Витязи);
+  * на экране «Найм» под родами с войском есть кнопки «💸 Распустить <род>»;
   * нажатие кнопки спрашивает «Сколько распустить?»;
   * ввод числа снимает войско и возвращает 20% затрат на найм;
-  * «Назад» из запроса количества возвращает на экран Армии;
+  * «Назад» из запроса количества возвращает на экран «Найм»;
   * текстовая команда «распустить <род> <n>» распускает сразу.
 """
 import asyncio
@@ -65,16 +66,25 @@ async def main():
         await d.commit()
     await db.set_army(vk, {"melee": 100, "carrier": 50})
 
-    # 1. Экран Армии: кнопки роспуска под родами с войском.
+    # 1. Раздел «Армия» — подменю; кнопки роспуска живут на экране «Найм».
     msg = Msg(vk)
     msg.text = "армия"
     await m.route_message(msg)
-    labels = _kb_labels(msg.keyboards)
-    print("Кнопки Армии:", labels)
+    hub_labels = _kb_labels(msg.keyboards)
+    assert "⚔ Найм" in hub_labels and "🏠 Гарнизоны" in hub_labels, hub_labels
+    assert "⚔ Витязи" in hub_labels, hub_labels
+    print("1. раздел Армии — подменю:", hub_labels)
+
+    msg1 = Msg(vk)
+    msg1.text = "⚔ Найм"
+    await m.route_message(msg1)
+    labels = _kb_labels(msg1.keyboards)
+    print("Кнопки Найма:", labels)
     assert any("Распустить пехота" in lb for lb in labels), labels
     assert any("Распустить обозники" in lb for lb in labels), labels
     assert all("Распустить стрелки" not in lb for lb in labels), "нет войска — нет кнопки"
-    print("1. кнопки роспуска под родами с войском — ок")
+    assert (await db.get_player(vk))["menu"] == "hire"
+    print("1a. кнопки роспуска под родами с войском — ок")
 
     # 2. Нажатие кнопки → запрос количества.
     msg2 = Msg(vk)
@@ -103,10 +113,10 @@ async def main():
     # чтениями тик может перешагнуть целую границу на ±1 — допускаем это.
     assert abs((after["gold"] - gold_before) - refund_20["gold"]) <= 1, (
         after["gold"], gold_before, refund_20)
-    assert after["menu"] == "army", "после роспуска возвращаемся на экран Армии"
+    assert after["menu"] == "hire", "после роспуска возвращаемся на экран Найма"
     print("3. роспуск 20 пехоты: -20 воинов, +{} золота — ок".format(refund_20["gold"]))
 
-    # 4. «Назад» из запроса количества возвращает на экран Армии.
+    # 4. «Назад» из запроса количества возвращает на экран «Найм».
     msg4 = Msg(vk)
     msg4.text = "💸 Распустить обозники"
     await m.route_message(msg4)
@@ -115,7 +125,7 @@ async def main():
     await m.route_message(msg5)
     labels5 = _kb_labels(msg5.keyboards)
     assert any("Распустить" in lb for lb in labels5), labels5
-    print("4. «Назад» из запроса количества -> экран Армии — ок")
+    print("4. «Назад» из запроса количества -> экран Найма — ок")
 
     # 5. Текстовая команда распускает сразу.
     msg6 = Msg(vk)

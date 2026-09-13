@@ -42,7 +42,10 @@ from screens.construction import (
     send_construction_categories, send_build_category, send_building_detail,
     send_buildings_list, try_build,
 )
-from screens.army import send_army_menu, send_unit_card, try_hire, try_dismiss
+from screens.army import (
+    send_army_menu, send_hire_menu, send_garrisons_menu, send_unit_card,
+    try_hire, try_dismiss,
+)
 from screens.estates import (
     handle_estate_card, show_estate_capture_planner, handle_estate_capture,
     handle_estate_garrison, handle_estate_garrison_return, send_estates_menu,
@@ -100,8 +103,8 @@ async def handle_navigation_command(message, player, command):
     if command == "назад":
         menu = player.get("menu") or "main"
         if menu.startswith("dismiss:"):
-            # Запрос количества при роспуске: назад на экран Армии.
-            await send_army_menu(message, player)
+            # Запрос количества при роспуске: назад на экран «Найм».
+            await send_hire_menu(message, player)
             return True
         if menu.startswith("input:"):
             kind = menu.split(":", 1)[1]
@@ -174,7 +177,7 @@ async def handle_navigation_command(message, player, command):
                     pass
             await send_map(message, player)
         elif menu.startswith("unit:"):
-            await send_army_menu(message, player)
+            await send_hire_menu(message, player)
         elif menu.startswith("building:"):
             # Вернуться в категорию строительства, из которой открыто здание.
             cat = menu.split(":cat=", 1)[1] if ":cat=" in menu else None
@@ -197,6 +200,9 @@ async def handle_navigation_command(message, player, command):
         elif menu.startswith("research:"):
             # Раздел исследований: назад к списку разделов.
             await send_science_menu(message, player)
+        elif menu in ("hire", "garrisons"):
+            # Подменю раздела «Армия»: назад к его главному экрану.
+            await send_army_menu(message, player)
         elif menu in ("army", "market", "estates", "tasks"):
             await show_main_menu(message, player)
         elif menu == "heroes":
@@ -321,6 +327,12 @@ async def handle_navigation_command(message, player, command):
     if command == "армия":
         await send_army_menu(message, player)
         return True
+    if command == "найм":
+        await send_hire_menu(message, player)
+        return True
+    if command == "гарнизоны":
+        await send_garrisons_menu(message, player)
+        return True
     if command in ("владения", "экспансия"):
         await send_estates_menu(message, player)
         return True
@@ -374,7 +386,9 @@ async def menu_select(message, player, n):
         else:
             await message.answer("Выбери здание цифрой от 1 до {}.".format(len(codes)))
         return
-    if menu == "army":
+    if menu in ("army", "hire"):
+        # Цифра на экране найма открывает карточку рода. Состояние "army"
+        # оставлено для игроков со старым меню в базе после обновления.
         if 1 <= n <= len(UNITS):
             await send_unit_card(message, player, UNITS[n - 1].code)
         else:
@@ -903,10 +917,13 @@ async def route_message(message):
         except (ValueError, IndexError):
             await message.answer("Формат: «гарнизон всей армией X Y».")
         return
-    if command == "🏠 вернуть гарнизон":
+    # Отзыв гарнизона: и кнопкой (с домиком), и текстом без него — так, как
+    # написано в справке.
+    if command in ("🏠 вернуть гарнизон", "вернуть гарнизон",
+                   "🏠 вернуть все гарнизоны", "вернуть все гарнизоны"):
         await handle_estate_garrison_return(message, player)
         return
-    if command.startswith("🏠 вернуть гарнизон "):
+    if command.startswith("🏠 вернуть гарнизон ") or command.startswith("вернуть гарнизон "):
         try:
             await handle_estate_garrison_return(message, player, int(parts[-2]), int(parts[-1]))
         except (ValueError, IndexError):

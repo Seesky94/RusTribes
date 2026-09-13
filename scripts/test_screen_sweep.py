@@ -149,12 +149,14 @@ async def main():
     assert "ур" in out.lower() or "Уровень" in out, out
     print("6. строительство: цифра открывает категорию и карточку здания: OK")
 
-    # --- Армия: цифра открывает карточку юнита. ---
+    # --- Армия: подменю, затем «Найм» — цифра открывает карточку юнита. ---
     await press(vk, "⚔ Армия")
     assert (await menu_of(vk)) == "army"
+    await press(vk, "⚔ Найм")
+    assert (await menu_of(vk)) == "hire"
     out = await press(vk, "1")
     assert (await menu_of(vk)).startswith("unit:") and "Цена" in out, out
-    print("7. армия: цифра открывает карточку юнита: OK")
+    print("7. армия: «Найм» и цифра открывают карточку юнита: OK")
 
     await reset(vk)
     print("\nТЕСТ ПРОГОНА ЭКРАНОВ ПРОЙДЕН")

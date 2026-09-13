@@ -52,7 +52,8 @@ from screens.construction import (
 )
 from screens.army import (
     unit_stats_line, counter_matchup, counter_hint, send_army_menu,
-    send_unit_card, training_queue_limit, try_hire, try_dismiss,
+    send_hire_menu, send_garrisons_menu, send_unit_card, training_queue_limit,
+    try_hire, try_dismiss,
 )
 from screens.estates import (
     handle_estate_card, show_estate_capture_planner, handle_estate_capture,
@@ -117,7 +118,7 @@ from screens.common import (
     RES_TITLES, RES_ORDER, EMOJI,
     city_of, _as_dict, fmt_duration, fmt_cost,
     kb_main, kb_menu, kb_map_nav, kb_settings, kb_numbers,
-    kb_army, kb_dismiss, kb_hire,
+    kb_army_hub, kb_garrisons, kb_hire_menu, kb_dismiss, kb_hire,
     _visual_width, _vwidth, two_column_block, ru_name, split_army_local,
 )
 

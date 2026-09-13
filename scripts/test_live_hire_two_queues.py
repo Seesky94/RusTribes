@@ -80,11 +80,14 @@ async def main():
     base_melee = baseline.get("melee", 0)
     base_carrier = baseline.get("carrier", 0)
 
-    # 1. Кнопка «армия» -> экран Армии.
+    # 1. Кнопка «армия» -> подменю, «Найм» -> список родов.
     msg = Msg(vk, "армия")
     await m.route_message(msg)
     assert "⚔ Армия —" in msg.answers[-1], msg.answers[-1]
-    print("1. кнопка «армия» открыла экран Армии — ок")
+    msg_hire = Msg(vk, "⚔ Найм")
+    await m.route_message(msg_hire)
+    assert "Выбери юнит" in msg_hire.answers[-1], msg_hire.answers[-1]
+    print("1. кнопка «армия» -> «Найм» открыла список родов — ок")
 
     # 2. Кнопка «2» (Пехота) -> карточка, затем «Нанять 2».
     msg2 = Msg(vk, "2")
@@ -98,6 +101,7 @@ async def main():
     # 3. Вторая очередь: кнопка «1» (Обозники) -> карточка, «Нанять 3».
     msg4 = Msg(vk, "армия")
     await m.route_message(msg4)
+    await m.route_message(Msg(vk, "⚔ Найм"))
     msg5 = Msg(vk, "1")
     await m.route_message(msg5)
     assert "Обозники" in msg5.answers[-1] and "Цена:" in msg5.answers[-1], msg5.answers[-1]

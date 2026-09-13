@@ -7,8 +7,16 @@ from game import tick
 from game.buildings import train_bonus
 from game.units import UNIT_BY_CODE, UNITS, unit_cost, speed_display
 from screens.common import (
-    RES_TITLES, city_of, fmt_cost, fmt_duration, kb_army, kb_hire, ru_name,
+    RES_TITLES, city_of, fmt_army, fmt_cost, fmt_duration, kb_army_hub,
+    kb_garrisons, kb_hire, kb_hire_menu, ru_name,
 )
+
+# Походы, которые ведут рать именно в гарнизон: их показываем в «Гарнизонах»,
+# чтобы подмога была видна и в пути, а не только после прибытия.
+_GARRISON_MARCH_KINDS = {
+    "reinforce": "на подмогу",
+    "estate_garrison": "в гарнизон владения",
+}
 
 _UNIT_NOM = {
     "melee": "пехота", "cavalry": "конница", "ranged": "стрелки",
@@ -57,7 +65,38 @@ def counter_hint(code: str) -> str:
     return " — " + ", ".join(parts) if parts else ""
 
 
+async def garrison_place(player, x, y) -> str:
+    """Где стоит гарнизон: город (свой, братчины, союзника) или владение.
+
+    Игрок жаловался, что после «подмоги» братчине рать «пропала»: экран
+    Армии показывал только сумму войск вне города, без единой координаты.
+    """
+    city = await db.get_city_at(int(x), int(y))
+    if city:
+        if int(city["vk_id"]) == int(player["vk_id"]):
+            return "твой город «{}»".format(city["city_name"])
+        from screens.attacks import _clan_relation
+        rel, cname = await _clan_relation(player, city)
+        if rel == "same":
+            return "город братчины «{}» — «{}»".format(cname, city["city_name"])
+        if rel == "alliance":
+            return "город союзника «{}» — «{}»".format(cname, city["city_name"])
+        return "чужой город «{}»".format(city["city_name"])
+    estate = await db.get_estate_at(int(x), int(y))
+    if estate:
+        from game.estates import TYPE_BY_CODE
+        typ = TYPE_BY_CODE.get(estate.get("type"))
+        title = typ.title if typ else "владение"
+        if not estate.get("vk_id"):
+            return "дикое владение — {}".format(title)
+        if int(estate["vk_id"]) == int(player["vk_id"]):
+            return "твоё владение — {}".format(title)
+        return "владение другого игрока — {}".format(title)
+    return "покинутое место (там уже нет ни города, ни владения)"
+
+
 async def send_army_menu(message, player):
+    """Раздел «Армия»: краткая сводка и подменю — Найм, Гарнизоны, Витязи."""
     army = await db.get_army(player["vk_id"])
     levels = await db.get_levels(player["vk_id"])
     learned = await db.get_sciences(player["vk_id"])
@@ -65,9 +104,35 @@ async def send_army_menu(message, player):
     from game.raids import defense_power
     total = sum(army.values())
     # Атака и оборона — в одной боевой мере (урон + живучесть боевых родов),
-    # чтобы числа в карточке были сравнимы и не выглядели как перекос защиты.
-    lines = ["⚔ Армия — {}".format(city_of(player)), "⚔ Сила атаки: {} | 🛡 Оборона: {} | 👥 Воинов: {}".format(attack_measure(army, learned), round(defense_power(army, levels.get("chastokol", {}).get("level", 0), learned=learned)), total)]
+    # чтобы числа были сравнимы и не выглядели как перекос защиты.
+    lines = [
+        "⚔ Армия — {}".format(city_of(player)),
+        "⚔ Сила атаки: {} | 🛡 Оборона: {} | 👥 Воинов дома: {}".format(
+            attack_measure(army, learned),
+            round(defense_power(army, levels.get("chastokol", {}).get("level", 0), learned=learned)),
+            total),
+    ]
+    # Что уже вне города — походы, экспедиции, гарнизоны, осады, караваны.
+    # Иначе игрок видит цифры дома и не понимает, почему часть войска
+    # «пропала» (например, рать, оставленная гарнизоном).
+    busy = await db.get_army_busy(player["vk_id"])
+    if busy:
+        lines.append("🚩 В походах, экспедициях и гарнизонах: {}".format(
+            ", ".join("{} ×{}".format(ru_name(s).capitalize(), n) for s, n in sorted(busy.items()) if n)))
+    salary = tick.upkeep_per_hour(army)
+    if salary:
+        lines.append("💰 Жалование: {}".format(
+            ", ".join("{} -{}/ч".format(RES_TITLES[r], round(v, 1)) for r, v in salary.items())))
+    lines.append("\nВыбери раздел:")
+    await message.answer("\n".join(lines), keyboard=kb_army_hub())
+    await db.set_menu(player["vk_id"], "army")
+
+
+async def send_hire_menu(message, player):
+    """Раздел «Найм»: рода войск с числом дома и кнопками найма и роспуска."""
+    army = await db.get_army(player["vk_id"])
     now = int(time.time())
+    lines = ["⚔ Найм — {}".format(city_of(player))]
     for i, u in enumerate(UNITS, 1):
         count = army.get(u.code, 0)
         if count > 0:
@@ -75,28 +140,55 @@ async def send_army_menu(message, player):
         else:
             # Ненанятые — одной строкой без счёта; статы и цена живут в карточке юнита.
             lines.append("{}. {}{}".format(i, u.title, counter_hint(u.code)))
-    # Легенда шкалы скорости: пеший ход = 10, быстрее = больше.
-    lines.append("\n👟 Скорость хода (пеший = 10): птицы 20 · конница 17 · наёмники 11 · "
-                 "пехота/стрелки/целители/жрецы 10 · обозники 8. Поход идёт по среднему составу: "
-                 "быстрые роды тянут вперёд, обоз придерживает.")
-    # Что уже вне города — походы, экспедиции, гарнизоны, осады, караваны.
-    # Иначе игрок видит цифры дома и не понимает, почему часть войска
-    # «пропала» (например, рать, оставленная гарнизоном владения).
-    busy = await db.get_army_busy(player["vk_id"])
-    if busy:
-        lines.append("\n🚩 В походах, экспедициях и гарнизонах: {}".format(
-            ", ".join("{} ×{}".format(ru_name(s).capitalize(), n) for s, n in sorted(busy.items()) if n)))
     salary = tick.upkeep_per_hour(army)
     if salary:
-        lines.append("\n💰 Жалование: {}".format(", ".join("{} -{}/ч".format(RES_TITLES[r], round(v, 1)) for r, v in salary.items())))
+        lines.append("\n💰 Жалование: {}".format(
+            ", ".join("{} -{}/ч".format(RES_TITLES[r], round(v, 1)) for r, v in salary.items())))
     for training in await db.get_trainings(player["vk_id"]):
-        lines.append("⏳ Найм: {} ×{} — {}".format(ru_name(training["slot"]), training["count"], fmt_duration(max(0, training["ready_at"] - now))))
+        lines.append("⏳ Найм: {} ×{} — {}".format(
+            ru_name(training["slot"]), training["count"],
+            fmt_duration(max(0, training["ready_at"] - now))))
     limit = await training_queue_limit(player["vk_id"])
-    lines.append("\n📋 Очереди найма: {}/{} · Выбери юнит цифрой для подробностей и найма:".format(len(await db.get_trainings(player["vk_id"])), limit))
+    lines.append("\n📋 Очереди найма: {}/{} · Выбери юнит цифрой для подробностей и найма:".format(
+        len(await db.get_trainings(player["vk_id"])), limit))
     lines.append("💸 «Распустить <род>» — вернуть 20% затрат на войско.")
     has_troops = [u.code for u in UNITS if army.get(u.code, 0) > 0]
-    await message.answer("\n".join(lines), keyboard=kb_army(has_troops))
-    await db.set_menu(player["vk_id"], "army")
+    await message.answer("\n".join(lines), keyboard=kb_hire_menu(has_troops))
+    await db.set_menu(player["vk_id"], "hire")
+
+
+async def send_garrisons_menu(message, player):
+    """Раздел «Гарнизоны»: где стоит рать и идущие подмоги, с отзывом домой."""
+    now = int(time.time())
+    garrisons = await db.get_own_garrisons(player["vk_id"])
+    lines = ["🏠 Гарнизоны и подмоги — {}".format(city_of(player))]
+    if garrisons:
+        lines.append("\nСтоят гарнизоном:")
+        for g in garrisons[:12]:
+            place = await garrison_place(player, g["x"], g["y"])
+            comp = fmt_army(g.get("army") or {}) or "—"
+            lines.append("  • 📍 ({}, {}) — {}\n    {}".format(g["x"], g["y"], place, comp))
+        if len(garrisons) > 12:
+            lines.append("  … и ещё {} гарнизон(ов).".format(len(garrisons) - 12))
+        lines.append("  🏠 Отозвать домой — кнопками ниже.")
+        lines.append("     Точечно можно и командой: «вернуть гарнизон X Y»; "
+                     "все разом — «вернуть все гарнизоны».")
+    else:
+        lines.append("\n🔸 Гарнизонов вне города нет.")
+    incoming = [m for m in await db.get_marches(player["vk_id"])
+                if m.get("kind") in _GARRISON_MARCH_KINDS]
+    if incoming:
+        lines.append("\nВ пути:")
+        for m in incoming:
+            place = await garrison_place(player, m["x"], m["y"])
+            comp = fmt_army(m.get("army") or {}) or "—"
+            lines.append("  • 🚩 {} → ({}, {}) — {}\n    {} · осталось {}".format(
+                _GARRISON_MARCH_KINDS[m["kind"]], m["x"], m["y"], place, comp,
+                fmt_duration(max(0, int(m["ready_at"]) - now))))
+    if not garrisons and not incoming:
+        lines.append("Всё войско дома.")
+    await message.answer("\n".join(lines), keyboard=kb_garrisons(garrisons))
+    await db.set_menu(player["vk_id"], "garrisons")
 
 
 async def send_unit_card(message, player, code):
@@ -172,8 +264,8 @@ async def try_dismiss(message, player, code, count):
     army = await db.get_army(player["vk_id"])
     have = army.get(code, 0)
     if have <= 0:
-        await message.answer("У тебя нет «{}» — распускать нечего.".format(u.title), keyboard=kb_army([]))
-        await db.set_menu(player["vk_id"], "army")
+        await message.answer("У тебя нет «{}» — распускать нечего.".format(u.title), keyboard=kb_hire_menu([]))
+        await db.set_menu(player["vk_id"], "hire")
         return
     count = max(1, min(have, int(count)))
     await db.add_army(player["vk_id"], code, -count)
@@ -183,4 +275,4 @@ async def try_dismiss(message, player, code, count):
         await db.apply_loot(player["vk_id"], refund)
     await message.answer("💸 Распущено: {} ×{}. Возвращено 20% затрат: {}.".format(
         u.title, count, fmt_cost(refund) if refund else "—"))
-    await send_army_menu(message, player)
+    await send_hire_menu(message, player)

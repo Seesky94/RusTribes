@@ -195,10 +195,19 @@ async def _clan_relation(player, target):
 async def _show_friendly_card(message, player, target, x, y, rel, clan_name):
     """Карточка своего/союзного города: мир и подмога вместо атак."""
     kb = Keyboard()
+    # Своя рать, стоящая здесь гарнизоном: показываем и даём отозвать не
+    # только на экране Армии, но и там, куда игрок естественно смотрит.
+    own_garrison = sum(
+        sum(g.get("army", {}).values())
+        for g in await db.get_garrisons_at(int(x), int(y))
+        if int(g["owner_vk_id"]) == int(player["vk_id"])
+    )
     if rel == "alliance":
         head = "🤝 «{}» ({},{}) — городище союзной братчины «{}».".format(
             target["city_name"], x, y, clan_name or "союзник")
         sub = "С союзниками не воюют. Рать можно только привести на подмогу."
+        if own_garrison:
+            sub += "\n🛡 Твой гарнизон здесь: {} воинов.".format(own_garrison)
         kb.row().add(Text("🛡 Подмога {} {}".format(x, y)))
         siege = await db.get_siege_for_target(target["vk_id"])
         if siege:
@@ -207,7 +216,11 @@ async def _show_friendly_card(message, player, target, x, y, rel, clan_name):
     else:
         head = "🏰 «{}» ({},{}) — это городище твоей братчины.".format(target["city_name"], x, y)
         sub = "Своим не воюют и в полон не берут. Рать можно привести подмогой."
+        if own_garrison:
+            sub += "\n🛡 Твой гарнизон здесь: {} воинов.".format(own_garrison)
         kb.row().add(Text("🛡 Подмога {} {}".format(x, y)))
+    if own_garrison:
+        kb.row().add(Text("🏠 Вернуть гарнизон {} {}".format(x, y)))
     kb.row().add(Text("Назад"))
     await message.answer("{}\n{}".format(head, sub), keyboard=kb.get_json())
     vp = _menu_map_viewport(player)

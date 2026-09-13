@@ -75,13 +75,18 @@ async def main():
     baseline = await db.get_army(vk)  # новые игроки получают начальное войско
     base_melee = baseline.get("melee", 0)
 
-    # 1. Кнопка «армия» -> экран Армии, меню=army.
+    # 1. Кнопка «армия» -> раздел-подменю, затем «Найм» -> список родов.
     msg = Msg(vk, "армия")
     await m.route_message(msg)
     last = msg.answers[-1]
-    assert "⚔ Армия —" in last and "Выбери юнит" in last, last
-    assert "1" in _kb_labels(msg.keyboards), _kb_labels(msg.keyboards)
-    print("1. кнопка «армия» открыла экран Армии — ок")
+    assert "⚔ Армия —" in last and "Выбери раздел" in last, last
+    assert "⚔ Найм" in _kb_labels(msg.keyboards), _kb_labels(msg.keyboards)
+    msg1 = Msg(vk, "⚔ Найм")
+    await m.route_message(msg1)
+    last1 = msg1.answers[-1]
+    assert "⚔ Найм —" in last1 and "Выбери юнит" in last1, last1
+    assert "1" in _kb_labels(msg1.keyboards), _kb_labels(msg1.keyboards)
+    print("1. кнопка «армия» открыла подменю, «Найм» — список родов — ок")
 
     # 2. Род войск нумеруются с Обозников: «2» = Пехота. Кнопка «2» -> карточка,
     #    меню=unit:melee.
