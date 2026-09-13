@@ -21,13 +21,20 @@ def _clan_role(clan):
 
 
 def kb_clan_main(role):
+    """Главный экран братчины: 3–4 коротких кнопки в ряд, без дублей.
+
+    Раньше здесь висели и «Казна», и «Взнос», и управление казной — одни и те же
+    действия в двух местах. Теперь на главном только разделы, а казна живёт
+    в своём экране.
+    """
     kb = Keyboard()
-    kb.row().add(Text("💰 Казна")).add(Text("📦 Взнос")).add(Text("👥 Участники"))
-    kb.row().add(Text("🚪 Выйти")).add(Text("⚔ Ратный сбор")).add(Text("🤝 Дипломатия"))
+    kb.row().add(Text("💰 Казна")).add(Text("👥 Участники")).add(Text("⚔ Ратный сбор"))
+    kb.row().add(Text("🤝 Дипломатия")).add(Text("📜 История")).add(Text("🚪 Выйти"))
     if role in ("leader", "officer"):
-        kb.row().add(Text("✉️ Пригласить")).add(Text("📥 Заявки")).add(Text("🛡 Назначить")).add(Text("🚫 Исключить"))
+        kb.row().add(Text("✉️ Пригласить")).add(Text("📥 Заявки")).add(Text("🛡 Назначить"))
+        kb.row().add(Text("🚫 Исключить"))
     if role == "leader":
-        kb.row().add(Text("💥 Распустить")).add(Text("✏️ Переименовать братчину"))
+        kb.row().add(Text("✏️ Переименовать братчину")).add(Text("💥 Распустить"))
     kb.row().add(Text("Назад"))
     return kb
 
@@ -49,46 +56,75 @@ async def send_clan_menu(message, player, clan=None):
     role = _clan_role(clan)
     members = await db.clan_members_info(clan["id"])
     leader = next((m for m in members if m["role"] == "leader"), None)
+    # Список участников живёт на своём экране: на главном только сводка, иначе
+    # на большой братчине сообщение превращалось в простыню.
     lines = [
         "🤝 Братчина «{}»".format(clan["name"]),
         "👑 Глава: {}".format(leader["name"] if leader else "—"),
-        "🛡 Участников: {}".format(len(members)),
-        "👤 Твоя роль: {}".format(ROLE_TITLES.get(role, "дружинник")),
-        "",
-        "Участники:",
+        "🛡 Участников: {} · твоя роль: {}".format(
+            len(members), ROLE_TITLES.get(role, "дружинник")),
     ]
-    for m in members:
-        mark = "👑" if m["role"] == "leader" else ("🛡" if m["role"] == "officer" else "•")
-        lines.append("{} {} — {}".format(mark, m["name"], ROLE_TITLES.get(m["role"], "дружинник")))
+    treas = [(r, int(clan[r] or 0)) for r in RES_ORDER if int(clan[r] or 0) > 0]
+    if treas:
+        lines.append("💰 В казне: {}".format(", ".join(
+            "{} {}".format(EMOJI.get(r, "•"), v) for r, v in treas[:4])))
+    else:
+        lines.append("💰 Казна пуста — загляни в неё и сделай взнос.")
     kb = kb_clan_main(role)
     await message.answer("\n".join(lines), keyboard=kb.get_json())
     await db.set_menu(player["vk_id"], "clan:main")
 
 
 async def send_clan_treasury(message, player, clan):
+    """Казна: только остаток и входы в действия — без само-ссылок и дублей.
+
+    Раньше здесь были и кнопка «Казна» (на экране казны!), и четыре длинные
+    кнопки-команды, и «Выдать» дублировался с главным меню. Теперь взнос идёт
+    на свой экран с короткими подписями.
+    """
     role = _clan_role(clan)
     lines = ["💰 Казна братчины «{}»".format(clan["name"])]
-    treas = {r: clan[r] or 0 for r in RES_ORDER}
+    treas = {r: int(clan[r] or 0) for r in RES_ORDER}
     if not any(treas.values()):
         lines.append("Казна пуста — пополни её взносом.")
     else:
         for r in RES_ORDER:
             if treas[r]:
-                lines.append("  {} {}: {}".format(EMOJI.get(r, "•"), RES_TITLES[r], int(treas[r])))
-    lines.append("\nВзнос: «братчина взнос дерево 100»")
+                lines.append("  {} {}: {}".format(EMOJI.get(r, "•"), RES_TITLES[r], treas[r]))
+    lines.append("\n📦 Взнос — на экран взносов; 📜 История — кто что вносил и получал.")
     if role in ("leader", "officer"):
-        lines.append("Выдать участнику: «братчина выдать <ID> дерево 100»")
-        lines.append("Свиток для всех: «братчина свиток <название>»")
-    lines.append("Журнал: «братчина история»")
+        lines.append("💸 Выдать и 🎁 Свиток для всех — здесь же, кнопками ниже.")
     kb = Keyboard(inline=True)
-    kb.row().add(Text("братчина взнос дерево 100")).add(Text("братчина взнос еда 100"))
-    kb.row().add(Text("братчина взнос золото 50")).add(Text("братчина взнос камень 100"))
-    kb.row().add(Text("📜 История")).add(Text("💰 Казна"))
+    kb.row().add(Text("📦 Взнос")).add(Text("📜 История"))
     if role in ("leader", "officer"):
         kb.row().add(Text("📤 Выдать")).add(Text("📜 Свиток для всех"))
     kb.row().add(Text("Назад"))
     await message.answer("\n".join(lines), keyboard=kb.get_json())
     await db.set_menu(player["vk_id"], "clan:treasury")
+
+
+# Взнос: короткие подписи-суммы вместо длинных кнопок-команд. Серебро — тоже
+# ресурс казны (на него братчина покупает свитки для всех).
+DONATE_PRESETS = (
+    ("wood", 100), ("grain", 100), ("stone", 100),
+    ("gold", 50), ("iron", 50), ("silver", 10),
+)
+
+
+async def send_clan_donate_menu(message, player, clan):
+    """Экран «📦 Взнос»: суммы кнопками, любую другую — командой."""
+    lines = [
+        "📦 Взнос в казну братчины «{}»".format(clan["name"]),
+        "Жми кнопку или пиши «братчина взнос дерево 100» — любое число.",
+    ]
+    kb = Keyboard(inline=True)
+    for i, (res, amount) in enumerate(DONATE_PRESETS):
+        if i % 3 == 0:
+            kb.row()
+        kb.add(Text("📦 {} {}".format(RES_TITLES[res], amount)))
+    kb.row().add(Text("💰 Казна")).add(Text("Назад"))
+    await message.answer("\n".join(lines), keyboard=kb.get_json())
+    await db.set_menu(player["vk_id"], "clan:donate")
 
 
 async def send_clan_treasury_log(message, player, clan):
@@ -114,7 +150,7 @@ async def send_clan_treasury_log(message, player, clan):
         else:
             lines.append("• {}".format(r.get("note") or r["kind"]))
     kb = Keyboard(inline=True)
-    kb.row().add(Text("💰 Казна")).add(Text("Назад"))
+    kb.row().add(Text("Назад"))
     await message.answer("\n".join(lines), keyboard=kb.get_json())
     await db.set_menu(player["vk_id"], "clan:treasury_log")
 
@@ -126,7 +162,7 @@ async def send_clan_members(message, player, clan):
         lines.append("• {} — {} ({})".format(
             m["name"], ROLE_TITLES.get(m["role"], "дружинник"), m["city_name"] or "—"))
     kb = Keyboard(inline=True)
-    kb.row().add(Text("💰 Казна")).add(Text("Назад"))
+    kb.row().add(Text("Назад"))
     await message.answer("\n".join(lines), keyboard=kb.get_json())
     await db.set_menu(player["vk_id"], "clan:members")
 
@@ -154,8 +190,10 @@ async def send_clan_diplomacy(message, player, clan):
         kb.row().add(Text("🤝 Предложить союз")).add(Text("⚔ Объявить войну")).add(Text("🕊 Мир"))
         for r in rels:
             if r["kind"] == "alliance_request" and int(r["requested_by"]) != int(clan["id"]):
-                kb.row().add(Text("🤝 Принять союз {}".format(r["name"])))
-                kb.row().add(Text("🚫 Отклонить {}".format(r["name"])))
+                # Кнопки несут настоящую команду: раньше они слали «🤝 Принять союз X»,
+                # а такой команды роутер не знал — кнопка молчала.
+                kb.row().add(Text("братчина союз принять {}".format(r["name"])))
+                kb.row().add(Text("братчина союз отклонить {}".format(r["name"])))
     kb.row().add(Text("Назад"))
     await message.answer("\n".join(lines), keyboard=kb.get_json())
     await db.set_menu(player["vk_id"], "clan:diplomacy")
@@ -278,7 +316,8 @@ async def handle_clan_peace(message, player, clan, sub):
 async def handle_clan_donate(message, player, clan, sub):
     args = sub.split()
     if len(args) < 3 or not args[2].isdigit():
-        await send_clan_treasury(message, player, clan)
+        # «братчина взнос» без суммы — показываем экран с готовыми суммами.
+        await send_clan_donate_menu(message, player, clan)
         return
     from game.market import RESOURCE_NAMES
     aliases = {v: k for k, v in RESOURCE_NAMES.items()}
@@ -291,8 +330,8 @@ async def handle_clan_donate(message, player, clan, sub):
         await message.answer("Не хватает {}.".format(RES_TITLES.get(resource, resource).lower()))
         return
     await db.log_treasury(clan["id"], "donate", player["vk_id"], None, resource, amount)
-    await notify_clan_members(clan["id"], "📦 {} внёс {} {} в казну братчины.".format(
-        player.get("name", "Кто-то"), amount, RES_TITLES.get(resource, resource).lower()))
+    # Взносы не рассылаем всей братчине: это и был тот самый флуд. Кто сколько
+    # внёс — видно в «📜 Истории» казны.
     fresh = await db.get_clan(clan["id"])
     await send_clan_treasury(message, player, fresh)
 
@@ -322,9 +361,8 @@ async def handle_clan_payout(message, player, clan, sub):
         await message.answer("В казне не хватает {}.".format(RES_TITLES.get(resource, resource).lower()))
         return
     await db.log_treasury(clan["id"], "payout", player["vk_id"], member_id, resource, amount)
-    await notify_clan_members(clan["id"], "📤 {} выдал {} {} из казны братчины.".format(
-        player.get("name", "Кто-то"), amount, RES_TITLES.get(resource, resource).lower()))
-    await notify(member_id, "📦 Тебе выдано из казны: {} {}.".format(
+    # Получателю — личное уведомление, остальным — ничего (запись в «Истории»).
+    await notify(member_id, "📦 Тебе выдано из казны братчины: {} {}.".format(
         amount, RES_TITLES.get(resource, resource).lower()))
     fresh = await db.get_clan(clan["id"])
     await send_clan_treasury(message, player, fresh)
