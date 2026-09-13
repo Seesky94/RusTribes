@@ -25,6 +25,7 @@ def test_no_unique_slot():
 
 def test_pre_strike_fires():
     merc = _pre_strike({"mercenary": 10})
+    # Залп считается от атаки самих лучников, а не от здоровья врага.
     ranged = _pre_strike({"ranged": 10})
     assert merc > 0, "наёмники должны бить до обмена"
     assert ranged > 0, "стрелки тоже должны бить до обмена"

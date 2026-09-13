@@ -234,7 +234,7 @@ async def send_bonuses_menu(message, player):
                     bonus_txt.append("🛡 Оборона {} {}".format(slot, _pct_f(val)))
                 elif key == "heal":
                     bonus_txt.append("❤ Лечение {}".format(_pct_f(val)))
-                elif key == "caster_cap":
+                elif key == "caster":
                     bonus_txt.append("🕯 Жрецы {}".format(_pct_f(val)))
                 elif key == "carry":
                     bonus_txt.append("📦 Обоз {}".format(_pct_f(val)))

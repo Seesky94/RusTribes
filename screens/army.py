@@ -5,7 +5,7 @@ import time
 import db
 from game import tick
 from game.buildings import train_bonus
-from game.units import UNIT_BY_CODE, UNITS, unit_cost
+from game.units import UNIT_BY_CODE, UNITS, unit_cost, speed_display
 from screens.common import (
     RES_TITLES, city_of, fmt_cost, fmt_duration, kb_army, kb_hire, ru_name,
 )
@@ -18,9 +18,10 @@ _UNIT_NOM = {
 
 
 def unit_stats_line(u) -> str:
-    """Статы юнита одной строкой: атака · здоровье · защита."""
+    """Статы юнита одной строкой: атака · здоровье · защита · скорость."""
     atk = "{}-{}".format(*u.attack) if u.attack else "—"
-    return "⚔ Атака: {} · ❤ Здоровье: {} · 🛡 Защита: {}".format(atk, u.health, u.defense)
+    return "⚔ Атака: {} · ❤ Здоровье: {} · 🛡 Защита: {} · 👟 Скорость: {}".format(
+        atk, u.health, u.defense, speed_display(u))
 
 
 def counter_matchup(code: str) -> str:
@@ -60,10 +61,12 @@ async def send_army_menu(message, player):
     army = await db.get_army(player["vk_id"])
     levels = await db.get_levels(player["vk_id"])
     learned = await db.get_sciences(player["vk_id"])
-    from game.estates import attack_power
+    from game.estates import attack_measure
     from game.raids import defense_power
     total = sum(army.values())
-    lines = ["⚔ Армия — {}".format(city_of(player)), "⚔ Сила атаки: {} | 🛡 Оборона: {} | 👥 Воинов: {}".format(attack_power(army, learned), round(defense_power(army, levels.get("chastokol", {}).get("level", 0), learned=learned)), total)]
+    # Атака и оборона — в одной боевой мере (урон + живучесть боевых родов),
+    # чтобы числа в карточке были сравнимы и не выглядели как перекос защиты.
+    lines = ["⚔ Армия — {}".format(city_of(player)), "⚔ Сила атаки: {} | 🛡 Оборона: {} | 👥 Воинов: {}".format(attack_measure(army, learned), round(defense_power(army, levels.get("chastokol", {}).get("level", 0), learned=learned)), total)]
     now = int(time.time())
     for i, u in enumerate(UNITS, 1):
         count = army.get(u.code, 0)
@@ -72,6 +75,10 @@ async def send_army_menu(message, player):
         else:
             # Ненанятые — одной строкой без счёта; статы и цена живут в карточке юнита.
             lines.append("{}. {}{}".format(i, u.title, counter_hint(u.code)))
+    # Легенда шкалы скорости: пеший ход = 10, быстрее = больше.
+    lines.append("\n👟 Скорость хода (пеший = 10): птицы 20 · конница 17 · наёмники 11 · "
+                 "пехота/стрелки/целители/жрецы 10 · обозники 8. Поход идёт по среднему составу: "
+                 "быстрые роды тянут вперёд, обоз придерживает.")
     # Что уже вне города — походы, экспедиции, гарнизоны, осады, караваны.
     # Иначе игрок видит цифры дома и не понимает, почему часть войска
     # «пропала» (например, рать, оставленная гарнизоном владения).

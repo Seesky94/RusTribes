@@ -1,5 +1,7 @@
 from dataclasses import dataclass
 
+from game.balance import DURABILITY_ATTACK_WEIGHT
+
 NATION_UNIT_DISCOUNT = {
     "pechenegs": {"cavalry": 0.75},
 }
@@ -71,7 +73,7 @@ UNITS = [
         "caster", "Жрецы", "Благословляют войско перед боем и призывают силу богов.",
         {"gold": 107, "stone": 80}, {"gold": 2.1, "grain": 2.0},
         train_sec=120, req_building="dvor_volkhvov", attack=(3, 4), health=5, defense=3,
-        role="🕯 Не вступает в рукопашную: +1% атаки за каждого жреца (до +10%). «Двор волхвов» усиливает всю рать по своему уровню.",
+        role="🕯 Не вступает в рукопашную, но усиливает всю рать в бою силой богов: каждый жрец прибавляет к её мощи, но с убывающей отдачей — чем крупнее войско, тем больше волхвов стоит брать с собой. «Двор волхвов» усиливает рать по своему уровню.",
     ),
     UnitSlot(
         "mercenary", "Наёмники", "Стеклянная пушка: весь урон — первым ударом, дальше гибнут.",
@@ -84,6 +86,49 @@ UNITS = [
 ]
 
 UNIT_BY_CODE = {u.code: u for u in UNITS}
+
+
+def avg_attack(u) -> float:
+    """Средняя атака рода (для родов без атаки — ноль)."""
+    if not u.attack:
+        return 0.0
+    return (u.attack[0] + u.attack[1]) / 2
+
+
+def unit_durability(u) -> float:
+    """Живучесть рода: (здоровье + броня) × строевая стойкость.
+
+    Это и есть единица боевой меры: и нападение, и оборона считаются по ней,
+    поэтому число у одного и того же войска одинаково с обеих сторон.
+    """
+    return (u.health + u.defense) * (1 + avg_attack(u) / DURABILITY_ATTACK_WEIGHT)
+
+
+# Боевые рода: они стоят в строю и дерутся. Обоз, лекари и жрецы в схватке
+# не участвуют — они в тылу, поэтому в боевую меру не входят никому: ни
+# нападающему, ни обороняющемуся. Иначе у защитника «в бою» оказывался весь
+# его обоз, и даже зеркальные рати бились неравно.
+COMBAT_CODES = ("melee", "cavalry", "ranged", "flying", "mercenary")
+
+
+def army_strength(army: dict, hero_mult: dict | None = None) -> float:
+    """Боевая мера рати — одна шкала и для нападения, и для обороны.
+
+    Складывает живучесть боевых родов (game.units.unit_durability). Раньше
+    нападение и оборона мерились разными мерами: одно и то же войско «весило»
+    в обороне в 1,5–3 раза больше, чем в нападении, и даже зеркальные рати
+    бились с перекосом. Теперь у обеих сторон одно число.
+    """
+    total = 0.0
+    for code, cnt in (army or {}).items():
+        if code not in COMBAT_CODES:
+            continue
+        u = UNIT_BY_CODE.get(code)
+        if u is None or cnt <= 0:
+            continue
+        mult = (hero_mult or {}).get(code, 1.0)
+        total += unit_durability(u) * cnt * mult
+    return round(total)
 
 
 def army_speed(army: dict) -> float:
@@ -106,6 +151,18 @@ def army_speed(army: dict) -> float:
     if total <= 0:
         return 1.0
     return weighted / total
+
+
+def speed_display(u) -> int:
+    """Скорость юнита для игрока: пеший род = 10, быстрее = больше.
+
+    Внутри игры speed — множитель ВРЕМЕНИ пути (меньше = быстрее),
+    игрокам она показывается в привычной шкале скорости: 10 / множитель.
+    Примеры: пехота 1.0 → 10, конница 0.6 → 17, ловчие птицы 0.5 → 20,
+    наёмники 0.9 → 11, обозники 1.3 → 8.
+    """
+    return int(round(10.0 / u.speed)) if u.speed else 10
+
 
 RU_FALLBACK = {
     "carrier": "обозники",

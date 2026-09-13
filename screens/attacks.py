@@ -43,13 +43,15 @@ async def try_attack(message, player, x, y, requested=None, march_kind="attack",
     if int(target["vk_id"]) == int(player["vk_id"]):
         await message.answer("Себя пугать походом?")
         return
-    pclan = await db.get_member_clan(player["vk_id"])
-    tclan = await db.get_member_clan(target["vk_id"])
-    if pclan and tclan and int(pclan["id"]) != int(tclan["id"]):
-        rel = await db.get_diplomacy(pclan["id"], tclan["id"])
-        if rel and rel["kind"] == "alliance":
-            await message.answer("🤝 «{}» — союзная братчина. Нельзя нападать на союзников.".format(tclan["name"]))
-            return
+    # Мирные цели: своя братчина и союзники неприкосновены.
+    # Подмога (kind="reinforce") для союзников разрешена — это не бой.
+    rel, _name = await _clan_relation(player, target)
+    if rel in ("same", "alliance") and march_kind != "reinforce":
+        if rel == "same":
+            await message.answer("🛡 Это городище твоей братчины — своим не ходим с мечом. Зато можно отправить 🛡 подмогу.")
+        else:
+            await message.answer("🤝 «{}» — союзная братчина. Нельзя нападать на союзников.\nЗато можно отправить 🛡 подмогу: «подмога {} {}».".format(_name, x, y))
+        return
     if march_kind in ("rob", "slaves"):
         limit = config.ROB_MAX_PER_DAY if march_kind == "rob" else config.SLAVE_MAX_PER_DAY
         if await db.count_recent_raids(player["vk_id"], x, y, 24 * 3600) >= limit:
@@ -190,6 +192,28 @@ async def _clan_relation(player, target):
     return (None, None)
 
 
+async def _show_friendly_card(message, player, target, x, y, rel, clan_name):
+    """Карточка своего/союзного города: мир и подмога вместо атак."""
+    kb = Keyboard()
+    if rel == "alliance":
+        head = "🤝 «{}» ({},{}) — городище союзной братчины «{}».".format(
+            target["city_name"], x, y, clan_name or "союзник")
+        sub = "С союзниками не воюют. Рать можно только привести на подмогу."
+        kb.row().add(Text("🛡 Подмога {} {}".format(x, y)))
+        siege = await db.get_siege_for_target(target["vk_id"])
+        if siege:
+            kb.row().add(Text("🕊 Деблокада {} {}".format(x, y)))
+            kb.row().add(Text("🕊 Деблокада всей армией {} {}".format(x, y)))
+    else:
+        head = "🏰 «{}» ({},{}) — это городище твоей братчины.".format(target["city_name"], x, y)
+        sub = "Своим не воюют и в полон не берут. Рать можно привести подмогой."
+        kb.row().add(Text("🛡 Подмога {} {}".format(x, y)))
+    kb.row().add(Text("Назад"))
+    await message.answer("{}\n{}".format(head, sub), keyboard=kb.get_json())
+    vp = _menu_map_viewport(player)
+    await db.set_menu(player["vk_id"], "city:{}:{}{}".format(x, y, ":map={}:{}".format(*vp) if vp else ""))
+
+
 async def show_city_card(message, player, x, y):
     target = _as_dict(await db.get_city_at(int(x), int(y)))
     if not target:
@@ -200,6 +224,12 @@ async def show_city_card(message, player, x, y):
         if not siege:
             await message.answer("Это твой город — атаковать себя незачем.")
             return
+    rel, _clan_name = await _clan_relation(player, target)
+    if rel in ("same", "alliance"):
+        # Дружественная карточка: вместо атакующих кнопок — подмога (и
+        # деблокада, если город под осадой). Разведывать своих не даём.
+        await _show_friendly_card(message, player, target, x, y, rel, _clan_name)
+        return
     army = await db.get_army(target["vk_id"])
     approx = max(1, round(sum(army.values()) / 10) * 10)
     nation = NATIONS.get(target["nation"], {})
@@ -207,12 +237,8 @@ async def show_city_card(message, player, x, y):
     tier = "богато" if wealth >= 6000 else ("средне" if wealth >= 1500 else "бедно")
     rel, clan_name = await _clan_relation(player, target)
     rel_line = ""
-    if rel == "alliance":
-        rel_line = "\n🤝 Союзная братчина «{}» — нападать нельзя!".format(clan_name)
-    elif rel == "war":
+    if rel == "war":
         rel_line = "\n🔥 Война с братчиной «{}» — атака усилена на +{}%!".format(clan_name, round((config.WAR_ATTACK_BONUS - 1) * 100))
-    elif rel == "same":
-        rel_line = "\n🛡 Своя братчина «{}».".format(clan_name)
     text = (
         "🏰 «{}» ({},{})\n"
         "👑 {}, племя «{}»{}\n"
@@ -272,11 +298,13 @@ async def show_attack_planner(message, player, x, y):
     if not target:
         await message.answer("Там глушь — некого атаковать.")
         return
-    war_hint = ""
     rel, _ = await _clan_relation(player, target)
-    if rel == "alliance":
-        war_hint = "\n🤝 Это союзная братчина — атака запрещена!"
-    elif rel == "war":
+    if rel in ("same", "alliance"):
+        # Дружественная цель: планировщик атаки не открываем — сразу мирная карточка.
+        await show_city_card(message, player, x, y)
+        return
+    war_hint = ""
+    if rel == "war":
         war_hint = "\n🔥 Война с братчиной: сила атаки ×{}".format(config.WAR_ATTACK_BONUS)
     army = await db.get_army(player["vk_id"])
     army_line = "⚔ Доступно войска: {}".format(fmt_army(army)) if any(army.values()) else "⚠ Доступного войска нет — всё в походах и гарнизонах."
@@ -305,6 +333,10 @@ async def show_attack_compose(message, player, x, y, kind):
     target = await db.get_city_at(int(x), int(y))
     if not target:
         await message.answer("Там глушь — некого атаковать.")
+        return
+    rel, _ = await _clan_relation(player, target)
+    if rel in ("same", "alliance") and kind != "reinforce":
+        await message.answer("🤝 Это городище своей или союзной братчины — поход с мечом не собирают. Доступна только 🛡 подмога: «подмога {} {}».".format(x, y))
         return
     emoji, title, cmd = KIND_LABELS.get(kind, KIND_LABELS["attack"])
     army = await db.get_army(player["vk_id"])
@@ -346,6 +378,10 @@ async def try_reinforce(message, player, x, y, full=False, selected=None):
     if int(target["vk_id"]) == int(player["vk_id"]):
         await message.answer("Это твой собственный город.")
         return
+    rel, cname = await _clan_relation(player, target)
+    if rel == "war":
+        await message.answer("🔥 С «{}» война — подмогу врагам не отправляют.".format(cname))
+        return
     if selected is None and not full:
         await show_reinforce_compose(message, player, x, y)
         return
@@ -358,6 +394,12 @@ async def try_reinforce(message, player, x, y, full=False, selected=None):
 
 
 async def try_spy(message, player, x, y):
+    target = await db.get_city_at(int(x), int(y))
+    if target:
+        rel, _ = await _clan_relation(player, target)
+        if rel in ("same", "alliance"):
+            await message.answer("🤝 Лазутчиков к своим не посылают — зайди с 🛡 подмогой или спроси напрямую.")
+            return
     levels = await db.get_levels(player["vk_id"])
     if levels.get("spy_guild", {}).get("level", 0) < 1:
         await message.answer("Некого послать: построй Гильдию лазутчиков.")

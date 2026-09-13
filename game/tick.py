@@ -293,12 +293,27 @@ async def collect(player):
                 returned[slot] = max(0, returned.get(slot, 0) - lost)
             await db.return_expedition_army(vk_id, sent_army, exp_report.get("losses", {}))
             fresh_p = await db.apply_expedition_rewards(vk_id, exp_report)
+            # Курган разграблен по-настоящему: насыпь исчезает у ВСЕХ игроков.
+            # Здесь, а не при отправке отряда — иначе второй игрок не успел бы
+            # побороться за холм, пока первый ещё в пути.
+            if done.get("x") is not None and done.get("y") is not None:
+                try:
+                    await db.delete_discoveries_at(int(done["x"]), int(done["y"]))
+                except Exception as exc:
+                    import logging
+                    logging.getLogger("game").warning("discovery cleanup failed: %s", exc)
         except Exception as exc:
             # Экспедиция уже снята с очереди — при сбое рать возвращается
             # целиком, без добычи, но и без потерь.
             import logging
             logging.getLogger("game").exception("expedition resolve failed: %s", exc)
             await db.return_expedition_army(vk_id, done.get("army") or {}, {})
+            if done.get("x") is not None and done.get("y") is not None:
+                try:
+                    await db.delete_discoveries_at(int(done["x"]), int(done["y"]))
+                except Exception as exc:
+                    import logging
+                    logging.getLogger("game").warning("discovery cleanup failed: %s", exc)
 
     levels = await db.get_levels(vk_id)
     army_now = await db.get_army(vk_id)

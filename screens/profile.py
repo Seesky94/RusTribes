@@ -34,7 +34,6 @@ async def send_profile(message, player):
         "🌾 🏰 {} — координаты ({};{})".format(city_of(player), player.get("map_x", "?"), player.get("map_y", "?")),
         "👤 {}, племя «{}» — {}".format(player.get("name", "Игрок"), nation.get("title", "народ"), title_for(rating)),
         "──────────────────────",
-        "💰 Казна + Приход + Расход",
     ]
     # Тот же расчёт, что и в тике: науки, артефакты, свитки, знамёна, сезон,
     # биом и владения — чтобы приход на экране совпадал с реальной добычей.
@@ -50,6 +49,14 @@ async def send_profile(message, player):
         artefact_mult=amult, scroll_mult=smult, banner_mult=beff["production"],
         biome_y=map_y, estates=estate_income(await db.get_estates(player["vk_id"])))
     expense = tick.upkeep_per_hour(army)
+    # Налог с населения — часть прихода золота: в казну он капает одним
+    # потоком с добычей, значит и на экране должен быть в плюсе золота.
+    tax_show = tick.tax_gold_per_hour(levels, player.get("population_debt", 0) or 0)
+    if tax_show > 0:
+        tax_show *= (tick.prod_multiplier("gold", learned) * amult * smult
+                     * beff["production"] * tick.resource_multiplier("gold"))
+        tax_show *= tick.biome_bonus("gold", map_y)
+    income["gold"] = income.get("gold", 0) + tax_show
     for res in RES_ORDER:
         inc = income.get(res, 0)
         out = expense.get(res, 0)
@@ -57,18 +64,13 @@ async def send_profile(message, player):
         lines.append("{} {}: {}{}".format(EMOJI.get(res, "•"), RES_TITLES[res], player.get(res, 0), suffix))
     science_rate = tick.science_per_hour(levels, learned) * beff["science"]
     lines.append("🧠 Наука: {} (+{}/ч)".format(round(player.get("science_points", 0) or 0, 1), round(science_rate, 2)))
-    tax_show = tick.tax_gold_per_hour(levels, player.get("population_debt", 0) or 0)
-    if tax_show > 0:
-        tax_show *= (tick.prod_multiplier("gold", learned) * amult * smult
-                     * beff["production"] * tick.resource_multiplier("gold"))
-        tax_show *= tick.biome_bonus("gold", map_y)
-    lines.append("💰 Налог: +{}/ч".format(round(tax_show, 1)))
     # Предупреждения о дефиците еды и жалования.
     warnings = []
     grain_deficit = round(expense.get("grain", 0) - income.get("grain", 0), 1)
     if grain_deficit > 0:
         warnings.append("🍞 Еды не хватает (−{}/ч): запасы зерна иссякают. Улучши Мельницу или распусти лишнее войско.".format(grain_deficit))
-    gold_inc = income.get("gold", 0) + tick.tax_gold_per_hour(levels, player.get("population_debt", 0) or 0)
+    # Налог уже в income["gold"] — считаем дефицит жалования от всего прихода золота.
+    gold_inc = income.get("gold", 0)
     gold_deficit = round(expense.get("gold", 0) - gold_inc, 1)
     if gold_deficit > 0:
         warnings.append("💰 Жалование не покрывается (−{}/ч): казна иссякает. Открой Золотой прииск или распусти лишнее войско.".format(gold_deficit))

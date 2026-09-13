@@ -483,17 +483,27 @@ async def get_expeditions(vk_id: int) -> list:
 
 
 async def start_expedition(vk_id: int, tier: int, ready_at: int, army: dict | None = None, x: int | None = None, y: int | None = None) -> bool:
-    """Ставит экспедицию в очередь. False — к этому кургану уже вышла чужая рать.
+    """Ставит экспедицию в очередь. False — на этот курган уже вышла рать
+    (чужая или своя вторая).
 
     Курганы общие для всех игроков: холм достаётся тому, кто первым отправил
     отряд. Проверка чужой экспедиции и вставка — в одной транзакции, поэтому
     два одновременных клика не пройдут оба: SQLite сериализует запись.
+    Свою повторную атаку на тот же холм тоже запрещаем: сотня отрядов на одну
+    насыпь ломает общий пулл.
     """
     army_json = json.dumps(army or {})
     async with aiosqlite.connect(_path()) as db:
         if x is not None and y is not None:
             cur = await db.execute(
                 "SELECT 1 FROM expeditions WHERE x = ? AND y = ? AND vk_id != ? LIMIT 1",
+                (x, y, vk_id),
+            )
+            if await cur.fetchone():
+                return False
+            # Своя экспедиция на этот курган уже в пути: второй раз не идём.
+            cur = await db.execute(
+                "SELECT 1 FROM expeditions WHERE x = ? AND y = ? AND vk_id = ? LIMIT 1",
                 (x, y, vk_id),
             )
             if await cur.fetchone():

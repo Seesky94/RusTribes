@@ -115,6 +115,9 @@ async def create_rally_cmd(message, player, clan, x, y):
         if rel == "alliance":
             await message.answer("🤝 ({};{}) — город союзной братчины «{}». Нельзя собирать дружину на союзников.".format(x, y, cname))
             return
+        if rel == "same":
+            await message.answer("🛡 ({};{}) — городище твоей братчины. Дружину на своих не собирают.".format(x, y))
+            return
     if await db.get_rally(clan["id"]):
         await message.answer("У братчины уже есть активный сбор.")
         return
@@ -132,12 +135,7 @@ async def create_rally_cmd(message, player, clan, x, y):
     for code, count in chosen.items():
         await db.add_army(player["vk_id"], code, -count)
     await db.create_rally(clan["id"], player["vk_id"], x, y, int(time.time()) + dur, chosen)
-    # Инициатор тоже отдаёт войско: его витязи уходят со сбором.
-    from game.heroes import heroes_for_army
-    codes = heroes_for_army(await db.get_heroes(player["vk_id"]), chosen)
-    if codes:
-        await db.bind_heroes(player["vk_id"], "rally:{}".format(clan["id"]), codes)
-    await notify_clan_members(clan["id"], "⚔ Ратный сбор объявлен у ({}, {})! Вступи: «сбор в бой» или кнопкой в разделе.".format(x, y))
+    await notify_clan_members(clan["id"], "⚔ Ратный сбор объявлен у ({}, {})! Вступи: «сбор в бой» или кнопкой в разделе.\nДружина выступит через {}.".format(x, y, fmt_duration(dur)))
     await send_rally_menu(message, player, clan)
 
 
@@ -175,7 +173,7 @@ async def create_arch_rally_cmd(message, player, clan):
         await db.add_army(player["vk_id"], code, -count)
     await db.create_arch_rally(clan["id"], player["vk_id"], int(time.time()) + dur, chosen)
     from game.messaging import notify_clan_members
-    await notify_clan_members(clan["id"], "⚔ Ратный сбор против Архикургана объявлен! Вступи: «сбор в бой».")
+    await notify_clan_members(clan["id"], "⚔ Ратный сбор против Архикургана объявлен! Вступи: «сбор в бой».\nДружина выступит через {}.".format(fmt_duration(dur)))
     await send_rally_menu(message, player, clan)
 
 

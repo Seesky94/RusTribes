@@ -17,6 +17,14 @@ from screens.common import _as_dict, fmt_duration
 
 
 async def try_scout(message, player, x, y):
+    # Свои и союзные города из внимания птиц исключаем — чужой казны не считаем.
+    target = await db.get_city_at(int(x), int(y))
+    if target:
+        from screens.attacks import _clan_relation
+        rel, _ = await _clan_relation(player, target)
+        if rel in ("same", "alliance"):
+            await message.answer("🤝 Это городище своей или союзной братчины — вести разведку у друзей не станем.")
+            return
     army = await db.get_army(player["vk_id"])
     levels = await db.get_levels(player["vk_id"])
     guild = levels.get("scout_guild", {}).get("level", 0)
@@ -170,14 +178,21 @@ async def try_expedition(message, player, tier, dx=None, dy=None, discovery_id=N
         claimed = await db.start_expedition(player["vk_id"], tier_cfg.tier, int(time.time()) + dur,
                                             army=sent, x=x, y=y)
         if not claimed:
-            # Курган общий для всех: пока мы собирались, туда уже вышла чужая рать.
+            # Курган общий для всех: туда уже вышла рать — чужая или своя вторая.
             if discovery_id:
                 try:
                     await db.delete_discovery(discovery_id)
                 except Exception as exc:
                     logging.getLogger("game").warning("discovery cleanup failed: %s", exc)
-            await message.answer("⛏ К этому кургану уже вышла чужая рать — на всех одна насыпь. Ищи новый холм разведкой.")
+            await message.answer("⛏ К этому кургану уже вышла рать — на всех одна насыпь. Ищи новый холм разведкой.")
             return
+        # Свою карточку кургана прячем сразу: отправил отряд — насыпь для тебя
+        # больше не цель, во второй раз на неё не выйти.
+        if discovery_id:
+            try:
+                await db.delete_discovery(discovery_id)
+            except Exception as exc:
+                logging.getLogger("game").warning("discovery cleanup failed: %s", exc)
         for slot, count in sent.items():
             await db.add_army(player["vk_id"], slot, -count)
     except Exception as exc:
@@ -185,13 +200,9 @@ async def try_expedition(message, player, tier, dx=None, dy=None, discovery_id=N
         logging.getLogger("game").exception("expedition start failed: %s", exc)
         await message.answer("Не удалось отправить экспедицию: войско сохранено. Попробуй ещё раз.")
         return
-    # Курган разграблен: убираем его из разведанных (у всех игроков — насыпь
-    # одна на всех), чтобы нельзя было отправлять на него бесконечные атаки.
-    try:
-        await db.delete_discoveries_at(x, y)
-    except Exception as exc:
-        import logging
-        logging.getLogger("game").warning("discovery cleanup failed: %s", exc)
+    # Курган исчезает у всех игроков только после реального разграбления —
+    # когда экспедиция дойдёт и будет разрешена (game/tick.py). До этого второй
+    # игрок успевает собрать и отправить свой отряд и тоже побороться за насыпь.
     await message.answer("🚩 Отряд выступил к кургану ({},{}): {}.\n🏠 В городе осталось: {}.\nПуть займёт {}.{}".format(
         x, y, ", ".join("{} ×{}".format(UNIT_BY_CODE[k].title, v) for k, v in sent.items()), remain_txt, fmt_duration(dur),
         "\n⚠ Обозников нет: отряд унесёт не больше {} добычи.".format(carry_capacity(sent)) if warn_no_carriers else ""))

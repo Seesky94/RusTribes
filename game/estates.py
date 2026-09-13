@@ -87,6 +87,38 @@ def attack_power(army: dict, learned: set | None = None, artefact_attack: float 
     return round(power)
 
 
+def attack_measure(army: dict, learned: set | None = None, artefact_attack: float = 1.0,
+                   banner_attack: float = 1.0, hero_mult: dict | None = None) -> float:
+    """Сила нападения в той же боевой мере, что и оборона.
+
+    Повторяет структуру attack_power (науки, конское дело, артефакты, знамёна),
+    но складывает живучесть боевых родов — ту же меру, по которой считается
+    оборона (game.units.army_strength). Благодаря этому рядом в карточке стоят
+    сравнимые числа, а движок меряет обе стороны одним весом — зеркальные рати
+    больше не проигрывают атакой «по умолчанию».
+    """
+    from game.sciences import attack_multiplier, cavalry_attack_multiplier
+    from game.units import COMBAT_CODES, unit_durability
+
+    measure = 0.0
+    cav_measure = 0.0
+    for code, cnt in army.items():
+        u = UNIT_BY_CODE.get(code)
+        if u is None or code not in COMBAT_CODES or cnt <= 0:
+            continue
+        p = unit_durability(u) * cnt * (hero_mult or {}).get(code, 1.0)
+        measure += p
+        if code == "cavalry":
+            cav_measure += p
+    if learned:
+        base = attack_multiplier(learned)
+        # «Коневодство» усиливает конницу сверх общей прибавки.
+        measure = measure * base + cav_measure * base * (cavalry_attack_multiplier(learned) - 1.0)
+    measure *= artefact_attack
+    measure *= banner_attack
+    return round(measure)
+
+
 def max_estates(gorodishe_level: int) -> int:
     return max(0, gorodishe_level - 1)
 
@@ -122,11 +154,21 @@ def resolve_player_capture(tier: CaptureTier, army: dict, defender: dict, learne
                            artefact_attack: float = 1.0, buff_mult: float = 1.0,
                            def_health_mult: float = 1.0, def_armor: int = 0,
                            hero_attack: dict | None = None,
-                           hero_defense: dict | None = None) -> dict:
-    """Рассчитывает бой атакующего с гарнизоном/владельцем."""
+                           hero_defense: dict | None = None,
+                           def_learned: set | None = None,
+                           def_art_defense: float = 1.0,
+                           def_banner_mult: float = 1.0) -> dict:
+    """Рассчитывает бой атакующего с гарнизоном/владельцем.
+
+    Обе стороны считаются одинаково: у защитника тоже учитываются его науки,
+    кольчуги и оборонное знамя. Раньше он входил в расчёт голым — только с
+    бафами волхвов, — и усиленный атакующий брал владения легче, чем должен.
+    """
     power = attack_power(army, learned, artefact_attack=artefact_attack,
                          hero_mult=hero_attack) * buff_mult
-    guard = attack_power(defender, hero_mult=hero_defense) * def_health_mult + def_armor * max(0, sum(defender.values()))
+    guard = (attack_power(defender, def_learned, artefact_attack=def_art_defense,
+                          banner_attack=def_banner_mult, hero_mult=hero_defense)
+             * def_health_mult + def_armor * max(0, sum(defender.values())))
     won = power >= max(1, guard)
     loss_range = tier.win_loss if won else tier.fail_loss
     budget = random.randint(*loss_range)

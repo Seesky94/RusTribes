@@ -5,27 +5,21 @@ import db
 from game import worldmap
 from game.units import UNIT_BY_CODE
 
-RAID_CHECK_INTERVAL_SEC = 600
-# Ватага обустраивает лагерь в случайной точке и грабит только города
-# в радиусе RAID_RADIUS от него; вероятность лагеря за один проход.
-RAID_SPAWN_CHANCE_PER_CHECK = 0.085
-RAID_RADIUS = 30
-MIN_PLAYER_AGE_HOURS = 2
-TRAVEL_BASE = 120
-TRAVEL_PER_DIST = 25
-DEFEAT_LOOT_SHARE = 0.15
-DEFEAT_TROOP_SHARE = 0.15
-VICTORY_TROOP_SHARE = 0.08
-SILVER_TROPHY_CHANCE = 0.30
-
-# Лагеря ватаг: постоянные точки на карте, которые можно найти разведкой
-# и уничтожить войском. Пока лагерь жив, он регулярно шлёт набеги.
-MAX_CAMPS = 3
-CAMP_RAID_CHANCE_PER_CHECK = 0.15   # базовый шанс набега за проход (1 город в зоне)
-CAMP_RAID_DENSITY_EXTRA = 0.075      # прибавка шанса за каждый дополнительный город в зоне
-CAMP_RAID_CHANCE_CAP = 0.45          # потолок шанса набега за проход
-CAMP_GUARD_DIV = 10          # охрана = power // 10 пехотинцев (минимум 5)
-CAMP_LOOT_GOLD_MULT = 1.5    # золото в казне лагеря = power × множитель
+# Числа набегов и лагерей живут в game.balance — править их нужно там.
+# Здесь они берутся в работу: имена остаются доступны и по старому пути
+# (game.raids.VICTORY_TROOP_SHARE), поэтому тесты и экраны не пришлось переписывать.
+from game.balance import (
+    RAID_CHECK_INTERVAL_SEC, RAID_SPAWN_CHANCE_PER_CHECK, RAID_RADIUS,
+    MIN_PLAYER_AGE_HOURS, TRAVEL_BASE, TRAVEL_PER_DIST,
+    DEFEAT_LOOT_SHARE, DEFEAT_TROOP_SHARE, DEFEAT_TROOP_SHARE_CAP,
+    VICTORY_TROOP_SHARE, SILVER_TROPHY_CHANCE,
+    MAX_CAMPS, CAMP_RAID_CHANCE_PER_CHECK, CAMP_RAID_DENSITY_EXTRA,
+    CAMP_RAID_CHANCE_CAP, CAMP_GUARD_DIV, CAMP_MIN_GUARDS, CAMP_LOOT_GOLD_MULT,
+    CAMP_LOOT_MIN_GOLD, CAMP_MELEE_SHARE, CAMP_RANGED_SHARE,
+    CAMP_CAVALRY_SHARE, CAMP_HEALER_SHARE, CAMP_HEALER_MIN_POWER,
+    CAMP_RANGED_MIN_POWER, CAMP_CAVALRY_MIN_POWER, CAMP_FLYING_MIN_POWER,
+    CHASTOKOL_DEFENSE_PER_LEVEL, DETINETS_DEFENSE_PER_LEVEL,
+)
 
 
 def camp_raid_chance(density: int) -> float:
@@ -54,21 +48,20 @@ def roll_raid_power(building_levels_total: int) -> int:
 def defense_power(army: dict, chastokol_level: int, artefact_defense: float = 1.0,
                   detinets_level: int = 0, learned: set | None = None,
                   banner_defense: float = 1.0, hero_mult: dict | None = None) -> float:
+    """Сила обороны — в той же шкале, что и сила атаки (боевая мера рати).
+
+    База та же, что у нападения: урон рода плюс его живучесть
+    (game.units.army_strength). Сверху — только то, что действительно
+    оборону усиливает: оборонные науки, частокол, детинец, реликвии, знамёна.
+    Раньше оборона мерилась другой мерой (здоровье + броня) и для того же
+    войска выходила в 4–5 раз тяжелее атаки — зеркальные рати бились неравно.
+    """
     from game.sciences import defense_multiplier, health_multiplier
-    power = 0.0
-    for code, cnt in army.items():
-        u = UNIT_BY_CODE.get(code)
-        if u is None or cnt <= 0:
-            continue
-        # Атака почти не усиливает оборону (делитель 25): стеклянные пушки
-        # (стрелки, наёмники) не должны быть лучшими защитниками.
-        p = (u.health + u.defense) * cnt * (1 + avg_attack(u) / 25)
-        # Именной витязь рода усиливает именно свой род и в обороне.
-        p *= (hero_mult or {}).get(code, 1.0)
-        power += p
+    from game.units import army_strength
+    power = army_strength(army, hero_mult=hero_mult)
     power *= health_multiplier(learned or set())
-    power *= (1 + 0.06 * chastokol_level)
-    power *= (1 + 0.04 * detinets_level)
+    power *= (1 + CHASTOKOL_DEFENSE_PER_LEVEL * chastokol_level)
+    power *= (1 + DETINETS_DEFENSE_PER_LEVEL * detinets_level)
     power *= defense_multiplier(learned or set())
     return round(power * artefact_defense * banner_defense)
 
@@ -81,7 +74,7 @@ def avg_attack(u) -> float:
 
 def camp_guards(power: int) -> int:
     """Общая численность охраны лагеря: оборона ≈ power × 1.25."""
-    return max(5, round(power / CAMP_GUARD_DIV))
+    return max(CAMP_MIN_GUARDS, round(power / CAMP_GUARD_DIV))
 
 
 def camp_army(power: int) -> dict:
@@ -92,20 +85,21 @@ def camp_army(power: int) -> dict:
     игрок видел внятную армию, а не «30 пехотинцев».
     """
     total = camp_guards(power)
-    healers = max(1, round(total * 0.05)) if power >= 500 else 0
+    healers = (max(1, round(total * CAMP_HEALER_SHARE))
+               if power >= CAMP_HEALER_MIN_POWER else 0)
     rest = total - healers
-    melee = max(3, int(rest * 0.55))
+    melee = max(3, int(rest * CAMP_MELEE_SHARE))
     rest -= melee
     army = {"melee": melee}
-    if power >= 60 and rest > 0:
-        ranged = min(rest, max(1, round(total * 0.25)))
+    if power >= CAMP_RANGED_MIN_POWER and rest > 0:
+        ranged = min(rest, max(1, round(total * CAMP_RANGED_SHARE)))
         army["ranged"] = ranged
         rest -= ranged
-    if power >= 120 and rest > 0:
-        cavalry = min(rest, max(1, round(total * 0.15)))
+    if power >= CAMP_CAVALRY_MIN_POWER and rest > 0:
+        cavalry = min(rest, max(1, round(total * CAMP_CAVALRY_SHARE)))
         army["cavalry"] = cavalry
         rest -= cavalry
-    if power >= 250 and rest > 0:
+    if power >= CAMP_FLYING_MIN_POWER and rest > 0:
         army["flying"] = rest
         rest = 0
     if rest > 0:
@@ -117,7 +111,7 @@ def camp_army(power: int) -> dict:
 
 def camp_loot(power: int) -> dict:
     """Казённая добыча лагеря при разорении."""
-    return {"gold": max(200, round(power * CAMP_LOOT_GOLD_MULT))}
+    return {"gold": max(CAMP_LOOT_MIN_GOLD, round(power * CAMP_LOOT_GOLD_MULT))}
 
 
 def resolve_raid(raid_power: float, defense: float) -> dict:
@@ -131,7 +125,7 @@ def resolve_raid(raid_power: float, defense: float) -> dict:
     else:
         # Прорыв: чем сильнее ватага подавила оборону, тем тяжелее потери
         # (до удвоенной доли при двойном перевесе).
-        overrun = min(2.0, max(1.0, raid_power / max(1.0, defense)))
+        overrun = min(DEFEAT_TROOP_SHARE_CAP, max(1.0, raid_power / max(1.0, defense)))
         troop_share = round(DEFEAT_TROOP_SHARE * overrun, 4)
     return {
         "raid_power": round(raid_power),

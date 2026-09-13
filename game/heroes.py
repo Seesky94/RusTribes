@@ -5,6 +5,7 @@
 привязан к роду и участвует только в PvP и обороне города. Подробности —
 в docs/HEROES.md; здесь — рабочий код.
 """
+from game.balance import CASTER_HERO_MULT
 from game.units import UNIT_BY_CODE
 
 # Рода, которые держат строй (для правила участия «доля боевого состава»).
@@ -72,7 +73,8 @@ HEROES = [
         "title": "Зареслав Вещий",
         "deed": 10,
         "deed_desc": "10 побед с жрецами в отряде",
-        "bonus": {"caster_cap": 0.12},
+        # «Слово вещее»: вклад жрецов в силу рати усиливается в 1.5 раза.
+        "bonus": {"caster": CASTER_HERO_MULT - 1.0},
         "mechanic": "banner",  # «Держит знамя»: знамя не падает, мораль ≥ 15
     },
     {
@@ -213,15 +215,20 @@ def carry_mult(heroes: list) -> float:
     return m
 
 
-def caster_cap(heroes: list) -> float:
-    """Предел бонуса жрецов (Зареслав: 12% вместо 10%)."""
+def caster_mult(heroes: list) -> float:
+    """Множитель вклада жрецов в силу рати (Зареслав Вещий: ×1.5).
+
+    Действует и в атаке, и в обороне: витязь-покровитель волхвов усиливает
+    молитву всей рати, а не одного её крыла.
+    """
+    m = 1.0
     for h in heroes:
         if h["dead"] or (h.get("wounded_until") or 0) > 0:
             continue
         cfg = HERO_BY_CODE.get(h["code"])
-        if cfg and cfg.get("bonus", {}).get("caster_cap"):
-            return cfg["bonus"]["caster_cap"]
-    return 0.10
+        if cfg:
+            m *= 1.0 + cfg.get("bonus", {}).get("caster", 0.0)
+    return m
 
 
 def pvp_kwargs(heroes: list) -> dict:
@@ -230,7 +237,7 @@ def pvp_kwargs(heroes: list) -> dict:
         "atk_hero_flags": hero_flags(heroes),
         "atk_hero_mult": attack_mult(heroes),
         "atk_heal_mult": heal_mult(heroes),
-        "atk_caster_cap": caster_cap(heroes),
+        "atk_caster_mult": caster_mult(heroes),
         "atk_carry_mult": carry_mult(heroes),
     }
 
@@ -241,7 +248,7 @@ def def_kwargs(heroes: list) -> dict:
         "def_hero_flags": hero_flags(heroes),
         "def_hero_mult": defense_mult(heroes),
         "def_heal_mult": heal_mult(heroes),
-        "def_caster_cap": caster_cap(heroes),
+        "def_caster_mult": caster_mult(heroes),
     }
 
 

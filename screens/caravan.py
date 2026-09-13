@@ -43,7 +43,7 @@ async def handle_caravan_raid(message, player):
     await db.remove_caravan(player["vk_id"])
     if atk >= guards:
         await db.apply_loot(player["vk_id"], loot)
-        await message.answer("🏇 Конница налетела с тыла! Охрана смята ({} против {}).\nДобыча: {}.".format(
+        await message.answer("🏇 Конница налетела с тыла! Охрана смята ({} против {}).\nДобыча сдана на склад: {}.".format(
             atk, guards, _fmt_loot(loot)))
     else:
         lost = max(1, int(cav * random.uniform(0.3, 0.6)))

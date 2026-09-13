@@ -360,6 +360,46 @@ async def _horde_scales():
     assert got3 == expected, (got3, expected)
 
 
+def test_horde_power_falls_with_losses():
+    asyncio.run(_horde_weakens())
+
+
+async def _horde_weakens():
+    """Издыхающая орда слабее целой: мощь и потери падают вместе с ратью."""
+    from game.archkurgan import (
+        ArchkurganState, generate_army_from_proportions, horde_power,
+        horde_size_for_power, resolve_archkurgan_battle,
+    )
+    from game.estates import attack_power
+
+    state = ArchkurganState(arch_power=5000, escalation=1.0)
+    full = generate_army_from_proportions(horde_size_for_power(state.arch_power))
+    state.remaining_army = full
+    power_full = horde_power(state)
+    assert power_full == 5000, power_full
+    state.remaining_army = generate_army_from_proportions(
+        max(1, horde_size_for_power(state.arch_power) // 100))
+    power_weak = horde_power(state)
+    assert power_weak <= power_full // 50, (power_full, power_weak)
+    # Пустая орда — нулевая мощь, а не полная; неизвестный остаток — полная.
+    state.remaining_army = {}
+    assert horde_power(state) == 0
+    state.remaining_army = None
+    assert horde_power(state) == 5000
+
+    # Бой: добивание остатка стоит куда меньше, чем разгром целой орды.
+    army = {"melee": 1200, "ranged": 400, "carrier": 200}
+    power = attack_power(army)
+    state.remaining_army = full
+    hard = resolve_archkurgan_battle(state, dict(army), power)
+    state.remaining_army = generate_army_from_proportions(
+        max(1, horde_size_for_power(state.arch_power) // 100))
+    easy = resolve_archkurgan_battle(state, dict(army), power)
+    assert easy["power_d"] == horde_power(state), (easy["power_d"], horde_power(state))
+    assert easy["power_d"] < hard["power_d"], (hard["power_d"], easy["power_d"])
+    assert sum(easy["losses_a"].values()) < sum(hard["losses_a"].values()), (hard, easy)
+
+
 def test_banner_granted_by_tick():
     asyncio.run(_tick_banner())
 

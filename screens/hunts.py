@@ -39,7 +39,6 @@ async def send_hunts_screen(message, player):
         lines.append("🔍 Гильдия разведчиков не построена: видно только разведанные тракты ({} локаций).".format(scouted))
     lines.append("Набег: караван — «перехват X Y» (конница); чужая рать — «перехват X Y всей армией» или «перехват X Y пехота 10 обозники 2».")
     lines.append("")
-
     targets = await visible_movements(vk_id, dict(player), now)
     if not targets:
         lines.append("Сейчас на трактах тихо: ни одного каравана или рати в зоне обзора.")

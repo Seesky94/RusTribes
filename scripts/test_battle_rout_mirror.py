@@ -22,11 +22,12 @@ DEF_ROUT = {"melee": 150, "cavalry": 50, "ranged": 70, "healer": 15,
             "caster": 8, "carrier": 120}
 
 # 2) Бегство: атакующий слабее, его рать дрогнула и бежала с поля.
-# Стрелки бьют полным залпом до сближения, поэтому их у атакующего
-# меньше — иначе залп переламывал сцену, и рать не бежала.
-ATK_FLEE = {"melee": 220, "cavalry": 80, "ranged": 40, "mercenary": 30}
+# Обе стороны меряются одной боевой шкалой (живучесть боевых родов), а
+# поддержка (обоз, лекари, жрецы) в бой не идёт ни у кого — поэтому перевес
+# обороны задаётся именно строем, а не обозом в тылу.
+ATK_FLEE = {"melee": 140, "cavalry": 50, "ranged": 30, "mercenary": 30}
 SUP_FLEE = {"carrier": 150, "healer": 20, "caster": 10}
-DEF_FLEE = {"melee": 140, "cavalry": 50, "ranged": 60, "healer": 8,
+DEF_FLEE = {"melee": 200, "cavalry": 80, "ranged": 80, "healer": 8,
             "caster": 5, "carrier": 100}
 
 
@@ -57,8 +58,13 @@ def test_rout_attacker_win_reads_as_victory():
     assert "взято приступом" not in d_txt, d_txt
     assert "Защита городища" in d_txt, d_txt
     assert "Центр неприятеля дрогнул" not in d_txt, d_txt
-    assert ("Вал под напором" in d_txt or "лезет на частокол" in d_txt
-            or "защитники" in d_txt.lower()), d_txt
+    # Голос обороны: отчёт должен говорить о приступе с её стороны. Точная
+    # строка зависит от хода боя (тараны, град стрел, вал, тыл штурмующих),
+    # поэтому проверяем тему, а не одну застывшую фразу.
+    siege_words = ("Вал под напором", "лезет на частокол", "осаждающ", "штурмующ",
+                   "тараны", "стенам и башням", "под валом", "из-под вала",
+                   "к валам", "у стен", "приступ")
+    assert any(p in d_txt.lower() for p in (w.lower() for w in siege_words)), d_txt
     print("test_rout_attacker_win_reads_as_victory: OK")
 
 
@@ -68,10 +74,20 @@ def test_fleeing_attacker_loses_despite_carrier_majority():
     assert "завершился неудачей" in a_txt, a_txt
     assert "взято приступом" not in a_txt, a_txt
     # Атакующий читает своё поражение, защитник — свою победу.
-    assert ("Наше знамя пало" in a_txt or "наши ряды рвутся" in a_txt or
-            "Наш строй" in a_txt or "нашем строю" in a_txt or "потеряла веру" in a_txt), a_txt
-    assert ("Знамя неприятеля пало" in d_txt or "Вражеское знамя пало" in d_txt
-            or "захлебнулся" in d_txt or "неприятель потерял строй" in d_txt), d_txt
+    # Точные формулировки зависят от хода боя (знамя может упасть, а может
+    # рать просто дрогнуть духом), поэтому проверяем голос отчёта, а не фразу.
+    a_lose_phrases = ("Перелом наступил", "потеряла веру", "Наше знамя пало",
+                      "наши ряды рвутся", "Наш строй", "нашем строю",
+                      "Отступление было горьким", "Рать отступила с поля",
+                      "Поле осталось за неприятелем")
+    assert any(p in a_txt for p in a_lose_phrases), a_txt
+    # Чужих победных строк атакующий не видит.
+    assert "взято приступом" not in a_txt, a_txt
+    assert "Стены устояли" not in a_txt and "Осада откатилась" not in a_txt, a_txt
+    d_win_phrases = ("Знамя неприятеля пало", "Вражеское знамя пало", "захлебнулся",
+                     "неприятель потерял строй", "Стены устояли", "Осада откатилась",
+                     "Враг отступил от стен", "неприятель отступил")
+    assert any(p in d_txt for p in d_win_phrases), d_txt
     print("test_fleeing_attacker_loses_despite_carrier_majority: OK")
 
 

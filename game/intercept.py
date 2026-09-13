@@ -44,7 +44,8 @@ async def _loot_for(res: dict, cavalry: int) -> dict:
 async def resolve_intercept(march) -> None:
     """Прибытие конницы: бой с обозом или с вражеской ратью в поле."""
     from game.messaging import notify
-    from game.resolve import _schedule_returns, _hero_kwargs, _heroes_outcome_after_battle
+    from game.resolve import (_schedule_returns, _hero_kwargs, _heroes_outcome_after_battle,
+                              _volkhvy_buffs_for)
     from game.battle import split_army, resolve_pvp, apply_wounds
     from game.artefacts import artefact_bonuses as _art_bonus
     from game.banners import banner_effects as _banner_eff
@@ -91,6 +92,12 @@ async def resolve_intercept(march) -> None:
     _a_art = _art_bonus(await db.get_artefacts(vk_id))
     _a_banner = _banner_eff(await db.get_banners(vk_id))
     march_ref = "march:{}".format(march.get("id")) if march.get("id") else None
+    # Усиления обеих сторон. Раньше обороняющийся в перехвате входил в бой
+    # голым: его науки, реликвии, знамёна и Двор волхвов не учитывались вовсе,
+    # хотя у нападающего всё это работало. Теперь обе рати считаются одинаково.
+    _owner = target.get("owner_vk")
+    _d_art = _art_bonus(await db.get_artefacts(_owner)) if _owner else {"defense": 1.0}
+    _d_banner = _banner_eff(await db.get_banners(_owner)) if _owner else {"defense": 1.0}
     atk_hero_kw = await _hero_kwargs(vk_id, march_ref, march["army"], "atk")
     def_hero_kw = {}
     if target["type"] == "march":
@@ -101,14 +108,21 @@ async def resolve_intercept(march) -> None:
     report = resolve_pvp(
         combat, support, target["army"], 0,
         atk_learned=atk_learned,
-        def_art_defense=1.0, def_detinets=0,
+        def_learned=await db.get_sciences(_owner) if _owner else None,
+        def_art_defense=_d_art["defense"], def_detinets=0,
+        def_banner_mult=_d_banner["defense"],
         atk_art_attack=_a_art["attack"], atk_art_carry=_a_art["carry"],
         atk_banner_mult=_a_banner["attack"],
+        atk_buffs=await _volkhvy_buffs_for(vk_id),
+        def_buffs=await _volkhvy_buffs_for(_owner) if _owner else {},
         march_kind="intercept",
+        # Перехват — бой в чистом поле: ни стен, ни ворот, поэтому равенство
+        # сил не должно оставлять поле за той или иной стороной по умолчанию.
+        field=True,
         **atk_hero_kw,
         **def_hero_kw,
     )
-    report["losses_a"], report["saved_a"] = apply_wounds(report["losses_a"], march["army"])
+    # Лекари перехвата уже вернули раненых внутри resolve_pvp.
     for slot, loss in report["losses_a"].items():
         march["army"][slot] = max(0, march["army"].get(slot, 0) - loss)
 
@@ -143,7 +157,7 @@ async def resolve_intercept(march) -> None:
                 for c, n in report["losses_a"].items())
         what = "караван «{}»".format(owner_name) if target["type"] == "caravan" \
             else "рать «{}»".format(owner_name)
-        await notify(vk_id, "🐎 Перехват удался: {} разбит у ({},{}). Добыча: {}!{}".format(
+        await notify(vk_id, "🐎 Перехват удался: {} разбит у ({},{}). Добыча сдана на склад: {}!{}".format(
             what, x, y, gain_txt, losses_txt))
         if target["type"] == "caravan":
             res_txt = ", ".join("{} ×{}".format(RES_TITLES_RU.get(r, r), v)
@@ -160,5 +174,10 @@ async def resolve_intercept(march) -> None:
             await _heroes_outcome_after_battle(vk_id, march_ref, march["army"], False, release=True)
         if target["type"] == "march":
             await db.add_win(target["owner_vk"])
+            # Отбитый перехват — победа жертвы: подвиг по родам защитника.
+            from game.resolve import _heroes_outcome_home
+            victim = await db.get_player(target["owner_vk"])
+            if victim:
+                await _heroes_outcome_home(target["owner_vk"], target["army"], True)
         await notify(vk_id, "🐎 Цель отбилась у ({},{}): набег не удался. Конница возвращается.".format(x, y))
     await _schedule_returns([(vk_id, march["army"])], x, y)

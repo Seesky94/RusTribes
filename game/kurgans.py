@@ -121,7 +121,7 @@ def format_report(report: dict, ru_names: dict | None = None) -> str:
     names_res = {"wood": "дерево", "grain": "еда", "stone": "камень",
                  "iron": "железо", "gold": "золото", "silver": "серебро"}
     # Зачин варьируется по результату: богатый поход, поход с потерями и пустой — каждая история своя.
-    opener = f"⛏ Отряд вернулся с «{report['title']}» и вывалил добычу на траву:"
+    opener = f"⛏ Отряд вернулся с «{report['title']}» — добыча сдана на склад:"
     if report["losses"] and not (report["silver"] or report["resources"]):
         opener = f"⛏ Вернулись с «{report['title']}» не с пустыми руками — с голыми щитами:"
     lines = [opener]
@@ -129,7 +129,7 @@ def format_report(report: dict, ru_names: dict | None = None) -> str:
         lines.append(f"  💠 Серебро: {report['silver']}")
     if report["resources"]:
         loot = ", ".join(f"{names_res[r]} +{v}" for r, v in report["resources"].items())
-        lines.append(f"  📦 Добыча: {loot}")
+        lines.append(f"  📦 {loot}")
     if report.get("tithe"):
         t = ", ".join(f"{names_res.get(r, r)} ×{v}" for r, v in report["tithe"].items())
         lines.append(f"  💰 Десятина в казну братчины: {t}")

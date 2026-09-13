@@ -145,7 +145,10 @@ async def _back_to_map(message, player, menu, prefix):
 
 async def show_archkurgan_card(message, player):
     """Карточка Архикургана на карте."""
-    from game.archkurgan import ARCHKURGAN_X, ARCHKURGAN_Y, ArchkurganState, player_attack_remaining
+    from game.archkurgan import (
+        ARCHKURGAN_X, ARCHKURGAN_Y, ArchkurganState, horde_power,
+        player_attack_remaining,
+    )
     from screens.common import _as_dict, fmt_duration
 
     raw = await db.get_arch_kurgan_state()
@@ -172,7 +175,7 @@ async def show_archkurgan_card(message, player):
         lines.append("⚔ Атаки начнутся после окончания покоя")
     else:
         lines.append("⚔ Активен! Эскалация: ×{:.1f}".format(state.escalation))
-        horde_power_now = int(state.arch_power * state.escalation)
+        horde_power_now = horde_power(state)
         if state.remaining_army:
             total = sum(state.remaining_army.values())
             lines.append("👹 Армия орды: {} воинов · мощь: {}".format(total, horde_power_now))
@@ -245,6 +248,7 @@ async def try_archkurgan_attack(message, player):
     )
     from game.artefacts import ARTEFACT_BY_CODE, artefact_bonuses
     from game.banners import banner_effects
+    from game.battle import caster_bonus_for
     from game.buildings import volkhvy_buffs
     from game.estates import attack_power
     from game.messaging import notify
@@ -285,6 +289,9 @@ async def try_archkurgan_attack(message, player):
     my_power = attack_power(free, learned, artefact_attack=arts["attack"],
                             banner_attack=banners["attack"])
     my_power = round(my_power * (1 + vol.get("attack", 0)) * (1 + vol.get("health", 0)))
+    # Жрецы благословляют рать перед сечей: вклад растёт с их числом (с
+    # убывающей отдачей), поэтому «дежурной десяткой» тут не отделаешься.
+    my_power = round(my_power * (1 + caster_bonus_for(free.get("caster", 0))))
 
     report = resolve_archkurgan_battle(state, free, my_power)
 
@@ -346,7 +353,7 @@ async def try_archkurgan_attack(message, player):
     if report["won"]:
         lines.append("  👹 Орды осталось: {} воинов".format(sum(state.remaining_army.values())))
         if loot:
-            lines.append("  📦 Добыча: {}".format(", ".join(
+            lines.append("  📦 Добыча сдана на склад: {}".format(", ".join(
                 "{} +{}".format(RES_TITLES.get(r, r), v) for r, v in loot.items())))
         if tithe:
             lines.append("  💰 Десятина в казну братчины: {}".format(", ".join(

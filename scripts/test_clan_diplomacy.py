@@ -20,9 +20,11 @@ class Msg:
         self.from_id = str(vk_id)
         self.text = text
         self.answers = []
+        self.answers_kwargs = []
 
     async def answer(self, text, **kwargs):
         self.answers.append(text)
+        self.answers_kwargs.append(kwargs)
 
 
 async def send(vk, text):
@@ -87,12 +89,38 @@ async def main():
     assert await db.get_march(va) is None, "поход на союзника не должен стартовать"
     print("3. нападение на союзника заблокировано: OK")
 
-    # 3a. Карточка города союзника показывает статус.
+    # 3-подм. Подмога союзнику — разрешена.
+    m = Msg(va, "")
+    await game_main.try_reinforce(m, game_main._as_dict(await db.get_player(va)), 22, 22, full=True)
+    assert await db.get_march(va) is not None, "подмога союзнику должна идти"
+    await db.finish_marches_due(int(time.time()) + 10 ** 9)
+    # Рать вернулась в город (гарнизон разобрали) — вернём войско вручную.
+    await db.add_army(va, "melee", 100)
+    print("3-подм. подмога союзнику разрешена: OK")
+
+    # 3-своя. Атака на город своей братчины — тоже блокирована.
+    await db.join_clan(va, clan_b["id"])  # временно: тот же клан
+    m = Msg(va, "")
+    await game_main.try_attack(m, game_main._as_dict(await db.get_player(va)), 22, 22, march_kind="attack", full=True)
+    text = " ".join(m.answers)
+    assert "городище твоей братчины" in text, text
+    assert await db.get_march(va) is None, "поход на свою братчину не должен стартовать"
+    await db.leave_clan(va)
+    await db.join_clan(va, clan_a["id"])  # возвращаемся в свою братчину (союз сохранён)
+    await db.set_clan_role(va, "leader")  # join_clan не восстанавливает роль главы
+    print("3-своя. атака на свою братчину заблокирована: OK")
+
+    # 3a. Карточка города союзника — мирная: атака и разведка недоступны, подмога на месте.
     m = Msg(va, "")
     await game_main.show_city_card(m, game_main._as_dict(await db.get_player(va)), 22, 22)
     text = " ".join(m.answers)
-    assert "🤝 Союзная братчина «Волки» — нападать нельзя!" in text, text
-    print("3a. карточка города союзника показывает союз: OK")
+    assert "союзной братчины «Волки»" in text, text
+    assert "С союзниками не воюют" in text, text
+    kb = getattr(m, "keyboard", None) or (m.answers_kwargs[-1].get("keyboard") if m.answers_kwargs else "")
+    kb_txt = str(kb)
+    assert "Атаковать" not in kb_txt and "Разведать" not in kb_txt, kb_txt
+    assert "\\u041f\\u043e\\u0434\\u043c\\u043e\\u0433\\u0430" in kb_txt, kb_txt  # «Подмога» в json-escape
+    print("3a. карточка города союзника мирная (подмога вместо атаки): OK")
 
     # 3b. Грабёж города союзника и захват его владения заблокированы.
     await db.add_estate(vb, "kop", 2, 25, 25)
@@ -121,9 +149,13 @@ async def main():
     game_main._notification_last_sent.clear()  # сброс антиспама уведомлений
     await game_main.resolve_march(march)
     texts = " ".join(r["text"] for r in await db.get_notifications(va))
-    assert "Наши силы: 288" in texts, texts  # 250 × 1.15, округление в новом отчёте
+    # Сила нападения считается в единой боевой мере (живучесть боевых родов),
+    # поэтому ждём её же с военным множителем, а не прежнее число по голому удару.
+    from game.estates import attack_measure
+    expected = round(attack_measure({"melee": 100}, set()) * config.WAR_ATTACK_BONUS)
+    assert f"Наши силы: {expected}" in texts, texts
     assert config.WAR_ATTACK_BONUS == 1.15
-    print("4. война: поход идёт, атака 250 → 287.5 (+15%): OK")
+    print(f"4. война: поход идёт, атака усилена на 15% (сила {expected}): OK")
 
     # 4a. Карточка города врага показывает войну и бонус атаки.
     m = Msg(va, "")

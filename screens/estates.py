@@ -80,12 +80,6 @@ async def show_estate_capture_planner(message, player, x, y):
         "🛡 Гарнизон: {} воинов · 👑 Владелец: {}".format(total_g, owner_txt),
         army_line,
     ]
-    if owner:
-        # Владение защищает только гарнизон — армия владельца в городе не
-        # участвует в обороне. Честная подсказка вместо старой «гарнизон 0»,
-        # за которой пряталась вся армия владельца.
-        lines.append("⚠ Владение защищает только гарнизон{}.".format(
-            " ({} воинов)".format(total_g) if total_g else " — армия владельца его не охраняет"))
     lines += [
         "",
         "Выбери состав похода:",
@@ -106,15 +100,16 @@ async def handle_estate_capture(message, player, x, y, full=False, selected=None
     if estate.get("vk_id") and int(estate["vk_id"]) == int(player["vk_id"]):
         await message.answer("Это уже твоё владение.")
         return
-    # Владения союзной братчины неприкосновенны, как и их города.
+    # Владения своей и союзной братчины неприкосновенны, как и их города.
     if estate.get("vk_id"):
-        pclan = await db.get_member_clan(player["vk_id"])
-        tclan = await db.get_member_clan(estate["vk_id"])
-        if pclan and tclan and int(pclan["id"]) != int(tclan["id"]):
-            rel = await db.get_diplomacy(pclan["id"], tclan["id"])
-            if rel and rel["kind"] == "alliance":
-                await message.answer("🤝 Это владение союзной братчины — захватывать нельзя.")
-                return
+        from screens.attacks import _clan_relation
+        rel, _cname = await _clan_relation(player, {"vk_id": estate["vk_id"]})
+        if rel == "same":
+            await message.answer("🛡 Это владение твоей братчины — своими не ходим с мечом.")
+            return
+        if rel == "alliance":
+            await message.answer("🤝 Это владение союзной братчины — захватывать нельзя.")
+            return
     if not full and selected is None:
         await show_estate_capture_planner(message, player, x, y)
         return
@@ -261,7 +256,8 @@ async def handle_estate_garrison(message, player, x, y, full=False, selected=Non
     codes = heroes_for_army(await db.get_heroes(player["vk_id"]), sent)
     if codes:
         await db.bind_heroes(player["vk_id"], "march:{}".format(m["id"]), codes)
-    await message.answer("🛡 Гарнизон выступил к владению ({},{}). Состав: {}. Путь {}.".format(x, y, ", ".join("{} ×{}".format(UNIT_BY_CODE[k].title, v) for k, v in sent.items()), fmt_duration(dur)))
+    await message.answer("🛡 Гарнизон выступил к владению ({},{}). Состав: {}. Путь {}.".format(
+        x, y, ", ".join("{} ×{}".format(UNIT_BY_CODE[k].title, v) for k, v in sent.items()), fmt_duration(dur)))
 
 
 async def handle_estate_garrison_return(message, player, x=None, y=None):

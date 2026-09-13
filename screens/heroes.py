@@ -63,8 +63,20 @@ async def send_hero_detail(message, player, code):
     cfg = HERO_BY_CODE.get(code)
     now = int(time.time())
     if not row:
-        await message.answer("🔒 Витязь «{}» ещё не открыт. Подвиг: {}.".format(
-            cfg["title"], cfg["deed_desc"]))
+        # Прогресс подвига для ещё не открытого витязя — тот же счёт, что
+        # в списке «Дружины»: победы с родом, у Микулы — общие победы.
+        win_battles = await db.get_win_battles(vk_id)
+        total_wins = int(dict(player).get("wins", 0) or 0)
+        prog = total_wins if cfg["code"] == "mikula" else win_battles.get(cfg["slot"], 0)
+        prog = min(prog, cfg["deed"])
+        bar = "▰" * prog + "▱" * (cfg["deed"] - prog) if cfg["deed"] <= 30 else ""
+        text = "🔒 Витязь «{}» ещё не открыт.\nПодвиг: {}.".format(cfg["title"], cfg["deed_desc"])
+        if bar:
+            text += "\nПрогресс: {} {}/{}".format(bar, prog, cfg["deed"])
+        else:
+            text += "\nПрогресс: {}/{}".format(prog, cfg["deed"])
+        await message.answer(text, keyboard=kb_heroes())
+        await db.set_menu(vk_id, "heroes")
         return
     lines = ["⚔ {}".format(cfg["title"]), cfg["deed_desc"]]
     from game.units import UNIT_BY_CODE
@@ -80,8 +92,8 @@ async def send_hero_detail(message, player, code):
         bonus_txt.append("лечение +{}%".format(round(b["heal"] * 100)))
     if b.get("carry"):
         bonus_txt.append("обоз +{}%".format(round(b["carry"] * 100)))
-    if b.get("caster_cap"):
-        bonus_txt.append("жрецы до {}%".format(round(b["caster_cap"] * 100)))
+    if b.get("caster"):
+        bonus_txt.append("жрецы сильнее на {}%".format(round(b["caster"] * 100)))
     if bonus_txt:
         lines.append("Баф: {}".format(", ".join(bonus_txt)))
     if row["dead"]:

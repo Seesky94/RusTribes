@@ -125,7 +125,9 @@ async def main():
     await db.add_army(vb, "melee", 5)
     await db.save_resources(vb, {"gold": 1000, "wood": 0, "grain": 0,
                                  "stone": 0, "iron": 0})
-    await db.add_garrison(vc, 22, 22, {"melee": 60})
+    # Подмога заведомо сильнее атакующего: проверка не про жребий в равном бою,
+    # а про то, что гарнизон союзника вообще участвует в обороне.
+    await db.add_garrison(vc, 22, 22, {"melee": 120})
     gold_with_help = (await db.get_player(vb))["gold"]
     await do_march(va, 22, 22, {"melee": 40}, "attack")
     assert (await db.get_player(vb))["gold"] == gold_with_help, \
@@ -166,9 +168,11 @@ async def main():
 
     # --- 8. Множители применяются к силе удара ---
     from game.battle import resolve_pvp
-    from game.estates import attack_power
+    from game.estates import attack_measure
     atk = {"melee": 100}
-    base = attack_power(atk, set())
+    # Сила нападающего меряется той же боевой шкалой, что и оборона: база —
+    # attack_measure (живучесть боевых родов), а не голый удар attack_power.
+    base = attack_measure(atk, set())
     r_raid = resolve_pvp(atk, {}, {"melee": 1}, 0, atk_learned=set(),
                          def_resources={}, atk_power_mult=0.85)
     r_siege = resolve_pvp(atk, {}, {"melee": 1}, 0, atk_learned=set(),

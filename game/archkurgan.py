@@ -10,14 +10,13 @@ from typing import Dict, Optional, Tuple
 import random
 import time
 
-ARCHKURGAN_X = 100
-ARCHKURGAN_Y = 100
-
-# Кулдаун между ударами одного игрока по Архикургану (секунды).
-ARCHKURGAN_ATTACK_CD = 1800  # 30 минут
-
-# Сколько лучших бойцов получают награды при падении орды.
-ARCHKURGAN_REWARD_TOP = 3
+# Числа орды живут в game.balance — править их нужно там. Здесь они берутся
+# в работу, поэтому старый путь (game.archkurgan.ARCHKURGAN_X) остаётся рабочим
+# для карты, экранов и тестов.
+from game.balance import (
+    ARCHKURGAN_X, ARCHKURGAN_Y, ARCHKURGAN_ATTACK_CD, ARCHKURGAN_REWARD_TOP,
+    ARCH_DAMAGE_COEF, ARCH_MORALE_ATTRITION,
+)
 
 # --- Юниты орды ---
 
@@ -55,6 +54,18 @@ HORDE_SLOT_MAP = {
     "arch_sha": "caster",
     "arch_chf": "cavalry",
 }
+
+ARCH_BY_CODE = {u.code: u for u in ARCH_UNITS}
+
+
+def horde_unit_power(unit: ArchUnit) -> float:
+    """Мощь одного воина орды — тем же счётом, что и у игроков.
+
+    Считается как средняя атака × здоровье/10 (так же, как
+    game.estates.attack_power считает силу рати игрока).
+    """
+    avg = (unit.attack[0] + unit.attack[1]) / 2
+    return avg * (unit.health / 10)
 
 
 @dataclass
@@ -163,8 +174,23 @@ def player_attack_remaining(state: "ArchkurganState", vk_id: int, now: float = N
 
 
 def horde_power(state: "ArchkurganState") -> int:
-    """Мощь орды в бою: базовая мощь × эскалация."""
-    return int(state.arch_power * state.escalation)
+    """Мощь орды в бою: базовая мощь × эскалация, но с учётом потерь.
+
+    Пока орда цела, её мощь = arch_power × эскалация. По мере того как
+    воинов выбивают, орда слабеет: остаток в 200 воинов из 2000 дерётся
+    далеко не с полной мощью. Доля остатка считается от полной рати
+    (horde_size_for_power) и множит базовую мощь, так что отчёт боя и
+    подсказки в карточке не «врут» о силе издыхающей орды.
+    """
+    base = int(state.arch_power * state.escalation)
+    if state.remaining_army is None:
+        return base  # остаток неизвестен — показываем полную мощь
+    total = sum(n for n in state.remaining_army.values() if n > 0)
+    if total <= 0:
+        return 0
+    full = horde_size_for_power(state.arch_power)
+    share = min(1.0, total / max(1, full))
+    return max(1, int(round(base * share)))
 
 
 def arch_army_to_slots(remaining_army: Optional[Dict[str, int]]) -> Dict[str, int]:
@@ -260,9 +286,15 @@ def resolve_archkurgan_battle(state: "ArchkurganState", army: Dict[str, int], my
 
     horde = arch_army_to_slots(state.remaining_army)
     if not horde:
-        horde = {"melee": max(2000, state.arch_power // 5)}
+        # Остаток орды потерян (например, состояние правили вручную):
+        # восстанавливаем рать по мощи, чтобы удар шёл по настоящей орде,
+        # а не по пустому месту с полной мощью.
+        state.remaining_army = generate_army_from_proportions(
+            horde_size_for_power(state.arch_power))
+        horde = arch_army_to_slots(state.remaining_army)
     def_power = horde_power(state)
-    tactical = turn_battle(dict(army), horde, max(1, my_power), max(1, def_power), MAX_ROUNDS)
+    tactical = turn_battle(dict(army), horde, max(1, my_power), max(1, def_power), MAX_ROUNDS,
+                           damage_coef=ARCH_DAMAGE_COEF, morale_attrition=ARCH_MORALE_ATTRITION)
 
     def _sum(key: str) -> Dict[str, int]:
         out: Dict[str, int] = {}

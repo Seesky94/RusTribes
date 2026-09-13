@@ -649,7 +649,7 @@ async def _resolve_arch_rally(rally):
     if report["won"]:
         lines.append("  👹 Орды осталось: {} воинов".format(sum(state.remaining_army.values())))
         if loot:
-            lines.append("  📦 Добыча: {}".format(", ".join(
+            lines.append("  📦 Добыча сдана на склад: {}".format(", ".join(
                 "{} +{}".format(RES_TITLES.get(r, r), v) for r, v in loot.items())))
         if total_tithe:
             lines.append("  💰 В казну братчины: {}".format(", ".join(
@@ -737,7 +737,7 @@ async def _deliver_transfer(item) -> None:
                 {"wood": "дерево", "grain": "еда", "stone": "камень",
                  "iron": "железо", "gold": "золото", "silver": "серебро"}.get(r, r), v)
                 for r, v in item["res"].items())
-            await notify(item["vk_from"], "🛒 Обоз с покупкой прибыл: {}.".format(got))
+            await notify(item["vk_from"], "🛒 Обоз с покупкой прибыл — товар сдан на склад: {}.".format(got))
         else:
             target = await db.get_city_at(item["x"], item["y"])
             if target:

@@ -33,20 +33,28 @@ def test_mirrored_events():
     for row in report["turns"]:
         assert "event_a" in row and "event_d" in row, row.keys()
     if report["won"]:
-        # защитник смотрит на свою победу: его строй не «рассыпается»
+        # Защитник читает своё поражение своим голосом: его строй не
+        # «рассыпается» чужой строкой, а концовка взята из его же набора.
+        # Падение чужого знамени — лишь одна из нескольких равнозначных
+        # развязок (рать может просто потерять веру в победу), поэтому
+        # проверяем не одну фразу, а свой собственный финал защитника.
         bad_for_defender = "Наш строй начал рассыпаться под натиском неприятеля."
         assert bad_for_defender not in d_txt, d_txt
-        assert "Знамя неприятеля пало" in d_txt or "Вражеское знамя пало" in d_txt, d_txt
+        assert any(phrase in d_txt for phrase in b._CLOSING_LOSE_D), d_txt
     print("test_mirrored_events: OK")
 
 
 def test_attacker_losers_own_voice():
     report, a_txt, d_txt = _defender_win_report()
     assert report["won"] is True or report["won"] is False
-    # атакующий проигрывает: у него есть честные «наши ряды рвутся»
+    # Атакующий проигрывает: он читает своё поражение своим голосом. Выбор
+    # конкретной концовки — жребий из нескольких равнозначных, поэтому сверяем
+    # не одну фразу, а набор его собственных «проигрышных» концовок и то, что
+    # чужая победа к нему не просочилась.
     if not report["won"]:
-        assert "Наш строй" in a_txt or "Наши ряды рвутся" in a_txt or \
-               "наш строй" in a_txt, a_txt
+        assert any(phrase in a_txt for phrase in b._CLOSING_LOSE_A), a_txt
+        assert not any(phrase in a_txt for phrase in b._CLOSING_WIN_D), a_txt
+        assert "взято приступом" not in a_txt, a_txt
     print("test_attacker_losers_own_voice: OK")
 
 
