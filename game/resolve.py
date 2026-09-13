@@ -87,11 +87,13 @@ async def _hero_kwargs(vk_id: int, busy_ref: str | None, army: dict | None, side
     return hero_mod.def_kwargs(heroes)
 
 
-async def _schedule_returns(owner_armies, x: int, y: int) -> None:
+async def _schedule_returns(owner_armies, x: int, y: int, loot_by_owner: dict | None = None) -> None:
     """Войско возвращается из (x,y) домой через время пути.
 
     owner_armies — список (vk_id, army). Вместо мгновенного возврата
     назначается обратный марш, чтобы рать была в поле всё время пути.
+    loot_by_owner — {vk_id: {ресурс: кол-во}}: добыча едет в обозе участника
+    и сдаётся на склад только по возвращении (см. kind='return' в задачнике).
     """
     from game import worldmap as _wm
     for vk_id, army in owner_armies:
@@ -105,7 +107,8 @@ async def _schedule_returns(owner_armies, x: int, y: int) -> None:
         py = p["map_y"] if p["map_y"] is not None else 100
         dur = _wm.travel_seconds(x, y, px, py,
                                  config.MARCH_BASE_ATTACK, config.MARCH_PER_DIST_ATTACK)
-        await db.schedule_return(vk_id, x, y, clean, int(time.time()) + dur)
+        loot = (loot_by_owner or {}).get(vk_id)
+        await db.schedule_return(vk_id, x, y, clean, int(time.time()) + dur, loot=loot)
 
 
 async def station_garrison(march):
@@ -493,9 +496,22 @@ async def resolve_march(march):
     # контингенту отдельно) — повторных лечений здесь быть не должно.
     for slot, loss in report["losses_a"].items():
         march["army"][slot] = max(0, march["army"].get(slot, 0) - loss)
+    # Добыча: у побеждённого она забирается сразу, а победителю едет домой
+    # вместе с обозом — на склад попадёт по возвращении рати. Исключение —
+    # взятие города в осаду: рать остаётся в поле и добычу сдаёт сразу.
+    loot = report.get("loot") or {}
+    tithe = {}
+    loot_pending = False
+    if loot:
+        await db.deduct_resources(target["vk_id"], loot)
+        if kind == "siege" and report.get("won"):
+            tithe = await db.apply_robbery_loot(march["vk_id"], loot)
+        else:
+            loot_pending = True
     # Лучшая рать не возвращается домой: она обкладывает городище осадой.
     if not (kind == "siege" and report.get("won")):
-        await _schedule_returns([(march["vk_id"], march["army"])], march["x"], march["y"])
+        await _schedule_returns([(march["vk_id"], march["army"])], march["x"], march["y"],
+                                loot_by_owner={int(march["vk_id"]): loot} if loot_pending else None)
     # Потери и лечение общей обороны уже равномерно разделены движком.
     for contingent in defender_contingents:
         owner = contingent["owner_vk_id"]
@@ -510,10 +526,6 @@ async def resolve_march(march):
             await db.update_garrison_army(garrison["id"], garrison_army)
         else:
             await db.apply_losses(owner, losses)
-    tithe = {}
-    if report.get("loot"):
-        tithe = await db.apply_robbery_loot(march["vk_id"], report["loot"])
-        await db.deduct_resources(target["vk_id"], report["loot"])
     # Особые виды похода.
     if report.get("won"):
         if kind == "slaves":
@@ -528,14 +540,17 @@ async def resolve_march(march):
     if tithe:
         tithe_txt = "\n💰 В казну братчины ушло: {}".format(
             ", ".join("{} ×{}".format(RES_TITLES[r], v) for r, v in tithe.items()))
-    a_text = format_for_attacker(report, target["city_name"], target["name"]) + tithe_txt
+    a_text = format_for_attacker(report, target["city_name"], target["name"],
+                                loot_pending=loot_pending) + tithe_txt
     d_text = format_for_defender(report, target["city_name"])
     city_label = target["city_name"] or "Новое городище"
     # Летопись хранит полный отчёт; уведомление несёт только его начало.
     _mt_t2 = mt.title
     a_id = await db.add_history(march["vk_id"], kind, "⚔", "{} на «{}» — {}".format(_mt_t2, city_label, "победа" if report.get("won") else "поражение"),
                                 _history_battle_result(report), full=a_text)
-    d_id = await db.add_history(target["vk_id"], kind, "🛡", "{} на «{}» — {}".format(_mt_t2, city_label, "поражение" if report.get("won") else "победа"),
+    # Защитник видит свой бой со своей стороны: не «Поход на его же город»,
+    # а защиту городища.
+    d_id = await db.add_history(target["vk_id"], kind, "🛡", "Защита городища «{}» — {}".format(city_label, "поражение" if report.get("won") else "победа"),
                                 _history_battle_result(report), full=d_text)
     await notify_battle(march["vk_id"], a_text, a_id)
     await notify_battle(target["vk_id"], d_text, d_id)
@@ -683,10 +698,9 @@ async def resolve_rally(rally):
             owner["army"][slot] = max(0, owner["army"].get(slot, 0) - lost)
             if owner["army"].get(slot, 0) == 0:
                 owner["army"].pop(slot, None)
-    await _schedule_returns([(c["vk"], c["army"]) for c in rally["contributions"]],
-                            rally["x"], rally["y"])
-    # Добыча: каждому по доле войска; 10% с каждой доли — в казну братчины.
-    total_tithe = {}
+    # Добыча делится по доле войска и едет домой с обозом каждого участника:
+    # на склад она попадёт по возвращении, там же уйдёт и десятина братчине.
+    loot_by_owner: dict = {}
     if report.get("loot"):
         for res, amount in report["loot"].items():
             remaining = amount
@@ -694,20 +708,20 @@ async def resolve_rally(rally):
                 part = remaining if i == len(shares) - 1 else int(amount * share / total_units)
                 remaining -= part
                 if part > 0:
-                    t = await db.apply_robbery_loot(vk, {res: part})
-                    for r, v in t.items():
-                        total_tithe[r] = total_tithe.get(r, 0) + v
+                    part_map = loot_by_owner.setdefault(vk, {})
+                    part_map[res] = part_map.get(res, 0) + part
         await db.deduct_resources(target["vk_id"], report["loot"])
-    tithe_txt = ""
-    if total_tithe:
-        tithe_txt = "\n💰 В казну братчины ушло: {}".format(
-            ", ".join("{} ×{}".format(RES_TITLES[r], v) for r, v in total_tithe.items()))
-    r_a_text = format_for_attacker(report, target["city_name"], target["name"]) + tithe_txt
+    await _schedule_returns([(c["vk"], c["army"]) for c in rally["contributions"]],
+                            rally["x"], rally["y"], loot_by_owner=loot_by_owner or None)
+    r_a_text = format_for_attacker(report, target["city_name"], target["name"],
+                                   loot_pending=bool(loot_by_owner))
     r_d_text = format_for_defender(report, target["city_name"])
     r_title = "Ратный сбор на «{}»".format(target["city_name"] or "Новое городище")
     r_a_id = await db.add_history(rally["initiator"], "rally", "⚔", r_title + " — {}".format(
         "победа" if report.get("won") else "поражение"), _history_battle_result(report), full=r_a_text)
-    r_d_id = await db.add_history(target["vk_id"], "rally", "🛡", r_title + " — {}".format(
+    r_d_title = "Защита городища «{}» от ратного сбора".format(
+        target["city_name"] or "Новое городище")
+    r_d_id = await db.add_history(target["vk_id"], "rally", "🛡", r_d_title + " — {}".format(
         "поражение" if report.get("won") else "победа"), _history_battle_result(report), full=r_d_text)
     await notify_clan_members(rally["clan_id"], "⚔ Ратный сбор ударил по «{}»!\n{}".format(
         target["city_name"], _short_report(r_a_text)))

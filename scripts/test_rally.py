@@ -118,11 +118,11 @@ async def main():
     await game_main.resolve_rally(due[0])
     fresh = await db.get_player(vd)
     assert fresh["gold"] < gold_enemy, "враг должен потерять казну"
-    # Дружина возвращается домой обратным маршем — ждём её.
+    # Дружина возвращается домой обратным маршем, а добыча едет с обозом
+    # каждого участника и сдаётся по прибытии — доводим марши до конца.
+    from game.sweepers import _process_march
     for rm in await db.finish_marches_due(int(time.time()) + 10 ** 9):
-        for slot, cnt in rm["army"].items():
-            if cnt:
-                await db.add_army(rm["vk_id"], slot, cnt)
+        await _process_march(rm)
     returned = sum((await db.get_army(va)).values()) + sum((await db.get_army(vc)).values())
     assert 60 <= returned <= 130, returned
     loot_va = await db.get_notifications(va)

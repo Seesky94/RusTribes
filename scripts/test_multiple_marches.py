@@ -78,11 +78,12 @@ async def main():
     assert total_sent.get("melee", 0) <= 100, total_sent
     assert total_sent.get("carrier", 0) <= 50, total_sent
 
-    # Текущие дела показывают все три похода.
+    # Текущие дела показывают все три похода — и видно, что рати идут в атаку.
     msg4 = Msg(va)
     await m.send_tasks_menu(msg4, dict(await db.get_player(va)))
     text = " ".join(msg4.answers)
-    assert text.count("⚔ Поход:") == 3, text
+    assert text.count("рать идёт в атаку") == 3, text
+    assert text.count("🚩 Поход") == 3, text
     print("Несколько походов одновременно: OK (3 марша, войско не задваивается)")
 
 

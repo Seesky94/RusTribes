@@ -29,13 +29,13 @@ def test_defender_report_has_key_phrases():
                             chastokol_level=5, def_resources=None, def_detinets=5,
                             march_kind='attack')
     txt = b.format_for_defender(report, 'Шчучыншчына')
-    assert 'Защита городища «Шчучыншчына» завершена.' in txt, txt[:60]
+    assert 'Защита городища «Шчучыншчына»' in txt, txt[:60]
     assert 'Наша оборона:' in txt, txt[:60]
     assert '🧭 Расстановка рати:' in txt
     assert '🧭 Расстановка противника:' in txt
-    assert '🌀 Модификаторы ратного поля:' in txt
+    assert '🌀 Ратное поле:' in txt
     assert '⚔ Начало боя:' in txt
-    assert '⚰ Потери:' in txt
+    assert '⚰ Погибли:' in txt
     assert 'Итог: рать уцелела' in txt
     # важно: защитник должен сталкивать 20-80% альтернативных формулировок,
     # включая те, где оборона не просто "отходит", а держит
@@ -78,7 +78,7 @@ def test_attacker_report_has_key_phrases():
     assert 'Наши силы:' in txt
     assert '🧭 Расстановка рати:' in txt
     assert '🧭 Расстановка противника:' in txt
-    assert '⚰ Потери:' in txt
+    assert '⚰ Погибли:' in txt
     assert 'Итог: рать уцелела' in txt
     print('test_attacker_report_has_key_phrases: OK')
 
@@ -99,11 +99,105 @@ def test_counter_bonus_in_modifiers():
                             march_kind='attack')
     txt_def = b.format_for_defender(report, 'Муром')
     txt_atk = b.format_for_attacker(report, 'Муром', 'Фёдор')
-    assert 'Весь бой:' in txt_def
-    assert 'Весь бой:' in txt_atk
-    assert 'Перевес в умении:' in txt_def
-    assert 'Перевес в умении:' in txt_atk
+    assert 'Род против рода:' in txt_def
+    assert 'Род против рода:' in txt_atk
+    assert 'Перевес в сборке:' in txt_def
+    assert 'Перевес в сборке:' in txt_atk
     print('test_counter_bonus_in_modifiers: OK')
+
+
+def test_fully_healed_unit_is_not_invisible():
+    """Юнит, которого лекари выходили целиком, всё равно виден в «выбыло».
+
+    Иначе выходило «лекари воскрешают ловчих птиц»: в чистом итоге потерь их
+    нет, а в лечении они есть.
+    """
+    _sed(3)
+    report = b.resolve_pvp(atk_combat={'flying': 100, 'melee': 50},
+                            atk_support={'healer': 30},
+                            def_army={'melee': 200}, chastokol_level=2,
+                            def_resources=None, def_detinets=2, march_kind='attack')
+    saved = report.get('saved_a') or {}
+    assert saved, report.get('saved_a')
+    txt = b.format_for_attacker(report, 'Град', 'Враг')
+    assert '⚔ Выбыло из строя:' in txt, txt
+    assert '💚 Вернулись в строй:' in txt, txt
+    # Каждый выхоженный род назван и среди выбывших, и среди вернувшихся.
+    for code, n in saved.items():
+        assert f'{u.ru_name(code)} {n}' in txt, (code, n, txt)
+    print('test_fully_healed_unit_is_not_invisible: OK')
+
+
+def _block(txt, head):
+    """Строки блока отчёта: от заголовка до следующего эмодзи-заголовка."""
+    lines = txt.splitlines()
+    out, on = [], False
+    for ln in lines:
+        if ln.startswith(head):
+            on = True
+            continue
+        if on:
+            if ln[:1] and not ln.startswith(' '):
+                break
+            out.append(ln)
+    return out
+
+
+def test_opening_chronicle_is_not_a_wall():
+    """«Начало боя» — по строке на событие, а не простыня на 250 знаков."""
+    _sed(9)
+    report = b.resolve_pvp(atk_combat={'melee': 200, 'mercenary': 40, 'ranged': 120},
+                            atk_support={'healer': 10},
+                            def_army={'melee': 220, 'mercenary': 50, 'ranged': 140},
+                            chastokol_level=3, def_resources=None, def_detinets=3,
+                            march_kind='attack')
+    for txt in (b.format_for_attacker(report, 'Град', 'Враг'),
+                b.format_for_defender(report, 'Град')):
+        block = _block(txt, '⚔ Начало боя:')
+        assert len(block) >= 2, block
+        for ln in block:
+            assert len(ln) <= 130, (len(ln), ln)
+    print('test_opening_chronicle_is_not_a_wall: OK')
+
+
+def test_report_lines_fit_and_agree():
+    """Мелочи, которые видны только на редком составе: числительные, длина строк."""
+    _sed(21)
+    # 1. Один воин на одного: «из 1 воина», а не «из 1 воинов».
+    tiny = b.resolve_pvp(atk_combat={'melee': 1}, atk_support={}, def_army={'melee': 1},
+                         chastokol_level=0, def_resources=None, march_kind='attack')
+    for txt in (b.format_for_attacker(tiny, 'Град', 'Враг'), b.format_for_defender(tiny, 'Град')):
+        tot = tiny['army_a_total']
+        assert f'из {tot} воина' in txt, txt
+    # 2. Сдавшийся без боя город: «1 воин», а не «1 воинов».
+    quick = b.resolve_pvp(atk_combat={'melee': 1}, atk_support={}, def_army={},
+                          chastokol_level=0, def_resources={'gold': 100}, march_kind='attack')
+    assert '— 1 воин.' in b.format_for_attacker(quick, 'Град', 'Враг'), \
+        b.format_for_attacker(quick, 'Град', 'Враг')
+    # 3. Защитник взятого города видит, что из казны вывезли.
+    looted = b.resolve_pvp(atk_combat={'melee': 300, 'ranged': 100},
+                           atk_support={'carrier': 200},
+                           def_army={'melee': 20}, chastokol_level=0,
+                           def_resources={'gold': 5000, 'wood': 5000}, march_kind='attack')
+    assert looted['won'] and looted.get('loot'), looted.get('loot')
+    d_txt = b.format_for_defender(looted, 'Град')
+    assert '📦 Потеряно:' in d_txt, d_txt
+    # 4. Ни одна строка отчёта не тянется на полторы сотни знаков,
+    # и стрелок «N→N» (число не менялось) в летописи не осталось.
+    for txt in (b.format_for_attacker(looted, 'Град', 'Враг'), d_txt):
+        for ln in txt.splitlines():
+            assert len(ln) <= 130, (len(ln), ln)
+            assert not re.search(r'\b(\d+)→\1\b', ln), ln
+    print('test_report_lines_fit_and_agree: OK')
+
+
+def test_known_text_typos_stay_fixed():
+    """Фразы, которые уже один раз вылезали игрокам, не должны вернуться."""
+    import io as _io
+    src = _io.open('game/battle.py', encoding='utf-8').read()
+    for bad in ('каменное дно', 'у подногия', 'лишь обморками'):
+        assert bad not in src, bad
+    print('test_known_text_typos_stay_fixed: OK')
 
 
 if __name__ == '__main__':
@@ -116,4 +210,8 @@ if __name__ == '__main__':
     globals()['test_attacker_report_has_key_phrases']()
     globals()['test_phase_merged_openers_def_not_empty']()
     globals()['test_counter_bonus_in_modifiers']()
+    globals()['test_fully_healed_unit_is_not_invisible']()
+    globals()['test_opening_chronicle_is_not_a_wall']()
+    globals()['test_report_lines_fit_and_agree']()
+    globals()['test_known_text_typos_stay_fixed']()
     print('\nВсе регрессионные тесты отчётов боёв пройдены.')

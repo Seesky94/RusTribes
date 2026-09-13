@@ -28,12 +28,12 @@ r = resolve_pvp({"ranged": 60}, {}, {"melee": 60}, 0)
 assert r["turns"][0]["bonus_a"] >= 20, r["turns"][0]
 assert r["turns"][0]["bonus_d"] == 0, r["turns"][0]
 
-# Компактный формат: бонусы против родов печатаются один раз в «Весь бой» («стрелки бьют
-# пехоту на +20%»), без повторения на каждом ходу.
+# Компактный формат: бонусы против родов печатаются один раз в «Род против рода»
+# («стрелки бьёт пехоту +20%»), без повторения на каждом ходу.
 atk_text = format_for_attacker(r, "Град", "Враг")
 def_text = format_for_defender(r, "Град")
-assert "Весь бой" in atk_text and "стрелки бьют пехоту на +20%" in atk_text, atk_text
-assert "Весь бой" in def_text and "стрелки бьют пехоту на +20%" in def_text, def_text
+assert "Род против рода" in atk_text and "стрелки бьют пехоту +20%" in atk_text, atk_text
+assert "Род против рода" in def_text and "стрелки бьют пехоту +20%" in def_text, def_text
 assert "Ход 1 ·" in atk_text and "⚔" in atk_text, atk_text
 assert "Ход 1 ·" in def_text and "🛡" in def_text, def_text
 

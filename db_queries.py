@@ -1246,13 +1246,20 @@ async def start_march(vk_id: int, x: int, y: int, army: dict, ready_at: int,
                 "target_kind": target_kind, "target_id": target_id}
 
 
-async def schedule_return(vk_id: int, x: int, y: int, army: dict, ready_at: int) -> None:
-    """Обратный марш: войско возвращается из (x,y) домой через время пути."""
+async def schedule_return(vk_id: int, x: int, y: int, army: dict, ready_at: int,
+                          loot: dict | None = None) -> None:
+    """Обратный марш: войско возвращается из (x,y) домой через время пути.
+
+    Добыча (loot) едет вместе с обозом и начисляется только по прибытии —
+    в `_process_march` для kind='return'. Раньше трофеи падали на склад
+    мгновенно, ещё когда рать шла домой.
+    """
     async with aiosqlite.connect(_path()) as db:
         await db.execute(
-            "INSERT INTO marches (vk_id, x, y, army_json, ready_at, kind)"
-            " VALUES (?, ?, ?, ?, ?, 'return')",
-            (vk_id, x, y, json.dumps({s: c for s, c in army.items() if c}), ready_at),
+            "INSERT INTO marches (vk_id, x, y, army_json, ready_at, kind, loot_json)"
+            " VALUES (?, ?, ?, ?, ?, 'return', ?)",
+            (vk_id, x, y, json.dumps({s: c for s, c in army.items() if c}), ready_at,
+             json.dumps({r: v for r, v in (loot or {}).items() if v})),
         )
         await db.commit()
 
@@ -1362,6 +1369,7 @@ async def get_marches(vk_id: int) -> list:
         for r in await cur.fetchall():
             d = dict(r)
             d["army"] = json.loads(d.pop("army_json"))
+            d["loot"] = json.loads(d.pop("loot_json", "{}") or "{}")
             out.append(d)
         return out
 
@@ -1444,9 +1452,10 @@ async def finish_marches_due(now: int) -> list:
     async with aiosqlite.connect(_path()) as db:
         db.row_factory = aiosqlite.Row
         cur = await db.execute(
-            "DELETE FROM marches WHERE ready_at <= ? RETURNING id, vk_id, x, y, army_json, kind, created_at, target_kind, target_id", (now,)
+            "DELETE FROM marches WHERE ready_at <= ? RETURNING id, vk_id, x, y, army_json, kind, created_at, target_kind, target_id, loot_json", (now,)
         )
         for r in await cur.fetchall():
+            loot_raw = r["loot_json"] if "loot_json" in r.keys() else "{}"
             out.append({
                 "id": r["id"],
                 "vk_id": r["vk_id"],
@@ -1457,6 +1466,7 @@ async def finish_marches_due(now: int) -> list:
                 "created_at": r["created_at"] if "created_at" in r.keys() else 0,
                 "target_kind": r["target_kind"] if "target_kind" in r.keys() else "",
                 "target_id": r["target_id"] if "target_id" in r.keys() else 0,
+                "loot": json.loads(loot_raw or "{}"),
             })
         await db.commit()
     return out

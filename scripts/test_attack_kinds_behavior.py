@@ -43,6 +43,13 @@ async def do_march(vk_from, x, y, army, kind):
     march = await db.get_march(vk_from)
     assert march is not None
     await game_main.resolve_march(march)
+    # Добыча едет домой с обозом: чтобы нападавший её получил, доводим
+    # обратный марш до конца (как это делает фоновый задачник в игре).
+    # Сам поход уже разрешён выше и повторно не обрабатывается.
+    from game.sweepers import _process_march
+    for rm in await db.finish_marches_due(int(time.time()) + 10 ** 9):
+        if rm.get("kind") == "return":
+            await _process_march(rm)
 
 
 async def main():

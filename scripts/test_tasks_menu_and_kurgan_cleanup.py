@@ -23,7 +23,7 @@ assert 'await db.get_expeditions(player["vk_id"])' in tasks_text
 assert "⛏ Экспедиция: {} ({},{}) — {}" in tasks_text
 
 # 4. Поход, разведка, патруль, шпионаж и караваны отображаются.
-assert "⚔ Поход: {} на ({},{}) — {}" in tasks_text
+assert "🚩 {} ({},{}): {} — {}" in tasks_text
 assert "👁 Разведка ({},{}) — {}" in tasks_text
 assert "🛡 Патруль ({},{}) — {}" in tasks_text
 assert "🕵 Шпионаж ({},{}) — {}" in tasks_text

@@ -48,11 +48,32 @@ async def send_tasks_menu(message, player):
             fmt_duration(max(0, exp.get("ready_at", now) - now))))
 
     from game.military import march_type as _mt
+    # Что рать делает: идёт в атаку или уже возвращается. Без этого игрок
+    # видел «Поход на (X,Y)» и не понимал, туда рать идёт или уже домой.
+    _MARCH_VERBS = {
+        "attack": "рать идёт в атаку", "raid": "рать идёт в налёт",
+        "rob": "рать идёт на грабёж",
+        "slaves": "рать идёт за полоном", "siege": "рать идёт на приступ",
+        "estate_capture": "рать идёт на захват владения",
+        "reinforce": "идёт подмога", "estate_garrison": "идёт гарнизон",
+        "sortie": "рать идёт в вылазку", "relief": "рать идёт на деблокаду",
+        "camp_destroy": "рать идёт на лагерь ватаги", "intercept": "конница идёт на перехват",
+    }
     for march in await db.get_marches(player["vk_id"]):
-        mt = _mt(march.get("kind", "attack"))
-        lines.append("⚔ Поход: {} на ({},{}) — {}".format(
-            mt.title, march.get("x", "?"), march.get("y", "?"),
-            fmt_duration(max(0, march.get("ready_at", now) - now))))
+        kind = march.get("kind", "attack")
+        x, y = march.get("x", "?"), march.get("y", "?")
+        left = fmt_duration(max(0, march.get("ready_at", now) - now))
+        if kind == "return":
+            loot = march.get("loot") or {}
+            tail = ""
+            if loot:
+                tail = " · в обозе: " + ", ".join(
+                    "{} ×{}".format(RES_TITLES.get(r, r), v) for r, v in loot.items())
+            lines.append("🏠 Возвращение из похода ({},{}): рать идёт домой — {}{}".format(
+                x, y, left, tail))
+        else:
+            lines.append("🚩 {} ({},{}): {} — {}".format(
+                _mt(kind).title, x, y, _MARCH_VERBS.get(kind, "рать идёт в поход"), left))
 
     scout = await db.get_scout(player["vk_id"])
     if scout:

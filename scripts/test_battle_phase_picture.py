@@ -76,7 +76,7 @@ def test_numbers_match_the_battle():
     assert "{}→{}".format(shot[0]["morale_a"], shot[-1]["morale_a"]) in "\n".join(chart)
     assert "{}→{}".format(svalka[0]["morale_d"], svalka[-1]["morale_d"]) in "\n".join(chart)
     # Ходов в строке фазы ровно столько, сколько их в бою.
-    assert "{} {} ·".format(len(shot), b._turns_word(len(shot))) in "\n".join(chart)
+    assert "· {} {}".format(len(shot), b._turns_word(len(shot))) in "\n".join(chart)
     print("3. Дистанция, дух и число ходов совпадают с боем: OK")
 
 

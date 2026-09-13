@@ -104,7 +104,7 @@ def test_pursuit_mirrored_by_winner():
 def test_mercenaries_fully_accounted_in_losses():
     report, a_txt, d_txt = _fight(9, ATK_FLEE, SUP_FLEE, DEF_FLEE)
     assert report["losses_a"].get("mercenary", 0) == 30, report["losses_a"]
-    assert "наёмники −30" in a_txt, a_txt
+    assert "наёмники 30" in a_txt, a_txt
     print("test_mercenaries_fully_accounted_in_losses: OK")
 
 

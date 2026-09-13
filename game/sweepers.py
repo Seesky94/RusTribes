@@ -438,10 +438,19 @@ async def _process_march(march) -> None:
             for slot, count in march["army"].items():
                 if count:
                     await db.add_army(march["vk_id"], slot, count)
-            await notify(march["vk_id"],
-                         "🏠 Рать вернулась из похода ({};{}): ".format(march["x"], march["y"]) +
-                         ", ".join("{} ×{}".format(UNIT_BY_CODE[c].title if UNIT_BY_CODE.get(c) else c, n)
-                                   for c, n in march["army"].items() if n) or "войска не было")
+            text = ("🏠 Рать вернулась из похода ({};{}): ".format(march["x"], march["y"]) +
+                    (", ".join("{} ×{}".format(UNIT_BY_CODE[c].title if UNIT_BY_CODE.get(c) else c, n)
+                               for c, n in march["army"].items() if n) or "войска не было"))
+            # Добыча едет с обозом: начисляется только здесь, по возвращении.
+            loot = {r: v for r, v in (march.get("loot") or {}).items() if v}
+            if loot:
+                tithe = await db.apply_robbery_loot(march["vk_id"], loot)
+                text += "\n📦 Обоз сдал на склад: " + ", ".join(
+                    "{} +{}".format(RES_TITLES.get(r, r), v) for r, v in loot.items())
+                if tithe:
+                    text += "\n💰 В казну братчины: " + ", ".join(
+                        "{} ×{}".format(RES_TITLES.get(r, r), v) for r, v in tithe.items())
+            await notify(march["vk_id"], text)
         else:
             await resolve_march(march)
     except Exception as exc:
