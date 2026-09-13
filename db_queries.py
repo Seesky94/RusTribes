@@ -463,7 +463,14 @@ async def finish_researches_due(now: int, vk_id: int | None = None) -> list:
             cur = await db.execute("SELECT * FROM researches WHERE ready_at <= ?", (now,))
         rows = await cur.fetchall()
         for r in rows:
-            await learn_science(r["vk_id"], r["code"])
+            # Науку пишем тем же соединением. Отдельный вызов learn_science
+            # открывал второе соединение и упирался в блокировку записи,
+            # которую держало это, — «database is locked» ровно через таймаут,
+            # да ещё и стопорило на это время чужие свипы.
+            await db.execute(
+                "INSERT OR IGNORE INTO sciences (vk_id, code) VALUES (?, ?)",
+                (r["vk_id"], r["code"]),
+            )
             await db.execute("DELETE FROM researches WHERE vk_id = ?", (r["vk_id"],))
             out.append((r["vk_id"], r["code"]))
         await db.commit()
@@ -832,6 +839,7 @@ async def get_estates_in_area(x0: int, y0: int, x1: int, y1: int) -> list:
 async def cleanup_estates_in_area(x0: int, y0: int, x1: int, y1: int) -> int:
     """Удаляет владения сверх трёх в каждой 10×10 локации заданного кадра."""
     now = int(time.time())
+    refunds: dict[int, dict[str, int]] = {}
     async with aiosqlite.connect(_path()) as conn:
         conn.row_factory = aiosqlite.Row
         cur = await conn.execute(
@@ -850,7 +858,6 @@ async def cleanup_estates_in_area(x0: int, y0: int, x1: int, y1: int) -> int:
         if remove:
             coords = [(row['x'], row['y']) for row in rows if row['id'] in [r[0] for r in remove]]
             await conn.executemany("DELETE FROM estates WHERE id = ?", remove)
-            refunds: dict[int, dict[str, int]] = {}
             if coords:
                 # Гарнизоны с удаляемых клеток возвращаются владельцам, а не
                 # пропадают вместе с владением.
@@ -875,14 +882,15 @@ async def cleanup_estates_in_area(x0: int, y0: int, x1: int, y1: int) -> int:
                         )
                     await conn.commit()
             await conn.commit()
-        # Уведомления — после закрытия соединения с чисткой, чтобы не держать блокировку.
-        for vk_id, army in (refunds if remove else {}).items():
-            await add_notification(
-                vk_id,
-                "🏞 Владение было утрачено — гарнизон вернулся домой: "
-                + ", ".join("{} ×{}".format(s, n) for s, n in army.items()),
-            )
-        return len(remove)
+    # Уведомления — после закрытия соединения с чисткой, чтобы не держать блокировку
+    # и не открывать второе соединение под ней.
+    for vk_id, army in refunds.items():
+        await add_notification(
+            vk_id,
+            "🏞 Владение было утрачено — гарнизон вернулся домой: "
+            + ", ".join("{} ×{}".format(s, n) for s, n in army.items()),
+        )
+    return len(remove)
 
 
 async def get_players_ids(min_created_hours: float = 0) -> list:
@@ -921,6 +929,7 @@ async def get_players_with_pending(now: int) -> list:
     не пройдена цепочка поручений. Игроки без активных таймеров и с пройденными
     поручениями тикаются лениво — при следующем сообщении.
     """
+    rows = None
     async with aiosqlite.connect(_path()) as db:
         try:
             cur = await db.execute(
@@ -942,10 +951,14 @@ async def get_players_with_pending(now: int) -> list:
                 # (совпадает с len(QUESTS) в game/quests.py).
                 (now, now, now, now, now, now, now, now, now),
             )
-            return [r[0] for r in await cur.fetchall()]
+            rows = [r[0] for r in await cur.fetchall()]
         except Exception:
-            # Очень старая база без каких-то таблиц — откат на полный обход.
-            return await get_players_ids()
+            rows = None
+    if rows is None:
+        # Очень старая база без каких-то таблиц — откат на полный обход
+        # (уже после закрытия соединения, чтобы не держать блокировку).
+        return await get_players_ids()
+    return rows
 
 
 async def get_pending_raids(vk_id: int) -> list:
