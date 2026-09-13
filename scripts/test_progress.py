@@ -80,7 +80,11 @@ async def main():
 
     bonuses = artefact_bonuses({"obereg_rod": 2, "mech_askolda": 1})
     assert abs(bonuses["prod"] - 1.04) < 1e-9
-    assert abs(bonuses["attack"] - 1.04) < 1e-9
+    assert abs(bonuses["attack"] - 1.03) < 1e-9
+    # Копии сверх max_useful не считаются, а суммарный бонус упирается в потолок:
+    # сотня мечей не делает игрока непобедимым.
+    assert abs(artefact_bonuses({"mech_askolda": 100})["attack"] - 1.15) < 1e-9
+    assert abs(artefact_bonuses({"obereg_okhoty": 99})["carry"] - 1.30) < 1e-9
     print(f"5. бонусы артефактов: {bonuses}")
 
     cid = await db.create_clan(vk, "Тестовый Клан")

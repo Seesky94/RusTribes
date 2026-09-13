@@ -181,7 +181,9 @@ async def visible_movements(vk_id: int, player: dict | None = None, now: int = 0
             or int(tr["owner_clan"]) != int(my_clan)
         if reachable and tr["owner_clan"] is not None and my_clan is not None:
             rel = await db.get_diplomacy(my_clan, tr["owner_clan"])
-            if rel and rel["kind"] == "ally":
+            # Братчина хранит союз как "alliance" — раньше здесь искали "ally",
+            # и союзные караваны в «Походах» помечались достижимыми.
+            if rel and rel["kind"] in ("ally", "alliance"):
                 reachable = False
         out.append({
             "id": tr["id"], "kind": "caravan", "owner_name": tr["owner_name"],
@@ -205,7 +207,7 @@ async def visible_movements(vk_id: int, player: dict | None = None, now: int = 0
             or int(mch["owner_clan"]) != int(my_clan)
         if reachable and mch["owner_clan"] is not None and my_clan is not None:
             rel = await db.get_diplomacy(my_clan, mch["owner_clan"])
-            if rel and rel["kind"] == "ally":
+            if rel and rel["kind"] in ("ally", "alliance"):
                 reachable = False
         army_txt = {s: c for s, c in (mch.get("army") or {}).items() if c}
         out.append({
