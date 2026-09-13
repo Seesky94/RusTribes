@@ -1629,7 +1629,7 @@ async def add_scouted_locations(vk_id: int, points: list, max_count: int = 120) 
 
 async def get_active_marches(now: int = 0) -> list:
     """Все марши игроков, ещё в пути: [{id, vk_id, x, y, army, ready_at,
-    created_at, kind, target_kind, target_id}]."""
+    created_at, kind, target_kind, target_id, loot, alerted}]."""
     import time as _t
     if not now:
         now = int(_t.time())
@@ -1648,6 +1648,9 @@ async def get_active_marches(now: int = 0) -> list:
                 "ready_at": r["ready_at"],
                 "created_at": r["created_at"] if "created_at" in r.keys() else 0,
                 "kind": r["kind"],
+                "loot": json.loads(r["loot_json"] or "{}") if "loot_json" in r.keys() else {},
+                # alerted: о рати уже предупредили обороняющийся город (встречный бой).
+                "alerted": int(r["alerted"]) if "alerted" in r.keys() else 0,
                 "target_kind": r["target_kind"] if "target_kind" in r.keys() else "",
                 "target_id": r["target_id"] if "target_id" in r.keys() else 0,
             })

@@ -432,6 +432,10 @@ async def _process_march(march) -> None:
             else:
                 for slot, count in march["army"].items():
                     await db.add_army(march["vk_id"], slot, count)
+        elif march.get("kind") == "meet":
+            # Встречная рать дошла до точки: если враг рядом — бой, иначе домой.
+            from game.meet import resolve_meet_arrival
+            await resolve_meet_arrival(march)
         elif march.get("kind") == "estate_capture":
             await handle_estate_capture_arrival(march)
         elif march.get("kind") == "return":

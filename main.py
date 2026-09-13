@@ -114,6 +114,7 @@ from game.sweepers import (
     _patrol_kurgans, _patrol_finds, _replenish_wild_estates,
     arch_kurgan_sweeper, heroes_sweeper,
 )
+from game.meet import meet_sweeper
 from screens.common import (
     RES_TITLES, RES_ORDER, EMOJI,
     city_of, _as_dict, fmt_duration, fmt_cost,
@@ -227,7 +228,7 @@ async def main():
     tasks = []
     try:
         await db.init_db()
-        workers = [build_sweeper, training_sweeper, research_sweeper, expedition_sweeper, scout_sweeper, patrol_sweeper, spy_sweeper, estate_expiry_sweeper, wild_estate_sweeper, march_sweeper, siege_sweeper, rally_sweeper, raid_sweeper, transfer_sweeper, market_sweeper, backup_sweeper, event_sweeper, arch_kurgan_sweeper, heroes_sweeper]
+        workers = [build_sweeper, training_sweeper, research_sweeper, expedition_sweeper, scout_sweeper, patrol_sweeper, spy_sweeper, estate_expiry_sweeper, wild_estate_sweeper, march_sweeper, meet_sweeper, siege_sweeper, rally_sweeper, raid_sweeper, transfer_sweeper, market_sweeper, backup_sweeper, event_sweeper, arch_kurgan_sweeper, heroes_sweeper]
         tasks = [asyncio.create_task(worker(), name=worker.__name__) for worker in workers]
         log.info("Бот запущен, слушаю события...")
         await poll_loop()

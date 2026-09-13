@@ -155,7 +155,8 @@ CREATE TABLE IF NOT EXISTS marches (
     created_at INTEGER NOT NULL DEFAULT 0,
     target_kind TEXT NOT NULL DEFAULT '',
     target_id INTEGER NOT NULL DEFAULT 0,
-    loot_json TEXT NOT NULL DEFAULT '{}'
+    loot_json TEXT NOT NULL DEFAULT '{}',
+    alerted INTEGER NOT NULL DEFAULT 0
 );
 """
 
@@ -545,6 +546,13 @@ async def init_db() -> None:
         if mcols and "kind" not in mcols:
             await db.execute(
                 "ALTER TABLE marches ADD COLUMN kind TEXT NOT NULL DEFAULT 'attack'"
+            )
+        # alerted: рать уже попала в чужой дозор и о ней предупредили город.
+        cur = await db.execute("PRAGMA table_info(marches)")
+        mcols = {row[1] for row in await cur.fetchall()}
+        if mcols and "alerted" not in mcols:
+            await db.execute(
+                "ALTER TABLE marches ADD COLUMN alerted INTEGER NOT NULL DEFAULT 0"
             )
         # Старые установки имели marches с vk_id PRIMARY KEY (один поход на игрока).
         # Пересоздаём таблицу с автоинкрементным id, сохраняя активные походы.

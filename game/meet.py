@@ -1,0 +1,414 @@
+# -*- coding: utf-8 -*-
+"""Встречный бой: рать выходит навстречу врагу, идущему на город.
+
+Как это работает
+----------------
+1. Чужая рать идёт на город. Как только она входит в зону дозора города
+   (радиус Гильдии разведчиков), оборона получает предупреждение: кто идёт,
+   с чем и когда будет (``alert_incoming``).
+2. Обороняющийся может выйти своей ратью навстречу (``try_meet``). Тогда
+   заводят марш ``kind="meet"`` с целью ``target_kind="march"`` — рать идёт
+   к текущей точке врага, и пути сходятся.
+3. ``process_meetings`` каждые несколько секунд сверяет позиции обеих ратей и,
+   как только они сходятся ближе ``MEET_RADIUS``, разрешает бой в чистом поле.
+
+Правила (чтобы механику нельзя было абузить)
+--------------------------------------------
+* Встретить можно только рать, идущую **именно на твой город**: цель выбирается
+  по координатам города обороняющегося, а не по «любой чужой рати».
+* Встретить можно только то, что видит дозор: без Гильдии разведчиков
+  предупреждения и выхода нет.
+* Своих и союзников встречать нельзя.
+* Навстречу выходит не больше одной рати: пока она в поле, вторую не отправить.
+* **Токен-отряд не спасает город.** Если вылазка проиграла, атакующая рать
+  продолжает поход (если уцелела хотя бы половина — см. ``MEET_CONTINUE_MIN_SHARE``).
+  Проиграть бой одним пехотинцем и «задержать» целую армию нельзя.
+* Если атакующий победил, но рать обескровлена (уцелело меньше половины), поход
+  срывается сам — добивать его о стены он не пойдёт.
+* Встреча не отменяет стены: если рати не сошлись до подхода к городу, бой идёт
+  как обычный штурм.
+"""
+import json
+import time
+
+import config
+import db
+from game.buildings import patrol_radius
+from game.scouting import position_of
+
+# Рати, идущие на город, о которых стоит предупреждать.
+HOSTILE_KINDS = {"attack", "rob", "slaves", "siege"}
+
+
+def _fmt(seconds: int) -> str:
+    seconds = max(0, int(seconds))
+    if seconds < 60:
+        return "{} с".format(seconds)
+    if seconds < 3600:
+        return "{} мин".format(seconds // 60)
+    return "{} ч {} мин".format(seconds // 3600, (seconds % 3600) // 60)
+
+
+def _army_txt(army: dict) -> str:
+    from game.units import UNIT_BY_CODE
+    parts = ["{} ×{}".format(UNIT_BY_CODE[s].title if UNIT_BY_CODE.get(s) else s, c)
+             for s, c in (army or {}).items() if c]
+    return ", ".join(parts) or "войска нет"
+
+
+async def _origins(vk_ids) -> dict:
+    """Стартовые точки (домашние города) владельцев ратей для position_of."""
+    out = {}
+    for vk in vk_ids:
+        if vk in out:
+            continue
+        p = await db.get_player(vk)
+        if not p:
+            out[vk] = (100, 100)
+            continue
+        out[vk] = (p["map_x"] if p["map_x"] is not None else 100,
+                   p["map_y"] if p["map_y"] is not None else 100)
+    return out
+
+
+async def _is_friendly(vk_a: int, vk_b: int) -> bool:
+    """Свои, однобратчины и союзники — встречать друг друга им нельзя."""
+    if int(vk_a) == int(vk_b):
+        return True
+    ca = await db.get_member_clan(vk_a)
+    cb = await db.get_member_clan(vk_b)
+    if not ca or not cb:
+        return False
+    if int(ca["id"]) == int(cb["id"]):
+        return True
+    rel = await db.get_diplomacy(ca["id"], cb["id"])
+    return bool(rel and rel["kind"] in ("alliance", "ally"))
+
+
+async def _guild_radius(vk_id: int) -> int:
+    levels = await db.get_levels(vk_id)
+    guild = levels.get("scout_guild", {}).get("level", 0) or 0
+    return patrol_radius(guild) if guild > 0 else 0
+
+
+async def _visible_incoming(come_for: int, now: int) -> list:
+    """Чужие враждебные рати, идущие на город игрока и видимые его дозором."""
+    player = await db.get_player(come_for)
+    if not player:
+        return []
+    px = player["map_x"] if player["map_x"] is not None else 100
+    py = player["map_y"] if player["map_y"] is not None else 100
+    radius = await _guild_radius(come_for)
+    if radius <= 0:
+        return []
+    marches = await db.get_active_marches(now)
+    origins = await _origins({int(m["vk_id"]) for m in marches})
+    out = []
+    for m in marches:
+        if m["kind"] not in HOSTILE_KINDS:
+            continue
+        if int(m["vk_id"]) == int(come_for):
+            continue
+        if int(m["x"]) != int(px) or int(m["y"]) != int(py):
+            continue  # это не поход на наш город
+        if await _is_friendly(come_for, int(m["vk_id"])):
+            continue
+        fx, fy = origins[int(m["vk_id"])]
+        m = dict(m, from_x=fx, from_y=fy)
+        cx, cy = position_of(m, now)
+        if max(abs(cx - px), abs(cy - py)) > radius:
+            continue
+        out.append(dict(m, cx=cx, cy=cy))
+    return out
+
+
+async def alert_incoming(now: int | None = None) -> int:
+    """Предупредить города о ратях, вошедших в их дозор. Возвращает число новых."""
+    from game.messaging import notify
+    from vkbottle import Keyboard, Text
+
+    now = now or int(time.time())
+    marches = await db.get_active_marches(now)
+    if not marches:
+        return 0
+    cities = {}
+    sent = 0
+    for m in marches:
+        if m["kind"] not in HOSTILE_KINDS or m.get("alerted"):
+            continue
+        key = (int(m["x"]), int(m["y"]))
+        if key not in cities:
+            cities[key] = await db.get_city_at(int(m["x"]), int(m["y"]))
+        city = cities[key]
+        if not city or int(city["vk_id"]) == int(m["vk_id"]):
+            continue
+        target_vk = int(city["vk_id"])
+        visible = await _visible_incoming(target_vk, now)
+        mine = next((t for t in visible if int(t["id"]) == int(m["id"])), None)
+        if mine is None:
+            continue
+        owner = await db.get_player(m["vk_id"])
+        owner_name = (owner["name"] if owner else "Неизвестный")
+        await notify(
+            target_vk,
+            "🚨 На «{}» идёт рать!\n"
+            "«{}» ведёт: {}\n"
+            "Сейчас у ({},{}), прибудет через {}.\n\n"
+            "Можно выйти навстречу своей ратью — нажми кнопку или напиши «встреча»."
+            .format(city["city_name"] or "город", owner_name, _army_txt(m.get("army")),
+                    mine["cx"], mine["cy"], _fmt(m["ready_at"] - now)),
+            keyboard=Keyboard().row().add(Text("⚔ Встретить")).add(Text("🗺 Походы")).get_json(),
+        )
+        # Помечаем один раз: иначе дозор слал бы предупреждение каждые 5 секунд.
+        await db.execute_update("UPDATE marches SET alerted = 1 WHERE id = ?", (m["id"],))
+        sent += 1
+    return sent
+
+
+async def _fight_meet(meet: dict, atk: dict, x: int, y: int, now: int) -> None:
+    """Столкновение встречных ратей: бой в чистом поле и его последствия."""
+    from game.artefacts import artefact_bonuses
+    from game.banners import banner_effects
+    from game.battle import resolve_pvp, split_army
+    from game.messaging import notify
+    from game.resolve import (_hero_kwargs, _heroes_outcome_after_battle,
+                              _schedule_returns, _volkhvy_buffs_for)
+
+    dvk, avk = int(meet["vk_id"]), int(atk["vk_id"])
+    d_army = {s: c for s, c in (meet.get("army") or {}).items() if c}
+    a_army = {s: c for s, c in (atk.get("army") or {}).items() if c}
+    a_total, d_total = sum(a_army.values()), sum(d_army.values())
+    meet_ref = "march:{}".format(meet["id"])
+    atk_ref = "march:{}".format(atk["id"])
+    combat_a, support_a = split_army(a_army)
+
+    a_art = artefact_bonuses(await db.get_artefacts(avk))
+    d_art = artefact_bonuses(await db.get_artefacts(dvk))
+    a_banner = banner_effects(await db.get_banners(avk))
+    d_banner = banner_effects(await db.get_banners(dvk))
+    report = resolve_pvp(
+        combat_a, support_a, d_army, 0,
+        atk_learned=await db.get_sciences(avk),
+        def_learned=await db.get_sciences(dvk),
+        atk_art_attack=a_art["attack"], atk_art_carry=a_art["carry"],
+        def_art_defense=d_art["defense"],
+        atk_banner_mult=a_banner["attack"], def_banner_mult=d_banner["defense"],
+        atk_buffs=await _volkhvy_buffs_for(avk),
+        def_buffs=await _volkhvy_buffs_for(dvk),
+        march_kind="meet",
+        # Обе рати в открытом поле: ни стен, ни ворот — равенство сил не должно
+        # решаться в чью-то пользу «по умолчанию».
+        field=True,
+        **await _hero_kwargs(avk, atk_ref, a_army, "atk"),
+        **await _hero_kwargs(dvk, meet_ref, d_army, "def"),
+    )
+
+    a_surv = {s: max(0, c - (report["losses_a"] or {}).get(s, 0)) for s, c in a_army.items()}
+    a_surv = {s: c for s, c in a_surv.items() if c}
+    d_surv = {s: max(0, c - (report["losses_d"] or {}).get(s, 0)) for s, c in d_army.items()}
+    d_surv = {s: c for s, c in d_surv.items() if c}
+    attacker_won = bool(report["won"])
+    # Продолжит ли атакующий поход: только если победил и не слишком поредел.
+    keep_going = attacker_won and a_total > 0 and sum(a_surv.values()) >= \
+        config.MEET_CONTINUE_MIN_SHARE * a_total
+
+    await db.delete_march_by_id(meet["id"])          # вылазка своё отходила
+    if keep_going:
+        # Поле боя отняло время: рать подойдёт к городу позже.
+        await db.execute_update(
+            "UPDATE marches SET army_json = ?, ready_at = ready_at + ? WHERE id = ?",
+            (json.dumps(a_surv), config.MEET_DELAY_SEC, atk["id"]))
+    else:
+        await db.delete_march_by_id(atk["id"])       # поход сорван
+    await _schedule_returns([(dvk, d_surv)], x, y)
+    if not keep_going:
+        await _schedule_returns([(avk, a_surv)], x, y)
+
+    # Витязи: обе рати дрались. Если поход продолжается — уцелевших берём снова.
+    await _heroes_outcome_after_battle(avk, atk_ref, a_army, attacker_won, release=True)
+    await _heroes_outcome_after_battle(dvk, meet_ref, d_army, not attacker_won, release=True)
+    if keep_going:
+        from game.heroes import heroes_for_army
+        codes = heroes_for_army(await db.get_heroes(avk), a_surv)
+        if codes:
+            await db.bind_heroes(avk, atk_ref, codes)
+    if attacker_won:
+        await db.add_win(avk)
+    else:
+        await db.add_win(dvk)
+
+    a_loss_txt = _army_txt({s: c for s, c in (report["losses_a"] or {}).items() if c})
+    d_loss_txt = _army_txt({s: c for s, c in (report["losses_d"] or {}).items() if c})
+    a_alive = a_total > 0 and bool(a_surv)
+    a_end = "остатки возвращаются домой" if a_alive else "рать полегла на поле — домой идти некому"
+    city = await db.get_city_at(int(atk["x"]), int(atk["y"]))
+    city_name = (city["city_name"] if city else None) or "город"
+    head = "⚔ Встречный бой у ({},{}): рати сошлись в чистом поле.".format(x, y)
+    if attacker_won and keep_going:
+        await notify(dvk, "{}\nНаша вылазка разбита (потери: {}). Неприятель потерял {} "
+                         "и идёт дальше на «{}»; рать его задержалась на поле."
+                     .format(head, d_loss_txt, a_loss_txt, city_name))
+        await notify(avk, "{}\nВстречную рать мы отбили (наши потери: {}). Поход на «{}» "
+                         "продолжается — рать задержалась на {}."
+                     .format(head, a_loss_txt, city_name, _fmt(config.MEET_DELAY_SEC)))
+    elif attacker_won:
+        await notify(dvk, "{}\nНаша вылазка разбита (потери: {}), но неприятель обескровлен "
+                         "(его потери: {}) — поход на «{}» сорван."
+                     .format(head, d_loss_txt, a_loss_txt, city_name))
+        await notify(avk, "{}\nВстречную рать мы отбили, но своя рать поредела (потери: {}) — "
+                         "поход на «{}» отменён, возвращаемся домой."
+                     .format(head, a_loss_txt, city_name))
+    else:
+        await notify(dvk, "{}\nВражеская рать разбита в поле! Потери вылазки: {}. "
+                         "Поход на «{}» сорван, {}."
+                     .format(head, d_loss_txt, city_name, a_end))
+        await notify(avk, "{}\nНаша рать разбита вышедшим навстречу войском (потери: {}). "
+                         "Поход на «{}» провален, {}."
+                     .format(head, a_loss_txt, city_name, a_end))
+
+
+async def process_meetings(now: int | None = None) -> int:
+    """Столкнуть вышедшие навстречу рати с теми, кто идёт на город."""
+    from game.messaging import notify
+    from game.resolve import _schedule_returns
+
+    now = now or int(time.time())
+    marches = await db.get_active_marches(now)
+    by_id = {int(m["id"]): m for m in marches}
+    origins = await _origins({int(m["vk_id"]) for m in marches})
+    done = 0
+    for m in marches:
+        if m["kind"] != "meet" or m.get("target_kind") != "march":
+            continue
+        target_id = int(m.get("target_id") or 0)
+        atk = by_id.get(target_id)
+        if atk is None:
+            # Неприятеля уже нет (доехал или повернул) — вылазка возвращается.
+            await db.delete_march_by_id(m["id"])
+            await _schedule_returns([(int(m["vk_id"]), m["army"])], m["x"], m["y"])
+            await notify(int(m["vk_id"]), "⚔ Рать вышла навстречу, но неприятеля уже нет — возвращаемся домой.")
+            done += 1
+            continue
+        fx, fy = origins[int(m["vk_id"])]
+        ax, ay = origins[int(atk["vk_id"])]
+        mpos = position_of(dict(m, from_x=fx, from_y=fy), now)
+        apos = position_of(dict(atk, from_x=ax, from_y=ay), now)
+        if max(abs(mpos[0] - apos[0]), abs(mpos[1] - apos[1])) <= config.MEET_RADIUS:
+            await _fight_meet(m, atk, apos[0], apos[1], now)
+            done += 1
+    return done
+
+
+async def resolve_meet_arrival(march) -> None:
+    """Вылазка дошла до точки, а боя не случилось: бьём, если враг рядом, иначе домой.
+
+    Вызывается из обработки маршей, когда марш ``kind="meet"`` прибыл: строка
+    из ``marches`` уже удалена, поэтому бой ведём по текущим данным.
+    """
+    from game.messaging import notify
+    from game.resolve import _schedule_returns
+
+    now = int(time.time())
+    target_id = int(march.get("target_id") or 0)
+    atk = await db.get_march_by_id(target_id)
+    if atk:
+        atk = dict(atk)
+        origins = await _origins({int(atk["vk_id"])})
+        fx, fy = origins[int(atk["vk_id"])]
+        ax, ay = position_of(dict(atk, from_x=fx, from_y=fy), now)
+        if max(abs(ax - int(march["x"])), abs(ay - int(march["y"]))) <= config.MEET_RADIUS:
+            await _fight_meet(dict(march), atk, ax, ay, now)
+            return
+    await _schedule_returns([(int(march["vk_id"]), march["army"])], march["x"], march["y"])
+    await notify(int(march["vk_id"]),
+                 "⚔ Рать вышла навстречу, но разминулась с неприятелем — возвращается домой.")
+
+
+async def meet_sweeper() -> None:
+    """Фоновый свип: предупреждения о ратях и столкновения встречных ратей."""
+    import asyncio
+    from runtime import log
+
+    while True:
+        try:
+            await asyncio.sleep(5)
+            await alert_incoming()
+            await process_meetings()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 — свип не должен падать
+            log.exception("meet_sweeper: %s", exc)
+
+
+async def try_meet(message, player, x: int | None = None, y: int | None = None,
+                   selected: dict | None = None, full: bool = True) -> None:
+    """Выйти своей ратью навстречу идущему на город врагу."""
+    from game import worldmap
+    from game.units import UNIT_BY_CODE
+    from screens.common import fmt_duration
+
+    vk_id = int(player["vk_id"])
+    now = int(time.time())
+    px = player["map_x"] if player["map_x"] is not None else 100
+    py = player["map_y"] if player["map_y"] is not None else 100
+
+    if await _guild_radius(vk_id) <= 0:
+        await message.answer(
+            "Гильдия разведчиков не видит дальше стен — о подходе врага ты узнаешь\n"
+            "только по удару. Построй и подними Гильдию, чтобы встречать рати в поле.")
+        return
+    for m in await db.get_active_marches(now):
+        if int(m["vk_id"]) == vk_id and m["kind"] == "meet":
+            await message.answer("Твоя рать уже вышла навстречу — дождись столкновения.")
+            return
+
+    targets = await _visible_incoming(vk_id, now)
+    if not targets:
+        await message.answer(
+            "🐎 На твой город сейчас никто не идёт, либо враг ещё вне дозора.\n"
+            "Загляни в «🗺 Походы»: там видно всё, что замечает дозор.")
+        return
+    if x is not None and y is not None:
+        targets = [t for t in targets
+                   if max(abs(t["cx"] - int(x)), abs(t["cy"] - int(y))) <= config.INTERCEPT_RADIUS]
+    if not targets:
+        await message.answer("В этой точке нет вражеских ратей, идущих на твой город.")
+        return
+    target = min(targets, key=lambda t: max(abs(t["cx"] - px), abs(t["cy"] - py)))
+
+    army = await db.get_army(vk_id)
+    if full or not selected:
+        sent = {s: c for s, c in army.items() if c > 0}
+    else:
+        from screens.expeditions import select_army
+        sent = select_army(army, selected, True)
+    if not sent or not any(sent.values()):
+        await message.answer("Всё войско в походе — выйти навстречу некем. Дождись возвращения.")
+        return
+
+    dur = worldmap.travel_seconds(px, py, target["cx"], target["cy"],
+                                  config.MARCH_BASE_ATTACK, config.MARCH_PER_DIST_ATTACK,
+                                  army=sent)
+    await db.add_army_multi(vk_id, {s: -c for s, c in sent.items()})
+    try:
+        march = await db.start_march(vk_id, int(target["cx"]), int(target["cy"]), sent,
+                                     now + dur, kind="meet",
+                                     target_kind="march", target_id=int(target["id"]))
+    except Exception:
+        await db.add_army_multi(vk_id, sent)
+        await message.answer("Не удалось выйти навстречу: рать осталась дома.")
+        return
+    from game.heroes import heroes_for_army
+    codes = heroes_for_army(await db.get_heroes(vk_id), sent)
+    if codes:
+        await db.bind_heroes(vk_id, "march:{}".format(march["id"]), codes)
+
+    owner = await db.get_player(int(target["vk_id"]))
+    owner_name = owner["name"] if owner else "Неизвестный"
+    await message.answer(
+        "⚔ Рать вышла навстречу «{}».\nСостав: {}\nВстреча ожидается через {} у ({},{}).\n"
+        "Если рати не сойдутся, войско вернётся домой само."
+        .format(owner_name, ", ".join(
+            "{} ×{}".format(UNIT_BY_CODE[s].title if UNIT_BY_CODE.get(s) else s, c)
+            for s, c in sent.items()),
+            fmt_duration(dur), target["cx"], target["cy"]))

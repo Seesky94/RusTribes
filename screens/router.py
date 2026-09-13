@@ -1034,6 +1034,25 @@ async def route_message(message):
                         requested[unit.code] = int(rest[i + 1])
                 await try_reinforce(message, player, x, y, selected=requested)
         return
+    # Встречный бой: «встреча» — всей свободной ратью навстречу врагу,
+    # «встреча X Y» — к конкретной точке, «встреча пехота 50 …» — выбранным отрядом.
+    if parts and parts[0] in ("встреча", "встретить"):
+        from game.meet import try_meet
+        from game.units import resolve_unit
+        rest = parts[1:]
+        x = y = None
+        if len(rest) >= 2 and rest[0].isdigit() and rest[1].isdigit():
+            x, y = int(rest[0]), int(rest[1])
+            rest = rest[2:]
+        rest = [w for w in rest if w not in ("всей", "армией")]
+        requested = {}
+        for i in range(0, len(rest) - 1, 2):
+            unit = resolve_unit(rest[i])
+            if unit and rest[i + 1].isdigit():
+                requested[unit.code] = int(rest[i + 1])
+        await try_meet(message, player, x, y, selected=requested or None,
+                       full=not requested)
+        return
     if parts[0] == "владение":
         if len(parts) >= 4 and parts[1] == "захват":
             try:
