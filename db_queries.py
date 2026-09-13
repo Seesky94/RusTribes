@@ -914,6 +914,34 @@ async def get_all_players() -> list:
         return [dict(r) for r in await cur.fetchall()]
 
 
+async def find_player_by_name(query: str, exclude_vk: int | None = None) -> dict | None:
+    """Игрок по названию городища или имени — для команды «игрок <имя>».
+
+    Сначала точное совпадение названия города (без учёта регистра), потом —
+    по началу названия, затем по имени игрока. Возвращает dict или None.
+    """
+    q = (query or "").strip().lower()
+    if not q:
+        return None
+    players = await get_all_players()
+    if exclude_vk is not None:
+        players = [p for p in players if int(p["vk_id"]) != int(exclude_vk)]
+
+    def _city(p):
+        return (p.get("city_name") or "").strip().lower()
+
+    for p in players:
+        if _city(p) == q:
+            return p
+    for p in players:
+        if _city(p).startswith(q):
+            return p
+    for p in players:
+        if (p.get("name") or "").strip().lower() == q:
+            return p
+    return None
+
+
 async def execute_update(sql: str, params: tuple = ()) -> None:
     """Выполняет UPDATE/DELETE запрос."""
     async with aiosqlite.connect(_path()) as db:

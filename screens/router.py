@@ -785,7 +785,7 @@ async def route_message(message):
         except (ValueError, IndexError):
             await message.answer("Формат: «подмога X Y».")
         return
-    if command == "⚔ атаковать архикурган":
+    if command in ("⚔ атаковать архикурган", "атаковать архикурган"):
         from screens.map import try_archkurgan_attack
         await try_archkurgan_attack(message, player)
         return
@@ -872,16 +872,24 @@ async def route_message(message):
         except (ValueError, IndexError):
             await message.answer("Формат: «подмога X Y».")
         return
-    if command.startswith("🚩 отправить отряд "):
-        try:
-            parts = command.split()
-            d = next((row for row in await db.get_discoveries(player["vk_id"]) if int(row["x"]) == int(parts[-2]) and int(row["y"]) == int(parts[-1])), None)
-            if not d:
-                await message.answer("Этот курган не найден среди разведанных.")
-                return
-            await try_expedition(message, player, int(d["tier"]), int(parts[-2]), int(parts[-1]), discovery_id=d["id"])
-        except (ValueError, IndexError):
-            await message.answer("Формат отряда не распознан.")
+    # Экспедиция на курган: кнопка («🚩 отправить отряд X Y») и текстовая команда
+    # («отправить отряд X Y»). Хвост «всей армией» отправляет всю свободную рать.
+    if command.startswith(("🚩 отправить отряд ", "отправить отряд ")):
+        tokens = command.split()
+        coords = [t for t in tokens if t.isdigit()]
+        if len(coords) < 2:
+            await message.answer("Формат: «отправить отряд X Y».")
+            return
+        x, y = int(coords[0]), int(coords[1])
+        d = next((row for row in await db.get_discoveries(player["vk_id"])
+                  if int(row["x"]) == x and int(row["y"]) == y), None)
+        if not d:
+            await message.answer("Этот курган не найден среди разведанных.")
+            return
+        full = "всей" in tokens or "армией" in tokens
+        await try_expedition(message, player, int(d["tier"]), x, y,
+                             discovery_id=d["id"],
+                             selected=await db.get_army(player["vk_id"]) if full else None)
         return
     if command.startswith("⚔ всей армией "):
         try:
@@ -1045,10 +1053,19 @@ async def route_message(message):
             except (ValueError, IndexError):
                 await message.answer("Формат: «владение захват X Y пехота 10 обозники 2».")
             return
+        elif parts[1] == "гарнизон" and "возврат" in parts[2:]:
+            # «владение гарнизон возврат» — отозвать гарнизоны из владений.
+            await handle_estate_garrison_return(message, player)
         elif len(parts) >= 4 and parts[1] == "гарнизон":
-            await handle_estate_garrison(message, player, int(parts[-2]), int(parts[-1]))
+            try:
+                await handle_estate_garrison(message, player, int(parts[-2]), int(parts[-1]))
+            except ValueError:
+                await message.answer("Формат: «владение гарнизон X Y».")
         elif len(parts) >= 3:
-            await handle_estate_card(message, player, int(parts[-2]), int(parts[-1]))
+            try:
+                await handle_estate_card(message, player, int(parts[-2]), int(parts[-1]))
+            except ValueError:
+                await message.answer("Формат: «владение X Y».")
         return
     if command.startswith("рынок выставить "):
         await handle_market_sell(message, player, parts[2:])
@@ -1064,6 +1081,23 @@ async def route_message(message):
         return
     if parts[0] == "дань":
         await try_transfer(message, player, parts)
+        return
+    # «игрок <имя>» — карточка чужого городища по названию города или имени
+    # игрока. В беседах команда молчит (см. проверку peer_id выше), в личке
+    # ничего не выдаёт сверх того, что видно на карте.
+    if parts and parts[0] == "игрок" and len(parts) >= 2:
+        query = " ".join(parts[1:])
+        target = await db.find_player_by_name(query)
+        if not target:
+            await message.answer("Не нашёл городища или игрока «{}». Уточни имя.".format(query))
+            return
+        if int(target["vk_id"]) == int(vk_id):
+            await send_profile(message, player)
+            return
+        if target.get("map_x") is None:
+            await message.answer("У этого игрока ещё нет города на карте.")
+            return
+        await show_city_card(message, player, int(target["map_x"]), int(target["map_y"]))
         return
     if parts[0] == "братчина":
         await handle_clan(message, player, command)
