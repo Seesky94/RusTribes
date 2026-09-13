@@ -16,6 +16,21 @@ from game.messaging import notify, notify_battle, notify_clan_members, _short_re
 from screens.common import RES_TITLES, RES_ORDER
 
 
+async def _note_battle_deeds(vk_id: int, army: dict, won: bool) -> None:
+    """Подвиги по итогам боя: победы по родам и удары наёмников.
+
+    Победы считаются только за победу, а удары наёмников — при любом исходе:
+    наёмников водят отдельным ударом, и Торвальд открывается за то, что
+    игрок их тратит в бою, а не за победы с ними в рати (отдельной атакой
+    они почти всегда гибнут целиком).
+    """
+    from game import heroes as hero_mod
+    if won:
+        await db.add_win_battles(vk_id, hero_mod.win_slots(army))
+    if hero_mod.mercenaries_struck(army):
+        await db.add_hero_deeds(vk_id, [hero_mod.MERC_STRIKE_KEY])
+
+
 async def _heroes_outcome_after_battle(vk_id: int, busy_ref: str, army: dict, won: bool,
                                         release: bool = True, count_win: bool = True) -> list:
     """Исход PvP-боя для привязанных витязей.
@@ -31,8 +46,8 @@ async def _heroes_outcome_after_battle(vk_id: int, busy_ref: str, army: dict, wo
     счётчик не наполнялся.
     """
     from game import heroes as hero_mod
-    if won and count_win:
-        await db.add_win_battles(vk_id, hero_mod.win_slots(army))
+    if count_win:
+        await _note_battle_deeds(vk_id, army, won)
     heroes = await db.get_heroes_by_ref(vk_id, busy_ref)
     if not heroes:
         return []
@@ -54,9 +69,8 @@ async def _heroes_outcome_after_battle(vk_id: int, busy_ref: str, army: dict, wo
 async def _heroes_outcome_home(vk_id: int, army: dict, won: bool) -> None:
     """Исход обороны города для витязей дома (они не привязаны)."""
     from game import heroes as hero_mod
-    # Победа в обороне идёт в счёт подвигов по родам даже без витязей дома.
-    if won:
-        await db.add_win_battles(vk_id, hero_mod.win_slots(army))
+    # Подвиги по родам и удары наёмников идут в счёт даже без витязей дома.
+    await _note_battle_deeds(vk_id, army, won)
     heroes = [h for h in await db.get_heroes(vk_id)
               if h["state"] == "home" and not h["dead"]
               and not ((h.get("wounded_until") or 0) > int(time.time()))]
@@ -166,10 +180,9 @@ async def resolve_camp_destroy(march):
         # Лагерь стоит в чистом поле: свои валы он не защищает.
         field=True,
     )
-    # Победа над лагерем идёт в счёт подвигов витязей по родам рати (PvE-бой).
-    if report.get("won"):
-        from game import heroes as hero_mod
-        await db.add_win_battles(march["vk_id"], hero_mod.win_slots(march["army"]))
+    # Подвиги витязей по родам рати (PvE-бой): победа над лагерем и удары
+    # наёмников — наёмники здесь бьют так же, как в любом другом бою.
+    await _note_battle_deeds(march["vk_id"], march["army"], bool(report.get("won")))
     # Лекари уже вернули раненых внутри resolve_pvp: повторное лечение здесь
     # выкашивало ещё четверть потерь и врало в отчёте о числе спасённых.
     for slot, loss in report["losses_a"].items():
@@ -665,11 +678,9 @@ async def resolve_rally(rally):
     if not rally_won:
         await db.add_win(target["vk_id"])
     for c in rally["contributions"]:
-        # Победа сборa идёт в счёт подвигов по родам у каждого участника,
+        # Подвиги по родам и удары наёмников идут в счёт у каждого участника,
         # даже если его витязей ещё нет — иначе у новичков прогресс не капает.
-        if rally_won:
-            from game import heroes as hero_mod
-            await db.add_win_battles(c["vk"], hero_mod.win_slots(c["army"]))
+        await _note_battle_deeds(c["vk"], c["army"], rally_won)
         codes = atk_hero_codes.get(int(c["vk"]), [])
         if not codes:
             continue
@@ -798,10 +809,9 @@ async def handle_estate_capture_arrival(march):
         await _heroes_outcome_after_battle(march["vk_id"], march_ref, march["army"], hero_won)
     if owner:
         await db.add_win(march["vk_id"] if hero_won else owner)
-        # Оборона владения — только гарнизон, но подвиг защитнику начисляем
+        # Оборона владения — только гарнизон, но подвиги защитнику начисляем
         # даже без гарнизонных витязей (иначе прогресс не капал бы вовсе).
-        if not hero_won:
-            await db.add_win_battles(owner, hero_mod.win_slots(defender))
+        await _note_battle_deeds(owner, defender, not hero_won)
         # Домашние витязи владельца в обороне владения не участвуют (армия
         # дома не защищает владения) — только гарнизонные, ниже.
         garrison_heroes = [h for g in await db.get_garrisons_at(march["x"], march["y"])

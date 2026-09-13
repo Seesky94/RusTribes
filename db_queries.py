@@ -2350,6 +2350,39 @@ async def get_win_battles(vk_id: int) -> dict:
         return json.loads(row[0]) if row and row[0] else {}
 
 
+async def add_hero_deeds(vk_id: int, keys: list) -> None:
+    """Начисляет счётчики подвигов, которые не сводятся к победам.
+
+    Например, "mercenary_strike" — каждый бой, где наёмники пошли в первую
+    атаку, независимо от исхода: победа не нужна, важно, что водил.
+    """
+    if not keys:
+        return
+    async with aiosqlite.connect(_path()) as db:
+        cur = await db.execute(
+            "SELECT hero_deeds_json FROM players WHERE vk_id = ?", (vk_id,)
+        )
+        row = await cur.fetchone()
+        data = json.loads(row[0]) if row and row[0] else {}
+        for k in keys:
+            data[k] = data.get(k, 0) + 1
+        await db.execute(
+            "UPDATE players SET hero_deeds_json = ? WHERE vk_id = ?",
+            (json.dumps(data), vk_id),
+        )
+        await db.commit()
+
+
+async def get_hero_deeds(vk_id: int) -> dict:
+    """Счётчики подвигов игрока: {"mercenary_strike": 7, ...}."""
+    async with aiosqlite.connect(_path()) as db:
+        cur = await db.execute(
+            "SELECT hero_deeds_json FROM players WHERE vk_id = ?", (vk_id,)
+        )
+        row = await cur.fetchone()
+        return json.loads(row[0]) if row and row[0] else {}
+
+
 async def bind_heroes(vk_id: int, busy_ref: str, codes: list) -> None:
     """Привязывает витязей к походу/сбору/гарнизону: state=busy_ref.
 

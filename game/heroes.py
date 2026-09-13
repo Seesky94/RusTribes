@@ -81,8 +81,11 @@ HEROES = [
         "code": "torvald",
         "slot": "mercenary",
         "title": "Торвальд Бесстрашный",
-        "deed": 5,
-        "deed_desc": "5 побед с наёмниками в отряде",
+        "deed": 10,
+        # Наёмников водят отдельным ударом, а не в победной рати: победа тут
+        # не требуется, считается сам бой, где они пошли в первую атаку.
+        "deed_desc": "10 боёв, где наёмники ударили первыми",
+        "deed_metric": "mercenary_strikes",
         "bonus": {"attack": 0.25},
         "mechanic": "survive",  # «Не всё решает смерть»: 25% наёмников выживают
     },
@@ -92,6 +95,7 @@ HEROES = [
         "title": "Микула Гужевой",
         "deed": 30,
         "deed_desc": "30 успешных походов",
+        "deed_metric": "total_wins",
         "bonus": {"carry": 0.15},
         "mechanic": "overload",  # «Перегруз»: обоз увозит на 25% сверх предела
     },
@@ -255,6 +259,39 @@ def def_kwargs(heroes: list) -> dict:
 def win_slots(army: dict) -> list:
     """Рода, за которые начисляется победа: всё, что реально было в рати."""
     return [c for c, n in (army or {}).items() if n > 0]
+
+
+# Ключ счётчика подвигов «бой, где наёмники ударили первыми» (Торвальд).
+MERC_STRIKE_KEY = "mercenary_strike"
+
+
+def mercenaries_struck(army: dict) -> bool:
+    """Пошли ли наёмники в первую атаку в этом бою."""
+    return (army or {}).get("mercenary", 0) > 0
+
+
+def deed_progress(cfg: dict, wins: int = 0, win_battles: dict | None = None,
+                  deeds: dict | None = None) -> int:
+    """Сколько бойцов подвига уже набрано (не больше самого подвига).
+
+    Метрика задаётся в конфиге витязя: `total_wins` (общие победы, Микула),
+    `mercenary_strikes` (удары наёмников, Торвальд) или по умолчанию победы
+    с его родом в рати.
+    """
+    metric = cfg.get("deed_metric", "win_slots")
+    if metric == "total_wins":
+        value = wins
+    elif metric == "mercenary_strikes":
+        value = (deeds or {}).get(MERC_STRIKE_KEY, 0)
+    else:
+        value = (win_battles or {}).get(cfg["slot"], 0)
+    return min(cfg["deed"], int(value or 0))
+
+
+def deed_earned(cfg: dict, wins: int = 0, win_battles: dict | None = None,
+                deeds: dict | None = None) -> bool:
+    """Выполнен ли подвиг витязя."""
+    return deed_progress(cfg, wins, win_battles, deeds) >= cfg["deed"]
 
 
 def heroes_participating(heroes: list, army: dict) -> list:

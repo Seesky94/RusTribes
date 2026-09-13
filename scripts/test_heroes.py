@@ -210,10 +210,48 @@ async def _check_outcome_after_battle():
     print("7. исход боя: победа — статы и лечение, поражение — ранение: OK")
 
 
+async def _check_torvald_counts_strikes():
+    """Подвиг Торвальда: считаются бои с ударом наёмников при любом исходе."""
+    from game.heroes import HERO_BY_CODE, deed_progress
+    from game.resolve import _heroes_outcome_after_battle, _heroes_outcome_home
+    await _fresh(409, "Торвальд")
+    # Поражение с наёмниками в обороне — тоже удар, победа не нужна.
+    await _heroes_outcome_home(409, {"mercenary": 20, "melee": 50}, False)
+    deeds = await db.get_hero_deeds(409)
+    assert deeds.get("mercenary_strike") == 1, deeds
+    # Победа без наёмников в рати — не считается.
+    await _heroes_outcome_home(409, {"melee": 50}, True)
+    deeds = await db.get_hero_deeds(409)
+    assert deeds.get("mercenary_strike") == 1, deeds
+    # Добор до 10 ударов: часть — в походах, часть — в обороне.
+    for i in range(4):
+        await _heroes_outcome_after_battle(409, "march:{}".format(100 + i),
+                                          {"mercenary": 30}, i % 2 == 0)
+    await _heroes_outcome_home(409, {"mercenary": 30}, False)
+    await _heroes_outcome_home(409, {"mercenary": 30}, True)
+    await _heroes_outcome_home(409, {"mercenary": 30}, True)
+    await _heroes_outcome_home(409, {"mercenary": 30}, False)
+    await _heroes_outcome_home(409, {"mercenary": 30}, True)
+    deeds = await db.get_hero_deeds(409)
+    assert deeds.get("mercenary_strike") == 10, deeds
+    cfg = HERO_BY_CODE["torvald"]
+    assert deed_progress(cfg, 0, {}, deeds) == cfg["deed"], deeds
+    ev = await _collect(409)
+    assert any("Торвальд" in t for t in ev.get("heroes", [])), ev
+    rows = {h["code"]: h for h in await db.get_heroes(409)}
+    assert rows["torvald"]["state"] == "home", rows
+    # Чужой род удары не начисляет.
+    await _fresh(410, "Без наёмников")
+    await _heroes_outcome_after_battle(410, "march:200", {"melee": 40, "ranged": 20}, True)
+    assert not (await db.get_hero_deeds(410)).get("mercenary_strike"), await db.get_hero_deeds(410)
+    print("9. Торвальд: 10 ударов наёмников при любом исходе → витязь открыт: OK")
+
+
 async def _run_all():
     db.DB_PATH = os.path.join(tempfile.mkdtemp(), "test_heroes.db")
     await db.init_db()
     await _check_unlock_by_deed()
+    await _check_torvald_counts_strikes()
     await _check_hero_goes_share()
     await _check_bind_and_release()
     await _check_stale_sweeper()

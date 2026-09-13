@@ -5,7 +5,8 @@ import time
 import db
 from screens.common import kb_heroes, kb_hero_ransom, kb_hero_ransom_confirm, fmt_duration
 
-from game.heroes import HEROES, HERO_BY_CODE, resolve_hero_code, RANSOM_FAST, RANSOM_SLOW
+from game.heroes import (HEROES, HERO_BY_CODE, resolve_hero_code, deed_progress,
+                         RANSOM_FAST, RANSOM_SLOW)
 
 
 async def send_heroes_screen(message, player):
@@ -13,6 +14,7 @@ async def send_heroes_screen(message, player):
     rows = await db.get_heroes(vk_id)
     have = {h["code"]: h for h in rows}
     win_battles = await db.get_win_battles(vk_id)
+    deeds = await db.get_hero_deeds(vk_id)
     total_wins = int(dict(player).get("wins", 0) or 0)
     now = int(time.time())
 
@@ -36,15 +38,13 @@ async def send_heroes_screen(message, player):
             lines.append("✅ {} — {}".format(title, status))
             lines.append("   {}".format(h["deed_desc"]))
         else:
-            # Прогресс подвига.
-            if h["code"] == "mikula":
-                prog = min(h["deed"], total_wins)
-            else:
-                prog = min(h["deed"], win_battles.get(h["slot"], 0))
+            # Прогресс подвига — по метрике самого витязя.
+            prog = deed_progress(h, total_wins, win_battles, deeds)
             lines.append("🔒 {} — {}/{} · {}".format(
                 h["title"], prog, h["deed"], h["deed_desc"]))
     lines.append("")
-    lines.append("Витязи открываются победами в боях с игроками и в обороне.")
+    lines.append("Витязи открываются подвигами: победами в боях с игроками и в обороне.")
+    lines.append("У Торвальда счёт иной — он идёт за бои, где наёмники ударили первыми.")
     lines.append("Тапни по витязю ниже — откроются его подробности и выкуп.")
     lines.append("Команды: «витязь <имя>» — подробности, «витязь выкупить <имя>» — {} серебра сразу или {} и 24 часа.".format(
         RANSOM_FAST, RANSOM_SLOW))
@@ -64,11 +64,11 @@ async def send_hero_detail(message, player, code):
     now = int(time.time())
     if not row:
         # Прогресс подвига для ещё не открытого витязя — тот же счёт, что
-        # в списке «Дружины»: победы с родом, у Микулы — общие победы.
+        # в списке «Дружины» (метрику знает конфиг витязя).
         win_battles = await db.get_win_battles(vk_id)
+        deeds = await db.get_hero_deeds(vk_id)
         total_wins = int(dict(player).get("wins", 0) or 0)
-        prog = total_wins if cfg["code"] == "mikula" else win_battles.get(cfg["slot"], 0)
-        prog = min(prog, cfg["deed"])
+        prog = deed_progress(cfg, total_wins, win_battles, deeds)
         bar = "▰" * prog + "▱" * (cfg["deed"] - prog) if cfg["deed"] <= 30 else ""
         text = "🔒 Витязь «{}» ещё не открыт.\nПодвиг: {}.".format(cfg["title"], cfg["deed_desc"])
         if bar:

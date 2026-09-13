@@ -528,6 +528,12 @@ async def init_db() -> None:
             await db.execute(
                 "ALTER TABLE players ADD COLUMN win_battles_json TEXT NOT NULL DEFAULT '{}'"
             )
+        # Счётчики подвигов, которые не сводятся к победам (Торвальд — удары
+        # наёмников в бою независимо от исхода): {"mercenary_strike": 7}.
+        if "hero_deeds_json" not in cols:
+            await db.execute(
+                "ALTER TABLE players ADD COLUMN hero_deeds_json TEXT NOT NULL DEFAULT '{}'"
+            )
         if "last_daily" not in cols:
             await db.execute("ALTER TABLE players ADD COLUMN last_daily TEXT")
         if "daily_streak" not in cols:

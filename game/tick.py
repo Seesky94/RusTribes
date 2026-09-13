@@ -366,23 +366,22 @@ async def collect(player):
             if await db.grant_banner(vk_id, b["code"]):
                 banners_earned.append(b["title"])
 
-    # Именные витязи открываются подвигами — победами с родом в отряде.
+    # Именные витязи открываются подвигами: победами с родом в отряде, у
+    # Микулы — общими победами, у Торвальда — боя́ми, где наёмники ударили
+    # первыми (исход не важен). Метрику подвига знает сам конфиг витязя.
+    from game import heroes as _hero_mod
     from game.heroes import HEROES as _HEROES
-    from game.heroes import HERO_BY_CODE as _HERO_BY_CODE
     have_heroes = {h["code"] for h in await db.get_heroes(vk_id)}
     win_battles = await db.get_win_battles(vk_id)
+    deeds = await db.get_hero_deeds(vk_id)
+    total_wins = player_now["wins"] or 0
     heroes_earned = []
     for h in _HEROES:
         if h["code"] in have_heroes:
             continue
-        # Микула считает общие победы в боях (players.wins), остальные —
-        # победы со своим родом.
-        if h["code"] == "mikula":
-            earned = (player_now["wins"] or 0) >= h["deed"]
-        else:
-            earned = win_battles.get(h["slot"], 0) >= h["deed"]
-        if earned and await db.unlock_hero(vk_id, h["code"]):
-            heroes_earned.append(h["title"])
+        if _hero_mod.deed_earned(h, total_wins, win_battles, deeds):
+            if await db.unlock_hero(vk_id, h["code"]):
+                heroes_earned.append(h["title"])
 
     fresh = await db.get_player(vk_id)
     return fresh, {
