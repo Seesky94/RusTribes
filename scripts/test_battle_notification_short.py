@@ -2,8 +2,10 @@
 """Короткие уведомления о боях и полный отчёт в летописи.
 
 Проверяем:
-  * notify_battle режет отчёт до первых 8 строк и добавляет кнопку
-    «📜 Полный отчёт N» (с id записи);
+  * notify_battle шлёт дайджест — исход, силы, потери, уцелевшие и добычу,
+    а расстановка и картина сечи остаются в полном отчёте (кнопка);
+  * в дайджест не попадают расстановка ратей и летопись ходов;
+  * для боя с добычей в дайджест попадает строка обоза;
   * полный текст сохраняется в battle_history.full_text;
   * «Вести» показывают полный отчёт последнего боя;
   * нажатие кнопки «📜 Полный отчёт N» открывает сохранённую запись целиком;
@@ -65,24 +67,30 @@ async def main():
         await d.execute("UPDATE players SET map_x=10, map_y=10 WHERE vk_id=?", (vk,))
         await d.commit()
 
-    # Длинный отчёт (> 8 строк).
+    # Отчёт о проигранном бое — длинный, с потерями, без добычи.
     rep = resolve_pvp({"melee": 200, "cavalry": 100, "ranged": 120, "flying": 60},
                       {"carrier": 300, "healer": 20},
                       {"melee": 250, "cavalry": 80, "ranged": 100, "flying": 40}, 5)
     full = format_for_attacker(rep, "Аморальск", "Дмитрий")
-    assert len(full.splitlines()) > 8, "нужен отчёт длиннее 8 строк"
+    assert len(full.splitlines()) > 20, "нужен длинный отчёт"
 
     entry_id = await db.add_history(vk, "attack", "⚔", "Поход на «Аморальск» — победа",
                                     "добыча: золото +100", full=full)
     await m.notify_battle(vk, full, entry_id)
 
-    # 1. Уведомление: первые 8 строк + «…», кнопка «Полный отчёт N» в клавиатуре.
+    # 1. Уведомление — дайджест: исход, уцелевшие и потери, но не расстановка.
+    # get_notifications отдаёт свежие сверху (ORDER BY id DESC).
     rows = await db.get_notifications(vk)
-    short = rows[-1]["text"]
-    print(f"1. уведомление: {len(short.splitlines())} строк")
-    assert len(short.splitlines()) == 9, short  # 8 строк + «…»
-    assert short.splitlines()[:8] == full.splitlines()[:8], "первые 8 строк должны совпадать"
+    short = rows[0]["text"]
+    print(f"1. уведомление: {len(short.splitlines())} строк из {len(full.splitlines())}")
+    assert short.splitlines()[0] == full.splitlines()[0], "исход первым"
+    assert "⚔ Итог: рать уцелела" in short, short
+    assert "⚰ Погибли" in short or "⚔ Выбыло из строя" in short, short
+    assert "🧭 Расстановка" not in short, short
+    assert "Сеча по фазам" not in short, short
+    assert "Ход 1 ·" not in short, short
     assert short.endswith("…"), short
+    assert len(short.splitlines()) < len(full.splitlines()) // 3, "дайджест должен быть коротким"
     kb = json.loads(m.kb_full_report(entry_id))
     labels = [btn.get("action", {}).get("label", "")
               for row in kb.get("buttons", []) for btn in row]
@@ -110,6 +118,23 @@ async def main():
     await m.route_message(msg3)
     assert "Полный отчёт последнего боя" in msg3.answers[-1], msg3.answers[-1]
     print("4. «Назад» из записи -> «Вести» — ок")
+
+    # 5. В бою с добычей дайджест несёт строку обоза, а расстановка уходит в отчёт.
+    rep_win = resolve_pvp({"melee": 900, "cavalry": 300, "ranged": 400, "flying": 150},
+                          {"carrier": 600, "healer": 30},
+                          {"melee": 60, "cavalry": 20, "ranged": 20, "flying": 10}, 5,
+                          def_resources={"gold": 5000, "wood": 3000})
+    assert rep_win["won"], "нужна победа с добычей"
+    assert rep_win.get("loot"), "у победы должна быть добыча"
+    full_win = format_for_attacker(rep_win, "Аморальск", "Дмитрий", loot_pending=True)
+    win_id = await db.add_history(vk, "attack", "⚔", "Поход на «Аморальск» — победа",
+                                  "добыча", full=full_win)
+    await m.notify_battle(vk, full_win, win_id)
+    win_short = (await db.get_notifications(vk))[0]["text"]
+    assert "📦 Обоз везёт добычу" in win_short, win_short
+    assert "🧭 Расстановка" not in win_short, win_short
+    assert full_win.splitlines()[0] in win_short, win_short
+    print("5. дайджест победы: обоз с добычей есть, расстановки нет — ок")
 
     async with aiosqlite.connect(db.DB_PATH) as d:
         for t in ("players", "buildings", "armies", "trainings"):

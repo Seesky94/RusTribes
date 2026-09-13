@@ -38,12 +38,58 @@ async def notify(vk_id, text, kind="general", keyboard=None):
     return True
 
 
-def _short_report(text: str, max_lines: int = 8) -> str:
+# Что из отчёта о бое идёт в короткое уведомление. Расстановка ратей, картина
+# сечи и летопись ходов остаются за кнопкой «Полный отчёт»: в сообщении игроку
+# нужно главное — чем кончилось, что потерял, сколько уцелело и что везёт обоз.
+_DIGEST_HEADS = (
+    "наши силы:", "наша оборона:", "наши:", "наша рать:",
+    "⚔ выбыло из строя:", "💚 вернулись в строй:", "⚰ погибли:",
+    "⚰ потери:", "💚 лекари", "⚔ итог:", "📦 ", "💰 ", "⛓ ",
+    # Взятие города без боя: потерь нет, а «рать вошла целым строем» — это и есть
+    # уцелевшие, поэтому строка идёт в дайджест, а не теряется за многоточием.
+    "⚔ рать вошла", "⚔ рать неприятеля вошла",
+)
+
+
+def _truncate_report(text: str, max_lines: int) -> str:
     """Первые max_lines строк отчёта + многоточие, если он длиннее."""
     lines = text.splitlines()
     if len(lines) <= max_lines:
         return text
     return "\n".join(lines[:max_lines]) + "\n…"
+
+
+def _short_report(text: str, max_lines: int = 12) -> str:
+    """Короткое уведомление о бое: исход, силы, потери, уцелевшие, добыча.
+
+    Раньше брались первые 8 строк отчёта — а туда попадали зачин и вся
+    расстановка ратей: сообщение тонуло в родах войск, а потери, итог и обоз
+    оставались только в полном отчёте. Теперь строки отбираются по смыслу,
+    а если это вовсе не боевой отчёт (ничего не опознали) — отдаём начало.
+    """
+    lines = text.splitlines()
+    if not lines:
+        return text
+    picked = [lines[0]]  # вердикт боя — исход всегда первым
+    i = 1
+    while i < len(lines):
+        low = lines[i].strip().lower()
+        if any(low.startswith(head) for head in _DIGEST_HEADS):
+            picked.append(lines[i])
+            i += 1
+            # Продолжения длинных перечней идут с отступом в два пробела.
+            while i < len(lines) and lines[i].startswith("  ") and lines[i].strip():
+                picked.append(lines[i])
+                i += 1
+            continue
+        i += 1
+    if len(picked) == 1:
+        return _truncate_report(text, max_lines)
+    if len(picked) > max_lines:
+        picked = picked[:max_lines]
+    if len(picked) < len(lines):
+        picked.append("…")
+    return "\n".join(picked)
 
 
 def kb_full_report(entry_id: int = 0):
@@ -53,9 +99,13 @@ def kb_full_report(entry_id: int = 0):
 
 
 async def notify_battle(vk_id, text, entry_id=0):
-    """Уведомление о бое: только первые 8 строк + кнопка «Полный отчёт»."""
+    """Уведомление о бое: исход, потери, уцелевшие и добыча + «Полный отчёт».
+
+    Кнопка показывается, только если полный отчёт содержит больше, чем
+    короткое уведомление (расстановка, картина сечи, летопись ходов).
+    """
     short = _short_report(text)
-    kb = kb_full_report(entry_id) if len(text.splitlines()) > 8 else None
+    kb = kb_full_report(entry_id) if short != text else None
     await notify(vk_id, short, kind="battle", keyboard=kb)
 
 
