@@ -181,30 +181,96 @@ def ru_name(code: str, nation_units: dict | None = None) -> str:
         return nation_units[code]
     return RU_FALLBACK.get(code, code)
 
+# Как род войск пишется в текстовых командах. Первое имя рода — канон
+# (оно же в RU_FALLBACK), остальные — короткие формы, чтобы игрок не подбирал
+# слова: «птицы», «обоз», «лекари» вместо «ловчие птицы», «обозники»,
+# «целители». Справку («инфо») собирает command_names() — она же и сторож.
 UNIT_ALIASES = {
     "обозники": "carrier",
+    "обоз": "carrier",
+    "обозник": "carrier",
     "пехота": "melee",
+    "пехотинец": "melee",
+    "ратники": "melee",
     "конница": "cavalry",
+    "кони": "cavalry",
+    "всадники": "cavalry",
     "стрелки": "ranged",
+    "стрелок": "ranged",
+    "лучники": "ranged",
     "птицы": "flying",
+    "птица": "flying",
+    "птиц": "flying",
     "ловчие": "flying",
+    "соколы": "flying",
     "целители": "healer",
+    "целитель": "healer",
+    "лекари": "healer",
     "жрецы": "caster",
+    "жрец": "caster",
     "волхвы": "caster",
     "наемники": "mercenary",
     "наёмники": "mercenary",
+    "наемник": "mercenary",
+    "наёмник": "mercenary",
     "варяги": "mercenary",
 }
 
 
+def command_names(code: str) -> list:
+    """Как род войск писать в командах: [канон, ...короткие формы].
+
+    Для справки и для проверки, что всё перечисленное реально понимается.
+    """
+    canon = RU_FALLBACK.get(code, code)
+    groups = {}
+    for a, c in UNIT_ALIASES.items():
+        if c != code or a == canon:
+            continue
+        groups.setdefault(a.replace("е", "ё"), []).append(a)
+    # «наемники»/«наёмники» — один и тот же род: в справке оставляем форму с «ё».
+    seen, extra = {canon.replace("е", "ё")}, []
+    for key in sorted(groups):
+        if key in seen:
+            continue
+        seen.add(key)
+        forms = groups[key]
+        extra.append(next((f for f in forms if "ё" in f), forms[0]))
+    return [canon] + extra
+
+
 def resolve_unit(query: str):
+    """Род войска по тексту команды: «пехоту», «птиц», «обоз», полное имя."""
     query = (query or "").strip().lower()
     if not query:
         return None
     if query in UNIT_ALIASES:
         return UNIT_BY_CODE[UNIT_ALIASES[query]]
+    # Падежи и усечения («пехоту», «конницу», «стрелков»): ищем по началу
+    # названия, а для коротких форм — по началу короткого имени.
     for u in UNITS:
         if query == u.title.lower() or u.title.lower().startswith(query[:5]):
+            return u
+    for alias, code in UNIT_ALIASES.items():
+        if len(alias) >= 4 and alias.startswith(query[:5]):
+            return UNIT_BY_CODE[code]
+    return None
+
+
+def resolve_unit_button(text: str):
+    """Строгое распознавание рода: точное название или короткая форма.
+
+    Отдельно от resolve_unit: у той есть поиск по началу слова для команд
+    вида «нанять пехоту», и свободный текст («пехоты маловато») так путать
+    нельзя — кнопки «Найма» подписаны именно родами войск.
+    """
+    q = (text or "").strip().lower()
+    if not q:
+        return None
+    if q in UNIT_ALIASES:
+        return UNIT_BY_CODE[UNIT_ALIASES[q]]
+    for u in UNITS:
+        if q == u.title.lower():
             return u
     return None
 

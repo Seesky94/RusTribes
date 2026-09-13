@@ -173,17 +173,18 @@ def kb_army_hub():
         .row().add(Text("Назад")).get_json())
 
 
-def kb_hire_menu(has_troops):
-    """Экран «Найм»: цифры для выбора рода + кнопки роспуска под родами."""
+def kb_hire_menu():
+    """Экран «Найм»: кнопки подписаны родами — название видно сразу.
+
+    Роспуск кнопками убран: он занимал клавиатуру вдвое и мешал найму. Теперь
+    это текстовая команда «распустить <род> <число>» (род пишется как на
+    кнопке или коротко: «птицы», «обоз», — см. «инфо»).
+    """
     kb = Keyboard()
-    for i in range(1, len(UNITS) + 1):
-        if (i - 1) % 4 == 0:
+    for i, u in enumerate(UNITS):
+        if i % 2 == 0:
             kb.row()
-        kb.add(Text(str(i)))
-    for idx, code in enumerate(has_troops):
-        if idx % 2 == 0:
-            kb.row()
-        kb.add(Text("💸 Распустить {}".format(UNIT_BY_CODE[code].title.lower())))
+        kb.add(Text(u.title))
     kb.row().add(Text("Назад"))
     return kb.get_json()
 

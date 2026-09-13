@@ -538,7 +538,8 @@ async def route_message(message):
             if u:
                 await try_dismiss(message, player, u.code, 10 ** 9)
                 return
-        await message.answer("Распустить войско можно с экрана «Армии»: кнопка «💸 Распустить <род>» или команда «распустить <род> <число>».")
+        await message.answer("Распустить войско можно командой «распустить <род> <число>» — "
+                             "например, «распустить пехота 20»; весь род разом — «распустить все пехота».")
         return
     if command in TOP_LEVEL_COMMANDS or command in MENU_ALIASES or command.startswith("⛏ ") or command in ("исследовать", "курганы"):
         if player and await handle_navigation_command(message, player, raw):
@@ -672,7 +673,7 @@ async def route_message(message):
         await message.answer("✏ Городище названо «{}».".format(name), keyboard=kb_main())
         await send_profile(message, _as_dict(await db.get_player(vk_id)))
         return
-    # Роспуск войска: игрок вводит количество после кнопки «💸 Распустить <род>».
+    # Роспуск войска: игрок вводит количество после «распустить <род>».
     if player.get("menu") and str(player["menu"]).startswith("dismiss:"):
         code = str(player["menu"]).split(":", 1)[1]
         u = UNIT_BY_CODE.get(code)
@@ -960,7 +961,8 @@ async def route_message(message):
         else:
             await message.answer("Кого нанять? Открой «Армию».")
         return
-    # Роспуск: «💸 распустить пехота» / «распустить пехота 10» / «распустить все пехота».
+    # Роспуск — только командой: «распустить пехота 10» / «распустить все пехота».
+    # Кнопок роспуска на экране «Найм» больше нет.
     if command.startswith("💸 распустить") or (parts and parts[0] == "распустить"):
         from game.units import resolve_unit
         tokens = command.split()
@@ -973,7 +975,7 @@ async def route_message(message):
             query = query[1:]
         u = resolve_unit(" ".join(query)) if query else None
         if not u:
-            await message.answer("Кого распустить? Укажи род войск, например «💸 распустить пехота».")
+            await message.answer("Кого распустить? Укажи род войск, например «распустить пехота 10».")
             return
         if count is not None:
             await try_dismiss(message, player, u.code, count)
@@ -1154,6 +1156,15 @@ async def route_message(message):
         await db.set_coords(vk_id, x, y)
         await message.answer("🏰 Городище перенесено на ({}, {}).".format(x, y), keyboard=kb_main())
         return
+    # Кнопки экрана «Найм» подписаны родами войск: тап по «Пехоте», равно как
+    # и короткая команда («птицы», «обоз», «лекари»), открывает карточку рода —
+    # оттуда и найм. Строгое совпадение, чтобы свободный текст не перехватывать.
+    if command:
+        from game.units import resolve_unit_button
+        _unit = resolve_unit_button(command)
+        if _unit:
+            await send_unit_card(message, player, _unit.code)
+            return
     await message.answer("Не понял команду. Открой «Меню» или напиши «инфо».")
 
 

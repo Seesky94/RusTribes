@@ -149,11 +149,11 @@ async def send_hire_menu(message, player):
             ru_name(training["slot"]), training["count"],
             fmt_duration(max(0, training["ready_at"] - now))))
     limit = await training_queue_limit(player["vk_id"])
-    lines.append("\n📋 Очереди найма: {}/{} · Выбери юнит цифрой для подробностей и найма:".format(
+    lines.append("\n📋 Очереди найма: {}/{} · Коснись рода кнопкой (или цифрой) — откроется карточка с наймом:".format(
         len(await db.get_trainings(player["vk_id"])), limit))
-    lines.append("💸 «Распустить <род>» — вернуть 20% затрат на войско.")
-    has_troops = [u.code for u in UNITS if army.get(u.code, 0) > 0]
-    await message.answer("\n".join(lines), keyboard=kb_hire_menu(has_troops))
+    lines.append("💸 Распустить можно командой: «распустить <род> <число>» — вернёт 20% затрат; "
+                 "весь род разом — «распустить все <род>».")
+    await message.answer("\n".join(lines), keyboard=kb_hire_menu())
     await db.set_menu(player["vk_id"], "hire")
 
 
@@ -264,7 +264,7 @@ async def try_dismiss(message, player, code, count):
     army = await db.get_army(player["vk_id"])
     have = army.get(code, 0)
     if have <= 0:
-        await message.answer("У тебя нет «{}» — распускать нечего.".format(u.title), keyboard=kb_hire_menu([]))
+        await message.answer("У тебя нет «{}» — распускать нечего.".format(u.title), keyboard=kb_hire_menu())
         await db.set_menu(player["vk_id"], "hire")
         return
     count = max(1, min(have, int(count)))

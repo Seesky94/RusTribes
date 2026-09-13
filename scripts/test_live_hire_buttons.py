@@ -84,12 +84,16 @@ async def main():
     msg1 = Msg(vk, "⚔ Найм")
     await m.route_message(msg1)
     last1 = msg1.answers[-1]
-    assert "⚔ Найм —" in last1 and "Выбери юнит" in last1, last1
-    assert "1" in _kb_labels(msg1.keyboards), _kb_labels(msg1.keyboards)
-    print("1. кнопка «армия» открыла подменю, «Найм» — список родов — ок")
+    assert "⚔ Найм —" in last1 and "Коснись рода кнопкой" in last1, last1
+    hire_kb = _kb_labels(msg1.keyboards)
+    for title in ("Обозники", "Пехота", "Конница", "Стрелки", "Ловчие птицы",
+                  "Целители", "Жрецы", "Наёмники"):
+        assert title in hire_kb, (title, hire_kb)
+    assert not any("Распустить" in lb for lb in hire_kb), hire_kb
+    print("1. кнопка «армия» открыла подменю, «Найм» — роды кнопками, без роспуска — ок")
 
-    # 2. Род войск нумеруются с Обозников: «2» = Пехота. Кнопка «2» -> карточка,
-    #    меню=unit:melee.
+    # 2. Тап по роду («Пехота») -> карточка, меню=unit:melee. Цифра «2» тоже
+    #    открывает карточку Пехоты — этот путь проверяем ниже.
     msg2 = Msg(vk, "2")
     await m.route_message(msg2)
     card = msg2.answers[-1]
