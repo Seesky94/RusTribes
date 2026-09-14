@@ -49,6 +49,22 @@ def _stats(atk_buffs=None, def_buffs=None, atk_banner=1.0, def_banner=1.0,
             "power_a": power_a / SAMPLES, "power_d": power_d / SAMPLES}
 
 
+def test_sciences_health_helps_attack_too():
+    """«Воинство» — здоровье всех воинов: усиливает и удар, а не только оборону.
+
+    Раньше наука жила только в defense_power: защитник получал +10%, а тот же
+    игрок в атаке — ничего, хотя здоровье входит в боевую меру обоих.
+    """
+    from game.estates import attack_measure, attack_power
+    army = {"melee": 300, "ranged": 80}
+    base_measure = attack_measure(army, set())
+    up_measure = attack_measure(army, {"voinstvo"})
+    assert up_measure > base_measure, (up_measure, base_measure)
+    assert 1.05 < up_measure / base_measure < 1.15, (up_measure, base_measure)
+    assert attack_power(army, {"voinstvo"}) > attack_power(army, set())
+    print("7. «Воинство» усиливает и удар, и оборону: OK")
+
+
 def test_artefacts_work_for_both_sides():
     base = _stats()
     atk_up = _stats(atk_art=1.40)
@@ -137,4 +153,5 @@ test_volkhvy_work_for_both_sides()
 test_sciences_work_for_their_side()
 test_equal_modifiers_give_equal_measure_and_coin_flip()
 test_all_battle_paths_pass_both_sides_modifiers()
+test_sciences_health_helps_attack_too()
 print("\nПроверки усилений и их симметрии пройдены.")

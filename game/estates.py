@@ -63,7 +63,7 @@ TIER_BY_N = {i + 1: t for i, t in enumerate(CAPTURE_TIERS)}
 
 def attack_power(army: dict, learned: set | None = None, artefact_attack: float = 1.0,
                  banner_attack: float = 1.0, hero_mult: dict | None = None) -> float:
-    from game.sciences import attack_multiplier, cavalry_attack_multiplier
+    from game.sciences import attack_multiplier, cavalry_attack_multiplier, health_multiplier
 
     power = 0.0
     cav_power = 0.0
@@ -82,6 +82,11 @@ def attack_power(army: dict, learned: set | None = None, artefact_attack: float 
         base = attack_multiplier(learned)
         # «Коневодство» усиливает конницу сверх общей прибавки.
         power = power * base + cav_power * base * (cavalry_attack_multiplier(learned) - 1.0)
+        # «Воинство» — здоровье воинов. Здоровье входит в боевую меру обоих
+        # направлений, поэтому наука усиливает и нападение: в обороне это
+        # делает defense_power, и без этой строки она молча работала в одну
+        # сторону — защитник получал +10%, а тот же игрок в атаке нет.
+        power *= health_multiplier(learned)
     power *= artefact_attack
     power *= banner_attack
     return round(power)
@@ -97,7 +102,7 @@ def attack_measure(army: dict, learned: set | None = None, artefact_attack: floa
     сравнимые числа, а движок меряет обе стороны одним весом — зеркальные рати
     больше не проигрывают атакой «по умолчанию».
     """
-    from game.sciences import attack_multiplier, cavalry_attack_multiplier
+    from game.sciences import attack_multiplier, cavalry_attack_multiplier, health_multiplier
     from game.units import COMBAT_CODES, unit_durability
 
     measure = 0.0
@@ -114,6 +119,8 @@ def attack_measure(army: dict, learned: set | None = None, artefact_attack: floa
         base = attack_multiplier(learned)
         # «Коневодство» усиливает конницу сверх общей прибавки.
         measure = measure * base + cav_measure * base * (cavalry_attack_multiplier(learned) - 1.0)
+        # «Воинство» — та же прибавка к здоровью, что defense_power даёт обороне.
+        measure *= health_multiplier(learned)
     measure *= artefact_attack
     measure *= banner_attack
     return round(measure)
