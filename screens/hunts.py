@@ -3,14 +3,21 @@
 
 import time
 
+from vkbottle import Keyboard, Text
+
 import config
 import db
 from game import worldmap
 from game.buildings import patrol_radius
 from game.units import UNIT_BY_CODE
 from game.scouting import visible_movements, find_target_in_radius
-from screens.common import fmt_duration
+from game.meet import incoming_targets
+from screens.common import city_of, fmt_duration
 from screens.expeditions import select_army
+
+# Сколько ратей, идущих на город, показываем кнопками: остальные видны в тексте
+# и в карточке города — клавиатура не должна превращаться в стену кнопок.
+MEET_BUTTONS_MAX = 5
 
 
 async def march_speed_mult(player):
@@ -46,6 +53,9 @@ async def send_hunts_screen(message, player):
         await message.answer("\n".join(lines))
         return
 
+    # Кто идёт именно на НАШ город: только такие рати можно встретить в поле
+    # (см. game/meet.py), поэтому только у них и рисуем кнопку.
+    incoming = {int(t["id"]): t for t in await incoming_targets(vk_id, now)}
     for i, t in enumerate(targets, 1):
         if t["kind"] == "caravan":
             res_txt = ", ".join("{} ×{}".format(RES_TITLES_RU.get(r_, v), v)
@@ -61,6 +71,9 @@ async def send_hunts_screen(message, player):
                 i, t["owner_name"], army_txt, t["cx"], t["cy"]))
             lines.append("   идёт на ({},{}): прибудет через {} · в зоне ещё ~{}".format(
                 t["tx"], t["ty"], fmt_duration(t["eta"]), fmt_duration(t["in_zone_left"])))
+        if t["kind"] == "march" and int(t["id"]) in incoming:
+            lines.append("   🏰 Идёт на «{}» — можно выйти навстречу: кнопка «⚔ Встретить {}»".format(
+                city_of(player), t["id"]))
         if t["reachable"]:
             if t["kind"] == "caravan":
                 # Конный рейд: скорость даёт конница (0.6) через состав отряда.
@@ -77,7 +90,14 @@ async def send_hunts_screen(message, player):
                 t["cx"], t["cy"], fmt_duration(dur)))
         else:
             lines.append("   🤝 Это караван/рать братчины или союзника — не трогаем.")
-    await message.answer("\n".join(lines))
+    order = list(incoming.values())          # ближайшие по времени подхода — первыми
+    if len(order) > MEET_BUTTONS_MAX:
+        lines.append("   … и ещё {} ратей на подходе — они видны в списке выше.".format(
+            len(order) - MEET_BUTTONS_MAX))
+    kb = Keyboard(inline=True)
+    for t in order[:MEET_BUTTONS_MAX]:
+        kb.row().add(Text("⚔ Встретить {}".format(t["id"])))
+    await message.answer("\n".join(lines), keyboard=kb.get_json() if incoming else None)
 
 
 async def try_intercept(message, player, x, y, count=None, selected=None, full=False):

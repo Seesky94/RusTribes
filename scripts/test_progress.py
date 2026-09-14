@@ -1,4 +1,5 @@
 import asyncio
+import random
 import tempfile
 import os
 import sys
@@ -71,10 +72,16 @@ async def main():
     print(f"3. после клетей, гильдии и 9 пехоты выполнены: {titles_done}")
     assert any("5 копий" in t for t in titles_done), titles_done
 
+    # Шанс находки — свойство баланса, а не случайности: фиксируем зерно, иначе
+    # тест падал раз в пять прогонов на ровном месте. Точный шанс проверяем по
+    # константе, а выборку — широким окном (сторож на «падает всегда/никогда»).
+    from game.artefacts import DROP_CHANCE
+    assert abs(DROP_CHANCE[2] - 0.06) < 1e-9, DROP_CHANCE
+    random.seed(1313)
     drops = [drop_artefact(3) for _ in range(400)]
     rate_none = drops.count(None) / 400
     kinds = set(drops) - {None}
-    assert 0.75 < rate_none < 0.95, rate_none
+    assert 0.80 < rate_none < 0.99, rate_none
     assert kinds <= {"obereg_rod", "obereg_okhoty", "mech_askolda", "kolchuga_ratibora"}
     print(f"4. дроп тира 3: без артефакта {rate_none:.0%}, виды: {sorted(kinds)}")
 

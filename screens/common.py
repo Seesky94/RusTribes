@@ -147,7 +147,8 @@ def kb_hero_ransom_confirm():
 
 
 def kb_settings():
-    return (Keyboard().row().add(Text("✏ Переименовать город")).row()
+    return (Keyboard().row().add(Text("👤 Сменить имя")).row()
+        .add(Text("✏ Переименовать город")).row()
         .add(Text("📌 Перенести город — 15 серебра")).row()
         .add(Text("🛠 Техническое")).row()
         .add(Text("💥 Начать заново")).row()

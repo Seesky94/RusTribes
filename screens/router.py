@@ -21,8 +21,8 @@ from game.sciences import SCIENCES, SCIENCE_GROUPS
 from game.units import UNIT_BY_CODE, UNITS
 from screens.commands import norm, MENU_ALIASES, TOP_LEVEL_COMMANDS, INFO_TEXT
 from screens.common import (
-    RES_TITLES, _as_dict, fmt_cost, kb_dismiss, kb_main, kb_menu, kb_numbers,
-    kb_settings,
+    RES_TITLES, _as_dict, city_of, fmt_cost, kb_dismiss, kb_main, kb_menu,
+    kb_numbers, kb_settings,
 )
 from screens.profile import send_profile
 from screens.map import (
@@ -91,6 +91,23 @@ async def show_main_menu(message, player):
     await send_profile(message, player)
 
 
+# Экран настроек: один и тот же текст в двух местах (открытие из меню и возврат
+# «Назад» из подтверждения перезапуска) — держим его константой, чтобы строки
+# про имя и город не разъезжались.
+SETTINGS_TEXT = (
+    "⚙ Настройки\n\n"
+    "👤 Имя в игре: «{}» — сменить: «ник <имя>»\n"
+    "🏰 Город: «{}» — переименовать: «переименовать <название>»\n"
+    "📍 Перенести город: «перенести X Y» — 15 серебра"
+)
+
+
+def settings_text(player) -> str:
+    """Настройки с текущими именем и городом игрока: видно, что меняешь."""
+    player = _as_dict(player)
+    return SETTINGS_TEXT.format(player.get("name") or "Игрок", city_of(player))
+
+
 async def handle_navigation_command(message, player, command):
     command = norm(command)
     if command == "меню":
@@ -110,8 +127,8 @@ async def handle_navigation_command(message, player, command):
             kind = menu.split(":", 1)[1]
             if kind == "clan_name":
                 await send_clan_menu(message, player)
-            elif kind == "city_name":
-                await message.answer("⚙ Настройки", keyboard=kb_settings())
+            elif kind in ("city_name", "nick"):
+                await message.answer(settings_text(player), keyboard=kb_settings())
                 await db.set_menu(player["vk_id"], "settings")
             else:
                 await show_main_menu(message, player)
@@ -240,7 +257,7 @@ async def handle_navigation_command(message, player, command):
                 await send_clan_menu(message, player)
         elif menu.startswith("restart:"):
             # Подтверждение перезапуска: назад в «Настройки».
-            await message.answer("⚙ Настройки\n\nПереименовать город: «переименовать <название>»\nПеренести город: «перенести X Y» — 15 серебра", keyboard=kb_settings())
+            await message.answer(settings_text(player), keyboard=kb_settings())
             await db.set_menu(player["vk_id"], "settings")
         else:
             await message.answer("📋 Меню", keyboard=kb_menu())
@@ -343,7 +360,7 @@ async def handle_navigation_command(message, player, command):
         await message.answer(INFO_TEXT, keyboard=kb_menu())
         return True
     if command == "настройки":
-        await message.answer("⚙ Настройки\n\nПереименовать город: «переименовать <название>»\nПеренести город: «перенести X Y» — 15 серебра", keyboard=kb_settings())
+        await message.answer(settings_text(player), keyboard=kb_settings())
         await db.set_menu(player["vk_id"], "settings")
         return True
     if command == "техническое":
@@ -670,8 +687,23 @@ async def route_message(message):
             name = raw[:40]
         await db.set_city_name(vk_id, name)
         await db.set_menu(vk_id, "main")
-        await message.answer("✏ Городище названо «{}».".format(name), keyboard=kb_main())
+        # Заодно подсказываем про имя игрока: у всех новичков оно безликое
+        # («Игрок»), а меняется только вручную.
+        await message.answer(
+            "✏ Городище названо «{}».\n"
+            "👤 Своё имя в игре можно задать так: «ник <имя>» или в «⚙ Настройках»."
+            .format(name), keyboard=kb_main())
         await send_profile(message, _as_dict(await db.get_player(vk_id)))
+        return
+    # Новый ник: игрок вводит имя после кнопки «👤 Сменить имя» или «ник».
+    if player.get("menu") == "input:nick":
+        from screens.profile import try_set_nick
+        tokens = raw.split()
+        # Вместо имени игрок мог написать саму команду («ник Волк») — берём
+        # второе слово, иначе «ник» уехал бы в ник.
+        if tokens and norm(tokens[0]) == "ник":
+            raw = " ".join(tokens[1:])
+        await try_set_nick(message, player, raw)
         return
     # Роспуск войска: игрок вводит количество после «распустить <род>».
     if player.get("menu") and str(player["menu"]).startswith("dismiss:"):
@@ -709,7 +741,11 @@ async def route_message(message):
             await message.answer("Формат кнопки кургана не распознан.")
         return
     parts = command.split()
-    if parts and parts[0] in ("карта", "разведка", "атака", "курган") and len(parts) >= 3:
+    # Первое слово команды. У пустого ввода (пробелы, перевод строки, невидимые
+    # знаки) parts пустой — раньше `parts[0]` в ветках ниже роняло обработчик
+    # с IndexError, и игрок вместо «Не понял команду» получал внутреннюю ошибку.
+    head = parts[0] if parts else ""
+    if head in ("карта", "разведка", "атака", "курган") and len(parts) >= 3:
         try:
             x, y = int(parts[-2]), int(parts[-1])
         except ValueError:
@@ -945,7 +981,7 @@ async def route_message(message):
         except (ValueError, IndexError):
             await message.answer("Выбери свиток цифрой.")
         return
-    if parts[0] in ("строить", "улучшить") and len(parts) >= 2:
+    if head in ("строить", "улучшить") and len(parts) >= 2:
         code = BUILDING_BY_TITLE.get(" ".join(parts[1:]))
         if code is None:
             code = BUILDING_BY_CODE.get(parts[1])
@@ -954,7 +990,7 @@ async def route_message(message):
         else:
             await message.answer("Не знаю такого здания. Открой «Строительство».")
         return
-    if parts[0] in ("нанять", "найм") and len(parts) >= 2:
+    if head in ("нанять", "найм") and len(parts) >= 2:
         from game.units import resolve_unit
         count = int(parts[-1]) if parts[-1].isdigit() else 1
         query = " ".join(parts[1:-1]) if parts[-1].isdigit() else " ".join(parts[1:])
@@ -991,7 +1027,7 @@ async def route_message(message):
             await db.set_menu(player["vk_id"], "dismiss:{}".format(u.code))
             await message.answer("Сколько «{}» распустить? Введи число или «все». За распущенных вернётся 20% затрат.".format(u.title), keyboard=kb_dismiss())
         return
-    if parts[0] == "исследование" and len(parts) >= 2:
+    if head == "исследование" and len(parts) >= 2:
         await try_research(message, player, parts[1])
         return
     # «📜 Полный отчёт N» — открывает сохранённую летопись конкретного боя.
@@ -1003,7 +1039,7 @@ async def route_message(message):
         else:
             await send_notifications_menu(message, player)
         return
-    if parts[0] == "патруль":
+    if head == "патруль":
         if len(parts) < 3 or not parts[1].isdigit() or not parts[2].isdigit():
             await message.answer("Формат: «патруль X Y».")
             return
@@ -1013,10 +1049,15 @@ async def route_message(message):
     elif command == "шпионаж":
         await message.answer("Формат: «шпионаж X Y».")
         return
-    if parts[0] == "шпионаж" and len(parts) >= 3:
+    if head == "шпионаж" and len(parts) >= 3:
+        # Координаты обязаны быть числами: «шпионаж 1e999 5» раньше роняло
+        # обработчик прямо в int().
+        if not parts[1].isdigit() or not parts[2].isdigit():
+            await message.answer("Формат: «шпионаж X Y».")
+            return
         await try_spy(message, player, int(parts[1]), int(parts[2]))
         return
-    if parts[0] == "подмога":
+    if head == "подмога":
         if len(parts) >= 2 and parts[1] == "отзыв":
             await handle_estate_garrison_return(message, player)
         elif len(parts) >= 3 and parts[1].isdigit() and parts[2].isdigit():
@@ -1035,15 +1076,25 @@ async def route_message(message):
                 await try_reinforce(message, player, x, y, selected=requested)
         return
     # Встречный бой: «встреча» — всей свободной ратью навстречу врагу,
-    # «встреча X Y» — к конкретной точке, «встреча пехота 50 …» — выбранным отрядом.
-    if parts and parts[0] in ("встреча", "встретить"):
+    # «встреча X Y» — к конкретной точке, «встреча N» (и кнопка с экрана
+    # «Походы» — «⚔ Встретить N») — по номеру рати из дозора,
+    # «встреча пехота 50 …» — выбранным отрядом.
+    if (parts and parts[0] in ("встреча", "встретить")) \
+            or command.startswith("⚔ встретить"):
         from game.meet import try_meet
         from game.units import resolve_unit
-        rest = parts[1:]
+        # Кнопка несёт эмодзи-префикс: «⚔ встретить 12» → кнопка, остальное — команда.
+        _by_button = not (parts and parts[0] in ("встреча", "встретить"))
+        rest = command.split()[2:] if _by_button else parts[1:]
         x = y = None
+        march_id = None
         if len(rest) >= 2 and rest[0].isdigit() and rest[1].isdigit():
             x, y = int(rest[0]), int(rest[1])
             rest = rest[2:]
+        elif len(rest) == 1 and rest[0].isdigit():
+            # Одно число — не координаты, а номер рати в «Походах».
+            march_id = int(rest[0])
+            rest = []
         rest = [w for w in rest if w not in ("всей", "армией")]
         requested = {}
         for i in range(0, len(rest) - 1, 2):
@@ -1051,9 +1102,9 @@ async def route_message(message):
             if unit and rest[i + 1].isdigit():
                 requested[unit.code] = int(rest[i + 1])
         await try_meet(message, player, x, y, selected=requested or None,
-                       full=not requested)
+                       full=not requested, march_id=march_id)
         return
-    if parts[0] == "владение":
+    if head == "владение":
         if len(parts) >= 4 and parts[1] == "захват":
             try:
                 x, y = int(parts[2]), int(parts[3])
@@ -1072,7 +1123,7 @@ async def route_message(message):
             except (ValueError, IndexError):
                 await message.answer("Формат: «владение захват X Y пехота 10 обозники 2».")
             return
-        elif parts[1] == "гарнизон" and "возврат" in parts[2:]:
+        elif len(parts) >= 2 and parts[1] == "гарнизон" and "возврат" in parts[2:]:
             # «владение гарнизон возврат» — отозвать гарнизоны из владений.
             await handle_estate_garrison_return(message, player)
         elif len(parts) >= 4 and parts[1] == "гарнизон":
@@ -1095,10 +1146,10 @@ async def route_message(message):
     if command.startswith("рынок снять ") or command.startswith("рынок отменить "):
         await handle_market_cancel(message, player, parts[2:])
         return
-    if parts[0] == "продать":
+    if head == "продать":
         await try_sell_dump(message, player, parts[1:])
         return
-    if parts[0] == "дань":
+    if head == "дань":
         await try_transfer(message, player, parts)
         return
     # «игрок <имя>» — карточка чужого городища по названию города или имени
@@ -1118,7 +1169,7 @@ async def route_message(message):
             return
         await show_city_card(message, player, int(target["map_x"]), int(target["map_y"]))
         return
-    if parts[0] == "братчина":
+    if head == "братчина":
         await handle_clan(message, player, command)
         return
     if parts and parts[0] == "сбор":
@@ -1127,7 +1178,7 @@ async def route_message(message):
     if parts and parts[0] == "рынок":
         await send_market_menu(message, player)
         return
-    if parts[0] == "дальше":
+    if head == "дальше":
         x, y = await _pick_free_city_spot()
         await db.set_coords(vk_id, x, y)
         await message.answer("📍 Место подобрано: ({}, {})".format(x, y), keyboard=kb_main())
@@ -1149,9 +1200,14 @@ async def route_message(message):
                 requested[unit.code] = int(rest[i + 1])
         await try_attack(message, player, x, y, requested=requested, march_kind=kind)
         return
-    if parts and parts[0] in ("вылазка", "деблокада") and len(parts) >= 1:
+    if head in ("вылазка", "деблокада"):
+        # Без координат команда раньше падала с IndexError: игрок писал просто
+        # «вылазка» — и получал ошибку вместо подсказки формата.
+        if len(parts) < 3 or not parts[1].isdigit() or not parts[2].isdigit():
+            await message.answer("Формат: «вылазка X Y» — выйти навстречу осаждающим.")
+            return
         x, y = int(parts[1]), int(parts[2])
-        if parts[0] == "вылазка":
+        if head == "вылазка":
             await try_sortie(message, player, x, y, full=("всей" in parts))
         else:
             await try_relief(message, player, x, y)
@@ -1168,7 +1224,21 @@ async def route_message(message):
         except (ValueError, IndexError):
             await message.answer("Формат: «отряд X Y пехота 10 обозники 2».")
         return
-    if parts[0] == "переименовать":
+    # Ник: «ник Волк» — сразу, «ник» без имени — бот спросит и подождёт ввода.
+    if head == "ник":
+        from screens.profile import prompt_nick, try_set_nick
+        tokens = raw.split()
+        # Имя берём из исходного текста (norm() не сохраняет регистр), но только
+        # если игрок написал саму команду: кнопка «👤 Сменить имя» тоже
+        # нормализуется в «ник», а её слова именем не являются.
+        name = (" ".join(tokens[1:]).strip()
+                if tokens and norm(tokens[0]) == "ник" else "")
+        if not name:
+            await prompt_nick(message, player)
+            return
+        await try_set_nick(message, player, name)
+        return
+    if head == "переименовать":
         if len(parts) < 2:
             await begin_input(message, player, "city_name", "✏ Напиши новое название городища (1–40 символов).", kb_settings())
             return
@@ -1177,7 +1247,7 @@ async def route_message(message):
         await db.set_city_name(vk_id, name[:40])
         await message.answer("✏ Городище переименовано в «{}».".format(name[:40]), keyboard=kb_main())
         return
-    if parts[0] == "перенести":
+    if head == "перенести":
         if len(parts) < 3 or not parts[1].isdigit() or not parts[2].isdigit():
             await message.answer("Формат: «перенести X Y» — 15 серебра.")
             return

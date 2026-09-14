@@ -5,6 +5,15 @@
     python scripts/run_all_tests.py                  # все scripts/test_*.py
     python scripts/run_all_tests.py --changed         # только тесты, которых касаются правки в рабочей копии
     python scripts/run_all_tests.py battle --changed   # то же, но с фильтром по имени
+    python scripts/run_all_tests.py --only game/units.py screens/army.py   # только то, что правил сейчас
+    python scripts/run_all_tests.py --changed --list   # показать выборку и не гонять
+
+Почему есть --only. В рабочей копии обычно лежит несколько тем сразу, и `--changed`
+честно видит их все: после мелкой правки он берёт почти весь набор, а если выборка
+переваливает за половину — гоняет вообще всё. `--only` заказывает источник правды
+явно (те самые файлы, которые сейчас правил), поэтому шаг в работе стоит секунды.
+Финальный полный набор никто не отменяет — но он нужен перед коммитом и на
+изменениях ядра (баланс, схема БД, роутер), а не после каждой строки.
 
 Зачем отдельный раннер. Тесты печатают итог живым текстом с эмодзи и стрелками
 («… → …: OK»), а консоль Windows по умолчанию работает в cp1251: `→`, `×` и эмодзи
@@ -29,8 +38,11 @@
 """
 import ast
 import os
+import shutil
+import sqlite3
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -97,6 +109,48 @@ def _imported_modules(path: Path, known: set) -> set:
     return resolved
 
 
+def _top_names(path: Path) -> set:
+    """Имена, которые модуль объявляет или импортирует на верхнем уровне.
+
+    По ним и находится настоящая связь: тест редко импортирует экран напрямую —
+    он дёргает его через `main` («m.send_unit_card»), и в списке импортов
+    виден только узел. А имя функции в тексте теста — видно.
+    """
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8", errors="replace"))
+    except (SyntaxError, OSError):
+        return set()
+    names = set()
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            names.add(node.name)
+        elif isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    names.add(target.id)
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            names.add(node.target.id)
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            for alias in node.names:
+                names.add(alias.asname or alias.name.split(".")[-1])
+    return names
+
+
+def _mentioned_names(path: Path) -> set:
+    """Все имена и атрибуты, которые встречаются в файле (m.send_unit_card → send_unit_card)."""
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8", errors="replace"))
+    except (SyntaxError, OSError):
+        return set()
+    found = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name):
+            found.add(node.id)
+        elif isinstance(node, ast.Attribute):
+            found.add(node.attr)
+    return found
+
+
 def _dependents_graph(modules: dict) -> dict:
     """Кто импортирует кого: dep → {модули, которые его тянут}."""
     graph = {}
@@ -106,8 +160,36 @@ def _dependents_graph(modules: dict) -> dict:
     return graph
 
 
-def _changed_files() -> set:
+def modules_touched(paths) -> list:
+    """Из перечисленных путей — те, что есть модули проекта (для пояснений)."""
+    modules = _project_modules()
+    out = []
+    for rel in paths:
+        name = ".".join(Path(str(rel)).with_suffix("").parts)
+        if name.endswith(".__init__"):
+            name = name[:-len(".__init__")]
+        if name in modules:
+            out.append(name)
+    return out
+
+
+def _only_argument(argv: list) -> list:
+    """Пути после `--only …` — заменить git-изменения явным списком.
+
+    Нужно в работе: в рабочей копии копится несколько тем сразу, и `--changed`
+    честно видит их все — то есть после каждой мелкой правки берёт почти весь
+    набор. С `--only` проверяется именно то, что правил сейчас.
+    """
+    if "--only" not in argv:
+        return []
+    rest = argv[argv.index("--only") + 1:]
+    return [a for a in rest if not a.startswith("--")]
+
+
+def _changed_files(explicit: list | None = None) -> set:
     """Изменённые, новые и удалённые файлы из git (относительно корня проекта)."""
+    if explicit:
+        return {p.strip().strip('"').replace("\\", "/") for p in explicit if p.strip()}
     changed = set()
     commands = [
         ["git", "status", "--porcelain"],
@@ -133,9 +215,9 @@ def _changed_files() -> set:
     return changed
 
 
-def _tests_for_changes(modules: dict) -> tuple:
+def _tests_for_changes(modules: dict, explicit: list | None = None) -> tuple:
     """(тесты без учёта фильтра, пояснение). Пустой список — тестов правка не задевает."""
-    changed = _changed_files()
+    changed = _changed_files(explicit)
     if not changed:
         return [], "В рабочей копии нет изменений — гонять нечего."
 
@@ -152,46 +234,82 @@ def _tests_for_changes(modules: dict) -> tuple:
         if name in modules:
             touched.add(name)
 
-    # Один шаг: сам модуль и его прямые потребители. Глубже не идём — цепочка
-    # через main/db добирает почти весь набор и экономия исчезает.
     graph = _dependents_graph(modules)
-    affected = set(touched)
-    for name in touched:
-        affected |= graph.get(name, set())
-
     known = set(modules)
+    tests_all = sorted(TESTS_DIR.glob("test_*.py"))
 
-    def _tests_touching(surface: set) -> list:
+    # Сами изменённые модули — плюс только те потребители, что не «узлы». Узел
+    # (db, main, battle — их тянут больше четверти тестов) ничего не уточняет:
+    # через него в выборку уезжает почти весь набор, а связи с правкой нет.
+    own_names = {}
+    for name, path in modules.items():
+        own_names[name] = _top_names(path)
+    hub_limit = max(6, int(len(tests_all) * 0.25))
+    test_imports = {p: _imported_modules(p, known) for p in tests_all}
+    importers_count = {}
+    for name in modules:
+        importers_count[name] = sum(1 for deps in test_imports.values() if name in deps)
+    hubs = {name for name, n in importers_count.items() if n > hub_limit}
+
+    # Имя, определённое ровно в одном модуле, — верный след: тест, который его
+    # упоминает, этот модуль и проверяет (даже если дёргает его через main).
+    name_owner = {}
+    for name, names in own_names.items():
+        for token in names:
+            name_owner.setdefault(token, []).append(name)
+    tokens_of = {p: _mentioned_names(p) for p in tests_all}
+
+    def _tests_touching(surface: set, by_name: bool = False) -> list:
         found = []
-        for path in sorted(TESTS_DIR.glob("test_*.py")):
-            if path.name in direct_tests or _imported_modules(path, known) & surface:
+        for path in tests_all:
+            if path.name in direct_tests or test_imports[path] & surface:
                 found.append(path)
+                continue
+            if not by_name:
+                continue
+            for token in tokens_of[path]:
+                owners = name_owner.get(token)
+                if owners and len(owners) == 1 and owners[0] in surface:
+                    found.append(path)
+                    break
         return found
 
-    selected = _tests_touching(affected)
+    # Ступень 1: тесты, которые импортируют изменённый модуль или называют его
+    # функции и данные. Это точный след правки и обычно десяток тестов.
+    selected = _tests_touching(set(touched), by_name=True)
     widened = False
     if not selected and touched:
-        # Тесты не трогают модуль напрямую — например, экран, до которого доходят
-        # только через диспетчер. Тогда идём по всей цепочке импортов: лучше
-        # прогнать больше, чем отчитаться «чисто» на пустой выборке.
+        # Ступень 2: через прямых потребителей, но только не «узлы»: узел (db,
+        # main, battle) тянет больше четверти набора, и через него в выборку
+        # уезжает почти всё — именно так отбор раздувался до полного набора.
         widened = True
-        # Обходим не только изменённый модуль, а всё, что уже задето: иначе его
-        # прямые потребители остались бы в множестве, но никогда не раскрылись.
-        queue = list(affected)
-        seen = set(affected)
-        while queue:
-            name = queue.pop()
-            for dependent in graph.get(name, ()):
-                if dependent not in seen:
-                    seen.add(dependent)
-                    affected.add(dependent)
-                    queue.append(dependent)
-        selected = _tests_touching(affected)
+        affected = set(touched)
+        for name in touched:
+            affected |= {d for d in graph.get(name, set()) if d not in hubs}
+        selected = _tests_touching(affected, by_name=True)
+        # Ступень 3: совсем по всей цепочке — лучше прогнать больше, чем
+        # отчитаться «чисто» на пустой выборке.
+        if not selected:
+            queue = list(affected)
+            seen = set(affected)
+            while queue:
+                name = queue.pop()
+                for dependent in graph.get(name, ()):
+                    if dependent not in seen:
+                        seen.add(dependent)
+                        affected.add(dependent)
+                        queue.append(dependent)
+            selected = _tests_touching(affected, by_name=True)
+        affected = affected
 
     if touched:
-        note = "Правки: {}; задето модулей: {}{}.".format(
-            ", ".join(sorted(touched)), len(affected),
-            " (расширено по цепочке импортов)" if widened else "")
+        note = "Правки: {}; тестов по следу правки: {}{}.".format(
+            ", ".join(sorted(touched)), len(selected),
+            " (точного следа не нашлось — расширено по потребителям)" if widened else "")
+    elif explicit and direct_tests:
+        note = "Изменены только тесты из списка — гоняю их."
+    elif explicit:
+        note = "В списке --only нет модулей проекта — тестов по следу не нашлось."
     else:
         note = "Изменены только тесты и вспомогательные файлы."
     return selected, note
@@ -207,14 +325,67 @@ def _discover(filter_text: str) -> list:
 
 # ---------- прогон ----------
 
-def _run_one(path: Path) -> tuple:
-    """(успех, вывод, секунды). Таймаут и падение интерпретатора — тоже провал."""
-    started = time.perf_counter()
+LIVE_DB = ROOT / "data" / "game.db"
+
+
+def _isolated_db() -> tuple:
+    """Свежая копия живой базы на один тест: (каталог, путь).
+
+    Больше семидесяти тестов не подменяют ``db.DB_PATH`` и до сих пор работали
+    в живой ``data/game.db``. Из-за этого они писали в общую базу и иногда падали
+    друг из-за друга (и из-за запущенного бота с его свиперами) — на одном и том
+    же коде прогон давал то 176/176, то 175/176 у разных, несвязанных тестов.
+
+    Даём каждому тесту его копию. Копируем не файлом, а через backup API sqlite:
+    обычный copy может не забрать данные, ещё лежащие в WAL-журнале.
+    """
+    tmpdir = tempfile.mkdtemp(prefix=DB_DIR_PREFIX)
+    path = Path(tmpdir) / "game.db"
+    if LIVE_DB.exists():
+        src = sqlite3.connect(str(LIVE_DB))
+        dst = sqlite3.connect(str(path))
+        try:
+            src.backup(dst)
+        finally:
+            src.close()
+            dst.close()
+    # Если живой базы нет — тест стартует с чистого листа и создаёт схему сам.
+    return tmpdir, str(path)
+
+
+# Если прогон убьют извне (Ctrl+C, закрытая консоль), `finally` не успеет убрать
+# каталог теста, и копии базы (по ~1 МБ) копятся во временной папке.
+DB_DIR_PREFIX = "rpg_test_db_"
+STALE_DB_AGE = 2 * 60 * 60  # секунды: моложе — ещё чей-то живой прогон
+
+
+def _sweep_stale_dbs() -> None:
+    """Убирает копии баз, оставшиеся от убитых прогонов."""
+    now = time.time()
+    for entry in Path(tempfile.gettempdir()).glob(DB_DIR_PREFIX + "*"):
+        try:
+            if now - entry.stat().st_mtime < STALE_DB_AGE:
+                continue
+            shutil.rmtree(entry, ignore_errors=True)
+        except OSError:
+            pass
+
+
+# Аварийное завершение процесса Windows (в десятичном виде): 0xC0000005 —
+# нарушение доступа, 0xC0000409 — переполнение буфера, 0xC00000FD — стек.
+EXIT_CRASH_CODES = {3221225477, 3221226505, 3221225725}
+
+
+def _attempt(path: Path, env: dict) -> tuple:
+    """(успех, вывод, код_аварии). Код аварии — только для срыва, не для провала."""
     try:
         proc = subprocess.run(
-            [sys.executable, "-X", "utf8", str(path)],
+            # -u: без буферизации. Если процесс сорвётся на выходе, его печать уже
+            # ушла в вывод, и видно, прошли ли проверки. С буфером она теряется,
+            # и падение выглядит как «тест молча не сделал ничего».
+            [sys.executable, "-u", "-X", "utf8", str(path)],
             cwd=str(ROOT),
-            env=os.environ,
+            env=env,
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -222,32 +393,77 @@ def _run_one(path: Path) -> tuple:
             timeout=PER_TEST_TIMEOUT,
         )
     except subprocess.TimeoutExpired:
-        return False, "ПРОВАЛ: тест не уложился в {} с".format(PER_TEST_TIMEOUT), \
-            time.perf_counter() - started
-    elapsed = time.perf_counter() - started
+        return False, "ПРОВАЛ: тест не уложился в {} с".format(PER_TEST_TIMEOUT), None
     output = (proc.stdout or "") + (proc.stderr or "")
-    return proc.returncode == 0, output, elapsed
+    if proc.returncode == 0:
+        return True, output, None
+    crash = proc.returncode if proc.returncode in EXIT_CRASH_CODES else None
+    if crash:
+        output += ("\nКОД ВОЗВРАТА: {} (аварийное завершение процесса)"
+                   .format(proc.returncode))
+    return False, output, crash
+
+
+def _run_one(path: Path) -> tuple:
+    """(успех, вывод, секунды). Таймаут и аварийное завершение — тоже провал."""
+    started = time.perf_counter()
+    tmpdir, db_path = _isolated_db()
+    env = dict(os.environ)
+    # db.py читает эту переменную при импорте: тесты со своей БД её перебьют
+    # своим db.DB_PATH, остальные честно работают в изолированной копии.
+    env["RPG_DB_PATH"] = db_path
+    try:
+        ok, output, crash = _attempt(path, env)
+        if ok:
+            # Успех: вывод теста не показываем — в отчёт идёт только заметка
+            # о повторе (если он был).
+            return True, "", time.perf_counter() - started
+        if crash:
+            # На Windows интерпретатор иногда срывается уже на СВОЁМ закрытии:
+            # aiosqlite держит рабочий поток, пока Python гасит процесс. Тест при
+            # этом все проверки проходит, но выходит с 0xC0000005 — и в полном
+            # прогоне это каждый раз другой, случайный тест. Отделяем аварию
+            # от провала вторым заходом: настоящий краш упадёт и во второй раз.
+            ok2, output2, _crash2 = _attempt(path, env)
+            if ok2:
+                return True, "⚑ срыв при закрытии процесса (код {}), повтор прошёл".format(crash), \
+                    time.perf_counter() - started
+            ok, output = ok2, output2
+        return ok, output, time.perf_counter() - started
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
 
 
 def main() -> int:
     _force_utf8_environment()
     raw_args = sys.argv[1:]
-    only_changed = "--changed" in raw_args
-    filter_text = " ".join(a for a in raw_args if not a.startswith("--")).strip()
+    only_changed = "--changed" in raw_args or "--only" in raw_args
+    explicit = _only_argument(raw_args)
+    # --list: показать выборку и выйти — чтобы «--changed» не превращался в гадание.
+    list_only = "--list" in raw_args
+    # Фильтр по имени теста — слова без флагов, кроме путей из --only.
+    explicit_set = set(explicit)
+    filter_text = " ".join(a for a in raw_args
+                           if not a.startswith("--") and a not in explicit_set).strip()
 
     if only_changed:
         modules = _project_modules()
-        tests, note = _tests_for_changes(modules)
+        tests, note = _tests_for_changes(modules, explicit)
         print(note)
         if not tests:
             if "нет изменений" in note:
+                return 0
+            if explicit and not modules_touched(explicit):
+                print("В списке --only нет модулей проекта — проверять нечего "
+                      "(служебные файлы и документация тестов не требуют).")
                 return 0
             print("Затронутых тестов нет. Полный набор: python scripts/run_all_tests.py")
             return 0
         # Задето больше половины набора — выборочный режим уже не экономит время,
         # и честнее прогнать всё, чем показывать «зелёно» на урезанной выборке.
+        # С явным списком (`--only`) порога нет: его просят именно чтобы сузить.
         total_tests = len(_discover(""))
-        if len(tests) > total_tests * 0.6:
+        if not explicit and len(tests) > total_tests * 0.6:
             print("Задето {} из {} — гоняю весь набор.".format(len(tests), total_tests))
             tests = _discover("")
         if filter_text:
@@ -255,13 +471,18 @@ def main() -> int:
             tests = [t for t in tests if needle in t.stem.lower()]
             if not tests:
                 print("Под фильтр «{}» из задетых тестов ничего не нашлось.".format(filter_text))
-                return 0
+        if list_only:
+            for t in tests:
+                print("   " + t.name)
+            print("Всего: {} тестов (--list: не гоняю).".format(len(tests)))
+            return 0
     else:
         tests = _discover(filter_text)
         if not tests:
             print("Тесты не найдены — проверь фильтр:", filter_text)
             return 1
 
+    _sweep_stale_dbs()
     mode = "затронутые правкой" if only_changed else "все"
     print("Прогон тестов ({}): {} шт.".format(mode, len(tests)))
     failed = []
@@ -269,7 +490,10 @@ def main() -> int:
     for path in tests:
         ok, output, elapsed = _run_one(path)
         if ok:
-            print("[OK]   {:<48} {:5.1f} с".format(path.name, elapsed))
+            # У прошедшего со второго захода в output лежит пометка о срыве —
+            # показываем её, чтобы «⚑» не прятался за обычным OK.
+            note = "  " + output.strip() if output.strip() else ""
+            print("[OK]   {:<48} {:5.1f} с{}".format(path.name, elapsed, note))
             continue
         print("[FAIL] {:<48} {:5.1f} с".format(path.name, elapsed))
         failed.append((path, output))

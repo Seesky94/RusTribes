@@ -110,3 +110,66 @@ async def send_profile(message, player):
         lines.append("📜 Свитки: нет")
     lines.append("──────────────────────")
     await message.answer("\n".join(lines), keyboard=kb_main())
+
+
+# Игровой ник: имя игрока, отдельно от названия городища. Городов на карте
+# много и названия у них повторяются, а ник — это подпись в боях, братчине,
+# дипломатии и рейтинге, поэтому он один на всех.
+NICK_MIN, NICK_MAX = 2, 20
+
+
+def clean_nick(raw: str) -> str:
+    """Ник из свободного текста: без лишних пробелов по краям и внутри."""
+    return " ".join((raw or "").split())
+
+
+def nick_problem(name: str) -> str | None:
+    """Что не так с ником, или None, если он годится."""
+    if len(name) < NICK_MIN:
+        return "Имя коротковато: нужно от {} до {} знаков.".format(NICK_MIN, NICK_MAX)
+    if len(name) > NICK_MAX:
+        return "Имя длинновато: уложись в {} знаков.".format(NICK_MAX)
+    if not any(ch.isalpha() for ch in name):
+        return "В имени нужна хотя бы одна буква — одним цифрам дружина не поверит."
+    return None
+
+
+async def prompt_nick(message, player) -> None:
+    """Спросить ник и ждать ввода (как переименование города)."""
+    from screens.clan import begin_input
+    from screens.common import kb_settings
+    await begin_input(
+        message, player, "nick",
+        "👤 Как тебя звать? Напиши имя ({}–{} знаков) — им подписаны твои рати, "
+        "братчина и место в рейтинге.".format(NICK_MIN, NICK_MAX),
+        kb_settings())
+
+
+async def try_set_nick(message, player, raw: str) -> None:
+    """Сменить ник игрока: «ник <имя>» или ответ на запрос «Как тебя звать?».
+
+    Отказ оставляет экран ввода открытым: игрок может сразу написать другое
+    имя, а не искать команду заново.
+    """
+    vk_id = int(player["vk_id"])
+    name = clean_nick(raw)
+    current = clean_nick(player.get("name") or "")
+    problem = nick_problem(name)
+    if problem:
+        await message.answer(problem)
+        await prompt_nick(message, player)
+        return
+    if name == current:
+        # Ничего не меняем (но другой регистр — это другая запись имени).
+        await db.set_menu(vk_id, "main")
+        await message.answer("👤 Ты и так «{}».".format(current), keyboard=kb_main())
+        return
+    if await db.name_taken(name, vk_id):
+        await message.answer(
+            "Имя «{}» уже занято другим игроком — выбери другое.".format(name))
+        await prompt_nick(message, player)
+        return
+    await db.set_player_name(vk_id, name)
+    await db.set_menu(vk_id, "main")
+    await message.answer("👤 Теперь тебя звать «{}».".format(name))
+    await send_profile(message, _as_dict(await db.get_player(vk_id)))

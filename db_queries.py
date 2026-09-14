@@ -414,6 +414,27 @@ async def set_city_name(vk_id: int, name: str) -> None:
         await db.commit()
 
 
+async def set_player_name(vk_id: int, name: str) -> None:
+    """Игровой ник (players.name) — отдельно от названия городища."""
+    async with aiosqlite.connect(_path()) as db:
+        await db.execute("UPDATE players SET name = ? WHERE vk_id = ?", (name, vk_id))
+        await db.commit()
+
+
+async def name_taken(name: str, exclude_vk: int = 0) -> bool:
+    """Занят ли ник другим игроком. Сравниваем в Python: SQLite не умеет
+    lower() для кириллицы, а на «волк» и «Волк» это один и тот же игрок."""
+    clean = " ".join((name or "").split()).casefold()
+    if not clean:
+        return False
+    async with aiosqlite.connect(_path()) as db:
+        cur = await db.execute("SELECT name FROM players WHERE vk_id != ?", (int(exclude_vk),))
+        for row in await cur.fetchall():
+            if " ".join((row[0] or "").split()).casefold() == clean:
+                return True
+    return False
+
+
 async def set_menu(vk_id: int, menu: str) -> None:
     async with aiosqlite.connect(_path()) as db:
         await db.execute("UPDATE players SET menu = ? WHERE vk_id = ?", (menu, vk_id))
