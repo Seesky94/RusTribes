@@ -21,7 +21,10 @@ RES_TITLES_RU = {"gold": "золото", "wood": "дерево", "grain": "ед�
 # Экспедиции (курганы) идут отдельной таблицей и в дозор не попадают.
 VISIBLE_KINDS = {"attack", "rob", "slaves", "siege", "reinforce", "sortie",
                  "relief", "intercept", "estate_capture", "estate_garrison",
-                 "camp_destroy", "return"}
+                 "camp_destroy", "return",
+                 # Рать, идущая к точке ратного сбора: её тоже видно в «Походах»
+                 # и можно перехватить, как любую чужую рать в поле.
+                 "rally"}
 
 
 def location_of(x: int, y: int) -> tuple:

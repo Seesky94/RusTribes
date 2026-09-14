@@ -12,7 +12,8 @@ import db
 from runtime import log
 from game import tick
 from game.units import UNIT_BY_CODE
-from game.messaging import notify, notify_battle, notify_clan_members, _short_report
+from game.messaging import (notify, notify_battle, notify_clan_members,
+                            notify_rally_participants, _short_report)
 from screens.common import RES_TITLES, RES_ORDER
 
 
@@ -633,6 +634,72 @@ async def resolve_march(march):
         await notify(target["vk_id"], "🔥 Вокруг городища «{}» сомкнулось осадное кольцо.".format(city_label))
 
 
+async def _rally_march_home(march, text: str) -> None:
+    """Рать сбора не попала в дружину: идёт домой обратным маршем."""
+    await _schedule_returns([(march["vk_id"], march["army"])], march["x"], march["y"])
+    await notify(march["vk_id"], text)
+
+
+async def handle_rally_arrival(march) -> None:
+    """Рать дошла до точки сбора: входит в дружину или идёт домой.
+
+    Оба сбора собираются настоящими маршами (kind="rally", target_kind
+    различает точку: 'rally' — город, 'arch_rally' — Архикурган), поэтому
+    всякий, кто шёл к точке, приходит сюда. Если сбора уже нет — выступил
+    или отменён, — рать идёт домой: биться в одиночку она не станет.
+    """
+    clan_id = int(march.get("target_id") or 0)
+    if (march.get("target_kind") or "rally") == "arch_rally":
+        await _handle_arch_rally_arrival(march, clan_id)
+        return
+    rally = await db.get_rally(clan_id) if clan_id else None
+    same_point = bool(rally) and (int(rally["x"]), int(rally["y"])) == (int(march["x"]), int(march["y"]))
+    if not same_point:
+        # Сбор уже выступил (или отменён): рать идёт домой обратным маршем,
+        # а не появляется в городе мгновенно.
+        await _rally_march_home(
+            march, "🏳 Ратный сбор у ({},{}) уже выступил — твоя рать повернула домой.".format(
+                march["x"], march["y"]))
+        return
+    if not await db.join_rally(clan_id, march["vk_id"], march["army"]):
+        await _rally_march_home(march, "⚔ Ты уже в этом сборе — рать повернула домой.")
+        return
+    # Витязи, ушедшие с этой ратью, дальше дерутся со сбором.
+    march_ref = "march:{}".format(march.get("id")) if march.get("id") else None
+    if march_ref:
+        codes = await db.release_heroes_by_ref(march["vk_id"], march_ref)
+        if codes:
+            await db.bind_heroes(march["vk_id"], "rally:{}".format(clan_id), codes)
+    fresh = await db.get_rally(clan_id) or {}
+    total = sum(sum(c["army"].values()) for c in fresh.get("contributions", []))
+    player = await db.get_player(march["vk_id"])
+    await notify_rally_participants(clan_id, "⚔ {} прибыл в ратный сбор: {} воинов.\nВсего в дружине: {} воинов.".format(
+        player["name"] if player else "Кто-то", sum(march["army"].values()), total))
+
+
+async def _handle_arch_rally_arrival(march, clan_id: int) -> None:
+    """Рать дошла до Архикургана: входит в дружину или идёт домой.
+
+    Сбор против орды — PvE, витязей в него не берут (их никто не привязывает),
+    а бьёт дружина по срокам сбора (см. `_resolve_arch_rally`).
+    """
+    rally = await db.get_arch_rally(clan_id) if clan_id else None
+    if not rally:
+        await _rally_march_home(
+            march, "🏳 Сбор на Архикурган (100;100) уже выступил — твоя рать повернула домой.")
+        return
+    if not await db.join_arch_rally(clan_id, march["vk_id"], march["army"]):
+        await _rally_march_home(march, "⚔ Ты уже в этом сборе — рать повернула домой.")
+        return
+    fresh = await db.get_arch_rally(clan_id) or {}
+    total = sum(sum(c["army"].values()) for c in fresh.get("contributions", []))
+    player = await db.get_player(march["vk_id"])
+    await notify_rally_participants(clan_id, "💀 {} подошёл к Архикургану: {} воинов.\nВсего в дружине: {} воинов.".format(
+        player["name"] if player else "Кто-то", sum(march["army"].values()), total),
+        target_kind="arch_rally")
+
+
+
 async def resolve_rally(rally):
     """Дружина дошла до точки: бьёт по городу там или возвращается."""
     from game.battle import split_army, resolve_pvp, format_for_attacker, format_for_defender
@@ -660,7 +727,7 @@ async def resolve_rally(rally):
                                         rally["x"], rally["y"])
                 await notify_clan_members(rally["clan_id"], "🤝 Пока дружина шла, с «{}» заключён мир: братчина теперь своя или союзная. Сбор распущен, войско возвращается.".format(target["city_name"]))
                 return
-    combat, _ = split_army(combined)
+    combat, support = split_army(combined)
     if not combat:
         await _schedule_returns([(c["vk"], c["army"]) for c in rally["contributions"]],
                                 rally["x"], rally["y"])
@@ -706,7 +773,7 @@ async def resolve_rally(rally):
         atk_hero_codes[int(c["vk"])] = [h["code"] for h in heroes]
     def_hero_kw = await _hero_kwargs(target["vk_id"], None, defender, "def")
     report = resolve_pvp(
-        combat, {}, defender,
+        combat, support, defender,
         tlevels.get("chastokol", {}).get("level", 0),
         atk_learned=learned,
         def_resources={k: tgt_dict[k] for k in RES_ORDER if k in tgt_dict},

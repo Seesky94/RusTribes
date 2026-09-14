@@ -30,3 +30,15 @@ def test_route_aliases_are_present():
     commands = Path("screens/commands.py").read_text(encoding="utf-8")
     assert "⏳ текущие дела" in router
     assert '"🏞 владения"' in commands
+
+
+def main():
+    """Раннер запускает файл целиком — без этого блока проверки молчали."""
+    checks = [name for name in sorted(globals()) if name.startswith("test_")]
+    for name in checks:
+        globals()[name]()
+        print("  ✓ {}".format(name))
+    print("\nРЕГРЕССИИ ПРОЙДЕНЫ: {} проверок".format(len(checks)))
+
+
+main()

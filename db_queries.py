@@ -2953,8 +2953,11 @@ async def finish_spy_missions_due(now: int) -> list:
 
 
 async def create_rally(clan_id: int, initiator_vk_id: int, x: int, y: int,
-                       arrive_at: int, army: dict) -> None:
-    contribs = [{"vk": initiator_vk_id, "army": army}]
+                       arrive_at: int, army: dict | None = None) -> None:
+    # army — вклад того, кто объявил сбор. В новом порядке рати идут к точке
+    # маршем и вклад появляется по прибытии (handle_rally_arrival), поэтому
+    # сбор создаётся пустым. Старый параметр остался для тестов и прямых вызовов.
+    contribs = [{"vk": initiator_vk_id, "army": dict(army)}] if army else []
     async with aiosqlite.connect(_path()) as db:
         await db.execute(
             "INSERT INTO rallies (clan_id, x, y, initiator_vk_id, arrive_at, contributions_json)"
@@ -3001,6 +3004,85 @@ async def get_rally(clan_id: int):
         return row
 
 
+async def get_rally_marches(clan_id: int, target_kind: str = "rally") -> list:
+    """Рать, что ещё идёт к точке сбора: [{id, vk_id, x, y, army, ready_at}].
+
+    Сбор ссылается на свои марши через target_kind, target_id=clan_id, поэтому
+    чужие походы сюда не попадают. target_kind различает ратный сбор на город
+    ('rally') и сбор против Архикургана ('arch_rally'): у братчины могут быть
+    оба сразу, и рати одного сбора не должны считаться в другом.
+    """
+    out = []
+    async with aiosqlite.connect(_path()) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "SELECT id, vk_id, x, y, army_json, ready_at FROM marches"
+            " WHERE kind = 'rally' AND target_kind = ? AND target_id = ? ORDER BY ready_at",
+            (target_kind, int(clan_id)),
+        )
+        for r in await cur.fetchall():
+            out.append({"id": r["id"], "vk_id": r["vk_id"],
+                        "x": r["x"], "y": r["y"],
+                        "army": json.loads(r["army_json"]), "ready_at": r["ready_at"]})
+    return out
+
+
+# Таблицы сборов: имя таблицы в SQL подставляется только из этого словаря,
+# а не из внешних данных.
+_RALLY_TABLES = {"rally": "rallies", "arch_rally": "arch_rallies"}
+
+
+async def _bump_arrive_at(table: str, clan_id: int, when: int, only_extend: bool) -> int | None:
+    """Двигает срок выступления сбора в таблице table.
+
+    only_extend — только вперёд (ждём опоздавших). Возвращает новый срок или
+    None, если сбора уже нет.
+    """
+    name = _RALLY_TABLES[table]
+    async with aiosqlite.connect(_path()) as db:
+        if only_extend:
+            await db.execute(
+                "UPDATE {} SET arrive_at = MAX(arrive_at, ?) WHERE clan_id = ?".format(name),
+                (int(when), int(clan_id)),
+            )
+        else:
+            await db.execute(
+                "UPDATE {} SET arrive_at = ? WHERE clan_id = ?".format(name),
+                (int(when), int(clan_id)),
+            )
+        await db.commit()
+        cur = await db.execute(
+            "SELECT arrive_at FROM {} WHERE clan_id = ?".format(name), (int(clan_id),))
+        row = await cur.fetchone()
+        return int(row[0]) if row else None
+
+
+async def set_rally_arrive_at(clan_id: int, when: int, only_extend: bool = False) -> int | None:
+    """Срок выступления ратного сбора на город."""
+    return await _bump_arrive_at("rally", clan_id, when, only_extend)
+
+
+async def set_arch_rally_arrive_at(clan_id: int, when: int, only_extend: bool = False) -> int | None:
+    """Срок выступления сбора против Архикургана."""
+    return await _bump_arrive_at("arch_rally", clan_id, when, only_extend)
+
+
+async def take_rally_marches(clan_id: int, target_kind: str = "rally") -> list:
+    """Снимает марши сбора с очереди и отдаёт их рати (для возврата домой)."""
+    out = []
+    async with aiosqlite.connect(_path()) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "DELETE FROM marches WHERE kind = 'rally' AND target_kind = ? AND target_id = ?"
+            " RETURNING id, vk_id, army_json",
+            (target_kind, int(clan_id)),
+        )
+        for r in await cur.fetchall():
+            out.append({"id": r["id"], "vk_id": r["vk_id"], "army": json.loads(r["army_json"])})
+        await db.commit()
+    return out
+
+
 async def pop_due_rallies(now: int) -> list:
     """Забирает созревшие ратные сборы атомарно (DELETE…RETURNING)."""
     out = []
@@ -3034,8 +3116,12 @@ async def cancel_rally_refund(clan_id: int) -> bool:
     return True
 
 
-async def create_arch_rally(clan_id: int, initiator_vk_id: int, arrive_at: int, army: dict) -> None:
-    contribs = [{"vk": initiator_vk_id, "army": army}]
+async def create_arch_rally(clan_id: int, initiator_vk_id: int, arrive_at: int,
+                            army: dict | None = None) -> None:
+    # army — вклад того, кто объявил сбор. Рати идут к орде маршем (как и в
+    # ратном сборе на город) и входят в дружину по прибытии, поэтому сбор
+    # создаётся пустым. Старый параметр остался для тестов и прямых вызовов.
+    contribs = [{"vk": initiator_vk_id, "army": dict(army)}] if army else []
     async with aiosqlite.connect(_path()) as db:
         await db.execute(
             "INSERT INTO arch_rallies (clan_id, initiator_vk_id, arrive_at, contributions_json)"

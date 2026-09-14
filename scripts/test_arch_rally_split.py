@@ -103,8 +103,12 @@ async def _rally_damage_split() -> None:
 
     await send(va, "сбор архикурган")
     await send(vb, "сбор в бой")
+    # Рати идут к орде маршем и входят в дружину только по прибытии.
+    from game.sweepers import _process_march
+    for march in await db.finish_marches_due(int(time.time()) + 10 ** 9):
+        await _process_march(march)
     r = await db.get_arch_rally(clan["id"])
-    assert len(r["contributions"]) == 2
+    assert len(r["contributions"]) == 2, r["contributions"]
     async with aiosqlite.connect(db.DB_PATH) as d:
         await d.execute("UPDATE arch_rallies SET arrive_at=? WHERE clan_id=?",
                         (int(time.time()) - 1, clan["id"]))
