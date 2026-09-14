@@ -4,6 +4,7 @@ import time
 
 import db
 from game import tick
+from game.balance import COMBAT_SLOTS
 from game.buildings import train_bonus
 from game.units import UNIT_BY_CODE, UNITS, unit_cost, speed_display
 from screens.common import (
@@ -91,23 +92,91 @@ async def garrison_place(player, x, y) -> str:
     return "покинутое место (там уже нет ни города, ни владения)"
 
 
+def home_composition(army: dict, combat: bool = True) -> str:
+    """Состав войска в порядке родов — как в «Найме», только ненулевые."""
+    codes = [u.code for u in UNITS if (u.code in COMBAT_SLOTS) == combat]
+    return ", ".join("{} ×{}".format(UNIT_BY_CODE[c].title, army[c])
+                     for c in codes if army.get(c))
+
+
+async def help_lines(player) -> list:
+    """Подмога у города: чужие гарнизоны — стоящие и идущие.
+
+    Оборону города держат вместе с чужими гарнизонами (`resolve_march`
+    собирает обороняющиеся контингенты из `garrisons`), поэтому игроку важно
+    видеть не только своё войско: без этих строк присланная подмога для него
+    не видна, как раньше не видна была своя отправленная (см. «Гарнизоны»).
+    """
+    x, y = player.get("map_x"), player.get("map_y")
+    if x is None or y is None:
+        return []
+    me = int(player["vk_id"])
+
+    def fold(bucket: dict, owner: int, army: dict) -> None:
+        if owner == me or not army:
+            return
+        army_map = bucket.setdefault(owner, {})
+        for code, count in army.items():
+            if count:
+                army_map[code] = army_map.get(code, 0) + count
+
+    standing, coming, coming_eta = {}, {}, {}
+    for g in await db.get_garrisons_at(int(x), int(y)):
+        fold(standing, int(g.get("owner_vk_id") or 0), g.get("army") or {})
+    now = int(time.time())
+    for march in await db.get_all_marches():
+        if march.get("kind") != "reinforce":
+            continue
+        if (int(march["x"]), int(march["y"])) != (int(x), int(y)):
+            continue
+        owner = int(march["vk_id"])
+        fold(coming, owner, march.get("army") or {})
+        eta = int(march.get("ready_at") or 0)
+        if eta and (owner not in coming_eta or eta < coming_eta[owner]):
+            coming_eta[owner] = eta
+
+    lines = []
+    for owner, army in sorted(standing.items()):
+        who = await db.get_player(owner)
+        lines.append("🛡 Подмога от «{}»: {}".format(
+            who["name"] if who else "Кто-то", fmt_army(army) or "—"))
+    for owner, army in sorted(coming.items()):
+        who = await db.get_player(owner)
+        eta = coming_eta.get(owner) or 0
+        lines.append("🛡 Идёт подмога от «{}»: {} — через {}".format(
+            who["name"] if who else "Кто-то", fmt_army(army) or "—",
+            fmt_duration(max(0, eta - now)) if eta else "неизвестно"))
+    return lines
+
+
 async def send_army_menu(message, player):
     """Раздел «Армия»: краткая сводка и подменю — Найм, Гарнизоны, Витязи."""
     army = await db.get_army(player["vk_id"])
-    levels = await db.get_levels(player["vk_id"])
-    learned = await db.get_sciences(player["vk_id"])
-    from game.estates import attack_measure
-    from game.raids import defense_power
+    from game.raids import city_attack, city_defense
     total = sum(army.values())
     # Атака и оборона — в одной боевой мере (урон + живучесть боевых родов),
     # чтобы числа были сравнимы и не выглядели как перекос защиты.
+    # Оба числа — тем же расчётом, что и бой: удар — с науками, реликвиями,
+    # знаменем, волхвами, витязями и жрецами (`city_attack`), оборона — ещё и
+    # со стенами и чужой подмогой (`city_defense`). Раньше здесь стояло голое
+    # войско без снаряжения, и оба числа расходились с настоящим боем.
+    attack = await city_attack(player["vk_id"])
+    city = await city_defense(player["vk_id"], player.get("map_x"), player.get("map_y"))
+    defense_note = " (с подмогой)" if city["help_warriors"] else ""
     lines = [
         "⚔ Армия — {}".format(city_of(player)),
-        "⚔ Сила атаки: {} | 🛡 Оборона: {} | 👥 Воинов дома: {}".format(
-            attack_measure(army, learned),
-            round(defense_power(army, levels.get("chastokol", {}).get("level", 0), learned=learned)),
-            total),
+        "⚔ Сила атаки: {} | 🛡 Оборона: {}{} | 👥 Воинов дома: {}".format(
+            attack["power"], city["power"], defense_note, total),
     ]
+    # Кто именно стоит в городе: без этого видна лишь сумма, и игрок не понимает,
+    # что у него в строю, а что в обозе.
+    lines.append("🏠 В городе: {}".format(
+        home_composition(army) or "боевого войска нет"))
+    support = home_composition(army, combat=False)
+    if support:
+        lines.append("🎒 Обоз и тыл: {}".format(support))
+    # И чужая подмога — она тоже держит оборону, но в своём войске не числится.
+    lines.extend(await help_lines(player))
     # Что уже вне города — походы, экспедиции, гарнизоны, осады, караваны.
     # Иначе игрок видит цифры дома и не понимает, почему часть войска
     # «пропала» (например, рать, оставленная гарнизоном).

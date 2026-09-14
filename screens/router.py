@@ -974,6 +974,14 @@ async def route_message(message):
         except (ValueError, IndexError):
             await message.answer("Формат: «вернуть гарнизон X Y».")
         return
+    # Та же отзывка, но по-дружески: на карточке союзного города кнопка
+    # подписана «моя подмога», потому что там рать и стоит подмогой.
+    if command.startswith("🏠 вернуть мою подмогу ") or command.startswith("вернуть мою подмогу "):
+        try:
+            await handle_estate_garrison_return(message, player, int(parts[-2]), int(parts[-1]))
+        except (ValueError, IndexError):
+            await message.answer("Формат: «вернуть мою подмогу X Y».")
+        return
     if command.startswith("📜 свиток ") or command.startswith("свиток "):
         from game.scrolls import SCROLLS
         try:

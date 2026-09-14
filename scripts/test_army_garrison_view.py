@@ -127,9 +127,9 @@ async def main():
     m = Msg(va, "")
     await game_main.show_city_card(m, player, 22, 22)
     text = " ".join(m.answers)
-    assert "Твой гарнизон здесь: 40 воинов" in text, text
+    assert "🛡 Твой гарнизон здесь: Пехота ×40" in text, text
     labels = kb_labels(last_keyboard(m))
-    assert "🏠 Вернуть гарнизон 22 22" in labels, labels
+    assert "🏠 Вернуть мою подмогу 22 22" in labels, labels
     print("3. карточка города братчины: гарнизон виден и отзывается: OK")
 
     # 4. Нажатие кнопки возврата реально приводит рать домой.

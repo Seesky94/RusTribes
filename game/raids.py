@@ -66,6 +66,110 @@ def defense_power(army: dict, chastokol_level: int, artefact_defense: float = 1.
     return round(power * artefact_defense * banner_defense)
 
 
+async def city_attack(vk_id: int) -> dict:
+    """Сила удара войска игрока — тем же расчётом, что и бой.
+
+    Боевые рода дома (обоз, целители и жрецы в строй не встают), с науками,
+    реликвиями, знамёнами, Двором волхвов, витязями и молитвой жрецов — ровно
+    так собирает силу атакующего `resolve_pvp`. Экраны же показывали голую
+    боевую меру без снаряжения, и число не сходилось с настоящим ударом.
+    """
+    from game import heroes as hero_mod
+    from game.artefacts import artefact_bonuses
+    from game.banners import banner_effects
+    from game.battle import caster_bonus_for, split_army
+    from game.buildings import volkhvy_buffs
+    from game.estates import attack_measure
+
+    army = {s: c for s, c in (await db.get_army(vk_id)).items() if c > 0}
+    combat, support = split_army(army)
+    levels = await db.get_levels(vk_id)
+    learned = await db.get_sciences(vk_id)
+    arts = artefact_bonuses(await db.get_artefacts(vk_id))
+    banners = banner_effects(await db.get_banners(vk_id))
+    vol = volkhvy_buffs(levels.get("dvor_volkhvov", {}).get("level", 0))
+    heroes = [h for h in await db.get_heroes(vk_id)
+              if h["state"] == "home" and not h["dead"]
+              and not ((h.get("wounded_until") or 0) > 0)]
+    # Идут только те витязи, чей род реально есть в рати (как в походе).
+    going = set(hero_mod.heroes_for_army(heroes, army))
+    heroes = [h for h in heroes if h["code"] in going]
+
+    power = attack_measure(combat, learned, artefact_attack=arts["attack"],
+                           hero_mult=hero_mod.attack_mult(heroes))
+    power *= banners["attack"]
+    power *= 1 + caster_bonus_for(support.get("caster", 0),
+                                  hero_mod.caster_mult(heroes))
+    power *= (1 + vol["attack"]) * (1 + vol["health"])
+    return {"power": round(power), "warriors": sum(army.values()),
+            "combat": sum(combat.values()), "casters": support.get("caster", 0)}
+
+
+async def city_defense(vk_id: int, x: int, y: int) -> dict:
+    """Итоговая оборона города — тем же числом, каким меряется бой за него.
+
+    Своё войско плюс все стоящие у города гарнизоны (чужая подмога тоже
+    дерётся), с усилениями владельца: науки, кольчуги, знамя, Двор волхвов,
+    витязи дома и стены. Ровно так собирает оборону `resolve_march`; экраны
+    же показывали только своё войско и без снаряжения, поэтому «оборона» на
+    них была в разы меньше настоящей.
+    """
+    from game import heroes as hero_mod
+    from game.artefacts import artefact_bonuses
+    from game.banners import banner_effects
+    from game.battle import caster_bonus_for
+    from game.buildings import volkhvy_buffs
+
+    own = {s: c for s, c in (await db.get_army(vk_id)).items() if c > 0}
+    combined = dict(own)
+    help_armies = []
+    # Без координат (игрок ещё не выбрал место) гарнизонов у города нет:
+    # считаем только своё войско и не падаем на int(None).
+    garrisons = (await db.get_garrisons_at(int(x), int(y))
+                 if x is not None and y is not None else [])
+    for g in garrisons:
+        g_army = {s: c for s, c in (g.get("army") or {}).items() if c}
+        if not g_army:
+            continue
+        owner = int(g.get("owner_vk_id") or 0)
+        help_armies.append((owner, g_army))
+        for slot, count in g_army.items():
+            combined[slot] = combined.get(slot, 0) + count
+
+    levels = await db.get_levels(vk_id)
+    learned = await db.get_sciences(vk_id)
+    arts = artefact_bonuses(await db.get_artefacts(vk_id))
+    banners = banner_effects(await db.get_banners(vk_id))
+    vol = volkhvy_buffs(levels.get("dvor_volkhvov", {}).get("level", 0))
+    heroes = [h for h in await db.get_heroes(vk_id)
+              if h["state"] == "home" and not h["dead"]
+              and not ((h.get("wounded_until") or 0) > 0)]
+    hero_def = hero_mod.defense_mult(heroes)
+    hero_caster = hero_mod.caster_mult(heroes)
+
+    def _power(army: dict) -> int:
+        p = defense_power(army, levels.get("chastokol", {}).get("level", 0),
+                          artefact_defense=arts["defense"],
+                          detinets_level=levels.get("detinets", {}).get("level", 0),
+                          learned=learned, hero_mult=hero_def)
+        p *= banners["defense"]
+        p *= 1 + caster_bonus_for(army.get("caster", 0), hero_caster)
+        p = (p + vol["armor"] * max(0, sum(army.values()))) * (1 + vol["health"])
+        return round(p)
+
+    own_warriors = sum(own.values())
+    help_warriors = sum(sum(a.values()) for _, a in help_armies)
+    return {
+        "army": combined,
+        "warriors": sum(combined.values()),
+        "own_warriors": own_warriors,
+        "help_warriors": help_warriors,
+        "help_armies": help_armies,
+        "power": _power(combined),
+        "own_power": _power(own),
+    }
+
+
 def avg_attack(u) -> float:
     if u.attack is None:
         return 0

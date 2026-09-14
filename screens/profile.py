@@ -23,8 +23,13 @@ async def send_profile(message, player):
     learned = await db.get_sciences(player["vk_id"])
     rating = compute_rating(player, levels, learned)
     pop = tick.population(levels, player.get("population_debt", 0) or 0)
-    attack = __import__("game.estates", fromlist=["attack_power"]).attack_power(army, learned)
-    defense = __import__("game.raids", fromlist=["defense_power"]).defense_power(army, levels.get("chastokol", {}).get("level", 0), learned=learned)
+    # Атака и оборона — тем же расчётом, что бой, карточка города и экран
+    # «Армия»: реликвии, знамёна, волхвы и витязи в ударе; стены и чужая
+    # подмога — в обороне (`game.raids.city_attack`/`city_defense`).
+    from game.raids import city_attack, city_defense
+    attack = (await city_attack(player["vk_id"]))["power"]
+    city = await city_defense(player["vk_id"], player.get("map_x"), player.get("map_y"))
+    defense = city["power"]
     nation = NATIONS.get(player.get("nation"), {})
     city_level = levels.get("gorodishe", {}).get("level", 0)
     capacity = storage_cap(levels.get("kleti", {}).get("level", 0))
@@ -77,7 +82,9 @@ async def send_profile(message, player):
     if warnings:
         lines.append("⚠ " + "\n⚠ ".join(warnings))
     lines.append("──────────────────────")
-    lines.append("⚔ Войско: {} | 🛡 Оборона: {} | 🏞 Владений: {}".format(sum(army.values()), round(defense), len(estates)))
+    defense_note = " (с подмогой)" if city["help_warriors"] else ""
+    lines.append("⚔ Сила атаки: {} | 🛡 Оборона: {}{} | 👥 Войско: {} | 🏞 Владений: {}".format(
+        attack, defense, defense_note, sum(army.values()), len(estates)))
     lines.append("👥 Население: {}/{} | 🌾 Амбары: {}".format(pop, tick.population_capacity(levels), capacity))
     lines.append("📖 Знаний: {}/{}".format(len(learned), len(SCIENCES)))
     research = await db.get_research(player["vk_id"])

@@ -86,6 +86,36 @@ async def main():
     assert "📜 Свитки: нет" in text, text
     print("4. без свитков — «нет»: OK")
 
+    # 5. Оборона в профиле — тот же расчёт, что в карточке города: со стенами,
+    #    снаряжением и чужим гарнизоном; раньше было голое войско.
+    await reset(va)
+    await db.create_player(va, "Оборонный", "polyane")
+    await db.set_coords(va, 40, 40)
+    await db.add_army(va, "melee", 300)
+    alone = await profile_text(va)
+    await db.add_garrison(vb, 40, 40, {"melee": 500})
+    text = await profile_text(va)
+
+    def defense_num(t):
+        import re
+        m = re.search(r"🛡 Оборона: (\d+)", t)
+        return int(m.group(1)) if m else -1
+
+    def attack_num(t):
+        import re
+        m = re.search(r"⚔ Сила атаки: (\d+)", t)
+        return int(m.group(1)) if m else -1
+
+    from game.raids import city_attack, city_defense
+    city = await city_defense(va, 40, 40)
+    assert defense_num(alone) > 0, alone
+    assert defense_num(text) == city["power"], (text, city)
+    assert defense_num(text) > defense_num(alone), (alone, text)
+    assert attack_num(text) == (await city_attack(va))["power"], text
+    print("5. оборона профиля = city_defense с чужой подмогой ({} → {}) "
+          "и атака = city_attack ({}): OK".format(
+              defense_num(alone), defense_num(text), attack_num(text)))
+
     await reset(va)
     await reset(vb)
     print("\nТЕСТ ПРЕДУПРЕЖДЕНИЙ ПРОФИЛЯ ПРОЙДЕН")

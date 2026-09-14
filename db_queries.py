@@ -1424,10 +1424,15 @@ async def get_marches(vk_id: int) -> list:
 
 
 async def get_all_marches() -> list:
-    """Все активные походы всех игроков сразу (army уже распакован)."""
+    """Все активные походы всех игроков сразу (army уже распакован).
+
+    ready_at нужен тем, кто ждёт рать в пути: например, экран «Армия»
+    показывает идущую подмогу со сроком прихода.
+    """
     async with aiosqlite.connect(_path()) as db:
         db.row_factory = aiosqlite.Row
-        cur = await db.execute("SELECT vk_id, x, y, army_json, kind FROM marches")
+        cur = await db.execute(
+            "SELECT vk_id, x, y, army_json, kind, ready_at FROM marches")
         return [
             {
                 "vk_id": int(r["vk_id"]),
@@ -1435,6 +1440,7 @@ async def get_all_marches() -> list:
                 "y": r["y"],
                 "kind": r["kind"],
                 "army": json.loads(r["army_json"]),
+                "ready_at": int(r["ready_at"] or 0),
             }
             for r in await cur.fetchall()
         ]

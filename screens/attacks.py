@@ -192,35 +192,144 @@ async def _clan_relation(player, target):
     return (None, None)
 
 
-async def _show_friendly_card(message, player, target, x, y, rel, clan_name):
-    """Карточка своего/союзного города: мир и подмога вместо атак."""
+async def _defense_block(vk_id, x, y) -> list:
+    """Итоговая оборона города: сколько воинов и какая мощь — с чужой подмогой.
+
+    Считает тем же числом, что и настоящий бой за город: своё войско плюс все
+    стоящие гарнизоны, с науками, реликвиями, знаменем, Двором волхвов,
+    витязями и стенами владельца (game.raids.city_defense). Без этой строки
+    игрок видел только своё войско и не знал, что подмога тоже держит удар.
+    """
+    from game.raids import city_defense
+    d = await city_defense(int(vk_id), int(x), int(y))
+    if d["warriors"] <= 0:
+        return ["🛡 Оборона: пусто — в городе нет войска."]
+    lines = ["🛡 Оборона: {} воинов · мощь {}".format(d["warriors"], d["power"])]
+    parts = ["своё войско {}".format(d["own_warriors"])]
+    if d["help_warriors"]:
+        parts.append("подмога {}".format(d["help_warriors"]))
+    lines.append("   " + " · ".join(parts))
+    return lines
+
+
+async def _city_help_block(player, x, y) -> tuple[list, bool]:
+    """Кто уже стоит и кто идёт подмогой к этой точке.
+
+    Возвращает (строки для карточки, есть ли там моя рать гарнизоном).
+    Видна вся подмога, и чужая, и своя: игрок жаловался, что отправленная
+    рать «пропала» — на карточке города её до сих пор не было. Идущие рати
+    подписаны, откуда они вышли и когда прибудут.
+    """
+    me = int(player["vk_id"])
+    x, y = int(x), int(y)
+
+    def fold(bucket: dict, owner, army: dict) -> None:
+        if not army:
+            return
+        slots = bucket.setdefault(int(owner), {})
+        for code, count in army.items():
+            if count:
+                slots[code] = slots.get(code, 0) + count
+
+    standing, coming, eta = {}, {}, {}
+    for g in await db.get_garrisons_at(x, y):
+        fold(standing, g.get("owner_vk_id") or 0, g.get("army") or {})
+    now = int(time.time())
+    for march in await db.get_all_marches():
+        if march.get("kind") != "reinforce":
+            continue
+        if (int(march["x"]), int(march["y"])) != (x, y):
+            continue
+        owner = int(march["vk_id"])
+        fold(coming, owner, march.get("army") or {})
+        ready = int(march.get("ready_at") or 0)
+        if ready and (owner not in eta or ready < eta[owner]):
+            eta[owner] = ready
+
+    lines = []
+    for owner, army in sorted(standing.items()):
+        if owner == me:
+            lines.append("🛡 Твой гарнизон здесь: {}".format(fmt_army(army) or "—"))
+            continue
+        who = _as_dict(await db.get_player(owner))
+        lines.append("🛡 Стоит подмога от «{}»: {}".format(
+            (who or {}).get("name") or "Кто-то", fmt_army(army) or "—"))
+    for owner, army in sorted(coming.items()):
+        who = _as_dict(await db.get_player(owner))
+        name = (who or {}).get("name") or "Кто-то"
+        # Откуда вышла рать: назовём город отправителя, чтобы было понятно,
+        # откуда именно придёт подмога.
+        origin = ""
+        if who and who.get("map_x") is not None:
+            home = _as_dict(await db.get_city_at(int(who["map_x"]), int(who["map_y"])))
+            if home:
+                origin = " из «{}»".format(home["city_name"])
+        left = fmt_duration(max(0, (eta.get(owner) or now) - now)) if eta.get(owner) else "неизвестно"
+        if owner == me:
+            head = "🛡 Твоя подмога в пути"
+        else:
+            head = "🛡 Идёт подмога от «{}»".format(name)
+        lines.append("{}: {}{} — через {}".format(head, fmt_army(army) or "—", origin, left))
+    return lines, bool(standing.get(me))
+
+
+async def _show_friendly_card(message, player, target, x, y, rel, clan_name,
+                               own=False, siege=None):
+    """Карточка своего/союзного города: оборона, подмога и мир вместо атак.
+
+    own=True — это карточка собственного города игрока: тогда видна и осада,
+    с вылазкой. Иначе — город братчины или союзника.
+    """
     kb = Keyboard()
-    # Своя рать, стоящая здесь гарнизоном: показываем и даём отозвать не
-    # только на экране Армии, но и там, куда игрок естественно смотрит.
-    own_garrison = sum(
-        sum(g.get("army", {}).values())
-        for g in await db.get_garrisons_at(int(x), int(y))
-        if int(g["owner_vk_id"]) == int(player["vk_id"])
-    )
-    if rel == "alliance":
+    defense_lines = await _defense_block(target["vk_id"], x, y)
+    # Вся подмога у этого города: чужая и своя, стоящая и идущая. Свою рать
+    # тут же можно отозвать домой — не только на экране Армии, но и там,
+    # куда игрок естественно смотрит.
+    help_lines, own_garrison = await _city_help_block(player, x, y)
+    if own:
+        head = "🏰 «{}» ({},{}) — твой город.".format(target["city_name"], x, y)
+        sub = "Здесь стоит твоё войско; чужая подмога держит оборону вместе с ним."
+    elif rel == "alliance":
         head = "🤝 «{}» ({},{}) — городище союзной братчины «{}».".format(
             target["city_name"], x, y, clan_name or "союзник")
         sub = "С союзниками не воюют. Рать можно только привести на подмогу."
-        if own_garrison:
-            sub += "\n🛡 Твой гарнизон здесь: {} воинов.".format(own_garrison)
-        kb.row().add(Text("🛡 Подмога {} {}".format(x, y)))
-        siege = await db.get_siege_for_target(target["vk_id"])
-        if siege:
-            kb.row().add(Text("🕊 Деблокада {} {}".format(x, y)))
-            kb.row().add(Text("🕊 Деблокада всей армией {} {}".format(x, y)))
     else:
         head = "🏰 «{}» ({},{}) — это городище твоей братчины.".format(target["city_name"], x, y)
         sub = "Своим не воюют и в полон не берут. Рать можно привести подмогой."
-        if own_garrison:
-            sub += "\n🛡 Твой гарнизон здесь: {} воинов.".format(own_garrison)
-        kb.row().add(Text("🛡 Подмога {} {}".format(x, y)))
+    lines = list(defense_lines)
+    free = 0
+    if own and siege:
+        now = int(time.time())
+        free = sum((await db.get_army(player["vk_id"])).values())
+        lines.append("⏳ Город осаждён: ещё {} · припасы осаждающих {}% · 🏹 для вылазки свободно {} воинов".format(
+            fmt_duration(max(0, siege["ends_at"] - now)), siege["supplies"], free))
+        # Сила осадного войска — по разведке, с отклонением ±30% по каждому роду.
+        b_lines, b_total = [], 0
+        for slot, count in (siege.get("army") or {}).items():
+            if not count:
+                continue
+            guess = max(1, round(count * random.uniform(0.7, 1.3)))
+            b_lines.append("{} ~{}".format(ru_name(slot).capitalize(), guess))
+            b_total += guess
+        if b_total:
+            lines.append("⚔ Осадное войско (по разведке, ±30%): ~{} воинов\n  {}".format(
+                b_total, ", ".join(b_lines)))
+    elif siege:
+        now = int(time.time())
+        lines.append("⏳ Город осаждён: ещё {} · припасы осаждающих {}%".format(
+            fmt_duration(max(0, siege["ends_at"] - now)), siege["supplies"]))
+    lines.extend(help_lines)
+    if lines:
+        sub += "\n" + "\n".join(lines)
+    kb.row().add(Text("🛡 Подмога {} {}".format(x, y)))
+    if own and siege:
+        kb.row().add(Text("🏹 Вылазка ({} воинов) {} {}".format(free, x, y)))
+        kb.row().add(Text("🏹 Вылазка всей армией {} {}".format(x, y)))
+    elif rel == "alliance" and siege:
+        kb.row().add(Text("🕊 Деблокада {} {}".format(x, y)))
+        kb.row().add(Text("🕊 Деблокада всей армией {} {}".format(x, y)))
     if own_garrison:
-        kb.row().add(Text("🏠 Вернуть гарнизон {} {}".format(x, y)))
+        kb.row().add(Text("🏠 Вернуть мою подмогу {} {}".format(x, y)))
     kb.row().add(Text("Назад"))
     await message.answer("{}\n{}".format(head, sub), keyboard=kb.get_json())
     vp = _menu_map_viewport(player)
@@ -232,23 +341,25 @@ async def show_city_card(message, player, x, y):
     if not target:
         await message.answer("На ({},{}) больше нет города.".format(x, y))
         return
-    if int(target["vk_id"]) == int(player["vk_id"]):
-        siege = await db.get_siege_for_target(target["vk_id"])
-        if not siege:
-            await message.answer("Это твой город — атаковать себя незачем.")
-            return
-    rel, _clan_name = await _clan_relation(player, target)
+    is_own = int(target["vk_id"]) == int(player["vk_id"])
+    siege = await db.get_siege_for_target(target["vk_id"])
+    rel, clan_name = await _clan_relation(player, target)
+    if is_own:
+        # Свой город: оборона вместе с чужой подмогой, а под осадой — вылазка.
+        # Раньше карточку своего города без осады не показывали вовсе.
+        await _show_friendly_card(message, player, target, x, y, "same", clan_name,
+                                  own=True, siege=siege)
+        return
     if rel in ("same", "alliance"):
-        # Дружественная карточка: вместо атакующих кнопок — подмога (и
-        # деблокада, если город под осадой). Разведывать своих не даём.
-        await _show_friendly_card(message, player, target, x, y, rel, _clan_name)
+        # Дружественная карточка: вместо атакующих кнопок — оборона, подмога
+        # (и деблокада, если город под осадой). Разведывать своих не даём.
+        await _show_friendly_card(message, player, target, x, y, rel, clan_name, siege=siege)
         return
     army = await db.get_army(target["vk_id"])
     approx = max(1, round(sum(army.values()) / 10) * 10)
     nation = NATIONS.get(target["nation"], {})
     wealth = sum(target.get(k, 0) for k in ("gold", "wood", "grain", "stone", "iron"))
     tier = "богато" if wealth >= 6000 else ("средне" if wealth >= 1500 else "бедно")
-    rel, clan_name = await _clan_relation(player, target)
     rel_line = ""
     if rel == "war":
         rel_line = "\n🔥 Война с братчиной «{}» — атака усилена на +{}%!".format(clan_name, round((config.WAR_ATTACK_BONUS - 1) * 100))
@@ -259,37 +370,16 @@ async def show_city_card(message, player, x, y):
         "💰 Амбары: {} (оценка)"
     ).format(target["city_name"], x, y, target["name"], nation.get("title", "народ"), rel_line, approx, tier)
     kb = Keyboard()
-    siege = await db.get_siege_for_target(target["vk_id"])
-    # Таймер осады и свободное войско для вылазки видны на карточке города.
-    free = 0
+    # Таймер осады чужого города: своя осада тут же снимается, чужая — дело
+    # соседей (деблокада). Свой город под осадой — отдельная карточка выше.
     if siege:
         now = int(time.time())
         left = fmt_duration(max(0, siege["ends_at"] - now))
-        if int(target["vk_id"]) == int(player["vk_id"]):
-            free = sum(army.values())
-            # Сила осадного войска — по разведке, с отклонением ±30% по каждому роду.
-            b_lines, b_total = [], 0
-            for slot, count in (siege.get("army") or {}).items():
-                if not count:
-                    continue
-                guess = max(1, round(count * random.uniform(0.7, 1.3)))
-                b_lines.append("{} ~{}".format(ru_name(slot).capitalize(), guess))
-                b_total += guess
-            text += "\n⏳ Твой город осаждён: ещё {}\n🔥 Припасы осаждающих: {}% · 🏹 для вылазки свободно {} воинов".format(
-                left, siege["supplies"], free)
-            if b_total:
-                text += "\n⚔ Осадное войско (по разведке, ±30%): ~{} воинов\n  {}".format(
-                    b_total, ", ".join(b_lines))
-        else:
-            text += "\n⏳ Город осаждён: ещё {} · припасы осаждающих {}%".format(left, siege["supplies"])
+        text += "\n⏳ Город осаждён: ещё {} · припасы осаждающих {}%".format(left, siege["supplies"])
     text += "\n\nВыбери действие:"
     if siege:
-        if int(target["vk_id"]) == int(player["vk_id"]):
-            kb.row().add(Text("🏹 Вылазка ({} воинов) {} {}".format(free, x, y)))
-            kb.row().add(Text("🏹 Вылазка всей армией {} {}".format(x, y)))
-        else:
-            kb.row().add(Text("🕊 Деблокада {} {}".format(x, y)))
-            kb.row().add(Text("🕊 Деблокада всей армией {} {}".format(x, y)))
+        kb.row().add(Text("🕊 Деблокада {} {}".format(x, y)))
+        kb.row().add(Text("🕊 Деблокада всей армией {} {}".format(x, y)))
     kb.row().add(Text("⚔ Атаковать {} {}".format(x, y)))
     kb.row().add(Text("👁 Разведать {} {}".format(x, y)))
     kb.row().add(Text("🛡 Подмога {} {}".format(x, y)))
