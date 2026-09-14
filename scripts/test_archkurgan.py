@@ -2,6 +2,9 @@
 """Архикурган: спавн первым тиком, кнопка атаки, падение и знамя Орды.
 
 Плюс проверка, что обычные знамёна выдаются тиком по статам игрока.
+
+Файл запускается как скрипт: без блока `main()` внизу раннер выполнял бы
+только определения функций, и все проверки молча «проходили» бы сами собой.
 """
 import asyncio
 import os
@@ -226,16 +229,23 @@ async def _rally_hits():
     clan = await db.get_member_clan(va)
     assert clan
     await set_arch_active()
-    # Глава объявляет сбор, дружинник вступает.
+    # Глава объявляет сбор, дружинник вступает: оба идут к орде маршем.
     out = await send(va, "сбор архикурган")
     assert "Сбор против Архикургана" in out, out
     r1 = await db.get_arch_rally(clan["id"])
-    assert r1 is not None and len(r1["contributions"]) == 1
-    assert await db.get_army(va) == {}, "войско главы ушло в сбор"
+    assert r1 is not None and r1["contributions"] == [], "в дружину раньше времени никто не входит"
+    assert await db.get_army(va) == {}, "войско главы ушло в поход"
+    marching = await db.get_rally_marches(clan["id"], "arch_rally")
+    assert len(marching) == 1 and marching[0]["army"].get("melee") == 800, marching
     out2 = await send(vb, "сбор в бой")
     assert "Всего: 2200 воинов" in out2, out2
+    assert len(await db.get_rally_marches(clan["id"], "arch_rally")) == 2
+    # Рати дошли до (100;100) — входят в дружину.
+    from game.sweepers import _process_march
+    for march in await db.finish_marches_due(int(time.time()) + 10 ** 9):
+        await _process_march(march)
     r2 = await db.get_arch_rally(clan["id"])
-    assert len(r2["contributions"]) == 2
+    assert len(r2["contributions"]) == 2, r2["contributions"]
     # Дружина дошла до Архикургана — общий удар.
     async with aiosqlite.connect(db.DB_PATH) as d:
         await d.execute("UPDATE arch_rallies SET arrive_at = ? WHERE clan_id = ?",
@@ -272,10 +282,14 @@ async def _rally_slays():
     await set_arch_active()
     await send(va, "сбор архикурган")
     await send(vb, "сбор в бой")
-    # Орда при смерти; у обоих уже есть вклад в урон с прошлых штурмов.
+    from game.sweepers import _process_march
+    for march in await db.finish_marches_due(int(time.time()) + 10 ** 9):
+        await _process_march(march)
+    # Орда при смерти; у дружинника больше урона, чем у главы-инициатора.
     raw = await db.get_arch_kurgan_state()
     raw["remaining_army"] = {"arch_inf": 1}
-    raw["player_damage"] = {str(va): 3000, str(vb): 2000}
+    raw["player_damage"] = {str(va): 1000, str(vb): 5000}
+    raw["pool"] = {"grain": 7, "gold": 10}
     await db.set_arch_kurgan_state(raw)
     async with aiosqlite.connect(db.DB_PATH) as d:
         await d.execute("UPDATE arch_rallies SET arrive_at = ? WHERE clan_id = ?",
@@ -286,10 +300,16 @@ async def _rally_slays():
     await _resolve_arch_rally(due[0])
     st = await db.get_arch_kurgan_state()
     assert st["alive"] is False
-    # Знамя Орды — инициатору сбора, топ-3 по урону — серебро и артефакт.
-    assert "ordy" in await db.get_banners(va), await db.get_banners(va)
+    # Знамя Орды — не инициатору, а тому, кто нанёс орде больше всех урона.
+    assert "ordy" in await db.get_banners(vb), await db.get_banners(vb)
+    assert "ordy" not in await db.get_banners(va), await db.get_banners(va)
     assert await db.get_artefacts(va), await db.get_artefacts(va)
     assert await db.get_artefacts(vb), await db.get_artefacts(vb)
+    # Сокровищница орды разделена между всей дружиной и обнулена.
+    assert st.get("pool") == {}, st.get("pool")
+    for vk in (va, vb):
+        notes = await db.get_notifications(vk)
+        assert any("сокровищница" in n["text"].lower() for n in notes), [n["text"] for n in notes]
     notifs = await db.get_notifications(va)
     assert any("Архикурган ПАЛ" in n["text"] for n in notifs), notifs
 
@@ -305,14 +325,20 @@ async def _slain():
     # Огромная рать против почти пустой орды — орда истреблена с одного удара.
     await setup_player(vk, {"melee": 5000, "ranged": 3000, "carrier": 500})
     await set_arch_active(remaining={"arch_inf": 1}, arch_power=5000, escalation=1.0)
+    # В становище орды — награбленное у городов; падёт орда — уйдёт победителю.
+    raw = await db.get_arch_kurgan_state()
+    raw["pool"] = {"grain": 500, "iron": 300}
+    await db.set_arch_kurgan_state(raw)
     out = await send(vk, "⚔ Атаковать Архикурган")
     assert "ПАЛ" in out, out
     assert "Знамя Орды" in out, out
+    assert "Сокровищница орды взята" in out, out
     banners = await db.get_banners(vk)
     assert "ordy" in banners, banners
     raw = await db.get_arch_kurgan_state()
     assert raw["alive"] is False
     assert raw["fallen_time"], raw
+    assert raw.get("pool") == {}, raw.get("pool")
 
 
 def test_horde_scales_with_server_power():
@@ -395,7 +421,10 @@ async def _horde_weakens():
     state.remaining_army = generate_army_from_proportions(
         max(1, horde_size_for_power(state.arch_power) // 100))
     easy = resolve_archkurgan_battle(state, dict(army), power)
-    assert easy["power_d"] == horde_power(state), (easy["power_d"], horde_power(state))
+    # Орда бьётся толпой: её мощь в бою меньше заявленной (HORDE_DISCIPLINE).
+    from game.archkurgan import HORDE_DISCIPLINE
+    assert easy["power_d"] == max(1, int(round(horde_power(state) * HORDE_DISCIPLINE))), \
+        (easy["power_d"], horde_power(state))
     assert easy["power_d"] < hard["power_d"], (hard["power_d"], easy["power_d"])
     assert sum(easy["losses_a"].values()) < sum(hard["losses_a"].values()), (hard, easy)
 
@@ -418,3 +447,135 @@ async def _tick_banner():
     _, ev = await collect(_as_dict(player))
     assert "pervaya" in await db.get_banners(vk), ev
     assert "Первый стяг" in ev.get("banners", []), ev
+
+
+def test_pool_math():
+    asyncio.run(_pool_math())
+
+
+async def _pool_math():
+    """Сокровищница орды: что утаскивается, сколько её можно взять и как делить."""
+    from game.archkurgan import ARCH_POOL_CAP_PER_RES, siphon_to_pool, split_pool
+
+    pool = {}
+    taken = siphon_to_pool(pool, {"grain": 1000, "wood": 1000, "stone": 1000,
+                                  "iron": 1000, "gold": 1000, "silver": 1000}, 1.0)
+    assert "silver" not in taken, taken  # серебро не грабится
+    assert taken["grain"] == 50 and pool["grain"] == 50, (taken, pool)
+    assert taken["wood"] == 30 and taken["gold"] == 20, taken
+    # Потолок: больше него орда не берёт, даже у богатого города.
+    pool2 = {"grain": ARCH_POOL_CAP_PER_RES - 3}
+    taken2 = siphon_to_pool(pool2, {"grain": 10 ** 9}, 1.0)
+    assert taken2["grain"] == 3 and pool2["grain"] == ARCH_POOL_CAP_PER_RES, (taken2, pool2)
+    # Нищий город: брать нечего.
+    assert siphon_to_pool({}, {"grain": 0}, 1.0) == {}
+    # Дележ сокровищницы: поровну на всех, остаток — по одному первым в списке.
+    shares = split_pool({"gold": 10, "grain": 7}, [1, 2, 3])
+    assert sum(s["gold"] for s in shares.values()) == 10
+    assert sum(s["grain"] for s in shares.values()) == 7
+    assert shares[1]["gold"] == 4 and shares[2]["gold"] == 3 and shares[3]["gold"] == 3, shares
+    assert split_pool({}, [1, 2]) == {}
+    print("  pool: утаскивание с потолком, без серебра, делёж поровну — OK")
+
+
+def test_archkurgan_wave_fills_pool():
+    asyncio.run(_wave_pool())
+
+
+async def _wave_pool():
+    """Волна атак утаскивает ресурсы города в становище орды, но не серебро."""
+    db.DB_PATH = os.path.join(tempfile.mkdtemp(), "test_arch_wave.db")
+    await db.init_db()
+    vk = 999920
+    await setup_player(vk, {"melee": 10})
+    await db.save_resources(vk, {"gold": 1000, "wood": 1000, "grain": 1000,
+                                 "stone": 1000, "iron": 1000, "silver": 777})
+    state = ArchkurganState(spawn_time=time.time() - 10 * 86400,
+                            grace_end=time.time() - 100,
+                            arch_power=1_000_000, escalation=1.0)
+    from game.sweepers import _arch_kurgan_attack_wave
+    await _arch_kurgan_attack_wave(state)
+    pool = state.pool or {}
+    assert pool.get("grain", 0) > 0, pool
+    assert "silver" not in pool, pool
+    # Серебро игрока не тронуто, а запасы убавились.
+    player = await db.get_player(vk)
+    assert player["silver"] == 777, player["silver"]
+    assert player["grain"] < 1000, player["grain"]
+    notifs = await db.get_notifications(vk)
+    assert any("становище" in n["text"] for n in notifs), [n["text"] for n in notifs]
+    print("  волна копит пул орды, серебро не трогает — OK")
+
+
+def test_horde_fights_without_formation():
+    asyncio.run(_no_formation())
+
+
+async def _no_formation():
+    """Орда дерётся толпой: без счётчиков родов, а тыл рати идёт отдельно."""
+    from game.battle import MAX_ROUNDS, turn_battle
+    atk = {"melee": 200}
+    horde = {"ranged": 1000}
+    plain = turn_battle(dict(atk), dict(horde), 1000, 1000, MAX_ROUNDS)
+    wild = turn_battle(dict(atk), dict(horde), 1000, 1000, MAX_ROUNDS,
+                       def_undisciplined=True)
+    assert plain["turns"] and plain["turns"][0]["counter_d"], plain["turns"]
+    assert wild["turns"][0]["counter_d"] == [], wild["turns"][0]["counter_d"]
+
+    # Рать игрока ведёт бой по правилам: тыл (обоз, лекари) стоит за строем и
+    # в победном бою не гибнет, а сами боевые рода держат удар.
+    from game.archkurgan import (ArchkurganState, resolve_archkurgan_battle)
+    from game.estates import attack_power
+    army = {"melee": 5000, "ranged": 3000, "carrier": 500, "healer": 100}
+    state = ArchkurganState(arch_power=5000, escalation=1.0,
+                            remaining_army={"arch_inf": 1})
+    rep = resolve_archkurgan_battle(state, dict(army), attack_power(army))
+    assert rep["won"], rep
+    assert not any(rep["losses_a"].get(c) for c in ("carrier", "healer", "caster")), \
+        rep["losses_a"]
+    print("  орда без строя, тыл рати за строем — OK")
+
+
+def test_arch_attack_power_counts_priests():
+    """Сила удара по орде включает молитву жрецов — и в соло, и в сборе."""
+    from game.archkurgan import arch_attack_power
+    from game.battle import caster_bonus_for
+    from game.estates import attack_power
+    army = {"melee": 400, "ranged": 100, "caster": 20}
+    plain = attack_power(army)
+    full = arch_attack_power(army)
+    assert full > plain, (full, plain)
+    expected = round(plain * (1 + caster_bonus_for(20)))
+    assert abs(full - expected) <= 1, (full, expected)
+    # Аналогично учитывается и двор волхвов, и знамя.
+    assert arch_attack_power(army, vol={"attack": 0.05, "health": 0.05}) > full
+    print("  сбор на орду считает молитву жрецов — OK")
+
+
+def test_pool_reset_on_rebirth():
+    asyncio.run(_pool_rebirth())
+
+
+async def _pool_rebirth():
+    """Возрождённая орда начинает с пустого становища."""
+    from game.archkurgan import tick_archkurgan
+    now = time.time()
+    state = ArchkurganState(spawn_time=now - 40 * 86400, grace_end=now - 30 * 86400,
+                            alive=False, fallen_time=now - 20 * 86400,
+                            pool={"gold": 5000})
+    out = tick_archkurgan(state, now, server_arch_power=7000)
+    assert out.alive is True, out.alive
+    assert out.pool == {}, out.pool
+    print("  возрождение орды обнуляет становище — OK")
+
+
+def main():
+    """Раннер запускает файл целиком — здесь и прогоняются все проверки."""
+    checks = [name for name in sorted(globals()) if name.startswith("test_")]
+    for name in checks:
+        globals()[name]()
+        print("  ✓ {}".format(name))
+    print("\nТЕСТЫ АРХИКУРГАНА ПРОЙДЕНЫ: {} проверок".format(len(checks)))
+
+
+main()

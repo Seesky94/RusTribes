@@ -149,7 +149,7 @@ async def show_archkurgan_card(message, player):
         ARCHKURGAN_X, ARCHKURGAN_Y, ArchkurganState, horde_power,
         player_attack_remaining,
     )
-    from screens.common import _as_dict, fmt_duration
+    from screens.common import RES_TITLES, _as_dict, fmt_duration
 
     raw = await db.get_arch_kurgan_state()
     state = ArchkurganState(**raw) if raw else ArchkurganState()
@@ -181,6 +181,11 @@ async def show_archkurgan_card(message, player):
             lines.append("👹 Армия орды: {} воинов · мощь: {}".format(total, horde_power_now))
         else:
             lines.append("👹 Армия орды: неизвестна · мощь: {}".format(horde_power_now))
+        pool = state.pool or {}
+        if pool:
+            lines.append("💰 Сокровищница орды: {}".format(", ".join(
+                "{} {}".format(RES_TITLES.get(r, r), v) for r, v in pool.items())))
+            lines.append("   Падёт орда — эти запасы достанутся победителям.")
         lines.append("⏰ Атаки: 12:00 и 20:00 МСК")
 
     cd_left = player_attack_remaining(state, player["vk_id"], now)
@@ -218,9 +223,16 @@ async def show_archkurgan_card(message, player):
         int(c["vk"]) == int(player["vk_id"]) for c in arch_rally["contributions"])
     if arch_rally and rally_left > 0:
         total = sum(sum(c["army"].values()) for c in arch_rally["contributions"])
+        # Часть дружины ещё может идти к орде маршем — иначе в карточке
+        # выходило бы, что в сборе пусто, хотя рати уже в пути.
+        marching = await db.get_rally_marches(clan["id"], "arch_rally")
+        on_road = sum(sum(m["army"].values()) for m in marching)
+        rally_joined = rally_joined or any(
+            int(m["vk_id"]) == int(player["vk_id"]) for m in marching)
+        tail = " ({} в пути)".format(on_road) if on_road else ""
         lines.append("")
-        lines.append("💀 Сбор братчины: {} воинов · выступление через {}".format(
-            total, fmt_duration(rally_left)))
+        lines.append("💀 Сбор братчины: {} воинов{} · выступление через {}".format(
+            total + on_road, tail, fmt_duration(rally_left)))
 
     kb = Keyboard().row()
     if state.alive and state.spawn_time and now >= (state.grace_end or 0) and cd_left <= 0:
@@ -243,14 +255,13 @@ async def try_archkurgan_attack(message, player):
     from dataclasses import asdict
     from game.archkurgan import (
         ARCHKURGAN_ATTACK_CD, ARCHKURGAN_X, ARCHKURGAN_Y, ArchkurganState,
-        apply_horde_losses, archkurgan_fall_rewards, archkurgan_loot,
-        player_attack_remaining, resolve_archkurgan_battle,
+        apply_horde_losses, arch_attack_power, archkurgan_banner_winner,
+        archkurgan_fall_rewards, archkurgan_loot, player_attack_remaining,
+        resolve_archkurgan_battle,
     )
     from game.artefacts import ARTEFACT_BY_CODE, artefact_bonuses
     from game.banners import banner_effects
-    from game.battle import caster_bonus_for
     from game.buildings import volkhvy_buffs
-    from game.estates import attack_power
     from game.messaging import notify
     from screens.common import RES_TITLES, _as_dict, fmt_duration
 
@@ -286,12 +297,11 @@ async def try_archkurgan_attack(message, player):
     arts = artefact_bonuses(await db.get_artefacts(vk_id))
     banners = banner_effects(await db.get_banners(vk_id))
     vol = volkhvy_buffs(levels.get("dvor_volkhvov", {}).get("level", 0))
-    my_power = attack_power(free, learned, artefact_attack=arts["attack"],
-                            banner_attack=banners["attack"])
-    my_power = round(my_power * (1 + vol.get("attack", 0)) * (1 + vol.get("health", 0)))
     # Жрецы благословляют рать перед сечей: вклад растёт с их числом (с
     # убывающей отдачей), поэтому «дежурной десяткой» тут не отделаешься.
-    my_power = round(my_power * (1 + caster_bonus_for(free.get("caster", 0))))
+    # Тот же расчёт ведёт сбор братчины — см. game.archkurgan.arch_attack_power.
+    my_power = arch_attack_power(free, learned, artefact_attack=arts["attack"],
+                                 banner_attack=banners["attack"], vol=vol)
 
     report = resolve_archkurgan_battle(state, free, my_power)
 
@@ -309,6 +319,7 @@ async def try_archkurgan_attack(message, player):
     state.player_damage[str(vk_id)] = state.player_damage.get(str(vk_id), 0) + dealt
     slain = report["won"] and sum(state.remaining_army.values()) <= 0
     rewards = []
+    pool_loot = {}
     if slain:
         state.alive = False
         state.fallen_time = now
@@ -319,18 +330,29 @@ async def try_archkurgan_attack(message, player):
         for pid, _dmg, silver, art in rewards:
             await db.apply_robbery_loot(pid, {"silver": silver})
             await db.add_artefact(pid, art, 1)
+        # Сокровищница орды достаётся тому, кто нанёс последний удар.
+        pool_loot = {r: int(v) for r, v in (state.pool or {}).items() if int(v) > 0}
+        state.pool = {}
 
     if report["won"]:
         loot = ({"gold": max(500, int(state.arch_power * 0.12)),
                  "silver": max(10, int(state.arch_power * 0.012))}
                 if slain else archkurgan_loot(state))
+        if pool_loot:
+            loot = dict(loot)
+            loot.update(pool_loot)
         tithe = await db.apply_robbery_loot(vk_id, loot)
     else:
         loot, tithe = {}, {}
 
+    # Знамя Орды — не братчине, а воину: его берёт тот, кто нанёс орде
+    # наибольший урон за всю её жизнь.
     banner_granted = None
-    if slain and await db.grant_banner(vk_id, "ordy"):
-        banner_granted = "Знамя Орды"
+    banner_winner = None
+    if slain:
+        banner_winner = archkurgan_banner_winner(state)
+        if banner_winner and await db.grant_banner(banner_winner, "ordy"):
+            banner_granted = "Знамя Орды"
 
     # Кулдаун фиксируем после любого удара: даже проигранный штурм режет орду.
     state.player_attack_cd[str(vk_id)] = now
@@ -341,7 +363,9 @@ async def try_archkurgan_attack(message, player):
         lines.append("🔥 Победа! Орда отступила, понеся тяжёлые потери.")
     else:
         lines.append("💔 Поражение: рать дрогнула и отступила с потерями.")
-    lines.append("  Наши: {} · Орда: {}".format(ceil(report["power_a"]), ceil(report["power_d"])))
+    # Орда бьётся толпой: её мощь в бою меньше заявленной (см. HORDE_DISCIPLINE).
+    lines.append("  Наши: {} · Орда (толпой): {}".format(
+        ceil(report["power_a"]), ceil(report["power_d"])))
     if report["losses_a"]:
         lines.append("  ⚰ Наши потери: {}".format(", ".join(
             "{} -{}".format(UNIT_BY_CODE[c].title if UNIT_BY_CODE.get(c) else c, n)
@@ -355,13 +379,18 @@ async def try_archkurgan_attack(message, player):
         if loot:
             lines.append("  📦 Добыча сдана на склад: {}".format(", ".join(
                 "{} +{}".format(RES_TITLES.get(r, r), v) for r, v in loot.items())))
+        if pool_loot:
+            lines.append("  💰 Сокровищница орды взята: {}".format(", ".join(
+                "{} +{}".format(RES_TITLES.get(r, r), v) for r, v in pool_loot.items())))
         if tithe:
             lines.append("  💰 Десятина в казну братчины: {}".format(", ".join(
                 "{} ×{}".format(RES_TITLES.get(r, r), v) for r, v in tithe.items())))
     if slain:
         lines.append("🏴 Архикурган ПАЛ! Орда рассеяна по степям — до её возрождения.")
     if banner_granted:
-        lines.append("🏳 Получено знамя: «{}»! (+10% к атаке)".format(banner_granted))
+        who = (_as_dict(await db.get_player(banner_winner)) or {}) if banner_winner else {}
+        lines.append("🏳 Знамя Орды досталось {} — наибольший урон орде! (+10% к атаке)".format(
+            who.get("name") or "воину"))
     if slain and rewards:
         medals = ["🥇", "🥈", "🥉"]
         lines.append("")

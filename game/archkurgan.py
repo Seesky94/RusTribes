@@ -16,6 +16,8 @@ import time
 from game.balance import (
     ARCHKURGAN_X, ARCHKURGAN_Y, ARCHKURGAN_ATTACK_CD, ARCHKURGAN_REWARD_TOP,
     ARCH_DAMAGE_COEF, ARCH_MORALE_ATTRITION,
+    ARCH_POOL_CAP_PER_RES, ARCH_POOL_TAKE, HORDE_DISCIPLINE,
+    HORDE_UNDISCIPLINED,
 )
 
 # --- Юниты орды ---
@@ -83,6 +85,9 @@ class ArchkurganState:
     hit_cities_this_wave: set = field(default_factory=set)
     player_attack_cd: Dict[str, float] = field(default_factory=dict)  # vk_id -> время последнего удара
     player_damage: Dict[str, int] = field(default_factory=dict)  # vk_id -> всего урона орде (воинов)
+    # Сокровищница орды: ресурсы, утащенные у городов волнами атак. Копятся,
+    # пока орда жива, и достаются тем, кто её сокрушит.
+    pool: Dict[str, int] = field(default_factory=dict)
 
 
 def generate_army_from_proportions(total_count: int) -> Dict[str, int]:
@@ -118,6 +123,25 @@ def compute_arch_power(total_server_attack: int) -> int:
     """Мощь Архикургана: 40% от общей атаки сервера, минимум 5000."""
     p = int(0.4 * total_server_attack)
     return max(p, 5000)
+
+
+def arch_attack_power(army: Dict[str, int], learned: Optional[set] = None,
+                      artefact_attack: float = 1.0, banner_attack: float = 1.0,
+                      vol: Optional[dict] = None, caster_mult: float = 1.0) -> int:
+    """Сила удара по орде: рать со всеми усилениями, единая точка расчёта.
+
+    Учитывает науки, реликвии, знамя, Двор волхвов и молитву жрецов.
+    Без последней сбор братчины вёл жрецов в бой, но их благословение в силе
+    удара не срабатывало — а одиночный штурм его считал.
+    """
+    from game.battle import caster_bonus_for
+    from game.estates import attack_power
+    vol = vol or {}
+    power = attack_power(army, learned, artefact_attack=artefact_attack,
+                         banner_attack=banner_attack)
+    power *= (1 + vol.get("attack", 0.0)) * (1 + vol.get("health", 0.0))
+    power *= 1 + caster_bonus_for(army.get("caster", 0), caster_mult)
+    return round(power)
 
 
 def horde_size_for_power(arch_power: int) -> int:
@@ -276,13 +300,77 @@ def archkurgan_loot(state: "ArchkurganState") -> Dict[str, int]:
     }
 
 
+def siphon_to_pool(pool: Dict[str, int], player: dict,
+                   damage_mult: float = 1.0) -> Dict[str, int]:
+    """Утаскивает в сокровищницу орды долю запасов города.
+
+    Возвращает только то, что и правда ушло: больше потолка орда не берёт,
+    а у нищего города брать нечего. Серебро не трогается — оно не грабится.
+    """
+    taken: Dict[str, int] = {}
+    for res, share in ARCH_POOL_TAKE.items():
+        have = int(player.get(res) or 0)
+        room = ARCH_POOL_CAP_PER_RES - int(pool.get(res) or 0)
+        if have <= 0 or room <= 0:
+            continue
+        amount = min(room, int(have * share * damage_mult))
+        if amount <= 0:
+            continue
+        pool[res] = int(pool.get(res) or 0) + amount
+        taken[res] = amount
+    return taken
+
+
+def split_pool(pool: Dict[str, int], ids: list) -> Dict[int, Dict[str, int]]:
+    """Делит сокровищницу орды поровну между теми, кто её сокрушил.
+
+    Доля не зависит от размера рати: смысл именно в том, чтобы братчина брала
+    с собой новичков — им достаётся настоящий куш, а не крохи. Остаток от
+    деления раздаётся по одному первым в списке.
+    """
+    order = list(dict.fromkeys(int(i) for i in (ids or [])))
+    if not order or not pool:
+        return {}
+    out: Dict[int, Dict[str, int]] = {i: {} for i in order}
+    for res, total in pool.items():
+        total = int(total or 0)
+        if total <= 0:
+            continue
+        base, rem = divmod(total, len(order))
+        for index, pid in enumerate(order):
+            part = base + (1 if index < rem else 0)
+            if part > 0:
+                out[pid][res] = part
+    return out
+
+
+def archkurgan_banner_winner(state: "ArchkurganState") -> Optional[int]:
+    """Кому достаётся Знамя Орды: нанёсшему орде наибольший урон.
+
+    Знамя — подвиг воина, а не братчины: оно уходит игроку, а не в общий
+    закром, поэтому его берёт тот, чей вклад в падение орды больше.
+    """
+    best_id, best_dmg = None, 0
+    for raw_id, raw_dmg in (state.player_damage or {}).items():
+        try:
+            pid, dmg = int(raw_id), int(raw_dmg)
+        except (TypeError, ValueError):
+            continue
+        if dmg > best_dmg:
+            best_id, best_dmg = pid, dmg
+    return best_id
+
+
 def resolve_archkurgan_battle(state: "ArchkurganState", army: Dict[str, int], my_power: int) -> dict:
     """Мгновенный штурм Архикургана всей свободной ратью.
 
-    Использует общий движок боя (turn_battle): рать против переведённой в роды
-    армии орды. Возвращает отчёт с потерями обеих сторон и исходом.
+    Рать ведёт бой по правилам: строй дерётся, а тыл (лекари, жрецы, обоз)
+    стоит за строем — целители вытаскивают раненых, волхвы усиливают рать,
+    обоз увозит добычу. Орда же бьётся толпой без строя: у неё не работают
+    счётчики родов, крылья и щиты (см. HORDE_UNDISCIPLINED). Возвращает отчёт
+    с потерями обеих сторон и исходом.
     """
-    from game.battle import MAX_ROUNDS, apply_wounds, turn_battle
+    from game.battle import MAX_ROUNDS, apply_wounds, split_army, support_losses, turn_battle
 
     horde = arch_army_to_slots(state.remaining_army)
     if not horde:
@@ -292,9 +380,14 @@ def resolve_archkurgan_battle(state: "ArchkurganState", army: Dict[str, int], my
         state.remaining_army = generate_army_from_proportions(
             horde_size_for_power(state.arch_power))
         horde = arch_army_to_slots(state.remaining_army)
-    def_power = horde_power(state)
-    tactical = turn_battle(dict(army), horde, max(1, my_power), max(1, def_power), MAX_ROUNDS,
-                           damage_coef=ARCH_DAMAGE_COEF, morale_attrition=ARCH_MORALE_ATTRITION)
+    # Толпа без строя не выжимает и своей мощи: в бою орда бьётся вразнобой
+    # (HORDE_DISCIPLINE), а её счётчики, крылья и щиты отключены.
+    def_power = max(1, int(round(horde_power(state) * HORDE_DISCIPLINE)))
+    atk_combat, atk_support = split_army(army)
+    tactical = turn_battle(atk_combat, horde, max(1, my_power), max(1, def_power), MAX_ROUNDS,
+                           damage_coef=ARCH_DAMAGE_COEF, morale_attrition=ARCH_MORALE_ATTRITION,
+                           atk_support=atk_support,
+                           def_undisciplined=HORDE_UNDISCIPLINED)
 
     def _sum(key: str) -> Dict[str, int]:
         out: Dict[str, int] = {}
@@ -314,12 +407,18 @@ def resolve_archkurgan_battle(state: "ArchkurganState", army: Dict[str, int], my
     if tactical.get("mercenary_lost_d"):
         losses_d["mercenary"] = losses_d.get("mercenary", 0) + tactical["mercenary_lost_d"]
 
-    losses_a, saved_a = apply_wounds(losses_a, army)
-    losses_d, saved_d = apply_wounds(losses_d, horde)
-
-    won = bool(army) and not tactical["retreat_a"] and (
+    won = bool(atk_combat) and not tactical["retreat_a"] and (
         tactical["retreat_d"] or tactical["attackers_left"] >= tactical["defenders_left"]
     )
+    # Тыл не дерётся, но гибнет при разгроме: дрогнувшая рать теряет обоз,
+    # лекарей и волхвов на бегу. Победитель, устоявший в строю, — не теряет.
+    for code, count in support_losses(
+            atk_support, loser=not won, fled=bool(tactical.get("retreat_a")),
+            pursued=bool(tactical.get("pursuit")) and not won).items():
+        losses_a[code] = losses_a.get(code, 0) + count
+
+    losses_a, saved_a = apply_wounds(losses_a, army)
+    losses_d, saved_d = apply_wounds(losses_d, horde)
 
     return {
         "won": won,
@@ -363,6 +462,7 @@ def tick_archkurgan(state: ArchkurganState, now: float, server_arch_power: Optio
             state.hit_cities_this_wave = set()
             state.player_attack_cd = {}
             state.player_damage = {}
+            state.pool = {}
         return state
 
     # Живой Архикурган

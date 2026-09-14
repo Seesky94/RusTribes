@@ -446,12 +446,14 @@ def _flank_status(army: dict, enemy: dict, state: FlankState) -> None:
 
 
 def _event(state: BattleState, own: dict, enemy: dict, side: str, first: bool,
-           field: bool = False) -> tuple[str, str] | None:
+           field: bool = False, undisciplined: bool = False) -> tuple[str, str] | None:
     """Событие стороны. Возвращает пару (текст_атакующему, текст_защитнику),
     чтобы летописи обеих сторон читали одно и то же событие зеркально.
 
     field=True — бой в чистом поле: там нет ни стен, ни осаждающих, поэтому
-    зеркальные строки не поминают ни вал, ни приступ.
+    зеркальные строки не поминают ни вал, ни приступ. undisciplined=True —
+    сторона бьётся толпой: она не замышляет обходов, поэтому событий о
+    крыльях у неё нет (счётчики, щиты и разгон при этом тоже отключены).
     """
     if first and own.get("mercenary", 0):
         return ("Наёмники первыми ринулись в бой, обрушив удар на передние ряды.",
@@ -463,7 +465,7 @@ def _event(state: BattleState, own: dict, enemy: dict, side: str, first: bool,
                 "Вражеские стрелы ударили по нашим рядам ещё до сближения."
                 if field else
                 "Стрелы осаждающих застучали по валу.")
-    if own.get("cavalry", 0) > enemy.get("cavalry", 0) * WING_SUPERIORITY and own.get("cavalry", 0):
+    if not undisciplined and own.get("cavalry", 0) > enemy.get("cavalry", 0) * WING_SUPERIORITY and own.get("cavalry", 0):
         return ("Конница начала обход вражеского крыла.",
                 "Вражеская конница пошла в обход — крылья держат строй.")
     if own.get("flying", 0) and enemy.get("ranged", 0):
@@ -479,23 +481,35 @@ def _battle_engine(atk: dict, deff: dict, atk_power: float, def_power: float,
                    damage_coef: float | None = None,
                    morale_attrition: float | None = None,
                    def_support: dict | None = None,
-                   field: bool = False) -> dict:
+                   field: bool = False,
+                   atk_undisciplined: bool = False,
+                   def_undisciplined: bool = False) -> dict:
     # Летальность и давление потерь на дух можно переопределить для отдельного
     # вида боя (например, у орды Архикургана своя, более жесткая калибровка).
     # field=True — бой в чистом поле: там нечего удерживать, поэтому при полном
     # равенстве исход решает жребий, а не молчаливое преимущество обороны.
+    # undisciplined=True — сторона дерётся толпой без строя: у неё не работают
+    # счётчики родов, крылья, щиты и разгон конницы (орда Архикургана).
     coef = BATTLE_DAMAGE_COEF if damage_coef is None else damage_coef
     attrition = BATTLE_MORALE_ATTRITION if morale_attrition is None else morale_attrition
     a, d = dict(atk), dict(deff)
     # Именные витязи меняют константы движка для своей стороны.
     a_flags = atk_flags or set()
     d_flags = def_flags or set()
-    shield_a = HERO_SHIELD_SKILL if "shield" in a_flags else INFANTRY_SHIELD
-    shield_d = HERO_SHIELD_SKILL if "shield" in d_flags else INFANTRY_SHIELD
-    disorg_a = HERO_DISORG_SKILL if "disorg" in a_flags else CAVALRY_DISORG
-    disorg_d = HERO_DISORG_SKILL if "disorg" in d_flags else CAVALRY_DISORG
-    suppress_a = HERO_SUPPRESS_SKILL if "suppress" in a_flags else FLYING_COUNTER_SUPPRESS
-    suppress_d = HERO_SUPPRESS_SKILL if "suppress" in d_flags else FLYING_COUNTER_SUPPRESS
+    # Толпа не строит стену щитов и не разгоняет конницу строем — этим
+    # и пользуется рать игрока.
+    shield_a = 0.0 if atk_undisciplined else (
+        HERO_SHIELD_SKILL if "shield" in a_flags else INFANTRY_SHIELD)
+    shield_d = 0.0 if def_undisciplined else (
+        HERO_SHIELD_SKILL if "shield" in d_flags else INFANTRY_SHIELD)
+    disorg_a = 0.0 if atk_undisciplined else (
+        HERO_DISORG_SKILL if "disorg" in a_flags else CAVALRY_DISORG)
+    disorg_d = 0.0 if def_undisciplined else (
+        HERO_DISORG_SKILL if "disorg" in d_flags else CAVALRY_DISORG)
+    suppress_a = 0.0 if atk_undisciplined else (
+        HERO_SUPPRESS_SKILL if "suppress" in a_flags else FLYING_COUNTER_SUPPRESS)
+    suppress_d = 0.0 if def_undisciplined else (
+        HERO_SUPPRESS_SKILL if "suppress" in d_flags else FLYING_COUNTER_SUPPRESS)
     initial_a, initial_d = dict(a), dict(d)
     # Поддержка сторон (лекари, жрецы) стоит в тылу: в схватке не участвует,
     # но оживляет летопись по ходу боя. У атакующего она приходит отдельно,
@@ -537,8 +551,11 @@ def _battle_engine(atk: dict, deff: dict, atk_power: float, def_power: float,
         state.phase = _phase(state.distance, round_no, a)
         if _combat_count(a) <= 0 or _combat_count(d) <= 0:
             break
-        a_details = counter_details(a, d)
-        d_details = counter_details(d, a)
+        # Счётчики рода против рода — это воинская наука: толпа бьёт кого
+        # попало и не пользуется перевесом одного рода над другим. В отчёте
+        # у неё этих счётчиков тоже нет — нечего показывать то, что не работает.
+        a_details = [] if atk_undisciplined else counter_details(a, d)
+        d_details = [] if def_undisciplined else counter_details(d, a)
         a_bonus = sum(v for _, _, v in a_details) / 100
         d_bonus = sum(v for _, _, v in d_details) / 100
         if a.get("flying", 0):
@@ -640,9 +657,9 @@ def _battle_engine(atk: dict, deff: dict, atk_power: float, def_power: float,
         # Удар по крыльям зависит от фактического перевеса конницы и летунов.
         wing_a = a.get("cavalry", 0) + a.get("flying", 0)
         wing_d = d.get("cavalry", 0) + d.get("flying", 0)
-        if wing_a > wing_d * WING_SUPERIORITY and wing_a:
+        if not atk_undisciplined and wing_a > wing_d * WING_SUPERIORITY and wing_a:
             damage_to_d *= WING_DAMAGE_BONUS
-        if wing_d > wing_a * WING_SUPERIORITY and wing_d:
+        if not def_undisciplined and wing_d > wing_a * WING_SUPERIORITY and wing_d:
             damage_to_a *= WING_DAMAGE_BONUS
         before_a, before_d = sum(a.values()), sum(d.values())
         power_before_a = round(_side_power(a, "atk") * atk_power / max(1, _side_power(initial_a, "atk")))
@@ -708,8 +725,8 @@ def _battle_engine(atk: dict, deff: dict, atk_power: float, def_power: float,
             state.events.append("Вражеское знамя пало; неприятель дрогнул.")
         # Событие хранится парами: «что увидит атакующий / что увидит защитник».
         event_a, event_d = "", ""
-        for ev in (_event(state, a, d, "a", round_no == 1, field),
-                   _event(state, d, a, "d", round_no == 1, field)):
+        for ev in (_event(state, a, d, "a", round_no == 1, field, atk_undisciplined),
+                   _event(state, d, a, "d", round_no == 1, field, def_undisciplined)):
             if ev:
                 # Событие решает первая сработавшая сторона; пара уже зеркальна.
                 event_a, event_d = ev[0], ev[1]
@@ -871,9 +888,23 @@ def support_losses(support: dict, loser: bool, fled: bool, pursued: bool) -> dic
 
 
 def turn_battle(atk: dict, deff: dict, atk_power: float, def_power: float, turns: int = MAX_ROUNDS,
-                damage_coef: float | None = None, morale_attrition: float | None = None) -> dict:
+                damage_coef: float | None = None, morale_attrition: float | None = None,
+                atk_support: dict | None = None,
+                atk_flags: set | None = None, def_flags: set | None = None,
+                atk_undisciplined: bool = False,
+                def_undisciplined: bool = False) -> dict:
+    """Бой ратей «за один вызов»: рать против орды и подобные PvE-сечи.
+
+    Тыл атакующего (лекари, жрецы, обоз) можно передать отдельно: тогда он
+    стоит за строем, лечит и благословляет, но под удар в схватке не лезет.
+    undisciplined у стороны — она дерётся толпой: без счётчиков, крыльев,
+    щитов и разгона (дикая орда).
+    """
     return _battle_engine(atk, deff, atk_power, def_power, turns,
-                          damage_coef=damage_coef, morale_attrition=morale_attrition)
+                          atk_support=atk_support, atk_flags=atk_flags, def_flags=def_flags,
+                          damage_coef=damage_coef, morale_attrition=morale_attrition,
+                          atk_undisciplined=atk_undisciplined,
+                          def_undisciplined=def_undisciplined)
 
 
 def engine_losses(tactical: dict) -> tuple[dict, dict]:
