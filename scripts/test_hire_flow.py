@@ -105,6 +105,28 @@ async def main():
     assert "не хватает даже на одного" in text, text
     print("4. карточка юнита показывает доступное число найма: OK")
 
+    # 5. Карточка рода говорит, сколько ресурсов увозит один воин:
+    # без этого нельзя ни понять, зачем обоз, ни счесть, сколько их брать.
+    from game.balance import CARRY_PER_CARRIER, CARRY_PER_MELEE
+    await db.save_resources(vk, {"gold": 5000, "wood": 5000, "grain": 5000})
+    p = await db.get_player(vk)
+    m = Msg(vk)
+    await game_main.send_unit_card(m, dict(p), "carrier")
+    text = " ".join(m.answers)
+    assert "Грузоподъёмность: {}".format(CARRY_PER_CARRIER) in text, text
+    # И у бойцов она своя, а не ноль: добычу везёт вся рать.
+    m = Msg(vk)
+    await game_main.send_unit_card(m, dict(p), "melee")
+    text = " ".join(m.answers)
+    assert "Грузоподъёмность: {}".format(CARRY_PER_MELEE) in text, text
+    # Число в данных рода — то же, что считает движок, а не выдумка карточки.
+    from game.battle import carry_capacity
+    assert UNIT_BY_CODE["carrier"].capacity == CARRY_PER_CARRIER
+    assert UNIT_BY_CODE["melee"].capacity == CARRY_PER_MELEE
+    assert carry_capacity({"carrier": 2, "melee": 3}) == 2 * CARRY_PER_CARRIER + 3 * CARRY_PER_MELEE
+    assert carry_capacity({"caster": 10, "healer": 5, "mercenary": 3}) == 0
+    print("5. карточка рода показывает грузоподъёмность: OK")
+
     await reset(vk)
     print("\nТЕСТ НАЙМА ПРОЙДЕН")
 

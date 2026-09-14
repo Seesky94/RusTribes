@@ -61,7 +61,7 @@ async def main():
     await make_player(va, "Грабарь", 20, 20)
     await make_player(vb, "Жертва", 22, 22)
     await db.add_army(va, "melee", 100)
-    await db.add_army(va, "carrier", 2)  # обоз 350 + 240 = 590
+    await db.add_army(va, "carrier", 2)  # груз: 100×10 + 2×120 = 1240
     await db.add_army(vb, "melee", 1)
     await db.save_resources(vb, {"gold": 1000, "wood": 1000, "grain": 1000,
                                  "stone": 1000, "iron": 1000})
@@ -146,7 +146,7 @@ async def main():
     await make_player(va, "Налётчик", 20, 20)
     await make_player(vb, "Купец", 22, 22)
     await db.add_army(va, "melee", 100)
-    await db.add_army(va, "carrier", 2)  # обоз 350 + 240 = 590
+    await db.add_army(va, "carrier", 2)  # груз: 100×10 + 2×120 = 1240
     await db.add_army(vb, "melee", 1)
     await db.save_resources(vb, {"gold": 1000, "wood": 0, "grain": 0,
                                  "stone": 0, "iron": 0})

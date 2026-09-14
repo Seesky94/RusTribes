@@ -83,7 +83,7 @@ async def show_kurgan_card(message, player, x, y, back="map"):
     carry = carry_capacity(rec)
     text = ["⛏ {} ({},{})".format(tier.title, x, y), tier.desc, "🛡 Охрана: у холма сидят дикие люди — чужаков не любят", "Минимум воинов: {}".format(tier.min_army), "Рекомендуемый отряд: {}".format(rec_txt), "Грузоподъёмность: {}".format(carry)]
     if rec and not rec.get("carrier"):
-        # Честное предупреждение: без обозников отряд унесёт лишь базовые 350.
+        # Честное предупреждение: без обозников груз несут только бойцы, а это немного.
         text.append("⚠ Обозников нет: больше {} добычи отряд не унесёт. Нанимай обозников или отправляй меньше воинов.".format(carry))
     keyboard = Keyboard().row().add(Text("🚩 Отправить отряд {} {}".format(x, y))).add(Text("⚔ Всей армией {} {}".format(x, y))).row().add(Text("Назад"))
     await message.answer("\n".join(text), keyboard=keyboard.get_json())

@@ -33,8 +33,12 @@ def test_defender_report_has_key_phrases():
     assert 'Наша оборона:' in txt, txt[:60]
     assert '🧭 Расстановка рати:' in txt
     assert '🧭 Расстановка противника:' in txt
-    assert '🌀 Ратное поле:' in txt
-    assert '⚔ Начало боя:' in txt
+    # Настоящие модификаторы боя: частокол и детинец (город-то со стенами).
+    assert '⚙ Условия боя:' in txt
+    assert 'частокол' in txt
+    # Пролог больше не отдельный блок: залп до сближения рассказывает сам «Ход 1».
+    assert '⚔ Начало боя:' not in txt
+    assert 'Ход 1 ·' in txt
     assert '⚰ Погибли:' in txt
     assert 'Итог: рать уцелела' in txt
     # важно: защитник должен сталкивать 20-80% альтернативных формулировок,
@@ -90,20 +94,53 @@ def test_phase_merged_openers_def_not_empty():
     print('test_phase_merged_openers_def_not_empty: OK')
 
 
-def test_counter_bonus_in_modifiers():
+def test_conditions_are_only_real_modifiers():
+    """«Условия боя» — только настоящие модификаторы этого боя.
+
+    Раньше здесь стояло «Ратное поле»: случайная погода, случайная местность,
+    таблица «род против рода» (её игрок знает и без отчёта) и «перевес в сборке»
+    — проценты без понятного смысла. Проверяем, что в условиях остались ровно
+    те модификаторы, что были в бою, а выдуманных больше нет.
+    """
     _sed(55)
     atk = {'melee':100,'cavalry':50,'ranged':60}
     def_army = {'melee':80,'cavalry':40,'ranged':50}
-    report = b.resolve_pvp(atk_combat=atk, atk_support={}, def_army=def_army,
-                            chastokol_level=2, def_resources=None, def_detinets=2,
+    report = b.resolve_pvp(atk_combat=atk, atk_support={'caster': 10},
+                            def_army=def_army, chastokol_level=2,
+                            def_resources=None, def_detinets=3,
+                            march_kind='attack', atk_hero_flags={'volley'},
+                            def_hero_flags={'shield'})
+    for attacker in (True, False):
+        txt = (b.format_for_attacker(report, 'Муром', 'Фёдор') if attacker
+               else b.format_for_defender(report, 'Муром'))
+        assert '⚙ Условия боя:' in txt, txt
+        for bad in ('Род против рода', 'Перевес в сборке', 'Перевес в умении',
+                    'Ратное поле'):
+            assert bad not in txt, (bad, txt)
+        # Стены, жрецы и витяжьи механики — настоящие модификаторы боя.
+        assert 'частокол ур.2' in txt and 'детинец ур.3' in txt, txt
+        assert '🕯 Жрецы усилили рати' in txt, txt
+        assert '«Двойной залп»' in txt, txt
+        assert '«Стена щитов»' in txt, txt
+    # Погода и место никуда не делись, но они — зачин, а не условие боя:
+    # идут выше блока модификаторов. У боя без места — сезонная погода
+    # и нейтральное ровное поле.
+    txt = b.format_for_attacker(report, 'Муром', 'Фёдор')
+    weather, terrain = b._weather_line(None), b._terrain_line(None)
+    assert weather in txt, (weather, txt)
+    assert txt.index(terrain) < txt.index('⚙ Условия боя:'), txt
+    print('test_conditions_are_only_real_modifiers: OK')
+
+
+def test_conditions_block_hides_when_nothing_real():
+    """Полевой бой без жрецов и витязей: нет модификаторов — нет и блока."""
+    _sed(8)
+    report = b.resolve_pvp(atk_combat={'melee': 120, 'ranged': 60}, atk_support={},
+                            def_army={'melee': 100}, chastokol_level=0, field=True,
                             march_kind='attack')
-    txt_def = b.format_for_defender(report, 'Муром')
-    txt_atk = b.format_for_attacker(report, 'Муром', 'Фёдор')
-    assert 'Род против рода:' in txt_def
-    assert 'Род против рода:' in txt_atk
-    assert 'Перевес в сборке:' in txt_def
-    assert 'Перевес в сборке:' in txt_atk
-    print('test_counter_bonus_in_modifiers: OK')
+    txt = b.format_for_attacker(report, 'Поле', 'Враг')
+    assert '⚙ Условия боя:' not in txt, txt
+    print('test_conditions_block_hides_when_nothing_real: OK')
 
 
 def test_fully_healed_unit_is_not_invisible():
@@ -143,8 +180,13 @@ def _block(txt, head):
     return out
 
 
-def test_opening_chronicle_is_not_a_wall():
-    """«Начало боя» — по строке на событие, а не простыня на 250 знаков."""
+def test_first_strike_is_told_once():
+    """Залп до сближения рассказывается один раз — телом первого хода.
+
+    Раньше то же событие шло и в «Начале боя», и в «Ходе 1»: игрок читал одно
+    и то же дважды разными словами. Теперь отдельного блока нет, зато первый
+    ход летописи несёт пролог целиком — по строке на событие.
+    """
     _sed(9)
     report = b.resolve_pvp(atk_combat={'melee': 200, 'mercenary': 40, 'ranged': 120},
                             atk_support={'healer': 10},
@@ -153,11 +195,13 @@ def test_opening_chronicle_is_not_a_wall():
                             march_kind='attack')
     for txt in (b.format_for_attacker(report, 'Град', 'Враг'),
                 b.format_for_defender(report, 'Град')):
-        block = _block(txt, '⚔ Начало боя:')
+        assert '⚔ Начало боя:' not in txt, txt
+        block = _block(txt, 'Ход 1 ·')
         assert len(block) >= 2, block
         for ln in block:
             assert len(ln) <= 130, (len(ln), ln)
-    print('test_opening_chronicle_is_not_a_wall: OK')
+        assert txt.count('первый залп') <= 1, txt
+    print('test_first_strike_is_told_once: OK')
 
 
 def test_report_lines_fit_and_agree():
@@ -209,9 +253,10 @@ if __name__ == '__main__':
     globals()['test_defender_report_not_always_flee']()
     globals()['test_attacker_report_has_key_phrases']()
     globals()['test_phase_merged_openers_def_not_empty']()
-    globals()['test_counter_bonus_in_modifiers']()
+    globals()['test_conditions_are_only_real_modifiers']()
+    globals()['test_conditions_block_hides_when_nothing_real']()
     globals()['test_fully_healed_unit_is_not_invisible']()
-    globals()['test_opening_chronicle_is_not_a_wall']()
+    globals()['test_first_strike_is_told_once']()
     globals()['test_report_lines_fit_and_agree']()
     globals()['test_known_text_typos_stay_fixed']()
     print('\nВсе регрессионные тесты отчётов боёв пройдены.')

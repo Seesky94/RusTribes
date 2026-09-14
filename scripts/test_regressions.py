@@ -8,11 +8,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import db
 from game.kurgans import TIERS, resolve_expedition
+from game.units import army_carry
 
 
 def test_expedition_report_uses_sent_army():
-    report = resolve_expedition(TIERS[0], {"melee": 3, "carrier": 2}, 1)
-    assert report["carry"] >= 350
+    army = {"melee": 3, "carrier": 2}
+    report = resolve_expedition(TIERS[0], army, 1)
+    assert report["carry"] == army_carry(army)
     assert all(value >= 0 for value in report["losses"].values())
 
 

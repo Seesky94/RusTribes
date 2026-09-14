@@ -179,6 +179,8 @@ async def resolve_camp_destroy(march):
         scale_winner_losses=True,
         # Лагерь стоит в чистом поле: свои валы он не защищает.
         field=True,
+        # Место боя — клетка лагеря: зачин берёт отсюда рельеф и погоду.
+        place=(march["x"], march["y"]),
     )
     # Подвиги витязей по родам рати (PvE-бой): победа над лагерем и удары
     # наёмников — наёмники здесь бьют так же, как в любом другом бою.
@@ -228,19 +230,43 @@ async def resolve_camp_destroy(march):
         await notify_battle(march["vk_id"], camp_lose)
 
 
-def _history_battle_result(report: dict) -> str:
-    """Краткое резюме боя для летописи."""
+def _history_battle_result(report: dict, attacker: bool = True) -> str:
+    """Краткое резюме боя для летописи.
+
+    `attacker` говорит, с чьей колокольни читать потери: в полевом бою летопись
+    ведётся каждой стороне своя, и «потери: стрелки -80» у второй стороны — это
+    потери её противника, а не её собственные.
+    """
     parts = []
     if report.get("loot"):
         loot = ", ".join("{} +{}".format(RES_TITLES.get(r, r), v) for r, v in report["loot"].items())
-        parts.append("добыча: {}".format(loot))
-    if report.get("slaves"):
+        parts.append("добыча: {}".format(loot) if attacker else "добыча врага: {}".format(loot))
+    if report.get("slaves") and attacker:
         parts.append("полон: {} ({} золота)".format(report["slaves"], report.get("slave_gold", 0)))
-    if report.get("losses_a"):
+    losses = report.get("losses_a") if attacker else report.get("losses_d")
+    if losses:
         lost = ", ".join("{} -{}".format(UNIT_BY_CODE[c].title if UNIT_BY_CODE.get(c) else c, n)
-                          for c, n in report["losses_a"].items())
+                          for c, n in losses.items())
         parts.append("потери: {}".format(lost))
     return "; ".join(parts) if parts else ""
+
+
+async def field_report(vk_id: int, report: dict, label: str, i_am_attacker: bool,
+                       kind: str, title: str) -> tuple:
+    """Отчёт полевого боя для одной стороны: (id записи, полный текст).
+
+    В поле нет города: обе стороны читают один и тот же бой со своей колокольни —
+    своя рать, свой перевес, свои потери. Собирается он тем же движком, что
+    осадный отчёт, но вердикт у него про поле («Вылазка: мы удержали поле»),
+    а не про городище, которого рядом нет.
+    """
+    from game.battle import format_for_attacker, format_for_defender
+    text = (format_for_attacker(report, label, "неприятель") if i_am_attacker
+            else format_for_defender(report, label))
+    entry = await db.add_history(vk_id, kind, "⚔" if i_am_attacker else "🛡", title,
+                                 _history_battle_result(report, i_am_attacker),
+                                 full=text)
+    return entry, text
 
 
 async def resolve_sortie(march):
@@ -251,7 +277,7 @@ async def resolve_sortie(march):
             if count:
                 await db.add_army(march["vk_id"], slot, count)
         return
-    from game.battle import split_army, resolve_pvp, format_for_attacker
+    from game.battle import split_army, resolve_pvp
     sortie_army = dict(march["army"])
     attackers, support = split_army(sortie_army)
     besiegers, besieger_support = split_army(siege["army"])
@@ -269,7 +295,7 @@ async def resolve_sortie(march):
     atk_hero_kw = await _hero_kwargs(march["vk_id"], march_ref, march["army"], "atk")
     def_hero_kw = await _hero_kwargs(siege["attacker_vk_id"], "siege:{}".format(siege["id"]), siege["army"], "def")
     report = resolve_pvp(attackers, support, besiegers, 0, march_kind="sortie", atk_power_mult=1.05,
-                         field=True,
+                         field=True, place=(march["x"], march["y"]),
                          atk_learned=await db.get_sciences(march["vk_id"]),
                          def_learned=await db.get_sciences(siege["attacker_vk_id"]),
                          atk_art_attack=_a_art["attack"], atk_art_carry=_a_art["carry"],
@@ -299,11 +325,22 @@ async def resolve_sortie(march):
         await notify(city["vk_id"], "🏹 Вылазка удалась — осада снята.")
     else:
         await notify(city["vk_id"], "🛡 Вылазка отбита — осада продолжается.")
-    s_text = format_for_attacker(report, city["city_name"], city["name"])
-    s_id = await db.add_history(siege["attacker_vk_id"], "sortie", "⚔",
-                                "Вылазка на «{}» — {}".format(city["city_name"], "поражение" if report.get("won") else "победа"),
-                                _history_battle_result(report), full=s_text)
-    await notify_battle(siege["attacker_vk_id"], s_text, s_id)
+    # В отчёте вылазка — атакующая сторона, осаждающие — обороняющаяся: было
+    # наоборот, и осаждающий читал разбор боя со стен своего противника
+    # («Городище взято приступом» — про то же городище, которое он осаждает).
+    sortie_kw = dict(report=report, label=city["city_name"], kind="sortie")
+    s_id, s_text = await field_report(
+        city["vk_id"], i_am_attacker=True,
+        title="Вылазка из «{}» — {}".format(city["city_name"],
+                                            "победа" if report.get("won") else "поражение"),
+        **sortie_kw)
+    b_id, b_text = await field_report(
+        siege["attacker_vk_id"], i_am_attacker=False,
+        title="Вылазка на «{}» — {}".format(city["city_name"],
+                                            "поражение" if report.get("won") else "победа"),
+        **sortie_kw)
+    await notify_battle(city["vk_id"], s_text, s_id)
+    await notify_battle(siege["attacker_vk_id"], b_text, b_id)
 
 
 async def resolve_relief(march):
@@ -330,7 +367,7 @@ async def resolve_relief(march):
     atk_hero_kw = await _hero_kwargs(march["vk_id"], march_ref, march["army"], "atk")
     def_hero_kw = await _hero_kwargs(siege["attacker_vk_id"], "siege:{}".format(siege["id"]), siege["army"], "def")
     report = resolve_pvp(relief, support, besiegers, 0, march_kind="relief",
-                         field=True,
+                         field=True, place=(march["x"], march["y"]),
                          atk_learned=await db.get_sciences(march["vk_id"]),
                          def_learned=await db.get_sciences(siege["attacker_vk_id"]),
                          atk_art_attack=_a_art["attack"], atk_art_carry=_a_art["carry"],
@@ -352,6 +389,22 @@ async def resolve_relief(march):
         await notify(city["vk_id"], "🕊 Деблокада удалась — осада снята.")
     else:
         await notify(city["vk_id"], "🔥 Деблокада не удалась — осада продолжается.")
+    # Деблокада — бой в поле у самых стен: и помогавшей рати, и осаждающему
+    # достаётся свой разбор сечи, а не одна строка «осада снята/продолжается».
+    relief_kw = dict(report=report, label="поле у ({},{})".format(march["x"], march["y"]),
+                     kind="relief")
+    r_id, r_text = await field_report(
+        march["vk_id"], i_am_attacker=True,
+        title="Деблокада «{}» — {}".format(city["city_name"],
+                                            "победа" if report.get("won") else "поражение"),
+        **relief_kw)
+    b_id, b_text = await field_report(
+        siege["attacker_vk_id"], i_am_attacker=False,
+        title="Деблокада «{}» — {}".format(city["city_name"],
+                                            "поражение" if report.get("won") else "победа"),
+        **relief_kw)
+    await notify_battle(march["vk_id"], r_text, r_id)
+    await notify_battle(siege["attacker_vk_id"], b_text, b_id)
     for slot, count in march["army"].items():
         if count:
             await db.add_army(march["vk_id"], slot, count)
@@ -485,6 +538,8 @@ async def resolve_march(march):
         def_art_defense=_d_art["defense"],
         atk_buffs=_a_vol,
         def_buffs=_d_vol,
+        # Бой идёт у стен городища — место берём по клетке цели.
+        place=(march["x"], march["y"]),
         **atk_hero_kw,
         **def_hero_kw,
     )
@@ -667,6 +722,8 @@ async def resolve_rally(rally):
         def_buffs=_d_vol,
         atk_banner_mult=_a_banner["attack"],
         def_banner_mult=_d_banner["defense"],
+        # Ратный сбор бьёт по городищу: место — клетка сбора.
+        place=(rally["x"], rally["y"]),
         **atk_hero_kw,
         **def_hero_kw,
     )

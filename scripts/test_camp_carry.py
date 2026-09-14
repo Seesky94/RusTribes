@@ -1,69 +1,75 @@
 # -*- coding: utf-8 -*-
-"""Казна лагеря увозится обозом, а не берётся целиком.
+"""Казна лагеря увозится ратью по её грузоподъёмности, а не берётся целиком.
 
-Проверяет честность похода на лагерь ватаги: движок боя уже ограничивает
-добычу грузоподъёмностью отряда (база 350 + 120 за обозника), а
-resolve_camp_destroy кладёт игроку именно увезённое, а не полную казну.
+Грузоподъёмность — сумма по воинам (`game.units.army_carry`): пеший несёт 10,
+конный 20, обозник 120, жрецы/целители/наёмники — ничего. Движок боя
+ограничивает добычу этой суммой, а resolve_camp_destroy кладёт игроку именно
+увезённое, а не полную казну.
 """
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from game.balance import CARRY_PER_CARRIER, CARRY_PER_MELEE
 from game.battle import carry_capacity, resolve_pvp
 from game.raids import camp_army, camp_loot
 
 
-def test_carry_capacity_no_carriers():
-    assert carry_capacity({"melee": 6}) == 350
-    assert carry_capacity({"melee": 6, "carrier": 5}) == 350 + 5 * 120
+def test_carry_capacity_sums_over_units():
+    assert carry_capacity({"melee": 6}) == 6 * CARRY_PER_MELEE
+    assert carry_capacity({"melee": 6, "carrier": 5}) == 6 * CARRY_PER_MELEE + 5 * CARRY_PER_CARRIER
+    # Жрецы, целители и наёмники добычи не увозят.
+    assert carry_capacity({"caster": 40, "healer": 20, "mercenary": 30}) == 0
 
 
 def test_camp_loot_capped_by_carry():
-    """Лагерь с казной больше базы: без обозников уносится лишь 350."""
+    """Казна больше грузоподъёмности отряда: уносится лишь сколько увезут."""
     guards = camp_army(300)
     loot_pool = camp_loot(300)
-    assert loot_pool["gold"] > 350, loot_pool
-    # Атакующая рать сильнее охраны (стрелки охраны бьют больно), но без обозников.
+    carry = carry_capacity({"melee": 28})
+    assert carry < sum(loot_pool.values()), (carry, loot_pool)
+    # Атакующая рать сильнее охраны, но обоза нет — несут только сами бойцы.
     report = resolve_pvp(
-        {"melee": 500}, {"healer": 0, "caster": 0, "carrier": 0}, guards, 0,
-        def_resources=loot_pool, loot_share=1.0,
+        {"melee": 28}, {"healer": 0, "caster": 0, "carrier": 0}, guards, 0,
+        def_resources=dict(loot_pool), loot_share=1.0,
     )
     assert report["won"], report["power_a"]
     taken = sum(report["loot"].values())
-    assert taken <= 350, (taken, report["loot"])
+    assert taken == carry, (taken, carry)
+    assert taken < sum(loot_pool.values()), (taken, loot_pool)
 
 
 def test_camp_loot_with_carriers_bigger():
-    """Обозники увеличивают увозимую казну пропорционально грузу."""
+    """Обозники увеличивают увозимую казну: тот же отряд, но с обозом."""
     guards = camp_army(300)
     loot_pool = camp_loot(300)
     plain = resolve_pvp(
-        {"melee": 500}, {"carrier": 0}, guards, 0,
-        def_resources=loot_pool, loot_share=1.0,
+        {"melee": 28}, {"carrier": 0}, guards, 0,
+        def_resources=dict(loot_pool), loot_share=1.0,
     )
     with_carry = resolve_pvp(
-        {"melee": 500}, {"carrier": 10}, guards, 0,
-        def_resources=loot_pool, loot_share=1.0,
+        {"melee": 28}, {"carrier": 2}, guards, 0,
+        def_resources=dict(loot_pool), loot_share=1.0,
     )
     assert plain["won"] and with_carry["won"]
     assert sum(with_carry["loot"].values()) > sum(plain["loot"].values())
 
 
 def test_honest_hints_in_screens():
-    """Подсказки честны: планировщик атаки и экраны лагеря упоминают обоз."""
+    """Подсказки честны: называют грузоподъёмность рати, а не «базу»."""
     import inspect
     from screens import attacks as attacks_mod
     from screens import camp as camp_mod
     src_attacks = inspect.getsource(attacks_mod)
-    assert "Добычу увозит обоз" in src_attacks, "подсказка в планировщике атаки потерялась"
+    assert "Добычу увозит рать" in src_attacks, "подсказка в планировщике атаки потерялась"
     src_camp = inspect.getsource(camp_mod)
-    assert "унесёшь по грузоподъёмности" in src_camp, "пометка в карточке лагеря потерялась"
-    assert "Казну увозит обоз" in src_camp, "подсказка в экране состава потерялась"
+    assert "унесёшь по грузоподъёмности рати" in src_camp, "пометка в карточке лагеря потерялась"
+    assert "Казну увозит рать" in src_camp, "подсказка в экране состава потерялась"
 
 
 if __name__ == "__main__":
-    test_carry_capacity_no_carriers()
+    test_carry_capacity_sums_over_units()
     test_camp_loot_capped_by_carry()
     test_camp_loot_with_carriers_bigger()
     test_honest_hints_in_screens()

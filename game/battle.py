@@ -26,8 +26,8 @@ from game.balance import (
     CASTER_BONUS_PER_MAN, CASTER_BONUS_HALF_MANA,
     WINNER_TROOP_SHARE, LOSER_TROOP_SHARE, WIN_LOOT_SHARE,
     WOUND_SHARE_MIN, WOUND_SHARE_MAX, WOUND_HEAL_HP,
+    CHASTOKOL_DEFENSE_PER_LEVEL, DETINETS_DEFENSE_PER_LEVEL,
     SUPPORT_LOSER_SHARE, SUPPORT_FLEE_SHARE, SUPPORT_PURSUIT_SHARE,
-    BASE_CARRY, CARRY_PER_CARRIER,
     HERO_SHIELD_SKILL, HERO_DISORG_SKILL, HERO_SUPPRESS_SKILL,
     HERO_VOLLEY_STRIKES, HERO_MERCENARY_SURVIVE_SHARE, HERO_BANNER_HOLD_MORALE,
     HERO_HEALER_LOSS_KEEP,
@@ -105,7 +105,13 @@ def split_army(army: dict) -> tuple:
 
 
 def carry_capacity(marched: dict, carry_mult: float = 1.0) -> int:
-    return int((BASE_CARRY + marched.get("carrier", 0) * CARRY_PER_CARRIER) * carry_mult)
+    """Сколько добычи увезёт ушедшая рать (см. game.units.army_carry).
+
+    Считается по всему войску, а не по одному обозу: каждый воин несёт свою
+    долю, обозник — больше всех. Множитель — от витязей и знамён.
+    """
+    from game.units import army_carry
+    return army_carry(marched, carry_mult)
 
 
 def apply_healers(losses: dict, army: dict, healers: int, heal_mult: float = 1.0) -> dict:
@@ -439,14 +445,23 @@ def _flank_status(army: dict, enemy: dict, state: FlankState) -> None:
         state.rear = "окружён"
 
 
-def _event(state: BattleState, own: dict, enemy: dict, side: str, first: bool) -> tuple[str, str] | None:
+def _event(state: BattleState, own: dict, enemy: dict, side: str, first: bool,
+           field: bool = False) -> tuple[str, str] | None:
     """Событие стороны. Возвращает пару (текст_атакующему, текст_защитнику),
-    чтобы летописи обеих сторон читали одно и то же событие зеркально."""
+    чтобы летописи обеих сторон читали одно и то же событие зеркально.
+
+    field=True — бой в чистом поле: там нет ни стен, ни осаждающих, поэтому
+    зеркальные строки не поминают ни вал, ни приступ.
+    """
     if first and own.get("mercenary", 0):
         return ("Наёмники первыми ринулись в бой, обрушив удар на передние ряды.",
+                "Вражеские наёмники ринулись в бой, обрушив удар на наши передние ряды."
+                if field else
                 "Вражеские наёмники бросились на приступ, сея смерть у наших стен.")
     if first and own.get("ranged", 0):
         return ("Стрелки дали первый залп до сближения ратей.",
+                "Вражеские стрелы ударили по нашим рядам ещё до сближения."
+                if field else
                 "Стрелы осаждающих застучали по валу.")
     if own.get("cavalry", 0) > enemy.get("cavalry", 0) * WING_SUPERIORITY and own.get("cavalry", 0):
         return ("Конница начала обход вражеского крыла.",
@@ -693,16 +708,21 @@ def _battle_engine(atk: dict, deff: dict, atk_power: float, def_power: float,
             state.events.append("Вражеское знамя пало; неприятель дрогнул.")
         # Событие хранится парами: «что увидит атакующий / что увидит защитник».
         event_a, event_d = "", ""
-        for ev in (_event(state, a, d, "a", round_no == 1), _event(state, d, a, "d", round_no == 1)):
+        for ev in (_event(state, a, d, "a", round_no == 1, field),
+                   _event(state, d, a, "d", round_no == 1, field)):
             if ev:
                 # Событие решает первая сработавшая сторона; пара уже зеркальна.
                 event_a, event_d = ev[0], ev[1]
                 break
         if state.formation_a == "прорван" and "Наш строй начал рассыпаться под натиском неприятеля." not in state.events:
             event_a, event_d = ("Наш строй начал рассыпаться под натиском неприятеля.",
+                                "Строй неприятеля рассыпался — его натиск захлебнулся."
+                                if field else
                                 "Строй осаждающих рассыпался у стен — их натиск захлебнулся.")
         if state.formation_d == "прорван" and "Центр неприятеля дрогнул, и его строй был прорван." not in state.events:
             event_a, event_d = ("Центр неприятеля дрогнул, и его строй был прорван.",
+                                "Центр нашего строя подался, но рать держится."
+                                if field else
                                 "Центр нашей обороны подался, но вал пока держит.")
         if event_a and event_a not in state.events:
             state.events.append(event_a)
@@ -710,19 +730,25 @@ def _battle_engine(atk: dict, deff: dict, atk_power: float, def_power: float,
         # Не каждый ход — время от времени, чтобы летопись дышала, а не повторялась.
         flavor_a_parts: list[str] = []
         flavor_d_parts: list[str] = []
+        # В поле обоз и лекари стоят за строем, а не «под валом»: на стены
+        # опираются только в осаде, поэтому там свои строки (…_D).
+        h_ours = HEALER_OURS_A if field else HEALER_OURS_D
+        h_theirs = HEALER_THEIRS_A if field else HEALER_THEIRS_D
+        c_ours = CASTER_OURS_A if field else CASTER_OURS_D
+        c_theirs = CASTER_THEIRS_A if field else CASTER_THEIRS_D
         if (a_healers or a_casters) and random.random() < 0.40:
             if a_healers and (not a_casters or random.random() < 0.6):
                 flavor_a_parts.append(_pick_seq(*HEALER_OURS_A))
-                flavor_d_parts.append(_pick_seq(*HEALER_THEIRS_D))
+                flavor_d_parts.append(_pick_seq(*h_theirs))
             else:
                 flavor_a_parts.append(_pick_seq(*CASTER_OURS_A))
-                flavor_d_parts.append(_pick_seq(*CASTER_THEIRS_D))
+                flavor_d_parts.append(_pick_seq(*c_theirs))
         if (d_healers or d_casters) and random.random() < 0.40:
             if d_healers and (not d_casters or random.random() < 0.6):
-                flavor_d_parts.append(_pick_seq(*HEALER_OURS_D))
+                flavor_d_parts.append(_pick_seq(*h_ours))
                 flavor_a_parts.append(_pick_seq(*HEALER_THEIRS_A))
             else:
-                flavor_d_parts.append(_pick_seq(*CASTER_OURS_D))
+                flavor_d_parts.append(_pick_seq(*c_ours))
                 flavor_a_parts.append(_pick_seq(*CASTER_THEIRS_A))
         flavor_a = " ".join(flavor_a_parts)
         flavor_d = " ".join(flavor_d_parts)
@@ -897,7 +923,8 @@ def resolve_pvp(atk_combat: dict, atk_support: dict, def_army: dict,
                 atk_caster_mult: float = 1.0, def_caster_mult: float = 1.0,
                 atk_carry_mult: float = 1.0,
                 scale_winner_losses: bool = False,
-                field: bool = False) -> dict:
+                field: bool = False,
+                place: tuple | None = None) -> dict:
     from game.estates import attack_measure
     from game.raids import defense_power
     healers = atk_support.get("healer", 0)
@@ -914,9 +941,11 @@ def resolve_pvp(atk_combat: dict, atk_support: dict, def_army: dict,
     power_d = (defense_power(def_army, chastokol_level, artefact_defense=def_art_defense,
                                   detinets_level=def_detinets, learned=def_learned,
                                   hero_mult=def_hero_mult) + def_extra_power) if defender_alive else 0
+    caster_bonus_d = 0.0
     if defender_alive:
         power_d *= def_banner_mult
-        power_d *= 1 + caster_bonus_for(def_army.get("caster", 0), def_caster_mult)
+        caster_bonus_d = caster_bonus_for(def_army.get("caster", 0), def_caster_mult)
+        power_d *= 1 + caster_bonus_d
         def_buffs = def_buffs or {}
         # Броня прибавляет защиту каждой рати; здоровье — общий множитель.
         power_d = (power_d + def_buffs.get("armor", 0) * max(0, sum(def_army.values()))) \
@@ -953,7 +982,7 @@ def resolve_pvp(atk_combat: dict, atk_support: dict, def_army: dict,
     # чей дух выше, а не «по умолчанию» за защитником).
     won = bool(atk_combat) and (not defender_alive or tactical["winner_a"])
     report = {"won": won, "power_a": power_a, "power_d": power_d, "losses_a": {}, "losses_d": {},
-              "loot": {}, "carry": int(carry_capacity(atk_support, atk_art_carry) * atk_carry_mult),
+              "loot": {}, "carry": int(carry_capacity({**atk_combat, **atk_support}, atk_art_carry) * atk_carry_mult),
               "objective": march_kind,
               "rounds": len(tactical["turns"]),
               "formation_a": formation(atk_combat), "formation_d": formation(def_army),
@@ -966,6 +995,20 @@ def resolve_pvp(atk_combat: dict, atk_support: dict, def_army: dict,
               "ranged_phases": tactical.get("shot_phases") or []}
     if caster_bonus:
         report["caster_bonus"] = round(caster_bonus * 100)
+    # Что из настоящих модификаторов было в этом бою: жрецы обеих сторон,
+    # флаги витяжьих механик и стены. Без этих полей отчёту пришлось бы либо
+    # молчать о перевесе, либо выдумывать его — а выдуманная погода и стала
+    # той самой «непонятной строкой» в летописи.
+    report["caster_a"] = round(caster_bonus * 100)
+    report["caster_d"] = round(caster_bonus_d * 100)
+    report["hero_flags_a"] = sorted(atk_hero_flags or ())
+    report["hero_flags_d"] = sorted(def_hero_flags or ())
+    report["field"] = bool(field)
+    # Где шёл бой: (x, y) клетки. Отсюда зачин берёт рельеф и биом — иначе
+    # описание места пришлось бы выдумывать, как раньше.
+    report["place"] = (int(place[0]), int(place[1])) if place else None
+    if not field and defender_alive and (chastokol_level or def_detinets):
+        report["walls"] = {"chastokol": chastokol_level, "detinets": def_detinets}
     # Потери — по факту убитых в тактическом бою: движок считает их по HP,
     # счётчикам родов, флангам, залпам и падению духа. Доли 12%/25% остаются
     # только страховкой на случай, когда бой не состоялся (никто не погиб).
@@ -1170,91 +1213,129 @@ def _deployment_blocks_with_support(army: dict, support: dict | None = None) -> 
     return blocks
 
 
-WEATHER_LINES = [
-    "Знойный полдень; пыль стоит столбом над полем брани.",
-    "Сырой туман стелется по земле, скрывая движения ратей.",
-    "Холодный ветер рвёт знамёна и несёт пыль в лица воинам.",
-    "Моросит; земля под ногами раскисла, шаг даётся тяжело.",
-    "Ясный день; блеск доспехов слепит глаза с обеих сторон.",
-]
-TERRAIN_LINES = [
-    "Поле ровное и открытое — коннице есть где развернуться.",
-    "Битва идёт на взгорье: тот, кто выше, видит дальше.",
-    "Местность пересечена оврагами — строй то и дело рвётся.",
-    "У кромки поля тянется лес; с флангов подступает чаща.",
-    "Степь до самого горизонта — ни укрыться, ни отойти незаметно.",
-]
-
-
-_COUNTER_ACCUSATIVE = {
-    "melee": "пехоту", "cavalry": "конницу", "ranged": "стрелков",
-    "flying": "ловчих птиц", "healer": "целителей", "caster": "жрецов",
-    "mercenary": "наёмников", "carrier": "обозников",
+# Погода и место боя. На исход они не влияют — это картина, а не правило,
+# поэтому живут в зачине, а не рядом с настоящими модификаторами: под заголовком
+# «Ратное поле» игрок искал в пейзаже механику, которой там нет. Но выдумкой они
+# больше не являются: погода берётся из текущего сезона (`game/season.py`), а
+# место — из самой клетки боя (`game/worldmap.py`: рельеф клетки и биом по
+# широте). Раньше оба списка были общими и выбирались жребием: в июле могло
+# мести, а «бой у кромки леса» шёл среди ровного поля.
+SEASON_WEATHER = {
+    "winter": [
+        "Снежная крупа секёт лица, ветер рвёт знамёна.",
+        "Мороз крепчает: дыхание белым паром, земля звенит под копытами.",
+        "Низкое серое небо, снег визжит под сапогами.",
+    ],
+    "spring": [
+        "Утренник сменился оттепелью: земля раскисла, ноги вязнут.",
+        "Тёплый дождь моросит — доспехи тяжелеют от сырости.",
+        "Весенний ветер несёт запах оттаявшей земли.",
+    ],
+    "summer": [
+        "Знойный полдень; пыль стоит столбом над полем брани.",
+        "Душно перед грозой — вдалеке ворчит гром.",
+        "Ясный день; блеск доспехов слепит глаза с обеих сторон.",
+    ],
+    "autumn": [
+        "Сырой туман стелется по земле, скрывая движения ратей.",
+        "Холодный дождь сечёт — знамёна отяжелели от воды.",
+        "Резкий ветер гонит по полю палую листву.",
+    ],
 }
-# Согласование глагола: «пехота бьёт», но «стрелки бьют» — род войск бывает
-# и собирательным, и во множественном числе.
-_COUNTER_VERB = {
-    "ranged": "бьют", "flying": "бьют", "healer": "бьют",
-    "caster": "бьют", "mercenary": "бьют", "carrier": "бьют",
+
+# У края света своя непогода, и бывает она только в свой сезон: пурга в июле
+# или суховей в январе — это уже не погода, а выдумка.
+BIOME_WEATHER = {
+    ("snow", "winter"): "Пурга метёт по тундре — в двух шагах ничего не видать.",
+    ("snow", "autumn"): "С полуночи тянет стылой крупой, земля уже схватилась льдом.",
+    ("desert", "summer"): "Суховей идёт по степи, неся горячую пыль.",
+    ("desert", "spring"): "С полудня тянет сухим ветром — трава шуршит под ногами.",
 }
 
+# Рельеф клетки боя — из карты, а не из общего списка.
+TERRAIN_LINES = {
+    "🟩": "Поле ровное и открытое — до окоёма ни куста.",
+    "🌲": "Поле стиснуто лесом — с флангов подступает чаща.",
+    "🌾": "Поле перерезано балками, ковыль стоит по пояс.",
+    "⛰": "Бой идёт на взгорье — окрест видно далеко.",
+    "💧": "Поле у самой воды: в низине топь и осока.",
+}
+# Открытая ровность на краю света — не «ровное поле», а тундра или степь.
+BIOME_PLAIN_LINES = {
+    "snow": "Кругом тундра: стылая земля в пятнах снега, ветер с полуночи.",
+    "desert": "Степь до самого горизонта — только ковыль под ветром.",
+}
 
-def _battlewide_lines(turns: list[dict], attacker: bool) -> list[str]:
-    """Модификаторы, действующие весь бой: превосходство родов войск друг над другом.
+# Погода держится не на весь сезон, а на свой день и свой край: рати в одной
+# округе в один день видят одно небо, а назавтра и в соседней округе — другое.
+# Поэтому бой не переписывается по-новому при каждом открытии отчёта.
+WEATHER_REGION = 20
 
-    Вместо сухой таблицы «Стрелки>Пехота +15%» — живое описание постоянного
-    перевеса, плюс итоговый перевес в сборке рати: он растёт от того, сколько
-    у стороны воинов тех родов, что бьют чужие.
+
+def _hero_skill_lines(flags) -> list[str]:
+    """Витяжьи механики, что были в бою, — словами понятными игроку."""
+    from game.heroes import mechanic_rules
+    return mechanic_rules(flags)
+
+
+def _conditions_lines(report: dict, attacker: bool) -> list[str]:
+    """Условия именно ЭТОГО боя: то, что действительно решало исход.
+
+    Раньше здесь стояло «Ратное поле»: случайная погода, случайная местность,
+    таблица «род против рода» (её игрок знает и без отчёта) и «перевес в сборке»
+    — проценты без понятного смысла. Теперь блок собирается только из настоящих
+    модификаторов боя: частокол и детинец, жрецы, витяжьи механики. Нет ни
+    одного — нет и заголовка.
     """
-    if not turns:
-        return []
-    seen: set = set()
-    parts = []
-    for s, d, v in turns[0].get("counter_a", []) + turns[0].get("counter_d", []):
-        key = (ru_name(s).lower(), ru_name(d).lower())
-        if key in seen:
-            continue
-        seen.add(key)
-        parts.append("{} {} {} +{}%".format(
-            ru_name(s), _COUNTER_VERB.get(s, "бьёт"),
-            _COUNTER_ACCUSATIVE.get(d, ru_name(d)), v))
     lines = []
-    if parts:
-        # По два перевеса в строке: весь список в одну строку выходил на 135
-        # знаков и читался как каша.
-        lines.append("  ⚔ Род против рода:")
-        for i in range(0, len(parts), 2):
-            tail = "." if i + 2 >= len(parts) else ""
-            lines.append("    " + " · ".join(parts[i:i + 2]) + tail)
-    b_a = turns[0].get("bonus_a", 0)
-    b_d = turns[0].get("bonus_d", 0)
-    if b_a or b_d:
-        # Своя сторона идёт первой: у атакующего своя атака (⚔), у защитника — оборона (🛡).
-        if attacker:
-            mine, foe, mine_icon, foe_icon = b_a, b_d, "⚔", "🛡"
-        else:
-            mine, foe, mine_icon, foe_icon = b_d, b_a, "🛡", "⚔"
-        lines.append("  🎯 Перевес в сборке: наши {}{:+d}% · врага {}{:+d}% — "
-                     "бонус за состав рати, в силах выше он уже учтён.".format(
-                         mine_icon, mine, foe_icon, foe))
-    return lines
+    walls = report.get("walls") or {}
+    chastokol = walls.get("chastokol", 0)
+    detinets = walls.get("detinets", 0)
+    wall_mult = ((1 + CHASTOKOL_DEFENSE_PER_LEVEL * chastokol)
+                 * (1 + DETINETS_DEFENSE_PER_LEVEL * detinets))
+    if wall_mult > 1.0:
+        parts = []
+        if chastokol:
+            parts.append("частокол ур.{}".format(chastokol))
+        if detinets:
+            parts.append("детинец ур.{}".format(detinets))
+        head = "Приступ на город" if attacker else "Наш город в осаде"
+        where = "обороне врага" if attacker else "нашей обороне"
+        lines.append("  🏰 {}: {} дают {} +{}% к силе.".format(
+            head, " и ".join(parts), where, round((wall_mult - 1) * 100)))
+    mine_c = report.get("caster_a" if attacker else "caster_d", 0) or 0
+    foe_c = report.get("caster_d" if attacker else "caster_a", 0) or 0
+    if mine_c or foe_c:
+        parts = []
+        if mine_c:
+            parts.append("нашу на +{}%".format(mine_c))
+        if foe_c:
+            parts.append("вражескую на +{}%".format(foe_c))
+        lines.append("  🕯 Жрецы усилили рати: " + ", ".join(parts) + ".")
+    mine = _hero_skill_lines(report.get("hero_flags_a" if attacker else "hero_flags_d"))
+    foe = _hero_skill_lines(report.get("hero_flags_d" if attacker else "hero_flags_a"))
+    if mine:
+        lines.append("  🎯 Наши витязи: " + _rules_line(mine) + ".")
+    if foe:
+        lines.append("  🎯 Витязи врага: " + _rules_line(foe) + ".")
+    return (["⚙ Условия боя:"] + lines) if lines else []
 
 
-def _modifiers_lines(turns: list[dict], attacker: bool) -> list[str]:
-    """Модификаторы ратного поля: погода, местность и перевес всего боя."""
-    if not turns:
-        return []
-    return (["🌀 Ратное поле:",
-             "  🌤 " + _pick_seq(*WEATHER_LINES),
-             "  🏞 " + _pick_seq(*TERRAIN_LINES)]
-            + _battlewide_lines(turns, attacker))
+def _rules_line(rules: list) -> str:
+    """Механики витязей одной строкой. Больше двух не перечисляем — иначе
+    строка уезжает за сотню знаков и её перестают читать."""
+    if len(rules) <= 2:
+        return "; ".join(rules)
+    return "; ".join(rules[:2]) + " и другие"
 
 
 PHASE_OPENERS = {
+    # Первый ход — это залп и бросок передовых до сближения: зачин говорит
+    # о том, что произошло, а не «рати ударили первыми» без подробностей.
     "первый удар": [
-        "Первый удар обрушился на ряды неприятеля.",
-        "Битва началась с дерзкого первого натиска.",
-        "Ещё не сойдясь вплотную, рати ударили первыми.",
+        "Первый удар обрушился на ряды ещё до сближения.",
+        "Бой открылся дальним ударом — рати ещё на дистанции.",
+        "Первый залп и дерзкий натиск открыли сечу.",
     ],
     "стрельба": [
         "Стрелы свистят над полем — рати перестреливаются, не сходясь.",
@@ -1316,6 +1397,8 @@ HIT_THEIRS = [
 BALANCED = [
     "Силы сторон почти равны — бой идёт на встречных курсах.",
     "Никто не уступает; исход решит упорство.",
+    "Рати мерятся силой — ни одна не берёт верх.",
+    "Поле гудит от сечи, но перевеса нет ни у кого.",
 ]
 
 # --- Зеркальные описания для защитника: мы обороняем городище. ---
@@ -1500,7 +1583,7 @@ def _quiet_between(prev: dict, cur: dict) -> bool:
     return True
 
 
-def _situation(row: dict, attacker: bool, seen: set) -> str:
+def _situation(row: dict, attacker: bool, seen: set, field: bool = False) -> str:
     """Художественная строка происходящего: событие движка, строй, фланги, дух.
 
     Приоритет построен так, чтобы обе стороны видели бой со своей колокольни:
@@ -1519,8 +1602,11 @@ def _situation(row: dict, attacker: bool, seen: set) -> str:
         return ev
     me_fs = row.get("formation_state_" + me_k)
     foe_fs = row.get("formation_state_" + foe_k)
-    deg_me = DEG_OURS if attacker else DEG_OURS_DEF
-    deg_foe = DEG_THEIRS if attacker else DEG_THEIRS_DEF
+    # В поле у обороны нет ни вала, ни ворот — «зеркальные» осадные строки здесь
+    # звучали бы про стены, которых нет. Берём полевые формулировки.
+    siege_def = (not attacker) and not field
+    deg_me = DEG_OURS_DEF if siege_def else DEG_OURS
+    deg_foe = DEG_THEIRS_DEF if siege_def else DEG_THEIRS
     # Хуже всего звучит «наш строй рушится» — говорим о нём только когда
     # наше положение действительно хуже вражеского. Если враг дрогнул первым
     # или так же плох — описываем его (для читателя это победа).
@@ -1534,19 +1620,23 @@ def _situation(row: dict, attacker: bool, seen: set) -> str:
     me_rear = (row.get("flank_" + me_k, {}) or {}).get("rear")
     foe_rear = (row.get("flank_" + foe_k, {}) or {}).get("rear")
     if foe_rear in ("под угрозой", "окружён"):
-        return _pick_unseen(FLANK_REAR_THEIRS if attacker else FLANK_REAR_THEIRS_DEF, seen)
+        return _pick_unseen(FLANK_REAR_THEIRS_DEF if siege_def else FLANK_REAR_THEIRS, seen)
     if me_rear in ("под угрозой", "окружён"):
-        return _pick_unseen(FLANK_REAR_OURS if attacker else FLANK_REAR_OURS_DEF, seen)
+        return _pick_unseen(FLANK_REAR_OURS_DEF if siege_def else FLANK_REAR_OURS, seen)
     if row.get("morale_" + foe_k, 100) < 40:
-        return _pick_unseen(MORALE_THEIRS_LOW if attacker else MORALE_THEIRS_LOW_DEF, seen)
+        return _pick_unseen(MORALE_THEIRS_LOW_DEF if siege_def else MORALE_THEIRS_LOW, seen)
     if row.get("morale_" + me_k, 100) < 40:
-        return _pick_unseen(MORALE_OURS_LOW if attacker else MORALE_OURS_LOW_DEF, seen)
+        return _pick_unseen(MORALE_OURS_LOW_DEF if siege_def else MORALE_OURS_LOW, seen)
     lost_me = sum((row.get("sector_losses_" + me_k, {}) or {}).values())
     lost_foe = sum((row.get("sector_losses_" + foe_k, {}) or {}).values())
     if lost_foe > lost_me:
-        return _pick_unseen(HIT_THEIRS if attacker else HIT_THEIRS_DEF, seen)
+        return _pick_unseen(HIT_THEIRS_DEF if siege_def else HIT_THEIRS, seen)
     if lost_me > lost_foe:
-        return _pick_unseen(HIT_OURS if attacker else HIT_OURS_DEF, seen)
+        return _pick_unseen(HIT_OURS_DEF if siege_def else HIT_OURS, seen)
+    # В чистом поле ни стен, ни осады — про «осаду идёт на равных» здесь
+    # говорить нечего: полевая рать читает нейтральное описание.
+    if field:
+        return _pick_unseen(BALANCED, seen)
     return _pick_unseen(BALANCED_DEF_FELL if attacker else BALANCED_DEF, seen)
 
 
@@ -1556,17 +1646,20 @@ def _battle_lines(report: dict, attacker: bool) -> list[str]:
 
     Если бой затянулся, летопись не растягивается на десятки строк: показываем
     первые блоки, середину сжимаем многоточием и доводим до финала. Статс-строка
-    (сила и дух) выводится только при значимом изменении силы сторон.
+    выводится только при значимом изменении силы сторон — и подписана словами
+    («силы: мы 99% · враг 22% · дух: мы 79 · враг 68»): без подписей «⚔118798 ·
+    🛡32810 · дух 79/68» игрок не понимал, что это за числа и к кому они.
     """
     turns = report.get("turns", [])
     if not turns:
         return []
     me_k = "a" if attacker else "d"
     foe_k = "d" if attacker else "a"
-    me_mark = "⚔" if attacker else "🛡"
-    foe_mark = "🛡" if attacker else "⚔"
-    openers = PHASE_OPENERS if attacker else PHASE_OPENERS_DEF
-    merged = PHASE_MERGED_OPENERS if attacker else PHASE_MERGED_OPENERS_DEF
+    # Зачины фаз и «тихие» строки атакующего — про поле вообще, без стен;
+    # у обороны в осаде — свои, про вал и ворота.
+    siege_def = (not attacker) and not bool(report.get("field"))
+    openers = PHASE_OPENERS_DEF if siege_def else PHASE_OPENERS
+    merged = PHASE_MERGED_OPENERS_DEF if siege_def else PHASE_MERGED_OPENERS
     # Порог значимого изменения силы для показа статс-строки (15%).
     STAT_DELTA = 0.15
     # Сокращение: если значимых блоков больше, чем MAX_BLOCKS, середину сжимаем.
@@ -1594,6 +1687,13 @@ def _battle_lines(report: dict, attacker: bool) -> list[str]:
     flavor_shown = 0
     lines = []
     prev_power_me = prev_power_foe = None
+    base_me = report.get("power_a" if attacker else "power_d", 0)
+    base_foe = report.get("power_d" if attacker else "power_a", 0)
+    # Первый ход рассказывает то же событие, что и зачин боя, — отдаём его телу
+    # первого хода, чтобы залп до сближения не описывался дважды.
+    opening = _opening_chronicle(report.get("battle_state") or {}, attacker,
+                                 bool(report.get("field")))
+    prelude_done = False
     for entry in show:
         if entry is None:
             lines.append("… бой шёл своим чередом, и на поле копилась усталость и кровь.")
@@ -1609,9 +1709,13 @@ def _battle_lines(report: dict, attacker: bool) -> list[str]:
             lines.append("Ходы {}–{} · {}".format(
                 first.get("turn", 0), last.get("turn", 0),
                 _pick_unseen(merged.get(phase, merged["столкновение"]), seen_open)))
-        sit = _situation(first, attacker, seen)
-        if sit:
-            lines.append("  " + sit)
+        if not prelude_done and opening and phase == "первый удар":
+            prelude_done = True
+            lines += ["  " + p for p in opening]
+        else:
+            sit = _situation(first, attacker, seen, field=bool(report.get("field")))
+            if sit:
+                lines.append("  " + sit)
         # Флёвор: одна фраза на ход, не две склеенные.
         flav = (first.get("flavor_a") if attacker else first.get("flavor_d")) or ""
         if flav and flav not in seen_flavor and flavor_shown < 3:
@@ -1633,26 +1737,27 @@ def _battle_lines(report: dict, attacker: bool) -> list[str]:
             show_stat = is_last or d_me >= STAT_DELTA or d_foe >= STAT_DELTA
         if show_stat:
             prev_power_me, prev_power_foe = me_p[1], foe_p[1]
-            if i == j:
-                lines.append(f"  {me_mark}{me_p[0]} · {foe_mark}{foe_p[0]} · дух {me_m[0]}/{foe_m[0]}")
-            else:
-                d1, d2 = first.get("distance"), last.get("distance")
-                dist = f" · {d1}→{d2} кл." if d1 is not None and d1 != d2 else ""
-                # Стрелки рисуем только у изменившегося числа: «18→18» — шум.
-                me_p_show = f"{me_p[0]}→{me_p[1]}" if me_p[0] != me_p[1] else str(me_p[0])
-                foe_p_show = f"{foe_p[0]}→{foe_p[1]}" if foe_p[0] != foe_p[1] else str(foe_p[0])
-                me_m_show = f"{me_m[0]}→{me_m[1]}" if me_m[0] != me_m[1] else str(me_m[0])
-                foe_m_show = f"{foe_m[0]}→{foe_m[1]}" if foe_m[0] != foe_m[1] else str(foe_m[0])
-                lines.append(f"  {me_mark}{me_p_show} · {foe_mark}{foe_p_show}"
-                             f" · дух {me_m_show}/{foe_m_show}{dist}")
+            # Силы — в процентах от начала боя, а не шестизначными числами:
+            # «⚔118798 · 🛡32810» не читалось никак, а доля рати видна сразу.
+            lines.append("  силы: мы {}% · враг {}% · дух: мы {} · враг {}".format(
+                _pair((_share(me_p[0], base_me), _share(me_p[1], base_me))),
+                _pair((_share(foe_p[0], base_foe), _share(foe_p[1], base_foe))),
+                _pair((me_m[0], me_m[1])), _pair((foe_m[0], foe_m[1]))))
     return lines
 
 
-def _opening_chronicle(state: dict, attacker: bool) -> list[str]:
+def _opening_chronicle(state: dict, attacker: bool, field: bool = False) -> list[str]:
     """Первый удар до основного сближения: залп стрелков и бросок наёмников.
-    У защитника — своё, оборонительное прочтение того же пролога.
-    Каждое событие — своей строкой: склеенные в одну строку через точку с
-    запятой, они давали простыню на 250 знаков, которую невозможно читать."""
+
+    Строки идут телом первого хода летописи, а не отдельным заголовком: раньше
+    тот же залп описывался дважды — сначала в «Начале боя», потом в «Ходе 1»,
+    и игрок читал одно и то же дважды разными словами. У защитника — своё
+    прочтение того же пролога: в осаде он стоит на валу, в поле — в строю.
+    Каждое событие — своей строкой.
+    """
+    # В чистом поле нет ни стен, ни вала, ни штурмующих: у обороны своя речь.
+    def _field_or(siege_text: str, field_text: str) -> str:
+        return field_text if field else siege_text
     own = state.get("deployment_a" if attacker else "deployment_d", {}) or {}
     foe = state.get("deployment_d" if attacker else "deployment_a", {}) or {}
     own_strike = any((own.get("передовая ударная линия") or {}).values())
@@ -1661,26 +1766,26 @@ def _opening_chronicle(state: dict, attacker: bool) -> list[str]:
     foe_ranged = any((foe.get("второй эшелон") or {}).values())
     parts = []
     if own_strike:
-        if attacker:
-            parts.append("наёмники всей силой врубились в первый ряд и, исполнив свой кровавый труд, полегли на поле")
-        else:
-            parts.append("наши наёмники первыми встретили приступ у стен и полегли на валу")
+        parts.append("Наши наёмники первыми ринулись в бой и, исполнив свой кровавый труд, полегли на поле."
+                     if attacker else
+                     _field_or("Наши наёмники первыми встретили приступ у стен и полегли на валу.",
+                               "Наши наёмники первыми приняли удар на себя и полегли в поле."))
     if own_ranged:
-        if attacker:
-            parts.append("стрелки дали первый залп ещё до сближения ратей")
-        else:
-            parts.append("стрелки защитников встретили штурмующих первым залпом со стен")
+        parts.append("Наши стрелки дали первый залп до сближения ратей."
+                     if attacker else
+                     _field_or("Наши стрелки встретили штурмующих первым залпом со стен.",
+                               "Наши стрелки дали первый залп до сближения ратей."))
     if foe_strike:
-        if attacker:
-            parts.append("вражеские наёмники бросились очертя голову, сея смерть в наших рядах")
-        else:
-            parts.append("вражеские наёмники бросились на приступ, сея смерть у наших стен")
+        parts.append("Вражеские наёмники ударили первыми, сея смерть в наших рядах."
+                     if attacker else
+                     _field_or("Вражеские наёмники бросились на приступ, сея смерть у наших стен.",
+                               "Вражеские наёмники ударили первыми, сея смерть в наших рядах."))
     if foe_ranged:
-        if attacker:
-            parts.append("со стороны врага ударили стрелы по нашим рядам")
-        else:
-            parts.append("стрелы осаждающих полетели на вал")
-    return ["  " + p + "." for p in parts]
+        parts.append("Вражеские стрелы ударили по нашим рядам ещё до сближения."
+                     if attacker else
+                     _field_or("Стрелы осаждающих полетели на вал.",
+                               "Вражеские стрелы ударили по нашим рядам ещё до сближения."))
+    return parts
 
 
 def _fmt_count(code: str, n: int) -> str:
@@ -1752,15 +1857,20 @@ def _ratio_words(mine: float, foe: float) -> str:
 def _forces_line(report: dict, attacker: bool) -> str:
     """Силы сторон одной строкой: числа и сразу понятный перевес.
 
-    Подписи «Наши силы:» и «Наша оборона:» сохранены: игрок узнаёт знакомую
-    строку, и это же ждут проверки старых тестов.
+    Подписи «Наши силы:» и «Наша рать:» сохранены: игрок узнаёт знакомую
+    строку, и это же ждут проверки старых тестов. В осаде у стороны есть
+    оборона (город), в поле — только рать: там «оборона врага» звучала бы
+    про стену, которой в чистом поле нет.
     """
+    field = bool(report.get("field"))
     if attacker:
-        return "Наши силы: {} · оборона врага: {} — {}".format(
-            ceil(report["power_a"]), ceil(report["power_d"]),
+        foe_label = "рать врага" if field else "оборона врага"
+        return "Наши силы: {} · {}: {} — {}".format(
+            ceil(report["power_a"]), foe_label, ceil(report["power_d"]),
             _ratio_words(report["power_a"], report["power_d"]))
-    return "Наша оборона: {} · враг: {} — {}".format(
-        ceil(report["power_d"]), ceil(report["power_a"]),
+    mine_label = "Наша рать" if field else "Наша оборона"
+    return "{}: {} · враг: {} — {}".format(
+        mine_label, ceil(report["power_d"]), ceil(report["power_a"]),
         _ratio_words(report["power_d"], report["power_a"]))
 
 
@@ -1771,6 +1881,14 @@ def _survival_line(total: int, losses: dict) -> str:
     # «из 1 воина», «из 2 воинов»: после «из» нужен родительный падеж.
     unit = _ru_plural(total, "воина", "воинов", "воинов")
     return "⚔ Итог: рать уцелела на {}% ({} из {} {})".format(pct, left, total, unit)
+
+
+# Фаза картины сечи → корзина работы лучников: их вклад стоит в своей фазе.
+_GROUP_BUCKET = {"Стрельба": "дистанция", "Сближение": "сближение",
+                 "Свалка": "свалка"}
+# Корзина → словами: «дистанция: 365» читалось загадкой.
+_BUCKET_WORD = {"дистанция": "на дистанции", "сближение": "на сближении",
+                "свалка": "в свалке"}
 
 
 # Картина сечи знает три фазы, как их и переживает игрок: сначала рати
@@ -1800,19 +1918,6 @@ def _ru_plural(count: int, one: str, few: str, many: str) -> str:
     return many
 
 
-def _turns_word(count: int) -> str:
-    """«1 ход», «2–4 хода», «5 и больше ходов» — по-русски, без «ход(ов)»."""
-    tail = count % 100
-    if 11 <= tail <= 14:
-        return "ходов"
-    last = count % 10
-    if last == 1:
-        return "ход"
-    if last in (2, 3, 4):
-        return "хода"
-    return "ходов"
-
-
 def _morale_bar(morale: float) -> str:
     """Шкала духа на десять клеток: заполнена — держится, пустеет — ломается."""
     cells = 10
@@ -1820,20 +1925,34 @@ def _morale_bar(morale: float) -> str:
     return "▓" * filled + "░" * (cells - filled)
 
 
+def _pair(values: tuple) -> str:
+    """«79» или «79→71»: двумя числами — только то, что вправду изменилось."""
+    start, end = values
+    return "{}".format(end) if start == end else "{}→{}".format(start, end)
+
+
+def _share(part: float, total: float) -> int:
+    """Сколько силы рати осталось — в процентах от начала боя."""
+    return int(round(part * 100 / total)) if total else 0
+
+
 def _phase_picture(report: dict, attacker: bool) -> list[str]:
-    """Картина сечи: фазы боя, дистанция и дух ратей по ходам.
+    """Картина сечи: фазы боя, дистанция, дух ратей и работа лучников.
 
     Летопись рассказывает бой, но сам ход его приходилось собирать из реплик:
     сколько ходов рати ещё стрелялись, когда сошлись вплотную и на каком ходу
-    дрогнули. Картина показывает это одним взглядом — сколько ходов шла каждая
-    фаза, как сокращалась дистанция и как садился дух обеих ратей. Шкала духа
-    заполнена у держащейся рати и пустеет у той, что бежит.
+    дрогнули. Картина показывает это одним взглядом — и там же стоит работа
+    лучников: в какой фазе сколько врагов они выбили. Каждая цифра подписана
+    («мы», «враг», «дух»), а шкала объяснена в заголовке: иначе «▓▓▓» с числом
+    читались как что угодно, только не дух рати.
     """
     turns = report.get("turns") or []
     if len(turns) < 2:
         return []
     me_k = "a" if attacker else "d"
     foe_k = "d" if attacker else "a"
+    own_shots = report.get("ranged_a" if attacker else "ranged_d") or {}
+    foe_shots = report.get("ranged_d" if attacker else "ranged_a") or {}
     # Соседние ходы одной фазы собираем в один блок: стрельба, сближение, свалка.
     groups: list = []
     for row in turns:
@@ -1842,28 +1961,38 @@ def _phase_picture(report: dict, attacker: bool) -> list[str]:
             groups[-1][1].append(row)
         else:
             groups.append([phase, [row]])
-    lines = ["📊 Сеча по фазам — где решалась судьба боя "
-             "(дух из 100: ▓ держится · ░ на исходе):"]
+    lines = ["📊 Сеча по фазам (дух — воля рати к бою: 100 держится, 0 бежит):"]
     for title, rows in groups:
         first, last = rows[0], rows[-1]
         d1, d2 = first.get("distance"), last.get("distance")
-        span = f"{d1} кл." if d1 == d2 else f"{d1}→{d2} кл."
+        span = "дистанция {} кл.".format(d1) if d1 == d2 \
+            else "дистанция {}→{} кл.".format(d1, d2)
         turn_lo, turn_hi = first.get("turn", 1), last.get("turn", 1)
-        turn_txt = "{}".format(turn_lo) if turn_lo == turn_hi else "{}–{}".format(turn_lo, turn_hi)
-        lines.append("{} {} · ходы {} · {} · {} {}".format(
+        turn_txt = "ход {}".format(turn_lo) if turn_lo == turn_hi \
+            else "ходы {}–{}".format(turn_lo, turn_hi)
+        lines.append("   {} {} · {} · {}".format(
             _PHASE_ICONS.get(first.get("phase") or "", "·"), title,
-            turn_txt, span, len(rows), _turns_word(len(rows))))
+            turn_txt, span))
+        bucket = _GROUP_BUCKET.get(title)
+        killed, lost = own_shots.get(bucket, 0), foe_shots.get(bucket, 0)
+        if killed or lost:
+            parts = []
+            if killed:
+                parts.append("наши лучники выбили {} {}".format(
+                    killed, _ru_plural(killed, "врага", "врага", "врагов")))
+            if lost:
+                parts.append("вражеские лучники выбили {} наших".format(lost))
+            lines.append("      🏹 " + " · ".join(parts))
         me_m1, me_m2 = first.get("morale_" + me_k, 0), last.get("morale_" + me_k, 0)
         foe_m1, foe_m2 = first.get("morale_" + foe_k, 0), last.get("morale_" + foe_k, 0)
-        me_drop = "{}".format(me_m2) if me_m1 == me_m2 else "{}→{}".format(me_m1, me_m2)
-        foe_drop = "{}".format(foe_m2) if foe_m1 == foe_m2 else "{}→{}".format(foe_m1, foe_m2)
-        lines.append("   наш {} {} · врага {} {}".format(
-            _morale_bar(me_m2), me_drop, _morale_bar(foe_m2), foe_drop))
+        lines.append("      дух: мы {} {} · враг {} {}".format(
+            _pair((me_m1, me_m2)), _morale_bar(me_m2),
+            _pair((foe_m1, foe_m2)), _morale_bar(foe_m2)))
     return lines
 
 
 def _header_lines(report: dict, attacker: bool) -> list[str]:
-    """Шапка летописи: расстановка рати по секторам, модификаторы и первый удар."""
+    """Шапка летописи: расстановка ратей и картина сечи по фазам."""
     state = report.get("battle_state", {})
     own_key = "deployment_a" if attacker else "deployment_d"
     foe_key = "deployment_d" if attacker else "deployment_a"
@@ -1882,38 +2011,35 @@ def _header_lines(report: dict, attacker: bool) -> list[str]:
         lines += ["  " + b for b in foe_blocks]
     else:
         lines.append("🧭 Расстановка противника: " + report.get(foe_fallback, "нет войск"))
-    lines += _modifiers_lines(report.get("turns", []), attacker)
-    lines += _archer_lines(report, attacker)
-    opening = _opening_chronicle(state or {}, attacker)
-    if opening:
-        lines.append("⚔ Начало боя:")
-        lines += opening
     # Картина фаз идёт перед летописью: сначала костяк боя (сколько ходов
     # стрелялись, когда сошлись, где дрогнули), потом рассказ о нём.
-    lines += _phase_picture(report, attacker)
+    chart = _phase_picture(report, attacker)
+    lines += chart or _archer_totals(report, attacker)
     return lines
 
 
-def _archer_lines(report: dict, attacker: bool) -> list[str]:
-    """Работа лучников по фазам боя: свой вклад и чужой — для сравнения.
+def _archer_totals(report: dict, attacker: bool) -> list[str]:
+    """Работа лучников за весь бой — когда картины фаз нет (бой в один ход).
 
-    Залп стрелков раньше оставался за кадром: игрок видел только общие потери
-    и не понимал, ради чего держит лучников в рати. Теперь в летописи видно,
-    сколько врагов выбили стрелки на дистанции, на сближении и в свалке.
+    В обычном бою вклад лучников стоит в той самой фазе, где они били: видно,
+    на дистанции или в свалке они проредили врага. Здесь он остаётся строкой
+    на весь бой — чтобы цифры не пропали вовсе.
     """
     own = report.get("ranged_a" if attacker else "ranged_d") or {}
     foe = report.get("ranged_d" if attacker else "ranged_a") or {}
     lines = []
     own_total = sum(own.values())
     if own_total:
-        detail = " · ".join(f"{b}: {own[b]}" for b in SHOT_BUCKET_ORDER if own.get(b))
+        detail = " · ".join("{}: {}".format(_BUCKET_WORD.get(b, b), own[b])
+                             for b in SHOT_BUCKET_ORDER if own.get(b))
         lines.append("🏹 Наши лучники сразили {} {} ({}).".format(
             own_total, _ru_plural(own_total, "врага", "врага", "врагов"), detail))
     foe_total = sum(foe.values())
     if foe_total:
-        detail = " · ".join(f"{b}: {foe[b]}" for b in SHOT_BUCKET_ORDER if foe.get(b))
-        lines.append("🏹 Вражеские лучники выбили {} наших {} ({}).".format(
-            foe_total, _ru_plural(foe_total, "воина", "воина", "воинов"), detail))
+        detail = " · ".join("{}: {}".format(_BUCKET_WORD.get(b, b), foe[b])
+                             for b in SHOT_BUCKET_ORDER if foe.get(b))
+        lines.append("🏹 Вражеские лучники выбили наших воинов — {} ({}).".format(
+            foe_total, detail))
     return lines
 
 
@@ -1922,22 +2048,123 @@ def _is_undefended(report: dict) -> bool:
     return report["won"] and round(report.get("power_d", 0)) == 0 and not report.get("turns")
 
 
+# Как называется полевая сеча в отчёте: вылазка, деблокада, перехват, встречный
+# бой. Города в ней нет, поэтому и вердикт — про поле, а не про городище.
+_FIELD_HEADS = {
+    "meet": "Встречный бой",
+    "sortie": "Вылазка",
+    "relief": "Деблокада",
+    "intercept": "Перехват",
+    "raid": "Налёт в поле",
+    "rob": "Грабёж",
+}
+
+
+def _field_head(report: dict) -> str:
+    return _FIELD_HEADS.get(report.get("objective"), "Бой в поле")
+
+
+def _field_verdict(report: dict, attacker: bool) -> str:
+    """Вердикт полевого боя: ни города, ни стен — только кто удержал поле.
+
+    Раньше обе стороны читали городские формулировки («Защита городища
+    «X» пала»), хотя бой шёл в поле: у рати в чистом поле нет ни вала, ни
+    посадского двора, который можно потерять или удержать.
+    """
+    head = _field_head(report)
+    won = report["won"]
+    if attacker:
+        return ("⚔ {}: поле осталось за нами — вражеская рать отступила.".format(head)
+                if won else
+                "⚔ {}: поле осталось за неприятелем — наша рать отступила.".format(head))
+    return ("⚔ {}: мы не удержали поле — рать отступила.".format(head) if won else
+            "🛡 {}: мы удержали поле — вражеская рать отступила.".format(head))
+
+
 # --- Художественный каркас летописи: зачин, перелом, финал ---
 
+# Зачин боя: как вышли рати. Погода живёт отдельно — иначе зачин и туман
+# дважды говорили бы про ветер и знамёна.
 _SCENE_OPENERS_A = [
-    "Рать вышла на поле — ветер трепал знамёна, впереди вставала стена вражеских щитов.",
+    "Рать вышла на поле — впереди ощетинился строй вражеских копий.",
     "Земля гудела под тысячей ног: рать шла на бой, и копья звенели о щиты.",
-    "Трубы запели над строем — рать двинулась вперёд, и пыль встала столбом над дорогой.",
+    "Трубы запели над строем — рать двинулась вперёд.",
 ]
 _SCENE_OPENERS_D = [
     "Защитники замерли на валу: за спинами — дома и очаги, впереди — тьма вражеских стягов.",
     "На стенах ни звука: каждый знал — отступать некуда, за валами их городище.",
-    "Ветер нёс пыль от приближающейся рати — защитники перехватили копья крепче.",
+    "Защитники перехватили копья крепче: рать врага уже близко.",
+]
+# Полевой бой: та же сторона, но ни вала, ни посадa за спиной — там рать
+# выходит навстречу врагу, а не отсиживается за стенами.
+_SCENE_OPENERS_D_FIELD = [
+    "Наша рать встала в чистом поле — позади только обоз и вольный ветер.",
+    "Рати сошлись на открытом месте: укрыться негде, вся надежда на строй.",
+    "Наше войско вышло на поле и выровняло ряды: за спиной остались дома и очаги.",
 ]
 
 
-def _scene_line(attacker: bool) -> str:
-    return _pick_seq(*(_SCENE_OPENERS_A if attacker else _SCENE_OPENERS_D))
+def _weather_line(place, season: str | None = None, day: int | None = None) -> str:
+    """Погода боя — из сезона, а формулировка — из дня и края.
+
+    Сезон берётся из `game/season.py`, край — из биома широты клетки. Сама
+    формулировка выбирается по (день, округа, биом): она одинакова для одной
+    округи в один день и меняется на другой день — то есть держится как
+    настоящая погода, а не подбрасывается заново при каждом отчёте.
+    """
+    from game import worldmap
+    if season is None:
+        from game.season import current_season_key
+        season = current_season_key()
+    if day is None:
+        from datetime import date
+        day = date.today().timetuple().tm_yday
+    x = y = None
+    if place:
+        x, y = int(place[0]), int(place[1])
+    biome = worldmap.biome_at_y(y) if y is not None else None
+    # Особый случай края света (пурга в тундре зимой) важнее общего списка сезона.
+    special = BIOME_WEATHER.get((biome, season))
+    if special:
+        return special
+    lines = SEASON_WEATHER.get(season) or SEASON_WEATHER["summer"]
+    if x is None or y is None:
+        return lines[0]
+    seed = "{}|{}|{}|{}|{}".format(day, x // WEATHER_REGION, y // WEATHER_REGION,
+                                   biome, season)
+    return random.Random(seed).choice(lines)
+
+
+def _terrain_line(place) -> str:
+    """Место боя — по клетке: рельеф берём с карты, биом — по широте."""
+    from game import worldmap
+    if not place:
+        # Без места (старый отчёт, тестовый бой) — нейтральное ровное поле.
+        return TERRAIN_LINES["🟩"]
+    x, y = int(place[0]), int(place[1])
+    base = worldmap.terrain_base(worldmap.terrain_at(x, y))
+    if base == "🟩":
+        plain = BIOME_PLAIN_LINES.get(worldmap.biome_at_y(y))
+        if plain:
+            return plain
+    return TERRAIN_LINES.get(base, TERRAIN_LINES["🟩"])
+
+
+def _scene_lines(attacker: bool, report: dict) -> list[str]:
+    """Зачин боя: как вышли рати, какая стояла погода и какое было место.
+
+    Погода и место — картина, а не правило: на исход боя они не влияют, поэтому
+    идут сразу за зачином, а не под заголовком модификаторов. Берутся они из
+    правды мира: погода — из сезона, место — из клетки боя (`report["place"]`).
+    """
+    field = bool(report.get("field"))
+    if attacker:
+        openers = _SCENE_OPENERS_A
+    else:
+        openers = _SCENE_OPENERS_D_FIELD if field else _SCENE_OPENERS_D
+    place = report.get("place")
+    return ["{} {}".format(_pick_seq(*openers), _weather_line(place)),
+            _terrain_line(place)]
 
 
 def _turning_point(report: dict, attacker: bool):
@@ -1951,13 +2178,18 @@ def _turning_point(report: dict, attacker: bool):
     my_won = report.get("won") if attacker else not report.get("won")
     me_k = "a" if attacker else "d"
     foe_k = "d" if attacker else "a"
+    # В поле перелом — про строй и напор, в осаде — про вал и штурм.
+    field = bool(report.get("field"))
     if my_won:
         win_lines = (
             ("Перелом наступил на {}-м ходу: строй неприятеля был прорван, и его ряды покатились назад.",
              "На {}-м ходу вражеская линия лопнула — рать хлынула в пролом.")
             if attacker else
-            ("Перелом наступил на {}-м ходу: натиск штурмующих захлебнулся — враг откатился от стен.",
-             "На {}-м ходу неприятель потерял строй и отступил, не выдержав обороны."))
+            (("Перелом наступил на {}-м ходу: неприятель дрогнул — его напор иссяк на середине поля.",
+              "На {}-м ходу враг потерял строй и отступил, не выдержав боя.")
+             if field else
+             ("Перелом наступил на {}-м ходу: натиск штурмующих захлебнулся — враг откатился от стен.",
+              "На {}-м ходу неприятель потерял строй и отступил, не выдержав обороны.")))
         for row in reversed(turns):
             turn = row.get("turn", 0)
             if row.get("formation_state_" + foe_k) == "прорван":
@@ -1971,8 +2203,11 @@ def _turning_point(report: dict, attacker: bool):
             ("Перелом наступил на {}-м ходу: наш строй был прорван, и ряды покатились назад.",
              "На {}-м ходу нас прорвали — рать искала спасения в отступлении.")
             if attacker else
-            ("Перелом наступил на {}-м ходу: вал не выдержал, и враг ворвался в городище.",
-             "На {}-м ходу оборона пала — штурмующие хлынули за частокол."))
+            (("Перелом наступил на {}-м ходу: наш строй был прорван, и поле осталось за врагом.",
+              "На {}-м ходу нас прорвали — рать искала спасения в отступлении.")
+             if field else
+             ("Перелом наступил на {}-м ходу: вал не выдержал, и враг ворвался в городище.",
+              "На {}-м ходу оборона пала — штурмующие хлынули за частокол.")))
         for row in reversed(turns):
             turn = row.get("turn", 0)
             if row.get("formation_state_" + me_k) == "прорван":
@@ -2006,9 +2241,32 @@ _CLOSING_LOSE_D = [
 ]
 
 
+_CLOSING_WIN_A_FIELD = [
+    "Поле осталось за нами: трубы смолкли, и рать стала на отдых среди брошенных щитов.",
+    "Отступление врага обратилось в бегство — до самого окоёма поле было нашим.",
+    "Победа в чистом поле: рать подняла знамя над полем брани.",
+]
+_CLOSING_LOSE_D_FIELD = [
+    "Наша рать отошла с поля, унося раненых и злобу.",
+    "Поле осталось за врагом: рать отступила, но не рассыпалась.",
+    "Нас одолели в поле — уцелевшие уходили, унося знамя.",
+]
+_CLOSING_WIN_D_FIELD = [
+    "Мы удержали поле: враг отступил, и рать осталась на месте боя.",
+    "Неприятель откатился, оставив подранков и брошенные щиты, — поле за нами.",
+    "Ряды выстояли: поле осталось за нами, и рать не сдвинулась с места.",
+]
+
+
 def _closing_line(report: dict, attacker: bool) -> str:
+    field = bool(report.get("field"))
     if attacker:
-        return _pick_seq(*(_CLOSING_WIN_A if report["won"] else _CLOSING_LOSE_A))
+        win = _CLOSING_WIN_A_FIELD if field else _CLOSING_WIN_A
+        # Проигрыш атакующего и в поле, и под стенами читается одинаково:
+        # рать уходит с поля строем, а не рассыпается.
+        return _pick_seq(*(win if report["won"] else _CLOSING_LOSE_A))
+    if field:
+        return _pick_seq(*(_CLOSING_LOSE_D_FIELD if report["won"] else _CLOSING_WIN_D_FIELD))
     return _pick_seq(*(_CLOSING_LOSE_D if report["won"] else _CLOSING_WIN_D))
 
 
@@ -2041,9 +2299,14 @@ def format_for_attacker(report: dict, city_name: str, owner: str,
             loot_lines[-1] += loot_tail
             lines += loot_lines
         return "\n".join(lines)
-    verdict = f"⚔ Городище «{city_name}» ({owner}) взято приступом!" if report["won"] else f"🛡 Поход на «{city_name}» завершился неудачей."
+    if report.get("field"):
+        # В поле город не берут и не теряют: вердикт — про то, за кем осталось поле.
+        verdict = _field_verdict(report, True)
+    else:
+        verdict = f"⚔ Городище «{city_name}» ({owner}) взято приступом!" if report["won"] else f"🛡 Поход на «{city_name}» завершился неудачей."
     lines = [verdict, _forces_line(report, True)]
-    lines.append(_scene_line(True))
+    lines += _scene_lines(True, report)
+    lines += _conditions_lines(report, True)
     lines += _header_lines(report, True)
     lines.extend(_battle_lines(report, True))
     state = report.get("battle_state", {})
@@ -2105,10 +2368,14 @@ def format_for_defender(report: dict, city_name: str) -> str:
                                  ["{} −{}".format(RES_NAMES.get(r, r), v)
                                   for r, v in report["loot"].items()], per_line=3)
         return "\n".join(lines)
-    verdict = (f"🛡 Защита городища «{city_name}» пала." if report["won"]
-               else f"🛡 Защита городища «{city_name}» устояла — приступ отбит.")
+    if report.get("field"):
+        verdict = _field_verdict(report, False)
+    else:
+        verdict = (f"🛡 Защита городища «{city_name}» пала." if report["won"]
+                   else f"🛡 Защита городища «{city_name}» устояла — приступ отбит.")
     lines = [verdict, _forces_line(report, False)]
-    lines.append(_scene_line(False))
+    lines += _scene_lines(False, report)
+    lines += _conditions_lines(report, False)
     lines += _header_lines(report, False)
     lines.extend(_battle_lines(report, False))
     state = report.get("battle_state", {})
@@ -2119,7 +2386,8 @@ def format_for_defender(report: dict, city_name: str) -> str:
     if state.get("banner_lost_a"):
         lines.append("🏳 Знамя неприятеля пало — его рать дрогнула.")
     if state.get("banner_lost_d"):
-        lines.append("🏳 Наше знамя пало — оборона пошатнулась.")
+        lines.append("🏳 Наше знамя пало — рать пошатнулась." if report.get("field")
+                     else "🏳 Наше знамя пало — оборона пошатнулась.")
     lines += _loss_lines(report.get("losses_d"), report.get("saved_d"))
     if report.get("army_d_total"):
         lines.append(_survival_line(report["army_d_total"], report.get("losses_d", {})))

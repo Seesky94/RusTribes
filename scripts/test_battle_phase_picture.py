@@ -30,13 +30,16 @@ def _chart(report, attacker):
         if line.startswith("📊"):
             inside = True
         elif inside and line and not line.startswith(" "):
-            if line[0] in "🏹⚔🗡":
-                pass
-            else:
-                break
+            break
         if inside:
             lines.append(line)
     return lines
+
+
+def _phase_heads(chart):
+    """Заголовки фаз в картине: строки с отступом в три знака."""
+    return [line.strip() for line in chart
+            if line.startswith("   ") and not line.startswith("      ")]
 
 
 def test_chart_present_for_both_sides():
@@ -56,7 +59,7 @@ def test_three_phases_in_order():
     deff = {"melee": 380, "cavalry": 120, "ranged": 140, "caster": 20}
     report = _fight(atk, deff)
     chart = _chart(report, True)
-    titles = [line.split(" · ")[0] for line in chart[1:] if not line.startswith("   ")]
+    titles = [head.split(" · ")[0] for head in _phase_heads(chart)]
     assert titles == ["🏹 Стрельба", "⚔ Сближение", "🗡 Свалка"], titles
     print("2. Три фазы по порядку: стрельба → сближение → свалка: OK")
 
@@ -71,13 +74,32 @@ def test_numbers_match_the_battle():
     shot = [r for r in turns if b._phase_group(r["phase"]) == "Стрельба"]
     svalka = [r for r in turns if b._phase_group(r["phase"]) == "Свалка"]
     assert shot and svalka
-    dist_span = "{}→{} кл.".format(shot[0]["distance"], shot[-1]["distance"])
-    assert dist_span in "\n".join(chart), (dist_span, chart)
-    assert "{}→{}".format(shot[0]["morale_a"], shot[-1]["morale_a"]) in "\n".join(chart)
-    assert "{}→{}".format(svalka[0]["morale_d"], svalka[-1]["morale_d"]) in "\n".join(chart)
-    # Ходов в строке фазы ровно столько, сколько их в бою.
-    assert "· {} {}".format(len(shot), b._turns_word(len(shot))) in "\n".join(chart)
+    text = "\n".join(chart)
+    dist_span = "дистанция {}→{} кл.".format(shot[0]["distance"], shot[-1]["distance"])
+    assert dist_span in text, (dist_span, chart)
+    assert "{}→{}".format(shot[0]["morale_a"], shot[-1]["morale_a"]) in text
+    assert "{}→{}".format(svalka[0]["morale_d"], svalka[-1]["morale_d"]) in text
+    # Ходы фазы названы в самой строке: «ход 3» или «ходы 1–2».
+    lo, hi = shot[0]["turn"], shot[-1]["turn"]
+    span_txt = "ход {}".format(lo) if lo == hi else "ходы {}–{}".format(lo, hi)
+    assert span_txt in text, (span_txt, chart)
     print("3. Дистанция, дух и число ходов совпадают с боем: OK")
+
+
+def test_morale_is_labelled():
+    """Шкала духа подписана: игрок читал «▓▓▓ 79» и не понимал, что это."""
+    atk = {"melee": 400, "cavalry": 150, "ranged": 200, "flying": 60}
+    deff = {"melee": 380, "cavalry": 120, "ranged": 140, "caster": 20}
+    report = _fight(atk, deff)
+    chart = _chart(report, True)
+    assert "дух — воля рати" in chart[0], chart[0]
+    bars = [line for line in chart if "▓" in line]
+    assert bars, chart
+    for line in bars:
+        low = line.strip()
+        assert low.startswith("дух:"), line
+        assert "мы" in line and "враг" in line, line
+    print("7. Шкала духа подписана (мы/враг, «дух»): OK")
 
 
 def test_no_chart_without_battle():
@@ -90,13 +112,6 @@ def test_no_chart_without_battle():
     assert b._phase_picture(one_turn, True) == []
     assert b._phase_picture({"turns": []}, True) == []
     print("4. Без боя картины нет (один ход или пустые ходы): OK")
-
-
-def test_turns_word():
-    words = [b._turns_word(n) for n in (1, 2, 4, 5, 11, 12, 21, 22, 25, 111)]
-    assert words == ["ход", "хода", "хода", "ходов", "ходов", "ходов",
-                     "ход", "хода", "ходов", "ходов"], words
-    print("5. «1 ход · 2 хода · 5 ходов» — без «ход(ов)»: OK")
 
 
 def test_morale_bar():
@@ -113,6 +128,6 @@ if __name__ == "__main__":
     test_three_phases_in_order()
     test_numbers_match_the_battle()
     test_no_chart_without_battle()
-    test_turns_word()
+    test_morale_is_labelled()
     test_morale_bar()
     print("\nКартина сечи в отчёте — проверки пройдены.")

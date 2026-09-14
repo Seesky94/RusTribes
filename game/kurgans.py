@@ -3,6 +3,7 @@ from dataclasses import dataclass
 
 from game.artefacts import ARTEFACT_BY_CODE, drop_artefact
 from game.buildings import storage_cap
+from game.units import UNIT_BY_CODE, army_carry
 
 
 @dataclass(frozen=True)
@@ -44,12 +45,9 @@ TIER_BY_N = {i + 1: t for i, t in enumerate(TIERS)}
 # Серебро в курганах падает редко (растёт с тиром).
 SILVER_SMALL_CHANCES = {1: 0.05, 2: 0.10, 3: 0.15}
 
-BASE_CARRY = 350
-CARRY_PER_CARRIER = 120
-
-
-def carry_capacity(army: dict, carry_mult: float = 1.0) -> int:
-    return int((BASE_CARRY + army.get("carrier", 0) * CARRY_PER_CARRIER) * carry_mult)
+# Вместимость обоза — та же, что у рати в PvP: сумма грузоподъёмности всех
+# воинов (`game.units.army_carry`). Отдельных «курганных» чисел больше нет.
+carry_capacity = army_carry
 
 
 def _pick_losses(army: dict, tier: KurganTier) -> dict:
@@ -151,8 +149,10 @@ def recommend_expedition_army(army: dict, tier, storage: int | None = None) -> d
     """Состав обычного отряда: минимум бойцов + обоз под максимальную добычу тира.
 
     Добыча генерируется для каждого ресурса кургана, поэтому максимум равен
-    len(loot_res) × loot_max. Носильщиков берём ровно столько, чтобы обоз
-    покрыл этот максимум (с учётом вместимости амбаров, если передана).
+    len(loot_res) × loot_max. Носильщиков берём ровно столько, чтобы рать
+    унесла этот максимум (с учётом вместимости амбаров, если передана).
+    Несёт каждый воин (`UnitSlot.capacity`): бойцы тоже вносят свою долю,
+    но основной груз везут обозники — один обозник стоит дюжины пеших.
 
     Без боевого войска отряд не собирается: курган разграбить некому. А если
     боевая рать есть, но носильщиков не хватает на весь клад, честно берём
@@ -168,7 +168,6 @@ def recommend_expedition_army(army: dict, tier, storage: int | None = None) -> d
     need = min(min_army, combat_total)
     max_loot = len(tier.loot_res) * tier.loot_max
     target = min(max_loot, storage) if storage else max_loot
-    carry_needed = max(0, (target - BASE_CARRY + CARRY_PER_CARRIER - 1) // CARRY_PER_CARRIER)
     result = {}
     for code in ("melee", "cavalry", "ranged", "mercenary"):
         take = min(army.get(code, 0), max(0, need - sum(result.values())))
@@ -178,7 +177,11 @@ def recommend_expedition_army(army: dict, tier, storage: int | None = None) -> d
             if code != "carrier" and code not in result:
                 take = min(count, min_army - sum(result.values()))
                 if take: result[code] = take
-    carriers = min(army.get("carrier", 0), carry_needed)
+    # Сколько обозников добрать, чтобы выбранные бойцы вместе с обозом
+    # покрыли максимум добычи тира. Груз самих бойцов уже учтён.
+    carrier_cap = UNIT_BY_CODE["carrier"].capacity
+    missing = max(0, target - army_carry(result))
+    carriers = min(army.get("carrier", 0), -(-missing // carrier_cap) if carrier_cap else 0)
     if carriers:
         result["carrier"] = carriers
     return result

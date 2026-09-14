@@ -34,7 +34,8 @@ async def main():
         await db.add_army(vk, slot, cnt)
 
     cap = carry_capacity(army)
-    assert cap == 350 + 2 * 120, cap
+    # Грузоподъёмность — сумма по родам: 5 пеших ×10 + 2 обозника ×120.
+    assert cap == 5 * 10 + 2 * 120, cap
     print("1. вместимость обоза с обозниками:", cap)
 
     t1 = TIERS[0]
@@ -60,7 +61,9 @@ async def main():
     silvers = {r["silver"] for r in reports}
     assert silvers <= {0, 1}, silvers
     loots = [sum(r["resources"].values()) for r in reports if r["resources"]]
-    assert all(v <= cap for v in loots), max(loots)
+    # Потолок — грузоподъёмность отряда; +1 даёт гарантированное золото,
+    # которое движок добавляет поверх обоза (только если его не выпало в комнате).
+    assert all(v <= cap + 1 for v in loots), max(loots)
     artefact_rate = sum(1 for r in reports if r["artefact"]) / len(reports)
     print(f"5. 200 раскопок: серебро {sorted(silvers)}, макс добыча {max(loots)}, артефакты {artefact_rate:.0%}")
 

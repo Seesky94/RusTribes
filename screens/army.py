@@ -32,6 +32,16 @@ def unit_stats_line(u) -> str:
         atk, u.health, u.defense, speed_display(u))
 
 
+def carry_note(u) -> str:
+    """Грузоподъёмность рода: сколько ресурсов увозит один воин.
+
+    Лимит добычи в походе — сумма по всей рати (`game.units.army_carry`),
+    поэтому обоз решает, сколько уедет: один обозник стоит дюжины пеших.
+    Число в карточке — то же, что берёт движок, а не отдельная выдумка.
+    """
+    return "📦 Грузоподъёмность: {}".format(getattr(u, "capacity", 0))
+
+
 def counter_matchup(code: str) -> str:
     """Обе стороны таблицы преимуществ юнита: кого бьёт («Сильна против»)
     и кто бьёт его («Уязвима к»). Пустая строка, если отношений нет."""
@@ -211,11 +221,13 @@ async def send_unit_card(message, player, code):
     if matchup:
         matchup = "\n" + matchup
     role = "\n" + u.role if u.role else ""
+    carry = carry_note(u)
+    carry = "\n" + carry if carry else ""
     warning = ""
     if code == "mercenary":
         warning = "\n⚠️ ВНИМАНИЕ: наёмники гибнут в первом ударе целиком — лекари их не спасут. Одноразовое войско!"
-    await message.answer("{}\n{}\n{}{}{}\nЦена: {}\nЖалование: {}{}{}".format(
-        u.title, u.desc, unit_stats_line(u), role, warning, fmt_cost(cost), fmt_cost(u.salary), pocket, matchup), keyboard=kb_hire())
+    await message.answer("{}\n{}\n{}{}{}{}\nЦена: {}\nЖалование: {}{}{}".format(
+        u.title, u.desc, unit_stats_line(u), carry, role, warning, fmt_cost(cost), fmt_cost(u.salary), pocket, matchup), keyboard=kb_hire())
     await db.set_menu(player["vk_id"], "unit:{}".format(code))
 
 

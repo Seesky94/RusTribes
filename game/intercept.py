@@ -43,9 +43,9 @@ async def _loot_for(res: dict, cavalry: int) -> dict:
 
 async def resolve_intercept(march) -> None:
     """Прибытие конницы: бой с обозом или с вражеской ратью в поле."""
-    from game.messaging import notify
+    from game.messaging import notify, kb_full_report
     from game.resolve import (_schedule_returns, _hero_kwargs, _heroes_outcome_after_battle,
-                              _volkhvy_buffs_for)
+                              _volkhvy_buffs_for, field_report)
     from game.battle import split_army, resolve_pvp, apply_wounds
     from game.artefacts import artefact_bonuses as _art_bonus
     from game.banners import banner_effects as _banner_eff
@@ -119,6 +119,8 @@ async def resolve_intercept(march) -> None:
         # Перехват — бой в чистом поле: ни стен, ни ворот, поэтому равенство
         # сил не должно оставлять поле за той или иной стороной по умолчанию.
         field=True,
+        # Место стычки — где конница настигла цель.
+        place=(x, y),
         **atk_hero_kw,
         **def_hero_kw,
     )
@@ -127,6 +129,18 @@ async def resolve_intercept(march) -> None:
         march["army"][slot] = max(0, march["army"].get(slot, 0) - loss)
 
     owner_name = target["item"].get("owner_name", "Игрок")
+    # Разбор сечи — каждой стороне свой: перехват идёт в чистом поле, где нет ни
+    # города, ни стен, поэтому вердикт у отчёта про поле, а не про городище.
+    label = "поле у ({},{})".format(x, y)
+    a_id, _a_full = await field_report(
+        vk_id, report, label, True, "intercept",
+        "Перехват у ({},{}): {}".format(x, y, "удача" if report.get("won") else "отбит"))
+    d_id = 0
+    if target["type"] == "march":
+        d_id, _d_full = await field_report(
+            target["owner_vk"], report, label, False, "intercept",
+            "Набег на рать у ({},{}): {}".format(
+                x, y, "отбит" if report.get("won") else "удача"))
     if report.get("won"):
         # Добыча считается отдельно: только конница, 30%, потолок на всадника.
         loot = await _loot_for(target["res"], cavalry)
@@ -158,7 +172,8 @@ async def resolve_intercept(march) -> None:
         what = "караван «{}»".format(owner_name) if target["type"] == "caravan" \
             else "рать «{}»".format(owner_name)
         await notify(vk_id, "🐎 Перехват удался: {} разбит у ({},{}). Добыча сдана на склад: {}!{}".format(
-            what, x, y, gain_txt, losses_txt))
+            what, x, y, gain_txt, losses_txt), kind="battle",
+            keyboard=kb_full_report(a_id))
         if target["type"] == "caravan":
             res_txt = ", ".join("{} ×{}".format(RES_TITLES_RU.get(r, r), v)
                                 for r, v in (target["res"] or {}).items()) or "пустой обоз"
@@ -168,7 +183,8 @@ async def resolve_intercept(march) -> None:
         else:
             await notify(target["owner_vk"],
                          "⚔ Рать разбита в поле у ({},{}). Разбойник: «{}». Остатки возвращаются домой.".format(
-                             x, y, player.get("name", "Игрок") if player else "Игрок"))
+                             x, y, player.get("name", "Игрок") if player else "Игрок"),
+                         kind="battle", keyboard=kb_full_report(d_id))
     else:
         if march_ref:
             await _heroes_outcome_after_battle(vk_id, march_ref, march["army"], False, release=True)
@@ -179,5 +195,13 @@ async def resolve_intercept(march) -> None:
             victim = await db.get_player(target["owner_vk"])
             if victim:
                 await _heroes_outcome_home(target["owner_vk"], target["army"], True)
-        await notify(vk_id, "🐎 Цель отбилась у ({},{}): набег не удался. Конница возвращается.".format(x, y))
+        await notify(vk_id, "🐎 Цель отбилась у ({},{}): набег не удался. Конница возвращается.".format(x, y),
+                     kind="battle", keyboard=kb_full_report(a_id))
+        if d_id:
+            # Жертва отбилась — об этом она раньше не узнавала вовсе: приходил
+            # только разбойник с известием о набеге, а бой он проиграл.
+            await notify(target["owner_vk"],
+                         "⚔ Набег отбит в поле у ({},{}). Разбойник: «{}». Подробности — в полном отчёте.".format(
+                             x, y, player.get("name", "Игрок") if player else "Игрок"),
+                         kind="battle", keyboard=kb_full_report(d_id))
     await _schedule_returns([(vk_id, march["army"])], x, y)

@@ -1,6 +1,9 @@
 from dataclasses import dataclass
 
-from game.balance import DURABILITY_ATTACK_WEIGHT
+from game.balance import (
+    CARRY_PER_CARRIER, CARRY_PER_CAVALRY, CARRY_PER_FLYING, CARRY_PER_MELEE,
+    CARRY_PER_RANGED, DURABILITY_ATTACK_WEIGHT,
+)
 
 NATION_UNIT_DISCOUNT = {
     "pechenegs": {"cavalry": 0.75},
@@ -17,6 +20,9 @@ class UnitSlot:
     train_sec: int
     req_building: str
     req_level: int = 1
+    # Грузоподъёмность: сколько единиц ресурсов увозит один воин этого рода.
+    # Вместимость рати — сумма по всем воинам (`army_carry`), поэтому обоз
+    # решает, сколько добычи уедет: один обозник заменяет дюжину пеших.
     capacity: int = 0
     attack: tuple | None = None
     health: int = 10
@@ -32,7 +38,7 @@ UNITS = [
     UnitSlot(
         "carrier", "Обозники", "Возят добычу из чужих земель.",
         {"gold": 25, "wood": 10}, {"grain": 0.1},
-        train_sec=15, req_building="izby", capacity=50,
+        train_sec=15, req_building="izby", capacity=CARRY_PER_CARRIER,
         attack=(0, 0), health=8, defense=2,
         role="🛡 Небоевой род: возят добычу из походов, в бою не участвуют.",
         speed=1.3,
@@ -40,26 +46,30 @@ UNITS = [
     UnitSlot(
         "melee", "Пехота", "Основная сила любого ополчения.",
         {"gold": 52, "wood": 13, "iron": 9, "grain": 9}, {"gold": 0.2, "grain": 0.2},
-        train_sec=30, req_building="dvor_druzhiny", attack=(2, 3), health=10, defense=6,
+        train_sec=30, req_building="dvor_druzhiny", capacity=CARRY_PER_MELEE,
+        attack=(2, 3), health=10, defense=6,
         role="🛡 Ощетиненный строй: пока пехоты не меньше половины вражеской конницы, она гасит часть входящего урона.",
     ),
     UnitSlot(
         "cavalry", "Конница", "Быстрые и тяжёлые удары с седла.",
         {"gold": 119, "grain": 21, "iron": 18}, {"gold": 0.4, "grain": 0.4},
-        train_sec=45, req_building="konushnya", attack=(3, 4), health=15, defense=7,
+        train_sec=45, req_building="konushnya", capacity=CARRY_PER_CAVALRY,
+        attack=(3, 4), health=15, defense=7,
         role="⚡ Удар с ходу: на первый контакт, если конницы больше, враг дезорганизован — часть его атаки гаснет.",
         speed=0.6,
     ),
     UnitSlot(
         "ranged", "Стрелки", "Не подпускают врага на шаг: бьют издалека, но хрупкие.",
         {"gold": 130, "wood": 40, "iron": 10}, {"gold": 0.3, "grain": 0.3},
-        train_sec=40, req_building="strelkovy_dvor", attack=(25, 35), health=6, defense=2,
+        train_sec=40, req_building="strelkovy_dvor", capacity=CARRY_PER_RANGED,
+        attack=(25, 35), health=6, defense=2,
         role="🏹 Град стрел: первый залп до сближения ратей бьёт полной силой.",
     ),
     UnitSlot(
         "flying", "Ловчие птицы", "Глаза князя: быстры и не знают засек, держат удар.",
         {"gold": 210, "wood": 40, "grain": 40}, {"gold": 0.5, "grain": 0.3},
-        train_sec=60, req_building="ptichy_dvor", attack=(4, 6), health=20, defense=5,
+        train_sec=60, req_building="ptichy_dvor", capacity=CARRY_PER_FLYING,
+        attack=(4, 6), health=20, defense=5,
         role="👁 Глаз князя: снижают вражеские бонусы против родов в бою.",
         speed=0.5,
     ),
@@ -69,6 +79,7 @@ UNITS = [
         train_sec=90, req_building="izba_znaharya", attack=(0, 1), health=10, defense=4,
         role="💚 Вытаскивают раненых из сечи: после боя возвращают часть потерь обратно в строй.",
     ),
+    # Целители, жрецы и наёмники — не обоз: добычи не увозят (capacity=0).
     UnitSlot(
         "caster", "Жрецы", "Благословляют войско перед боем и призывают силу богов.",
         {"gold": 107, "stone": 80}, {"gold": 2.1, "grain": 2.0},
@@ -129,6 +140,24 @@ def army_strength(army: dict, hero_mult: dict | None = None) -> float:
         mult = (hero_mult or {}).get(code, 1.0)
         total += unit_durability(u) * cnt * mult
     return round(total)
+
+
+def army_carry(army: dict, carry_mult: float = 1.0) -> int:
+    """Сколько добычи увезёт рать: сумма грузоподъёмности всех воинов.
+
+    Каждый род несёт по-своему (`UnitSlot.capacity`): обозник — 120, конный —
+    20, пеший — 10, ловчая птица — 2; жрецы, целители и наёмники не несут
+    ничего. Раньше вместимость считалась по одному числу обозников плюс
+    «базовая» вместимость рати — теперь это честная сумма по родам.
+    """
+    total = 0
+    for code, cnt in (army or {}).items():
+        if cnt <= 0:
+            continue
+        u = UNIT_BY_CODE.get(code)
+        if u is not None:
+            total += u.capacity * cnt
+    return int(total * carry_mult)
 
 
 def army_speed(army: dict) -> float:

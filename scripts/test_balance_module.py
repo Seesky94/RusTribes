@@ -18,6 +18,7 @@ import game.balance as balance  # noqa: E402
 import game.battle as battle  # noqa: E402
 import game.raids as raids  # noqa: E402
 import game.archkurgan as archkurgan  # noqa: E402
+import game.units as units  # noqa: E402
 
 # Что где живёт: имя константы → модуль, который её переиспользует.
 OWNED_BY = {
@@ -40,10 +41,14 @@ OWNED_BY = {
         "PURSUIT_HP_PER_MAN", "FIELD_TIE_CHANCE",
         "WINNER_TROOP_SHARE", "LOSER_TROOP_SHARE", "WIN_LOOT_SHARE",
         "WOUND_SHARE_MIN", "WOUND_SHARE_MAX", "WOUND_HEAL_HP",
-        "BASE_CARRY", "CARRY_PER_CARRIER",
         "HERO_SHIELD_SKILL", "HERO_DISORG_SKILL", "HERO_SUPPRESS_SKILL",
         "HERO_VOLLEY_STRIKES", "HERO_MERCENARY_SURVIVE_SHARE",
         "HERO_BANNER_HOLD_MORALE", "HERO_HEALER_LOSS_KEEP",
+    ],
+    # Грузоподъёмность родов: числа в балансе, а рода их переиспользуют.
+    "units": [
+        "CARRY_PER_MELEE", "CARRY_PER_CAVALRY", "CARRY_PER_RANGED",
+        "CARRY_PER_FLYING", "CARRY_PER_CARRIER",
     ],
     "raids": [
         "RAID_CHECK_INTERVAL_SEC", "RAID_SPAWN_CHANCE_PER_CHECK", "RAID_RADIUS",
@@ -64,8 +69,8 @@ OWNED_BY = {
     ],
 }
 
-MODULES = {"battle": battle, "raids": raids, "archkurgan": archkurgan}
-SOURCES = {"battle": "game/battle.py", "raids": "game/raids.py",
+MODULES = {"battle": battle, "units": units, "raids": raids, "archkurgan": archkurgan}
+SOURCES = {"battle": "game/battle.py", "units": "game/units.py", "raids": "game/raids.py",
            "archkurgan": "game/archkurgan.py"}
 
 

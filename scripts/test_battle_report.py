@@ -28,12 +28,14 @@ r = resolve_pvp({"ranged": 60}, {}, {"melee": 60}, 0)
 assert r["turns"][0]["bonus_a"] >= 20, r["turns"][0]
 assert r["turns"][0]["bonus_d"] == 0, r["turns"][0]
 
-# Компактный формат: бонусы против родов печатаются один раз в «Род против рода»
-# («стрелки бьёт пехоту +20%»), без повторения на каждом ходу.
+# Таблицы «род против рода» в отчёте больше нет: перевес родов и так учтён в
+# силах (bonus_a/bonus_d), а печатать игроку общеизвестные правила незачем.
+# Бонус остаётся в движке — проверяем его, а не текст.
 atk_text = format_for_attacker(r, "Град", "Враг")
 def_text = format_for_defender(r, "Град")
-assert "Род против рода" in atk_text and "стрелки бьют пехоту +20%" in atk_text, atk_text
-assert "Род против рода" in def_text and "стрелки бьют пехоту +20%" in def_text, def_text
+for txt in (atk_text, def_text):
+    assert "Род против рода" not in txt, txt
+    assert "Перевес в сборке" not in txt, txt
 assert "Ход 1 ·" in atk_text and "⚔" in atk_text, atk_text
 assert "Ход 1 ·" in def_text and "🛡" in def_text, def_text
 

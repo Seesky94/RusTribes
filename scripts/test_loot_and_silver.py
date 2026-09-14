@@ -3,7 +3,7 @@
 
 Проверяем четыре вещи, которые игрок видит в отчёте и в «Текущих делах»:
 1. Серебро — не добыча: движок его не вывозит, и в отчёте его нет.
-2. Обоз не берёт больше, чем может увезти (по вместимости обозников).
+2. Рать не берёт больше, чем может увезти (по грузоподъёмности родов).
 3. Трофеи не падают на склад сразу: их везёт обоз и сдают по возвращении рати.
 4. Взяв город, конница гонит бегущих до ворот, а не «преследует в городе»;
    а экран «Текущие дела» прямо говорит, идёт рать в атаку или уже домой.
@@ -49,14 +49,16 @@ def test_silver_is_not_loot():
 
 
 def test_carry_cap_limits_loot():
-    """Сколько бы ни было у врага, обоз увезёт только по своей вместимости."""
+    """Сколько бы ни было у врага, рать увезёт только по своей грузоподъёмности."""
     huge = {"gold": 999999, "wood": 999999, "grain": 999999,
             "stone": 999999, "iron": 999999}
-    rep = resolve_pvp({"melee": 300, "carrier": 1}, {}, {"melee": 1}, 0,
-                      def_resources=huge, loot_share=1.0, march_kind="attack")
-    cap = carry_capacity({"carrier": 1})
-    assert sum(rep["loot"].values()) <= cap, (rep["loot"], cap)
-    print("2. обоз увозит не больше вместимости: OK")
+    army = {"melee": 300, "carrier": 1}
+    rep = resolve_pvp(dict(army), {}, {"melee": 1}, 0,
+                      def_resources=dict(huge), loot_share=1.0, march_kind="attack")
+    cap = carry_capacity(army)
+    assert cap < sum(huge.values()), cap
+    assert sum(rep["loot"].values()) == cap, (rep["loot"], cap)
+    print("2. рать увозит не больше грузоподъёмности: OK")
 
 
 def test_pursuit_wording():

@@ -122,6 +122,16 @@ async def _visible_incoming(come_for: int, now: int) -> list:
     return out
 
 
+async def incoming_targets(vk_id: int, now: int | None = None) -> list:
+    """Чужие рати, идущие на город игрока и видимые его дозором.
+
+    То же, что видит предупреждение «🚨 идёт рать» — этим пользуется и экран
+    «🗺 Походы»: по списку строятся кнопки «⚔ Встретить».
+    """
+    import time as _t
+    return await _visible_incoming(int(vk_id), now or int(_t.time()))
+
+
 async def alert_incoming(now: int | None = None) -> int:
     """Предупредить города о ратях, вошедших в их дозор. Возвращает число новых."""
     from game.messaging import notify
@@ -170,9 +180,9 @@ async def _fight_meet(meet: dict, atk: dict, x: int, y: int, now: int) -> None:
     from game.artefacts import artefact_bonuses
     from game.banners import banner_effects
     from game.battle import resolve_pvp, split_army
-    from game.messaging import notify
+    from game.messaging import notify, kb_full_report
     from game.resolve import (_hero_kwargs, _heroes_outcome_after_battle,
-                              _schedule_returns, _volkhvy_buffs_for)
+                              _schedule_returns, _volkhvy_buffs_for, field_report)
 
     dvk, avk = int(meet["vk_id"]), int(atk["vk_id"])
     d_army = {s: c for s, c in (meet.get("army") or {}).items() if c}
@@ -199,6 +209,8 @@ async def _fight_meet(meet: dict, atk: dict, x: int, y: int, now: int) -> None:
         # Обе рати в открытом поле: ни стен, ни ворот — равенство сил не должно
         # решаться в чью-то пользу «по умолчанию».
         field=True,
+        # Рати сошлись вот на этой клетке — отсюда зачин берёт рельеф и погоду.
+        place=(x, y),
         **await _hero_kwargs(avk, atk_ref, a_army, "atk"),
         **await _hero_kwargs(dvk, meet_ref, d_army, "def"),
     )
@@ -245,26 +257,37 @@ async def _fight_meet(meet: dict, atk: dict, x: int, y: int, now: int) -> None:
     city_name = (city["city_name"] if city else None) or "город"
     head = "⚔ Встречный бой у ({},{}): рати сошлись в чистом поле.".format(x, y)
     if attacker_won and keep_going:
-        await notify(dvk, "{}\nНаша вылазка разбита (потери: {}). Неприятель потерял {} "
-                         "и идёт дальше на «{}»; рать его задержалась на поле."
-                     .format(head, d_loss_txt, a_loss_txt, city_name))
-        await notify(avk, "{}\nВстречную рать мы отбили (наши потери: {}). Поход на «{}» "
-                         "продолжается — рать задержалась на {}."
-                     .format(head, a_loss_txt, city_name, _fmt(config.MEET_DELAY_SEC)))
+        d_short = ("{}\nНаша вылазка разбита (потери: {}). Неприятель потерял {} "
+                   "и идёт дальше на «{}»; рать его задержалась на поле."
+                   .format(head, d_loss_txt, a_loss_txt, city_name))
+        a_short = ("{}\nВстречную рать мы отбили (наши потери: {}). Поход на «{}» "
+                   "продолжается — рать задержалась на {}."
+                   .format(head, a_loss_txt, city_name, _fmt(config.MEET_DELAY_SEC)))
     elif attacker_won:
-        await notify(dvk, "{}\nНаша вылазка разбита (потери: {}), но неприятель обескровлен "
-                         "(его потери: {}) — поход на «{}» сорван."
-                     .format(head, d_loss_txt, a_loss_txt, city_name))
-        await notify(avk, "{}\nВстречную рать мы отбили, но своя рать поредела (потери: {}) — "
-                         "поход на «{}» отменён, возвращаемся домой."
-                     .format(head, a_loss_txt, city_name))
+        d_short = ("{}\nНаша вылазка разбита (потери: {}), но неприятель обескровлен "
+                   "(его потери: {}) — поход на «{}» сорван."
+                   .format(head, d_loss_txt, a_loss_txt, city_name))
+        a_short = ("{}\nВстречную рать мы отбили, но своя рать поредела (потери: {}) — "
+                   "поход на «{}» отменён, возвращаемся домой."
+                   .format(head, a_loss_txt, city_name))
     else:
-        await notify(dvk, "{}\nВражеская рать разбита в поле! Потери вылазки: {}. "
-                         "Поход на «{}» сорван, {}."
-                     .format(head, d_loss_txt, city_name, a_end))
-        await notify(avk, "{}\nНаша рать разбита вышедшим навстречу войском (потери: {}). "
-                         "Поход на «{}» провален, {}."
-                     .format(head, a_loss_txt, city_name, a_end))
+        d_short = ("{}\nВражеская рать разбита в поле! Потери вылазки: {}. "
+                   "Поход на «{}» сорван, {}."
+                   .format(head, d_loss_txt, city_name, a_end))
+        a_short = ("{}\nНаша рать разбита вышедшим навстречу войском (потери: {}). "
+                   "Поход на «{}» провален, {}."
+                   .format(head, a_loss_txt, city_name, a_end))
+    # Разбор сечи обеим сторонам: короткое извещение говорит, что дальше с походом,
+    # а расстановка, картина боя и летопись ходов ждут за кнопкой «Полный отчёт».
+    label = "поле у ({},{})".format(x, y)
+    a_id, _a_full = await field_report(
+        avk, report, label, True, "meet",
+        "Встречный бой у ({},{}): {}".format(x, y, "победа" if attacker_won else "поражение"))
+    d_id, _d_full = await field_report(
+        dvk, report, label, False, "meet",
+        "Встречный бой у ({},{}): {}".format(x, y, "поражение" if attacker_won else "победа"))
+    await notify(dvk, d_short, kind="battle", keyboard=kb_full_report(d_id))
+    await notify(avk, a_short, kind="battle", keyboard=kb_full_report(a_id))
 
 
 async def process_meetings(now: int | None = None) -> int:
@@ -341,7 +364,8 @@ async def meet_sweeper() -> None:
 
 
 async def try_meet(message, player, x: int | None = None, y: int | None = None,
-                   selected: dict | None = None, full: bool = True) -> None:
+                   selected: dict | None = None, full: bool = True,
+                   march_id: int | None = None) -> None:
     """Выйти своей ратью навстречу идущему на город врагу."""
     from game import worldmap
     from game.units import UNIT_BY_CODE
@@ -363,12 +387,21 @@ async def try_meet(message, player, x: int | None = None, y: int | None = None,
             return
 
     targets = await _visible_incoming(vk_id, now)
+    if march_id is not None:
+        # Кнопка «⚔ Встретить N» с экрана «Походы»: бьём ровно по этой рати,
+        # даже если на город идут несколько — перепутать цели нельзя.
+        targets = [t for t in targets if int(t["id"]) == int(march_id)]
+        if not targets:
+            await message.answer(
+                "⚔ Этой рати уже не видно: она дошла до города, повернула домой\n"
+                "или ушла из дозора. Открой «🗺 Походы» — там свежий список.")
+            return
     if not targets:
         await message.answer(
             "🐎 На твой город сейчас никто не идёт, либо враг ещё вне дозора.\n"
             "Загляни в «🗺 Походы»: там видно всё, что замечает дозор.")
         return
-    if x is not None and y is not None:
+    if x is not None and y is not None and march_id is None:
         targets = [t for t in targets
                    if max(abs(t["cx"] - int(x)), abs(t["cy"] - int(y))) <= config.INTERCEPT_RADIUS]
     if not targets:
