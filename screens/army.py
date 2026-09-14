@@ -61,20 +61,6 @@ def counter_matchup(code: str) -> str:
     return "\n".join(parts)
 
 
-def counter_hint(code: str) -> str:
-    """Эффективность юнита против других родов: «⚔ против конницы +20%»."""
-    from game.battle import COUNTERS
-    genitive = {
-        "melee": "пехоты", "cavalry": "конницы", "ranged": "стрелков",
-        "flying": "ловчих птиц", "healer": "целителей", "caster": "жрецов",
-        "mercenary": "наёмников", "carrier": "обозников",
-    }
-    parts = []
-    for dst, mult in COUNTERS.get(code, {}).items():
-        parts.append("⚔ против {} +{}%".format(genitive.get(dst, dst), int(mult * 100)))
-    return " — " + ", ".join(parts) if parts else ""
-
-
 async def garrison_place(player, x, y) -> str:
     """Где стоит гарнизон: город (свой, братчины, союзника) или владение.
 
@@ -146,10 +132,11 @@ async def send_hire_menu(message, player):
     for i, u in enumerate(UNITS, 1):
         count = army.get(u.code, 0)
         if count > 0:
-            lines.append("{}. {} ×{}{}".format(i, u.title, count, counter_hint(u.code)))
+            lines.append("{}. {} ×{}".format(i, u.title, count))
         else:
-            # Ненанятые — одной строкой без счёта; статы и цена живут в карточке юнита.
-            lines.append("{}. {}{}".format(i, u.title, counter_hint(u.code)))
+            # Ненанятые — одной строкой без счёта; статы, цена и преимущества
+            # против родов живут в карточке юнита (тап по строке).
+            lines.append("{}. {}".format(i, u.title))
     salary = tick.upkeep_per_hour(army)
     if salary:
         lines.append("\n💰 Жалование: {}".format(

@@ -51,7 +51,7 @@ from screens.construction import (
     send_building_detail, building_parameter_text, send_buildings_list, try_build,
 )
 from screens.army import (
-    unit_stats_line, counter_matchup, counter_hint, send_army_menu,
+    unit_stats_line, counter_matchup, send_army_menu,
     send_hire_menu, send_garrisons_menu, send_unit_card, training_queue_limit,
     try_hire, try_dismiss,
 )
