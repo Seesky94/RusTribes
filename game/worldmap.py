@@ -213,15 +213,6 @@ def random_free_coords(occupied=None, min_dist: int = 6, blocked: set | None = N
     return 4, SIZE // 2
 
 
-def legend() -> str:
-    return (
-        f"{HOME_MARK} твой город | {CITY_MARK} чужой город | {KURGAN_MARK} курган | "
-        f"{ARCHKURGAN_MARK} архикурган | {TARGET_MARK} цель\n"
-        f"🟩 луга | 🌲 лес | ⛰ горы | 🌊 вода | "
-        f"⬜ тундра (север) | 🟨 степь (юг)"
-    )
-
-
 def scout_duration(dist: int) -> int:
     return 90 + dist * 25
 

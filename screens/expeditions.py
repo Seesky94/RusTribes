@@ -70,8 +70,21 @@ async def build_scout_report(vk_id, x, y):
     tlevels = await db.get_levels(city["vk_id"])
     town_level = tlevels.get("gorodishe", {}).get("level", 0)
     lines.append("🏛 Городище: ур. {}".format(town_level))
+    # Стена — первое, что решает штурм: разведка показывает её уровень,
+    # настоящую прочность (с «Крепостным делом» владельца) и то, что она даёт
+    # обороне. Раньше здесь стояло только «Стена ур. 3», и про пролом игрок
+    # узнавал уже под стеной.
+    from game.wall import defense_lines, wall_title
     stockade = tlevels.get("chastokol", {}).get("level", 0)
-    lines.append("🛡 Укрепления: Частокол ур. {}".format(stockade))
+    wall_lines = defense_lines(stockade, await db.get_sciences(city["vk_id"]),
+                               head="🏰 {}".format(wall_title(stockade)))
+    if wall_lines:
+        # Стена и её усиления — столбиком: на верхних уровнях перков так много,
+        # что одной строкой они уезжали за край экрана и не читались.
+        lines += wall_lines
+        lines.append("   Пролом делают осадным обозом: «осада {} {} пехота … обозники …».".format(x, y))
+    else:
+        lines.append("🏰 Стены нет — пролом делать не придётся.")
     army = await db.get_army(city["vk_id"])
     # Приблизительный доклад: разброс ±30% по каждому роду.
     # «Ясновидение» сужает разброс до ±10%, но точное число невозможно никогда.

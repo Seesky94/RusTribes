@@ -48,7 +48,7 @@ SCENARIOS = [
     ("один воин в поле", TINY, {}, TINY, {"field": True}),
     ("без защитников", MELEE, SUPPORT, {}, {"march_kind": "attack"}),
     ("город на валах", MELEE, SUPPORT, dict(FIELD, **SUPPORT),
-     {"def_detinets": 5, "chastokol_level": 5}),
+     {"chastokol_level": 5, "siege_train": True}),
     ("без обоза и лекарей", MELEE, {}, dict(FIELD, **SUPPORT), {"field": True}),
     ("ратный сбор", MELEE, SUPPORT, dict(FIELD, **SUPPORT), {"march_kind": "rally"}),
     ("тысячи в поле", HUGE, SUPPORT, dict(HUGE, **SUPPORT), {"field": True}),

@@ -8,8 +8,9 @@ import config
 import db
 from game.buildings import (
     BUILDING_BY_CODE, CATEGORIES, cost_for, build_time_sec, prod_for,
-    storage_cap, extra_bonus_text,
+    storage_cap, extra_bonus_text, new_level_text, bonus_parts,
 )
+from game.textfmt import headed
 from screens.common import (
     RES_TITLES, city_of, fmt_cost, fmt_duration, kb_main, kb_numbers,
 )
@@ -64,7 +65,11 @@ async def send_building_detail(message, player, code, cat=None):
     text = ["{} {}".format(b.emoji, b.title), b.desc, "Уровень: {}/{}".format(lvl, b.max_level)]
     text.append(building_parameter_text(b, lvl, player["nation"]))
     if target > lvl:
-        text.append("📈 При улучшении: {}".format(building_parameter_text(b, target, player["nation"])))
+        text.append(building_parameter_text(b, target, player["nation"],
+                                            head="📈 При улучшении"))
+        new_at_level = new_level_text(b, target)
+        if new_at_level:
+            text.append("🎁 Новое: {}".format(new_at_level))
     if target > lvl:
         text.append("\n📈 Улучшение: {} → {}".format(lvl, target))
         text.append("Стоимость: {}".format(fmt_cost(cost_for(b, target))))
@@ -77,27 +82,36 @@ async def send_building_detail(message, player, code, cat=None):
     await db.set_menu(player["vk_id"], "building:{}:cat={}".format(code, cat) if cat else "building:{}".format(code))
 
 
-def building_parameter_text(b, level, nation):
+def building_parameter_text(b, level, nation, head="Параметр"):
+    """Что здание даёт городу: короткое — одной строкой, длинное — столбиком.
+
+    У зданий с несколькими усилениями (Стена, Двор волхвов) перечень идёт
+    по пункту на строку: одной строкой он уезжал далеко вправо и читался
+    в лучшем случае наполовину. head меняется там, где строку зовут не
+    «параметром», а «при улучшении».
+    """
     if level <= 0:
-        return "Параметры: не построено"
-    if b.code == "gorodishe":
-        return "Параметр: наука +{}/ч · дань +{}/ч".format(
-            round(level * config.SCIENCE_GORODISHE_BASE, 1),
-            round(level * config.TAX_GORODISHE_FLAT, 1))
+        return "{}: не построено".format(head)
     if b.prod_resource == "storage":
-        return "Параметр: вместимость амбаров {}".format(storage_cap(level))
+        return "{}: вместимость амбаров {}".format(head, storage_cap(level))
     if b.prod_resource == "people":
         per_house = BUILDING_BY_CODE["izby"].prod_per_level
-        return "Параметр: население +{} (выращивает до {} еды/ч)".format(
-            level * per_house, round(level * per_house * config.POP_FOOD_PER_HOUR, 1))
-    if b.code == "chastokol":
-        return "Параметр: оборона +{}".format(level * 100)
+        return "{}: население +{} (выращивает до {} еды/ч)".format(
+            head, level * per_house, round(level * per_house * config.POP_FOOD_PER_HOUR, 1))
+    if b.code == "gorodishe":
+        return "{}: наука +{}/ч · дань +{}/ч".format(
+            head, round(level * config.SCIENCE_GORODISHE_BASE, 1),
+            round(level * config.TAX_GORODISHE_FLAT, 1))
+    # Стена и Двор волхвов отдают усиления списком — столбиком и печатаем.
+    parts = bonus_parts(b, level)
+    if parts is not None:
+        return headed("{}:".format(head), parts)
     if b.prod_resource:
-        return "Параметр: {} +{}/ч".format(RES_TITLES.get(b.prod_resource, b.prod_resource), round(prod_for(b, level, nation), 1))
+        return "{}: {} +{}/ч".format(head, RES_TITLES.get(b.prod_resource, b.prod_resource), round(prod_for(b, level, nation), 1))
     bonus = extra_bonus_text(b, level)
     if bonus:
-        return "Параметр: {}".format(bonus)
-    return "Параметр: уровень {}".format(level)
+        return "{}: {}".format(head, bonus)
+    return "{}: уровень {}".format(head, level)
 
 
 async def send_buildings_list(message, player):

@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
-"""Зеркальность летописи: защитник и атакующий читают один бой по-разному.
+"""Зеркальность отчёта: защитник и атакующий читают один бой по-разному.
 
 Ключевая гарантия: события движка («Наш строй рассыпался», «Центр дрогнул»)
-раньше генерировались с точки зрения атакующего и попадали в отчёт защитнику
-буквально — из-за чего оборона читалась как вечное поражение. Теперь каждый
-ход хранит пару текстов (для атакующего / для защитника), и победивший
-защитник не должен видеть «Наш строй начал рассыпаться».
+хранятся парой текстов (для атакующего / для защитника), поэтому победивший
+защитник не читает чужую колокольню, а строка «Причина» говорит об одних и тех
+же фактах его собственными словами: победитель видит «наш перевес», побеждённый
+— «перевес врага».
 """
 import sys
 import random
@@ -21,7 +21,7 @@ def _defender_win_report():
     def_army = {"melee": 256, "cavalry": 92, "flying": 43, "ranged": 92,
                 "caster": 46, "mercenary": 100, "carrier": 342}
     report = b.resolve_pvp(atk_combat=atk, atk_support=support, def_army=def_army,
-                           chastokol_level=5, def_resources=None, def_detinets=5,
+                           chastokol_level=5, def_resources=None, siege_train=True,
                            march_kind="attack")
     return report, b.format_for_attacker(report, "Шчучыншчына", "Анастасия"), \
            b.format_for_defender(report, "Шчучыншчына")
@@ -29,33 +29,69 @@ def _defender_win_report():
 
 def test_mirrored_events():
     report, a_txt, d_txt = _defender_win_report()
-    # съедобные события в rows — пары
+    # События хода — пара текстов, а не одна строка на обе стороны.
     for row in report["turns"]:
         assert "event_a" in row and "event_d" in row, row.keys()
     if report["won"]:
-        # Защитник читает своё поражение своим голосом: его строй не
-        # «рассыпается» чужой строкой, а концовка взята из его же набора.
-        # Падение чужого знамени — лишь одна из нескольких равнозначных
-        # развязок (рать может просто потерять веру в победу), поэтому
-        # проверяем не одну фразу, а свой собственный финал защитника.
+        # Защитник не читает чужое «наш строй рассыпается»: у него на то же
+        # событие своя строка.
         bad_for_defender = "Наш строй начал рассыпаться под натиском неприятеля."
         assert bad_for_defender not in d_txt, d_txt
-        assert any(phrase in d_txt for phrase in b._CLOSING_LOSE_D), d_txt
+    # Причина исхода есть у обеих сторон, и она зеркальна: один и тот же
+    # перевес для победителя — «наш», для побеждённого — «врага».
+    assert "Причина:" in a_txt and "Причина:" in d_txt, (a_txt, d_txt)
+    if "перевес врага" in a_txt:
+        assert "наш перевес" in d_txt, d_txt
+    if "наш перевес" in a_txt:
+        assert "перевес врага" in d_txt, d_txt
+    for mine, foe in (("наша рать дрогнула", "неприятель дрогнул"),
+                      ("наш строй был прорван", "строй неприятеля был прорван")):
+        if mine in a_txt:
+            assert foe in d_txt, d_txt
+        if mine in d_txt:
+            assert foe in a_txt, a_txt
     print("test_mirrored_events: OK")
 
 
 def test_attacker_losers_own_voice():
     report, a_txt, d_txt = _defender_win_report()
-    assert report["won"] is True or report["won"] is False
-    # Атакующий проигрывает: он читает своё поражение своим голосом. Выбор
-    # конкретной концовки — жребий из нескольких равнозначных, поэтому сверяем
-    # не одну фразу, а набор его собственных «проигрышных» концовок и то, что
-    # чужая победа к нему не просочилась.
     if not report["won"]:
-        assert any(phrase in a_txt for phrase in b._CLOSING_LOSE_A), a_txt
-        assert not any(phrase in a_txt for phrase in b._CLOSING_WIN_D), a_txt
+        # Атакующий проиграл: вердикт и причина — его собственные, чужая победа
+        # к нему не просочилась.
+        assert "завершился неудачей" in a_txt, a_txt
         assert "взято приступом" not in a_txt, a_txt
+        assert "Защита городища" not in a_txt, a_txt
+        assert ("наша рать дрогнула" in a_txt or "наш строй был прорван" in a_txt), a_txt
     print("test_attacker_losers_own_voice: OK")
+
+
+def test_event_log_quotes_the_readers_side():
+    """События боя — из строк своего читателя, и каждое названо один раз.
+
+    Кроме событий хода в списке стоят доблести рати («конница смяла вражеское
+    крыло»): они тоже приходят из ходов, но из копилки доблестей своей стороны.
+    """
+    report, a_txt, d_txt = _defender_win_report()
+    for side, text, key, deed_key in (("атакующий", a_txt, "event_a", "hero_a"),
+                                      ("защитник", d_txt, "event_d", "hero_d")):
+        events = [row.get(key) for row in report["turns"] if row.get(key)]
+        if not events:
+            continue
+        own = {event for event in (row.get(key) for row in report["turns"]) if event}
+        for row in report["turns"]:
+            own |= set(row.get(deed_key) or ())
+        listed = {line.split(" · ", 1)[1] for line in text.splitlines()
+                  if line.strip().startswith("Ход ") and " · " in line}
+        assert listed and listed <= own, (side, listed - own)
+        assert len(listed) == len([ln for ln in text.splitlines()
+                                   if ln.strip().startswith("Ход ")])
+        # Чужих доблестей читатель не видит: это были чужие дела.
+        foe_key = "hero_d" if deed_key == "hero_a" else "hero_a"
+        foe = set()
+        for row in report["turns"]:
+            foe |= set(row.get(foe_key) or ())
+        assert not (listed & (foe - own)), (side, listed & foe)
+    print("test_event_log_quotes_the_readers_side: OK")
 
 
 def test_no_garbage_merged_lines():
@@ -69,5 +105,6 @@ def test_no_garbage_merged_lines():
 if __name__ == "__main__":
     test_mirrored_events()
     test_attacker_losers_own_voice()
+    test_event_log_quotes_the_readers_side()
     test_no_garbage_merged_lines()
-    print("\nВсе проверки зеркальности летописи пройдены.")
+    print("\nВсе проверки зеркальности отчёта пройдены.")

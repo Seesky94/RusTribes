@@ -13,7 +13,6 @@ from game.units import UNIT_BY_CODE
 from game.scouting import visible_movements, find_target_in_radius
 from game.meet import incoming_targets
 from screens.common import city_of, fmt_duration
-from screens.expeditions import select_army
 
 # Сколько ратей, идущих на город, показываем кнопками: остальные видны в тексте
 # и в карточке города — клавиатура не должна превращаться в стену кнопок.

@@ -5,8 +5,6 @@
 и война с братчиной. Показываются только реально работающие бонусы.
 """
 
-import time
-
 import config
 import db
 from game.artefacts import ARTEFACTS, ARTEFACT_BY_CODE, artefact_bonuses
@@ -17,7 +15,7 @@ from game.sciences import SCIENCES
 from game.nations import NATIONS
 from game.buildings import NATION_PROD_BONUS
 from game.units import NATION_UNIT_DISCOUNT
-from screens.common import fmt_duration
+from game.textfmt import headed
 
 _SEP = "─" * 22
 
@@ -35,6 +33,15 @@ _SLOT_NOM = {
     "flying": "Ловчие птицы", "healer": "Целители", "caster": "Жрецы",
     "mercenary": "Наёмники", "carrier": "Обозники",
 }
+
+
+def _block(head: str, parts: list) -> str:
+    """Усиления под заголовком столбиком: одной строкой они уезжают вправо.
+
+    Экран — сплошной перечень бонусов, и раньше они шли через «· » в одну
+    строку: на верхних уровнях стены или знамён такая строка не читалась.
+    """
+    return headed(head, parts, indent="    ")
 
 
 def _pct(mult: float) -> str:
@@ -66,12 +73,12 @@ async def send_bonuses_menu(message, player):
             title = _RES_TITLES.get(res, res)
             prod_parts.append("{} {}".format(title, _pct_f(mult - 1.0)))
         if prod_parts:
-            lines.append("  💰 Добыча: " + " · ".join(prod_parts))
+            lines.append(_block("  💰 Добыча:", prod_parts))
         unit_parts = []
         for slot, disc in NATION_UNIT_DISCOUNT.get(nation_key, {}).items():
             unit_parts.append("{} на {:.0f}% дешевле в найме".format(_SLOT_NOM.get(slot, slot), abs(disc - 1.0) * 100))
         if unit_parts:
-            lines.append("  🐎 Войско: " + " · ".join(unit_parts))
+            lines.append(_block("  🐎 Войско:", unit_parts))
         if not (prod_parts or unit_parts):
             lines.append("  Нет особых бонусов.")
         lines.append(_SEP)
@@ -99,8 +106,7 @@ async def send_bonuses_menu(message, player):
         if b["prod"] != 1.0:
             parts.append("💰 Добыча {}".format(_pct(b["prod"])))
         if parts:
-            lines.append("  Итого:")
-            lines.extend("· " + p for p in parts)
+            lines.append(_block("  Итого:", parts))
     else:
         lines.append("  Нет — находятся в экспедициях к курганам.")
     lines.append(_SEP)
@@ -136,7 +142,7 @@ async def send_bonuses_menu(message, player):
     if "solevarenie" in learned:
         prod_parts.append("🧂 Серебро варниц +50%")
     if prod_parts:
-        lines.append("  💰 Добыча: " + " · ".join(prod_parts))
+        lines.append(_block("  💰 Добыча:", prod_parts))
     war_parts = []
     am = attack_multiplier(learned)
     if am != 1.0:
@@ -149,7 +155,7 @@ async def send_bonuses_menu(message, player):
     if health_multiplier(learned) != 1.0:
         war_parts.append("❤ Здоровье +10%")
     if war_parts:
-        lines.append("  🛡 Бой: " + " · ".join(war_parts))
+        lines.append(_block("  🛡 Бой:", war_parts))
     misc_parts = []
     sm = science_rate_multiplier(learned)
     if sm != 1.0:
@@ -166,8 +172,7 @@ async def send_bonuses_menu(message, player):
     if "osadnoe" in learned:
         misc_parts.append("🧂 Грабёж +10%")
     if misc_parts:
-        lines.append("  📦 Прочее:")
-        lines.extend("· " + p for p in misc_parts)
+        lines.append(_block("  📦 Прочее:", misc_parts))
     spy_parts = []
     if antispy_multiplier(learned) != 1.0:
         spy_parts.append("🕵 Тайная стража +30%")
@@ -176,7 +181,7 @@ async def send_bonuses_menu(message, player):
     if "yasnoglazie" in learned:
         spy_parts.append("🔍 разведка точнее втрое")
     if spy_parts:
-        lines.append("  🕵 Шпионаж: " + " · ".join(spy_parts))
+        lines.append(_block("  🕵 Шпионаж:", spy_parts))
     if not (prod_parts or war_parts or misc_parts or spy_parts):
         lines.append("  Нет изученных — «исследования» в меню.")
     lines.append(_SEP)
@@ -195,7 +200,7 @@ async def send_bonuses_menu(message, player):
                     label = {"attack": "⚔ Атака", "defense": "🛡 Оборона",
                              "science": "🧠 Наука", "production": "💰 Добыча"}.get(key, key)
                     bonus_txt.append("{} {}".format(label, _pct_f(val)))
-                lines.append("  • {} — {}".format(b["title"], " · ".join(bonus_txt)))
+                lines.append(_block("  • {}:".format(b["title"]), bonus_txt))
         be = banner_effects(have_banners)
         parts = []
         if be["attack"] != 1.0:
@@ -207,8 +212,7 @@ async def send_bonuses_menu(message, player):
         if be["production"] != 1.0:
             parts.append("💰 Добыча {}".format(_pct(be["production"])))
         if parts:
-            lines.append("  Итого:")
-            lines.extend("· " + p for p in parts)
+            lines.append(_block("  Итого:", parts))
     else:
         lines.append("  Нет — открываются подвигами («знамёна»).")
     lines.append(_SEP)
@@ -239,7 +243,7 @@ async def send_bonuses_menu(message, player):
                 elif key == "carry":
                     bonus_txt.append("📦 Обоз {}".format(_pct_f(val)))
             if bonus_txt:
-                lines.append("  • {} — {}".format(cfg["title"], " · ".join(bonus_txt)))
+                lines.append(_block("  • {}:".format(cfg["title"]), bonus_txt))
     else:
         lines.append("  Нет — открываются победами в боях («витязи»).")
     lines.append(_SEP)
@@ -258,7 +262,7 @@ async def send_bonuses_menu(message, player):
         if vb["armor"]:
             parts.append("🛡 Броня +{}".format(vb["armor"]))
         lines.append("🕯 Двор волхвов (ур. {}):".format(vol))
-        lines.append("  " + " · ".join(parts) if parts else "  Усилений нет.")
+        lines.append(_block("  Усиления:", parts) if parts else "  Усилений нет.")
         lines.append(_SEP)
 
     # ─── 🔥 Война ───

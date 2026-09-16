@@ -85,12 +85,16 @@ async def main():
     print(f"1. уведомление: {len(short.splitlines())} строк из {len(full.splitlines())}")
     assert short.splitlines()[0] == full.splitlines()[0], "исход первым"
     assert "⚔ Итог: рать уцелела" in short, short
-    assert "⚰ Погибли" in short or "⚔ Выбыло из строя" in short, short
+    assert "⚔ Потери:" in short, short
     assert "🧭 Расстановка" not in short, short
     assert "Сеча по фазам" not in short, short
-    assert "Ход 1 ·" not in short, short
+    assert "События боя" not in short, short
     assert short.endswith("…"), short
-    assert len(short.splitlines()) < len(full.splitlines()) // 3, "дайджест должен быть коротким"
+    # Дайджест — не больше половины отчёта и не длиннее 12 строк. Стена в нём
+    # нужна: по ней и понятно, почему приступ не удался.
+    assert "🏰 Стена ур." in short, short
+    assert len(short.splitlines()) <= 12, short
+    assert len(short.splitlines()) < len(full.splitlines()) // 2, "дайджест должен быть коротким"
     kb = json.loads(m.kb_full_report(entry_id))
     labels = [btn.get("action", {}).get("label", "")
               for row in kb.get("buttons", []) for btn in row]

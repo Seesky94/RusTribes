@@ -5,9 +5,9 @@
 бой без стен: при равных силах исход должен быть почти жребием, иначе половина
 игроков заранее знает, что проиграет.
 
-Штурм города — другое дело: там за спиной ворота, частокол и детинец, поэтому
-равные силы должны оставаться за обороной, а чем крепче укрепления, тем
-увереннее она держится.
+Штурм города — другое дело: там за спиной ворота и Стена с прочностью, поэтому
+равные силы должны оставаться за обороной, а чем крепче стена, тем увереннее
+она держится и тем нужнее осадный обоз.
 """
 import random
 import sys
@@ -61,14 +61,31 @@ def test_equal_siege_stays_with_the_defender():
 def test_fortifications_matter():
     none_rate, _, lost_d_none = _stats(chastokol_level=0)
     mid_rate, _, lost_d_mid = _stats(chastokol_level=3)
-    strong_rate, _, lost_d_strong = _stats(chastokol_level=5, def_detinets=5)
-    assert mid_rate <= none_rate, f"частокол должен помогать: {mid_rate:.0%} vs {none_rate:.0%}"
-    assert strong_rate <= mid_rate, f"детинец с частоколом должны помогать сильнее: {strong_rate:.0%} vs {mid_rate:.0%}"
+    strong_rate, _, lost_d_strong = _stats(chastokol_level=5)
+    assert mid_rate <= none_rate, f"стена должна помогать: {mid_rate:.0%} vs {none_rate:.0%}"
+    assert strong_rate <= mid_rate, f"крепкая стена должна помогать сильнее: {strong_rate:.0%} vs {mid_rate:.0%}"
     # Оборона за стенами гибнет меньше: сила укреплений видна и в потерях.
     assert lost_d_strong < lost_d_none, (lost_d_strong, lost_d_none)
-    print(f"3. укрепления: без стен {none_rate:.0%} · частокол 3 {mid_rate:.0%} · "
-          f"частокол 5 + детинец 5 {strong_rate:.0%}; потери обороны "
-          f"{lost_d_none:.1%} → {lost_d_strong:.1%}: OK")
+    print(f"3. стена: без неё {none_rate:.0%} · ур.3 {mid_rate:.0%} · ур.5 {strong_rate:.0%}; "
+          f"потери обороны {lost_d_none:.1%} → {lost_d_strong:.1%}: OK")
+
+
+def test_siege_train_is_what_takes_a_walled_city():
+    """Город берут проломом: с осадным обозом и перевесом стена падает, без него — нет."""
+    strong = {code: count * 2 for code, count in MIRROR.items()}
+
+    def rate(**kw):
+        wins = 0
+        for seed in range(SAMPLES):
+            wins += 1 if _fight(strong, MIRROR, seed, chastokol_level=5, **kw)["won"] else 0
+        return wins / SAMPLES
+
+    without = rate()
+    with_train = rate(siege_train=True)
+    assert without == 0, (f"без обоза стена должна устоять, а рать отойти: {without:.0%} побед")
+    assert with_train > 0.5, (f"с осадным обозом стена должна падать: {with_train:.0%} побед")
+    print(f"5. осадный обоз решает: с обозом {with_train:.0%} побед, без него {without:.0%} "
+          f"(стена устояла): OK")
 
 
 def test_advantage_still_wins_in_the_field():
@@ -86,4 +103,5 @@ test_equal_field_battle_is_a_coin_flip()
 test_equal_siege_stays_with_the_defender()
 test_fortifications_matter()
 test_advantage_still_wins_in_the_field()
+test_siege_train_is_what_takes_a_walled_city()
 print("\nПроверки полевого боя и штурма пройдены.")

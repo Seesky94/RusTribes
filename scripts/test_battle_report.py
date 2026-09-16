@@ -36,8 +36,13 @@ def_text = format_for_defender(r, "Град")
 for txt in (atk_text, def_text):
     assert "Род против рода" not in txt, txt
     assert "Перевес в сборке" not in txt, txt
-assert "Ход 1 ·" in atk_text and "⚔" in atk_text, atk_text
-assert "Ход 1 ·" in def_text and "🛡" in def_text, def_text
+# Открывающий залп теперь не событие, а сама фаза «Стрельба»: отдельной
+# строкой он не повторяется. Отчёт при этом остаётся отчётом — с картиной
+# фаз и вердиктом своей стороны.
+assert "📊 Сеча по фазам:" in atk_text and "⚔" in atk_text, atk_text
+assert "📊 Сеча по фазам:" in def_text and "🛡" in def_text, def_text
+for txt in (atk_text, def_text):
+    assert txt.count("первый залп") == 0, txt
 
 # Итоговая строка «рать уцелела на X% (Y из Z)» — точна по обеим сторонам.
 big = resolve_pvp({"melee": 100, "cavalry": 60, "ranged": 80},

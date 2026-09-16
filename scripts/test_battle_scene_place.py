@@ -1,20 +1,22 @@
 # -*- coding: utf-8 -*-
-"""Зачин боя не выдумывает погоду и место: место — из клетки боя, погода — из сезона.
+"""Место и погода боя: правда о мире — из клетки и сезона, а не жребием из списка.
 
 Раньше оба описания выбирались жребием из общего списка: в июле могло мести
 («Холодный ветер рвёт знамёна»), а «бой у кромки леса» шёл среди ровного поля.
 Теперь рельеф берётся с карты (`worldmap.terrain_at`), биом — по широте
 (`worldmap.biome_at_y`), а погода — из текущего сезона (`game/season.py`).
+Сами строки в отчёт о бое больше не идут: отчёт стал строгим рапортом и говорит
+только о том, что решало исход (`game/battle._verdict_reason`).
 
 Проверяем:
-  * рельеф в отчёте — тот, что в клетке боя (лес, вода, взгорье, поле);
+  * рельеф берётся из клетки боя (лес, вода, взгорье, поле);
   * на краю света видно край: тундра на полночи, степь на полудне;
   * погода — строго из своего сезона, наборы сезонов не пересекаются;
   * пурга бывает только зимой в тундре, суховей — летом в степи;
   * погода держится на день и округу: одна округа — одно небо, другой день —
-  * другое, а не новый жребий при каждом открытии отчёта;
-  * настоящий поход: и атакующему, и защитнику приходит отчёт с рельефом
-  * клетки города, а не с общим «ровным полем».
+  * другое, а не новый жребий при каждом открытии;
+  * сам отчёт боя погоды и места не показывает, зато несёт причину исхода;
+  * настоящий поход заканчивается отчётом с этой причиной у обеих сторон.
 """
 import asyncio
 import os
@@ -152,12 +154,16 @@ def test_no_place_still_works():
                            march_kind="attack", field=True)
     assert report.get("place") is None, report.get("place")
     txt = b.format_for_attacker(report, "Поле", "Враг")
-    assert b.TERRAIN_LINES["🟩"] in txt, txt
-    print("6. бой без места описывается нейтрально: OK")
+    # Строгий рапорт: ни погоды, ни описания места в тексте нет — есть причина.
+    for line in b.TERRAIN_LINES.values():
+        assert line not in txt, txt
+    assert b._weather_line(None) not in txt, txt
+    assert "Причина:" in txt, txt
+    print("6. бой без места не выдумывает картину, но объясняет исход: OK")
 
 
-async def test_live_attack_tells_the_place():
-    """Настоящий поход: обе стороны получают отчёт с рельефом клетки города."""
+async def test_live_attack_reports_the_reason():
+    """Настоящий поход: обе стороны получают отчёт с причиной исхода."""
     db.DB_PATH = os.path.join(tempfile.mkdtemp(), "test_scene_place.db")
     await db.init_db()
     va, vb = 999651, 999652
@@ -192,15 +198,14 @@ async def test_live_attack_tells_the_place():
     assert hist_a and hist_d, (hist_a, hist_d)
     full_a = hist_a[0]["full_text"] or ""
     full_d = hist_d[0]["full_text"] or ""
-    # Отчёт с местом: рельеф клетки у обеих сторон, и он не «ровное поле».
-    assert b.TERRAIN_LINES["🌲"] in full_a, full_a
-    assert b.TERRAIN_LINES["🌲"] in full_d, full_d
-    assert b.TERRAIN_LINES["🟩"] not in full_a, full_a
-    # Погода — своя для этой клетки (та же, что считает движок для этого места).
-    weather = b._weather_line((cx, cy))
-    assert weather in full_a, (weather, full_a)
-    assert weather in full_d, (weather, full_d)
-    print("7. настоящий поход описывает место клетки: OK")
+    for text in (full_a, full_d):
+        assert "Причина:" in text, text
+        assert "Воины: у нас" in text, text
+        assert "⚔ Итог: рать уцелела" in text, text
+        # Погода и место в отчёт не идут: он о том, что решало бой.
+        assert b._weather_line((cx, cy)) not in text, text
+        assert b.TERRAIN_LINES["🌲"] not in text, text
+    print("7. настоящий поход объясняет исход обеим сторонам: OK")
 
 
 async def run():
@@ -210,8 +215,8 @@ async def run():
     test_edge_weather_only_in_its_season()
     test_weather_holds_for_day_and_region()
     test_no_place_still_works()
-    await test_live_attack_tells_the_place()
-    print("\nВсе проверки места и погоды пройдены.")
+    await test_live_attack_reports_the_reason()
+    print("\nВсе проверки места, погоды и отчёта пройдены.")
 
 
 if __name__ == "__main__":

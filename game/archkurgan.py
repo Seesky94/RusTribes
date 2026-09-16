@@ -15,7 +15,7 @@ import time
 # для карты, экранов и тестов.
 from game.balance import (
     ARCHKURGAN_X, ARCHKURGAN_Y, ARCHKURGAN_ATTACK_CD, ARCHKURGAN_REWARD_TOP,
-    ARCH_DAMAGE_COEF, ARCH_MORALE_ATTRITION,
+    ARCH_DAMAGE_COEF, ARCH_MORALE_ATTRITION, ARCH_MORALE_EXCHANGE,
     ARCH_POOL_CAP_PER_RES, ARCH_POOL_TAKE, HORDE_DISCIPLINE,
     HORDE_UNDISCIPLINED,
 )
@@ -56,19 +56,6 @@ HORDE_SLOT_MAP = {
     "arch_sha": "caster",
     "arch_chf": "cavalry",
 }
-
-ARCH_BY_CODE = {u.code: u for u in ARCH_UNITS}
-
-
-def horde_unit_power(unit: ArchUnit) -> float:
-    """Мощь одного воина орды — тем же счётом, что и у игроков.
-
-    Считается как средняя атака × здоровье/10 (так же, как
-    game.estates.attack_power считает силу рати игрока).
-    """
-    avg = (unit.attack[0] + unit.attack[1]) / 2
-    return avg * (unit.health / 10)
-
 
 @dataclass
 class ArchkurganState:
@@ -386,6 +373,7 @@ def resolve_archkurgan_battle(state: "ArchkurganState", army: Dict[str, int], my
     atk_combat, atk_support = split_army(army)
     tactical = turn_battle(atk_combat, horde, max(1, my_power), max(1, def_power), MAX_ROUNDS,
                            damage_coef=ARCH_DAMAGE_COEF, morale_attrition=ARCH_MORALE_ATTRITION,
+                           morale_exchange=ARCH_MORALE_EXCHANGE,
                            atk_support=atk_support,
                            def_undisciplined=HORDE_UNDISCIPLINED)
 

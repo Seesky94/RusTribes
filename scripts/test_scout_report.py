@@ -43,7 +43,13 @@ async def main():
 
     report = await m.build_scout_report(999603, 55, 55)
     assert "🏛 Городище: ур." in report, report
-    assert "🛡 Укрепления: Частокол ур. 3" in report, report
+    # Стена показывается заранее: уровень, прочность и что она даёт обороне,
+    # плюс как её ломать — иначе игрок узнавал о стене уже под ней.
+    assert "🏰 Стена ур. 3" in report, report
+    assert "прочность 300" in report, report
+    assert "оборона +9%" in report, report
+    assert "залп со стены +15%" in report, report
+    assert "Пролом делают осадным обозом" in report, report
     assert "⚔ Войско (примерно):" in report, report
     assert "Пехота: ~" in report or "Обозники: ~" in report, report
     # Отклонение ±30%: 100 → 70..130, 50 → 35..65; «Всего» — их сумма.
@@ -64,6 +70,9 @@ async def main():
         await d.commit()
     report = await m.build_scout_report(999603, 55, 55)
     assert "город почти беззащитен" in report, report
+    # Стена снесена вместе с городом: разведка честно говорит, что пролома
+    # не потребуется, и не обещает осадной работы.
+    assert "🏰 Стены нет" in report, report
     print("Разведка беззащитного города: OK")
 
     await reset(va)

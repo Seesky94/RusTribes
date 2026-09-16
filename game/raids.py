@@ -18,7 +18,9 @@ from game.balance import (
     CAMP_LOOT_MIN_GOLD, CAMP_MELEE_SHARE, CAMP_RANGED_SHARE,
     CAMP_CAVALRY_SHARE, CAMP_HEALER_SHARE, CAMP_HEALER_MIN_POWER,
     CAMP_RANGED_MIN_POWER, CAMP_CAVALRY_MIN_POWER, CAMP_FLYING_MIN_POWER,
-    CHASTOKOL_DEFENSE_PER_LEVEL, DETINETS_DEFENSE_PER_LEVEL,
+    # Реэкспорт ради совместимости: оборона стены считается в game/wall.py,
+    # но старые имена пусть остаются доступными и через game.raids.
+    CHASTOKOL_DEFENSE_PER_LEVEL, WALL_DEFENSE_PER_LEVEL,
 )
 
 
@@ -46,22 +48,26 @@ def roll_raid_power(building_levels_total: int) -> int:
 
 
 def defense_power(army: dict, chastokol_level: int, artefact_defense: float = 1.0,
-                  detinets_level: int = 0, learned: set | None = None,
+                  learned: set | None = None,
                   banner_defense: float = 1.0, hero_mult: dict | None = None) -> float:
     """Сила обороны — в той же шкале, что и сила атаки (боевая мера рати).
 
     База та же, что у нападения: урон рода плюс его живучесть
     (game.units.army_strength). Сверху — только то, что действительно
-    оборону усиливает: оборонные науки, частокол, детинец, реликвии, знамёна.
-    Раньше оборона мерилась другой мерой (здоровье + броня) и для того же
-    войска выходила в 4–5 раз тяжелее атаки — зеркальные рати бились неравно.
+    оборону усиливает: оборонные науки (кроме «Крепостного дела» — оно ушло
+    в прочность стены), стена, реликвии, знамёна. Раньше оборона мерилась
+    другой мерой (здоровье + броня) и для того же войска выходила в 4–5 раз
+    тяжелее атаки — зеркальные рати бились неравно.
+
+    chastokol_level — уровень Стены: имя осталось старым, потому что так же
+    называется код здания в базе.
     """
     from game.sciences import defense_multiplier, health_multiplier
     from game.units import army_strength
+    from game.wall import wall_defense_mult
     power = army_strength(army, hero_mult=hero_mult)
     power *= health_multiplier(learned or set())
-    power *= (1 + CHASTOKOL_DEFENSE_PER_LEVEL * chastokol_level)
-    power *= (1 + DETINETS_DEFENSE_PER_LEVEL * detinets_level)
+    power *= wall_defense_mult(chastokol_level)
     power *= defense_multiplier(learned or set())
     return round(power * artefact_defense * banner_defense)
 
@@ -150,7 +156,6 @@ async def city_defense(vk_id: int, x: int, y: int) -> dict:
     def _power(army: dict) -> int:
         p = defense_power(army, levels.get("chastokol", {}).get("level", 0),
                           artefact_defense=arts["defense"],
-                          detinets_level=levels.get("detinets", {}).get("level", 0),
                           learned=learned, hero_mult=hero_def)
         p *= banners["defense"]
         p *= 1 + caster_bonus_for(army.get("caster", 0), hero_caster)
@@ -294,7 +299,7 @@ def format_raid(report: dict, city_name: str) -> str:
             lines.append("  📦 Разграблено: " + _res_list(loot, "−"))
         else:
             lines.append("  📦 Разграблено ~{}% казны.".format(int(report['loot_share'] * 100)))
-        lines.append("  Строй Частокол и держи больше войска дома.")
+        lines.append("  Строй Стену и держи больше войска дома.")
     return "\n".join(lines)
 
 

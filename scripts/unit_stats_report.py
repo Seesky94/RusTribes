@@ -21,7 +21,7 @@ from game import heroes as hero_mod
 from game.artefacts import artefact_bonuses
 from game.banners import banner_effects
 from game.battle import caster_bonus_for, carry_capacity, split_army
-from game.balance import CHASTOKOL_DEFENSE_PER_LEVEL, DETINETS_DEFENSE_PER_LEVEL
+from game.wall import wall_defense_mult, wall_hp, wall_title
 from game.buildings import volkhvy_buffs
 from game.military import march_type
 from game.raids import defense_power
@@ -70,7 +70,6 @@ def stats(d: dict) -> None:
     army, learned = d["army"], d["learned"]
     arts, banners, vol = d["arts"], d["banners"], d["vol"]
     walls = d["levels"].get("chastokol", {}).get("level", 0)
-    detinets = d["levels"].get("detinets", {}).get("level", 0)
     mt = march_type("attack")
 
     home_heroes = d["heroes"]
@@ -86,8 +85,7 @@ def stats(d: dict) -> None:
     sci_cav = cavalry_attack_multiplier(learned)
     sci_health = health_multiplier(learned)
     sci_def = defense_multiplier(learned)
-    walls_mult = ((1 + CHASTOKOL_DEFENSE_PER_LEVEL * walls)
-                  * (1 + DETINETS_DEFENSE_PER_LEVEL * detinets))
+    walls_mult = wall_defense_mult(walls)
 
     print("Фактические статы «{}» ({}), vk{}".format(
         p["city_name"] or "—", p["name"], p["vk_id"]))
@@ -124,6 +122,7 @@ def stats(d: dict) -> None:
           "артефакты {} · знамёна {} · волхвы {}".format(
               pct(sci_health), walls_mult, pct(sci_def), pct(arts["defense"]),
               pct(banners["defense"]), pct(1 + vol["health"])))
+    print("🏰 Стена: {} · прочность {}".format(wall_title(walls), wall_hp(walls, learned)))
     print(SEP)
 
     head = "{:<16} {:>7} {:>9} {:>9} {:>7} {:>7} {:>7} {:>10}"
@@ -157,7 +156,7 @@ def stats(d: dict) -> None:
     power_a = power_a * mt.attack_multiplier * (1 + caster_b) \
         * (1 + vol["attack"]) * (1 + vol["health"])
     power_d = defense_power(combat, walls, artefact_defense=arts["defense"],
-                            detinets_level=detinets, learned=learned,
+                            learned=learned,
                             hero_mult=def_hero)
     power_d *= banners["defense"]
     # Жрецы обороняющейся рати тоже благословляют её — как в resolve_pvp.

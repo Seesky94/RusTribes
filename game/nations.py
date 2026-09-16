@@ -69,8 +69,6 @@ NATIONS = {
     },
 }
 
-NATION_BY_TITLE = {data["title"]: key for key, data in NATIONS.items()}
-
 START_RESOURCES = {
     "gold": 800,
     "wood": 800,

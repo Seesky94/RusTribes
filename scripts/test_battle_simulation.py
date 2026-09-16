@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from game.battle import resolve_pvp, MAX_ROUNDS
+from game.battle import resolve_pvp, MAX_ROUNDS, START_MORALE
 
 armies = [
     ({"melee": 30}, {"melee": 30}),
@@ -23,4 +23,11 @@ for seed in range(1000):
     assert -100 <= state["momentum"] <= 100
     assert state["objective"] == "attack"
     assert "turns" in result and "battle_state" in result
-print("1000 боёв: предел раундов, мораль, momentum и состояние знамён — OK")
+    # Книга причин честна: каждая убыль и каждая прибавка духа записана, и сумма
+    # причин в точности равна тому, на сколько дух уехал за бой. Иначе отчёт
+    # «Дух рати — из-за чего» объяснял бы не то, что случилось.
+    for key in ("a", "d"):
+        book = state.get("morale_cause_" + key) or {}
+        drift = state["morale_" + key] - START_MORALE
+        assert abs(sum(book.values()) - drift) < 1e-6, (seed, key, book, drift)
+print("1000 боёв: предел раундов, мораль, momentum и книга причин духа — OK")

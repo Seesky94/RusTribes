@@ -121,7 +121,7 @@ def test_forces_are_named_by_field():
 def test_siege_report_still_siege():
     """Осадный отчёт не испортили: вал, приступ и вердикт про городище на месте."""
     strong = b.resolve_pvp({"melee": 200, "cavalry": 40}, {}, {"melee": 30}, 3,
-                           march_kind="attack", def_detinets=2,
+                           march_kind="attack", siege_train=True,
                            def_resources={"grain": 4000})
     a = b.format_for_attacker(strong, "Муром", "Фёдор")
     d = b.format_for_defender(strong, "Муром")
@@ -130,7 +130,7 @@ def test_siege_report_still_siege():
     weak = b.resolve_pvp({"melee": 20}, {}, {"melee": 200}, 3, march_kind="attack")
     dw = b.format_for_defender(weak, "Муром")
     assert "устояла — приступ отбит" in dw, dw
-    assert "частокол ур.3" in a and "детинец ур.2" in a, a
+    assert "Стена ур. 3" in a, a
     print("4. осадный отчёт остался осадным: OK")
 
 

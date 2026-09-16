@@ -1,5 +1,3 @@
-from game.units import UNIT_BY_CODE
-
 RESOURCE_NAMES = {
     "wood": "дерево",
     "grain": "еда",
@@ -33,11 +31,3 @@ def market_max_price(resource: str) -> int:
     """
     import config
     return int(config.MARKET_PRICES.get(resource, 100) * config.MARKET_MAX_PRICE_MULT)
-
-
-def army_value(army: dict) -> int:
-    return sum(
-        sum(UNIT_BY_CODE[code].cost.values()) * cnt
-        for code, cnt in army.items()
-        if code in UNIT_BY_CODE
-    )

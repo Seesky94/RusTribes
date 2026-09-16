@@ -66,7 +66,6 @@ async def handle_market_buy(message, player, args):
             "Для доставки {} ед. нужно {} обозников (вместимость 50). Сейчас свободно {} — найми ещё.".format(
                 amount, carriers_needed, free_carriers))
         return
-    from game.units import UNIT_BY_CODE
     escort = {}
     pool = int(0.10 * sum(free.get(s, 0) for s in free if s != "carrier"))
     for slot in ("melee", "cavalry", "ranged"):

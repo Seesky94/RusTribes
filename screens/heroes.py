@@ -3,9 +3,10 @@
 import time
 
 import db
+from game.textfmt import headed
 from screens.common import kb_heroes, kb_hero_ransom, kb_hero_ransom_confirm, fmt_duration
 
-from game.heroes import (HEROES, HERO_BY_CODE, resolve_hero_code, deed_progress,
+from game.heroes import (HEROES, HERO_BY_CODE, MECHANIC_RULES, resolve_hero_code, deed_progress,
                          RANSOM_FAST, RANSOM_SLOW)
 
 
@@ -82,6 +83,12 @@ async def send_hero_detail(message, player, code):
     from game.units import UNIT_BY_CODE
     unit = UNIT_BY_CODE.get(cfg["slot"])
     lines.append("Род: {}".format(unit.title if unit else cfg["slot"]))
+    # Название фирменной механики — чтобы отчёт о бое («🎯 Наши витязи:
+    # «Таран»») не ссылался на термин, которого нет у витязя в карточке.
+    # Без разбора правил: что она делает, игрок видит в бою.
+    mech = MECHANIC_RULES.get(cfg.get("mechanic") or "")
+    if mech:
+        lines.append("Механика: {}".format(mech[0]))
     bonus_txt = []
     b = cfg.get("bonus", {})
     if b.get("attack"):
@@ -95,7 +102,8 @@ async def send_hero_detail(message, player, code):
     if b.get("caster"):
         bonus_txt.append("жрецы сильнее на {}%".format(round(b["caster"] * 100)))
     if bonus_txt:
-        lines.append("Баф: {}".format(", ".join(bonus_txt)))
+        # Усиления витязя — столбиком: одной строкой перечень уезжает вправо.
+        lines.append(headed("Баф:", bonus_txt))
     if row["dead"]:
         lines.append("💀 Витязь пал в бою.")
         lines.append("«витязь выкупить {}» — {} серебра сразу, или {} и 24 часа.".format(cfg["title"], RANSOM_FAST, RANSOM_SLOW))

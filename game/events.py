@@ -1,7 +1,5 @@
 import random
 
-from game.buildings import storage_cap
-
 
 class Event:
     def __init__(self, code: str, title: str, weight: int):
@@ -32,9 +30,6 @@ EVENTS = [
     # --- Филлер ---
     Event("quiet", "Тихий день", 6),
 ]
-
-_EVENT_BY_CODE = {e.code: e for e in EVENTS}
-
 
 def pick_event() -> Event:
     total = sum(e.weight for e in EVENTS)

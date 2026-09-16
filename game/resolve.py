@@ -9,7 +9,6 @@ from math import ceil
 
 import config
 import db
-from runtime import log
 from game import tick
 from game.units import UNIT_BY_CODE
 from game.messaging import (notify, notify_battle, notify_clan_members,
@@ -526,9 +525,11 @@ async def resolve_march(march):
         tlevels.get("chastokol", {}).get("level", 0),
         atk_learned=atk_learned,
         def_resources={k: tgt_dict[k] for k in RES_ORDER if k in tgt_dict},
-        def_detinets=tlevels.get("detinets", {}).get("level", 0),
         def_learned=def_learned,
         loot_share=share,
+        # Осадный обоз идёт только с осадным маршем: остальные виды похода
+        # бьют стену одними топорами.
+        siege_train=(kind == "siege"),
         atk_power_mult=mt.attack_multiplier * war_bonus,
         atk_banner_mult=_a_banner["attack"],
         def_banner_mult=_d_banner["defense"],
@@ -777,9 +778,10 @@ async def resolve_rally(rally):
         tlevels.get("chastokol", {}).get("level", 0),
         atk_learned=learned,
         def_resources={k: tgt_dict[k] for k in RES_ORDER if k in tgt_dict},
-        def_detinets=tlevels.get("detinets", {}).get("level", 0),
         def_learned=await db.get_sciences(target["vk_id"]),
         march_kind="rally",
+        # Ратный сбор братчины идёт на город со всем осадным снарядом.
+        siege_train=True,
         attacker_contingents=attacker_contingents,
         defender_contingents=defender_contingents,
         atk_art_attack=_a_art["attack"],

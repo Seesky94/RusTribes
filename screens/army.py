@@ -281,7 +281,8 @@ async def send_unit_card(message, player, code):
     carry = "\n" + carry if carry else ""
     warning = ""
     if code == "mercenary":
-        warning = "\n⚠️ ВНИМАНИЕ: наёмники гибнут в первом ударе целиком — лекари их не спасут. Одноразовое войско!"
+        # Без разбора правил: игроку достаточно знать, что войско одноразовое.
+        warning = "\n⚠️ Наёмники — войско одного удара."
     await message.answer("{}\n{}\n{}{}{}{}\nЦена: {}\nЖалование: {}{}{}".format(
         u.title, u.desc, unit_stats_line(u), carry, role, warning, fmt_cost(cost), fmt_cost(u.salary), pocket, matchup), keyboard=kb_hire())
     await db.set_menu(player["vk_id"], "unit:{}".format(code))

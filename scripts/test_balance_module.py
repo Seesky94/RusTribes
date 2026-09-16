@@ -24,8 +24,9 @@ import game.units as units  # noqa: E402
 OWNED_BY = {
     "battle": [
         "COMBAT_SLOTS", "SUPPORT_SLOTS", "UNIT_TIER",
-        "BATTLE_DAMAGE_COEF", "BATTLE_MORALE_ATTRITION",
+        "BATTLE_DAMAGE_COEF", "BATTLE_MORALE_ATTRITION", "MORALE_EXCHANGE_COST",
         "MAX_ROUNDS", "SHORT_BATTLE_ROUNDS", "RETREAT_MORALE", "CRITICAL_MORALE",
+        "CITY_STORM_EDGE", "WALL_TRAIN_NEEDED_FROM",
         "START_MORALE", "MORALE_CAP", "COUNTERS", "INFANTRY_SHIELD",
         "SHIELD_MELEE_RATIO", "CAVALRY_DISORG", "FLYING_COUNTER_SUPPRESS",
         "RANGED_SHOT_COEF",
@@ -35,15 +36,24 @@ OWNED_BY = {
         "FRONTLESS_MORALE_COST",
         "WING_SUPERIORITY", "WING_BREAK_SUPERIORITY", "WING_DAMAGE_BONUS",
         "FORMATION_BROKEN_SHARE", "FORMATION_THINNED_SHARE",
-        "BANNER_MORALE_SUPPORT", "BANNER_BONUS_BASE", "BANNER_BONUS_PER_MAN",
-        "BANNER_BONUS_CAP", "BANNER_DROP_MORALE_LIMIT", "BANNER_DROP_CHANCE",
-        "BANNER_DROP_MORALE_COST", "PURSUIT_SHARE", "PURSUIT_DISORG_MULT",
+        "MORALE_WEAK_LIMIT", "MORALE_BROKEN_LIMIT",
+        "MORALE_WEAK_DAMAGE", "MORALE_BROKEN_DAMAGE",
+        "HEROISM_CHANCE", "HEROISM_LIMIT_PER_BATTLE", "HEROISM_EDGE",
+        "HEROISM_STAND_MORALE", "HEROISM_WING_MORALE", "HEROISM_MERCENARY_MORALE",
+        "HEROISM_BREACH_MORALE",
+        "PURSUIT_SHARE", "PURSUIT_DISORG_MULT",
         "PURSUIT_HP_PER_MAN", "FIELD_TIE_CHANCE",
         "WINNER_TROOP_SHARE", "LOSER_TROOP_SHARE", "WIN_LOOT_SHARE",
         "WOUND_SHARE_MIN", "WOUND_SHARE_MAX", "WOUND_HEAL_HP",
         "HERO_SHIELD_SKILL", "HERO_DISORG_SKILL", "HERO_SUPPRESS_SKILL",
         "HERO_VOLLEY_STRIKES", "HERO_MERCENARY_SURVIVE_SHARE",
-        "HERO_BANNER_HOLD_MORALE", "HERO_HEALER_LOSS_KEEP",
+        "HERO_MORALE_FLOOR", "HERO_HEALER_LOSS_KEEP",
+        # Стена и пролом: числа в складе, движок их переиспользует.
+        "WALL_SAP_PER_MAN", "WALL_SAP_CLOSING_SHARE", "WALL_TRAIN_MULT",
+        "WALL_STONE_WITHOUT_TRAIN", "WALL_EDGE_SPAN", "WALL_EDGE_FLOOR",
+        "WALL_BREACH_DAMAGE_BONUS", "WALL_BREACH_MORALE",
+        "WALL_LADDER_HP_PER_MAN", "WALL_GATE_KINDS", "WALL_ASSAULT_PATIENCE",
+        "WALL_STUCK_MORALE_COST",
     ],
     # Грузоподъёмность родов: числа в балансе, а рода их переиспользуют.
     "units": [
@@ -61,11 +71,13 @@ OWNED_BY = {
         "CAMP_RANGED_SHARE", "CAMP_CAVALRY_SHARE", "CAMP_HEALER_SHARE",
         "CAMP_HEALER_MIN_POWER", "CAMP_RANGED_MIN_POWER",
         "CAMP_CAVALRY_MIN_POWER", "CAMP_FLYING_MIN_POWER",
-        "CHASTOKOL_DEFENSE_PER_LEVEL", "DETINETS_DEFENSE_PER_LEVEL",
+        # Оборона стены: имя живёт в game/wall.py, но старое остаётся и здесь.
+        "CHASTOKOL_DEFENSE_PER_LEVEL", "WALL_DEFENSE_PER_LEVEL",
     ],
     "archkurgan": [
         "ARCHKURGAN_X", "ARCHKURGAN_Y", "ARCHKURGAN_ATTACK_CD",
         "ARCHKURGAN_REWARD_TOP", "ARCH_DAMAGE_COEF", "ARCH_MORALE_ATTRITION",
+        "ARCH_MORALE_EXCHANGE",
     ],
 }
 
@@ -116,9 +128,17 @@ def test_key_shapes_are_sane():
     assert 0 < balance.BATTLE_DAMAGE_COEF < 1
     assert balance.ARCH_DAMAGE_COEF > balance.BATTLE_DAMAGE_COEF, "орда должна быть жёстче поля"
     assert balance.RETREAT_MORALE < balance.CRITICAL_MORALE < balance.START_MORALE
+    # Дух слушает размен громче, чем усталость: иначе бой опять кончают часы
+    # собственной крови, и рать, выигравшая сечу, уходит с поля первой.
+    assert balance.MORALE_EXCHANGE_COST > balance.BATTLE_MORALE_ATTRITION
+    assert 1 < balance.WALL_TRAIN_NEEDED_FROM <= 10
     assert balance.SHORT_BATTLE_ROUNDS < balance.MAX_ROUNDS
     assert 0 < balance.FIELD_TIE_CHANCE < 1
-    assert balance.CHASTOKOL_DEFENSE_PER_LEVEL > 0 and balance.DETINETS_DEFENSE_PER_LEVEL > 0
+    assert balance.WALL_DEFENSE_PER_LEVEL > 0 and balance.WALL_TRAIN_MULT > 1
+    assert len(balance.WALL_HP) == 10 and len(balance.WALL_PERKS) == 10
+    # Прочность стены растёт с уровнем, а не скачет как попало.
+    hp = [balance.WALL_HP[i] for i in range(1, 11)]
+    assert hp == sorted(hp) and hp[0] < hp[-1]
     assert balance.WOUND_SHARE_MIN < balance.WOUND_SHARE_MAX
     assert balance.LOSER_TROOP_SHARE > balance.WINNER_TROOP_SHARE
     print("4. порядок величин осмысленный (орда жёстче поля, стены > 0, доли сходятся): OK")

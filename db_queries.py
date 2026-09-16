@@ -10,6 +10,9 @@ import aiosqlite
 
 from game.nations import START_RESOURCES
 from game.buildings import BUILDINGS
+# Срок ранения витязя — одна константа на всю игру (раньше в этой функции
+# стоял тот же срок числом, а `heroes.WOUND_SECONDS` никто не читал).
+from game.heroes import WOUND_SECONDS
 
 
 def _path() -> str:
@@ -821,15 +824,6 @@ async def count_wild_silver_estates(now: int) -> int:
             (now,),
         )
         return (await cur.fetchone())[0]
-
-
-async def _location_has_capacity(db, x: int, y: int) -> bool:
-    lx, ly = (x // 10) * 10, (y // 10) * 10
-    cur = await db.execute(
-        "SELECT COUNT(*) FROM estates WHERE x >= ? AND x < ? AND y >= ? AND y < ?",
-        (lx, lx + 10, ly, ly + 10),
-    )
-    return (await cur.fetchone())[0] < 3
 
 
 async def claim_estate(estate_id: int, vk_id: int) -> bool:
@@ -1943,16 +1937,6 @@ async def cleanup_old_pending(now: int, max_age_sec: int = 3 * 86400) -> int:
 # --- События и караваны ---
 
 
-async def ensure_event_row(vk_id: int, next_at: int) -> None:
-    """Первая запись расписания событий для игрока."""
-    async with aiosqlite.connect(_path()) as db:
-        await db.execute(
-            "INSERT OR IGNORE INTO event_log (vk_id, next_at) VALUES (?, ?)",
-            (vk_id, next_at),
-        )
-        await db.commit()
-
-
 async def get_event_candidates(now: int) -> list:
     """Игроки, которым пора выдать случайное событие."""
     async with aiosqlite.connect(_path()) as db:
@@ -2548,7 +2532,7 @@ async def wound_heroes(vk_id: int, codes: list) -> list:
             else:
                 await db.execute(
                     "UPDATE heroes SET wounded_until = ? WHERE vk_id = ? AND code = ?",
-                    (now + 8 * 3600, vk_id, code),
+                    (now + WOUND_SECONDS, vk_id, code),
                 )
         await db.commit()
     return dead
@@ -2737,12 +2721,6 @@ async def add_garrison(owner_vk_id: int, x: int, y: int, army: dict) -> int:
         return cur.lastrowid
 
 
-async def delete_garrisons_at(x: int, y: int) -> None:
-    async with aiosqlite.connect(_path()) as db:
-        await db.execute("DELETE FROM garrisons WHERE x = ? AND y = ?", (x, y))
-        await db.commit()
-
-
 async def get_garrisons_at(x: int, y: int) -> list:
     async with aiosqlite.connect(_path()) as db:
         db.row_factory = aiosqlite.Row
@@ -2866,30 +2844,6 @@ async def update_garrison_army(garrison_id: int, army: dict) -> None:
             (json.dumps(army), garrison_id),
         )
         await db.commit()
-
-
-async def damage_random_buildings(vk_id: int, count: int, priority: list[str] | None = None) -> list:
-    """Снижает уровень до N зданий на 1; Городище недоступно для разрушения."""
-    damaged = []
-    async with aiosqlite.connect(_path()) as db:
-        db.row_factory = aiosqlite.Row
-        cur = await db.execute(
-            "SELECT code FROM buildings WHERE vk_id = ? AND code != 'gorodishe' AND level > 0",
-            (vk_id,),
-        )
-        rows = await cur.fetchall()
-        random.shuffle(rows)
-        if priority:
-            order = {code: i for i, code in enumerate(priority)}
-            rows.sort(key=lambda row: order.get(row["code"], len(order)))
-        for r in rows[:count]:
-            await db.execute(
-                "UPDATE buildings SET level = level - 1 WHERE vk_id = ? AND code = ?",
-                (vk_id, r["code"]),
-            )
-            damaged.append(r["code"])
-        await db.commit()
-    return damaged
 
 
 async def expire_estates(now: int) -> list:

@@ -3,7 +3,8 @@
 
 Три гарантии:
 1. Атакующий, разбивший гарнизон, читает победу («взято приступом»), а защитник —
-   своё поражение; ни одна сторона не получает чужую колокольню в летопись.
+   своё поражение; ни одна сторона не получает чужую колокольню в летопись (погоня
+   при этом идёт хвостом строки «Итог», а не отдельным известием).
 2. Атакующий, чья мораль пала и рать бежала, ПРОИГРЫВАЕТ даже если его обоз
    числом больше (раньше «won» считался по остатку войск, включая обоз).
 3. Преследование и потери залпов до сближения (стрелки, наёмники) зеркальны
@@ -36,7 +37,7 @@ def report_of(atk, sup, df, seed=None):
         random.seed(seed)
     return b.resolve_pvp(atk_combat=atk, atk_support=sup, def_army=df,
                          chastokol_level=2, def_resources={"gold": 5000, "grain": 3000},
-                         def_detinets=2, march_kind="attack")
+                         march_kind="attack")
 
 
 def _fight(seed, atk, sup, df):
@@ -52,19 +53,17 @@ def test_rout_attacker_win_reads_as_victory():
     # Атакующий: победа, свой строй не рушится, чужая колокольня не просачивается.
     assert "взято приступом" in a_txt, a_txt
     for foe_phrase in ("Оборона трещит", "Стены дрогнули", "Ворота под натиском",
-                       "Наш строй начал рассыпаться", "Наше знамя пало"):
+                       "Наш строй начал рассыпаться"):
         assert foe_phrase not in a_txt, foe_phrase
     # Защитник: поражение своим голосом, без «взято приступом» и без чужого текста.
     assert "взято приступом" not in d_txt, d_txt
     assert "Защита городища" in d_txt, d_txt
     assert "Центр неприятеля дрогнул" not in d_txt, d_txt
-    # Голос обороны: отчёт должен говорить о приступе с её стороны. Точная
-    # строка зависит от хода боя (тараны, град стрел, вал, тыл штурмующих),
-    # поэтому проверяем тему, а не одну застывшую фразу.
-    siege_words = ("Вал под напором", "лезет на частокол", "осаждающ", "штурмующ",
-                   "тараны", "стенам и башням", "под валом", "из-под вала",
-                   "к валам", "у стен", "приступ")
-    assert any(p in d_txt.lower() for p in (w.lower() for w in siege_words)), d_txt
+    # Голос обороны: бой читается как защита городища, а не как полевая сеча.
+    assert "Защита городища «Берестье»" in d_txt, d_txt
+    assert "🏰 Стена ур. 2" in d_txt, d_txt
+    assert "поле осталось за" not in d_txt.lower(), d_txt
+    assert "Причина:" in d_txt, d_txt
     print("test_rout_attacker_win_reads_as_victory: OK")
 
 
@@ -74,20 +73,19 @@ def test_fleeing_attacker_loses_despite_carrier_majority():
     assert "завершился неудачей" in a_txt, a_txt
     assert "взято приступом" not in a_txt, a_txt
     # Атакующий читает своё поражение, защитник — свою победу.
-    # Точные формулировки зависят от хода боя (знамя может упасть, а может
-    # рать просто дрогнуть духом), поэтому проверяем голос отчёта, а не фразу.
-    a_lose_phrases = ("Перелом наступил", "потеряла веру", "Наше знамя пало",
-                      "наши ряды рвутся", "Наш строй", "нашем строю",
-                      "Отступление было горьким", "Рать отступила с поля",
-                      "Поле осталось за неприятелем")
-    assert any(p in a_txt for p in a_lose_phrases), a_txt
+    # Точные формулировки зависят от хода боя (рать может потерять строй, а может
+    # просто дрогнуть духом), поэтому проверяем голос отчёта, а не фразу.
+    # Голос атакующего: причина говорит его словами — дрогнула его рать
+    # (или сломали его строй), а не «неприятель дрогнул».
+    assert ("наша рать дрогнула" in a_txt or "наш строй был прорван" in a_txt), a_txt
+    assert "неприятель дрогнул" not in a_txt, a_txt
+    assert "Причина:" in a_txt, a_txt
     # Чужих победных строк атакующий не видит.
     assert "взято приступом" not in a_txt, a_txt
-    assert "Стены устояли" not in a_txt and "Осада откатилась" not in a_txt, a_txt
-    d_win_phrases = ("Знамя неприятеля пало", "Вражеское знамя пало", "захлебнулся",
-                     "неприятель потерял строй", "Стены устояли", "Осада откатилась",
-                     "Враг отступил от стен", "неприятель отступил")
-    assert any(p in d_txt for p in d_win_phrases), d_txt
+    assert "Защита городища" not in a_txt, a_txt
+    # Оборона читает тот же перелом своей колокольни.
+    assert "Защита городища «Берестье» устояла" in d_txt, d_txt
+    assert ("неприятель дрогнул" in d_txt or "строй неприятеля был прорван" in d_txt), d_txt
     print("test_fleeing_attacker_loses_despite_carrier_majority: OK")
 
 
@@ -96,15 +94,21 @@ def test_pursuit_mirrored_by_winner():
     # атакующего: его преследует конница защитника.
     _, a_lose, d_win = _fight(9, ATK_FLEE, SUP_FLEE, DEF_FLEE)  # защитник победил
     assert report_of(ATK_FLEE, SUP_FLEE, DEF_FLEE, seed=9)["pursuit"] is True
-    assert "Вражеская конница бросилась в погоню" in a_lose, a_lose
-    assert "Наша конница бросилась в погоню" in d_win, d_win
+    # Погоня — хвост итоговой строки, а не отдельное известие: концовка у
+    # отчёта одна, а преследует всегда победитель.
+    assert "вражеская конница бросилась в погоню" in a_lose, a_lose
+    assert "наша конница бросилась в погоню" in d_win, d_win
+    for text in (a_lose, d_win):
+        line = next(ln for ln in text.splitlines() if ln.startswith("⚔ Итог:"))
+        assert "конница" in line, line
+        assert not [ln for ln in text.splitlines() if ln.startswith("🏇")], text
     print("test_pursuit_mirrored_by_winner: OK")
 
 
 def test_mercenaries_fully_accounted_in_losses():
     report, a_txt, d_txt = _fight(9, ATK_FLEE, SUP_FLEE, DEF_FLEE)
     assert report["losses_a"].get("mercenary", 0) == 30, report["losses_a"]
-    assert "наёмники 30" in a_txt, a_txt
+    assert "наёмники −30" in a_txt, a_txt
     print("test_mercenaries_fully_accounted_in_losses: OK")
 
 

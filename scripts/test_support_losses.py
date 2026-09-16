@@ -61,7 +61,12 @@ def main() -> None:
         fails += 1
 
     # 3. Погоня увеличивает потери тыла бегущих.
+    # Жребий ставим один и тот же: проверяем долю погони, а не удачу броска —
+    # у вдовы потерь есть 15% шанс не потерять никого, и тогда погоня
+    # «не увеличивала» потери просто потому, что её бросок выпал пустым.
+    random.seed(11)
     small = support_losses({"caster": 100}, loser=True, fled=True, pursued=False)
+    random.seed(11)
     big = support_losses({"caster": 100}, loser=True, fled=True, pursued=True)
     if sum(big.values()) > sum(small.values()):
         print("ok: погоня увеличивает потери тыла ({} против {})".format(

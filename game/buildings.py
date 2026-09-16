@@ -20,7 +20,6 @@ class Building:
     cost_mult: float = 1.5
     max_level: int = 10
     build_sec_base: int = 60
-    build_sec_mult: float = 1.6
 
 
 BUILDINGS = [
@@ -28,7 +27,7 @@ BUILDINGS = [
         "gorodishe", "Городище", "🏰", "Княж двор. Наука и дань в казну; прогресс города.",
         None, 0,
         {"wood": 200, "stone": 150}, cost_mult=2.0, max_level=5,
-        build_sec_base=3000, build_sec_mult=2.0,
+        build_sec_base=3000,
     ),
     Building(
         "izby", "Избы", "🏠", "Дворы дают население: рабочие и ополчение. Люди кормят войско — каждый житель растит долю еды в час.",
@@ -106,7 +105,8 @@ BUILDINGS = [
         {"wood": 200, "stone": 150, "gold": 100},
     ),
     Building(
-        "chastokol", "Частокол", "🛡", "Заострённые брёвна по краю городища.",
+        "chastokol", "Стена", "🛡",
+        "Брёвна, тын и камень по краю городища. У стены есть прочность, а каждый уровень даёт своё: заборола, насыпь, башня.",
         "defense", 6,
         {"wood": 120, "stone": 100},
     ),
@@ -134,6 +134,9 @@ BUILDINGS = [
 
 BUILDING_BY_CODE = {b.code: b for b in BUILDINGS}
 BUILDING_BY_TITLE = {b.title.lower(): b for b in BUILDINGS}
+# Старое название стены: игроки писали «частокол», пока здание так и звалось.
+# Команды «построить частокол» и «улучшить частокол» должны работать и дальше.
+BUILDING_BY_TITLE.setdefault("частокол", BUILDING_BY_CODE["chastokol"])
 
 CATEGORIES = {
     "gorodishe": {
@@ -159,10 +162,6 @@ CATEGORIES = {
         "codes": ["spy_guild", "scout_guild", "antispy_guild"],
     },
 }
-
-def buildings_by_category(cat: str):
-    codes = CATEGORIES.get(cat, {}).get("codes", [])
-    return [BUILDING_BY_CODE[c] for c in codes if c in BUILDING_BY_CODE]
 
 BASE_STORAGE_CAP = 5000
 
@@ -244,13 +243,44 @@ def patrol_radius(guild_level: int) -> int:
     return PATROL_RADII.get(int(guild_level or 0), 5)
 
 
+def bonus_parts(b, level: int) -> list | None:
+    """Усиления здания списком — у кого их набирается на длинную строку.
+
+    Перечень одной строкой уезжает вправо и не читается («оборона +30% ·
+    прочность 3640 · залп со стены +15% · …»), поэтому стена и Двор волхвов
+    отдают свои усиления пунктами, а карточка печатает их столбиком. None —
+    у здания обычное описание (см. `extra_bonus_text`).
+    """
+    if level <= 0:
+        return None
+    if b.code == "chastokol":
+        from game.wall import defense_parts
+        return defense_parts(level)
+    if b.code == "dvor_volkhvov":
+        return volkhvy_lines(level)
+    return None
+
+
+def volkhvy_lines(level: int) -> list:
+    """Усиление рати от «Двора волхвов» — по пункту на строку."""
+    level = max(0, int(level or 0))
+    if level <= 0:
+        return []
+    parts = []
+    for code, label in (("attack", "атака"), ("health", "здоровье"), ("armor", "броня")):
+        value = volkhvy_buffs(level)[code]
+        if not value:
+            continue
+        parts.append("{} +{}".format(label, int(value)) if code == "armor"
+                     else "{} +{}%".format(label, round(value * 100, 1)))
+    parts.append("найм жрецов на {}% быстрее".format(level * TRAIN_BONUS_PCT))
+    return parts
+
+
 def extra_bonus_text(b, level: int) -> str | None:
     """Описание бонуса за уровень для зданий без прямой добычи."""
     if level <= 0:
         return None
-    if b.code == "dvor_volkhvov":
-        return "Усиление рати: {} · Найм Жрецы на {}% быстрее".format(
-            _volkhvy_text(level), level * TRAIN_BONUS_PCT)
     if b.code == "kapishche":
         return "Наука +{}/ч".format(round(level * __import__("config").SCIENCE_KAPISHCHE_BASE, 1))
     if b.code in TRAIN_BONUS_UNITS:
@@ -263,6 +293,20 @@ def extra_bonus_text(b, level: int) -> str | None:
         return "Шпионаж на {}% быстрее".format(level * SPY_BONUS_PCT)
     if b.code == "antispy_guild":
         return "Ловит лазутчиков с шансом {}%".format(level * ANTISPY_CATCH_PCT)
+    return None
+
+
+def new_level_text(b, level: int) -> str | None:
+    """Что даёт именно этот уровень — строка «🎁 Новое» для карточки здания.
+
+    Хук есть ради того, чтобы перки уровней жили у своего здания. Раньше
+    карточка звала перк стены независимо от того, что за здание открыто, —
+    и «🎁 Новое: «Насыпь»: прочность стены +40%» прилипало к дому, кузнице
+    и всему остальному. Новые здания со своими перками добавляются сюда же.
+    """
+    if b.code == "chastokol":
+        from game.wall import new_level_text as wall_new_level_text
+        return wall_new_level_text(level)
     return None
 
 
@@ -280,18 +324,6 @@ def volkhvy_buffs(level: int) -> dict:
         "health": (0.01 + scaling) if level >= 2 else 0.0,
         "armor": 1 if level >= 3 else 0,
     }
-
-
-def _volkhvy_text(level: int) -> str:
-    parts = []
-    for code, label in (("attack", "атака"), ("health", "здоровье"), ("armor", "броня")):
-        v = volkhvy_buffs(level)[code]
-        if v:
-            if code == "armor":
-                parts.append("{} +{}".format(label, int(v)))
-            else:
-                parts.append("{} +{}%".format(label, round(v * 100, 1)))
-    return ", ".join(parts)
 
 
 def train_bonus(levels, unit_code: str) -> float:

@@ -10,7 +10,6 @@
 
 import time
 
-import config
 import db
 from game.buildings import patrol_radius
 
@@ -25,10 +24,6 @@ VISIBLE_KINDS = {"attack", "rob", "slaves", "siege", "reinforce", "sortie",
                  # Рать, идущая к точке ратного сбора: её тоже видно в «Походах»
                  # и можно перехватить, как любую чужую рать в поле.
                  "rally"}
-
-
-def location_of(x: int, y: int) -> tuple:
-    return (x // 10) * 10, (y // 10) * 10
 
 
 def position_of(item: dict, now: int) -> tuple:

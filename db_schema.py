@@ -2,13 +2,10 @@
 Отделено от запросов (db_queries); db.py остаётся фасадом.
 """
 import json
-import random
 import time
-from typing import Optional
 
 import aiosqlite
 
-from game.nations import START_RESOURCES
 from game.buildings import BUILDINGS
 
 

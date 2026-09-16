@@ -6,7 +6,7 @@ from game import quests as quest_mod
 from game.artefacts import artefact_bonuses
 from game.buildings import BUILDING_BY_CODE, prod_for, storage_cap
 from game.kurgans import TIERS, resolve_expedition
-from game.sciences import prod_multiplier, SCIENCES
+from game.sciences import prod_multiplier
 from game.season import resource_multiplier
 from game.worldmap import biome_bonus
 from game.scrolls import harvest_mult
@@ -14,7 +14,6 @@ from game.units import UNIT_BY_CODE
 
 MAX_OFFLINE_HOURS = 12
 CAPPED_RESOURCES = ("gold", "wood", "grain", "stone", "iron")
-OBEREG_BONUS = 0.02
 
 
 def population_capacity(levels: dict) -> int:

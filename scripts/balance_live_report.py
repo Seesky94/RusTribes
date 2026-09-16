@@ -28,9 +28,9 @@ from game.raids import defense_power
 SAMPLES = 60
 
 
-def _walls(levels: dict) -> tuple[int, int]:
-    return (levels.get("chastokol", {}).get("level", 0),
-            levels.get("detinets", {}).get("level", 0))
+def _walls(levels: dict) -> int:
+    """Уровень Стены города (0 — стены нет)."""
+    return levels.get("chastokol", {}).get("level", 0)
 
 
 def _fight(atk: dict, deff: dict, atk_kw: dict, def_kw: dict, field: bool,
@@ -41,8 +41,8 @@ def _fight(atk: dict, deff: dict, atk_kw: dict, def_kw: dict, field: bool,
                   if k not in ("atk_art_attack", "atk_art_carry", "atk_banner_mult", "atk_buffs")}
         def_kw = {k: v for k, v in def_kw.items()
                   if k not in ("def_art_defense", "def_banner_mult", "def_buffs")}
-    walls = def_kw.pop("__walls", (0, 0))
-    chastokol = 0 if field else walls[0]
+    walls = def_kw.pop("__walls", 0)
+    chastokol = 0 if field else walls
     wins = 0
     lost_a = lost_d = 0
     rounds = 0
@@ -50,8 +50,8 @@ def _fight(atk: dict, deff: dict, atk_kw: dict, def_kw: dict, field: bool,
         random.seed(seed * 7919 + 13)
         combat, support = split_army(dict(atk))
         report = resolve_pvp(combat, support, dict(deff), chastokol,
-                             march_kind="intercept" if field else "attack",
-                             field=field, **def_kw, **atk_kw)
+                             march_kind="intercept" if field else "siege",
+                             field=field, siege_train=not field, **def_kw, **atk_kw)
         wins += 1 if report["won"] else 0
         lost_a += sum(report["losses_a"].values())
         lost_d += sum(report["losses_d"].values())
@@ -93,8 +93,8 @@ async def _load():
             "measure": attack_measure(army, learned, artefact_attack=arts["attack"],
                                       banner_attack=banners["attack"],
                                       hero_mult=hero_mod.attack_mult(heroes)),
-            "defense": defense_power(army, walls[0], artefact_defense=arts["defense"],
-                                     detinets_level=walls[1], learned=learned,
+            "defense": defense_power(army, walls, artefact_defense=arts["defense"],
+                                     learned=learned,
                                      banner_defense=banners["defense"],
                                      hero_mult=hero_mod.defense_mult(hero_home)),
             "atk_kw": {
@@ -109,7 +109,6 @@ async def _load():
                 "def_art_defense": arts["defense"],
                 "def_banner_mult": banners["defense"],
                 "def_buffs": {"health": vol["health"], "armor": vol["armor"]},
-                "def_detinets": walls[1],
                 "__walls": walls,
                 **hero_mod.def_kwargs(hero_home),
             },
@@ -127,10 +126,10 @@ async def main():
     players = await _load()
     print("Живые рати сервера (топ-12 по силе, уже с усилениями):")
     for p in players[:12]:
-        print("  {:<14} vk{:<12} войск {:>6} · атака {:>8} · оборона {:>8} · стены {}/{} · "
+        print("  {:<14} vk{:<12} войск {:>6} · атака {:>8} · оборона {:>8} · стена ур.{} · "
               "арт а/з {:.2f}/{:.2f} · зн а/з {:.2f}/{:.2f}".format(
                   p["name"][:14], p["vk"], p["total"], round(p["measure"]), round(p["defense"]),
-                  p["walls"][0], p["walls"][1], p["arts"]["attack"], p["arts"]["defense"],
+                  p["walls"], p["arts"]["attack"], p["arts"]["defense"],
                   p["banners"]["attack"], p["banners"]["defense"]))
     if len(players) < 2:
         print("Мало игроков с войском — нечего сравнивать.")
@@ -154,7 +153,8 @@ async def main():
         ("Средний → слабейший · поле", mid, weak, True),
     ]
 
-    print("\nПрогонов на пару: {}   (силы: атака против обороны; у поля стены не считаются)".format(n))
+    print("\nПрогонов на пару: {}   (силы: атака против обороны; в поле стены не считаются,"
+          " у города атакующий идёт осадой — с обозом)".format(n))
     print("-" * 108)
     print("{:<26} {:>9} {:>9} {:>9} {:>16} {:>8}".format(
         "Пара", "Силы", "Побед", "Без снаряж.", "Потери атаки/обороны", "Ходов"))
@@ -162,16 +162,15 @@ async def main():
     for title, atk, deff, field in pairs:
         r = _fight(atk["army"], deff["army"], atk["atk_kw"], dict(deff["def_kw"]), field, n, False)
         bare = _fight(atk["army"], deff["army"], atk["atk_kw"], dict(deff["def_kw"]), field, n, True)
-        use_walls = (0, 0) if field else deff["walls"]
+        use_walls = 0 if field else deff["walls"]
         # В поле не считаются только стены: кольчуга и знамя — личные усиления
         # защитника, они работают и в чистом поле.
         ratio = (attack_measure(atk["army"], atk["learned"],
                                 artefact_attack=atk["arts"]["attack"],
                                 banner_attack=atk["banners"]["attack"]) /
-                 max(1.0, defense_power(deff["army"], use_walls[0],
+                 max(1.0, defense_power(deff["army"], use_walls,
                                         artefact_defense=deff["arts"]["defense"],
                                         learned=deff["learned"],
-                                        detinets_level=use_walls[1],
                                         banner_defense=deff["banners"]["defense"])))
         print("{:<26} {:>8.2f}x {:>8.0%} {:>8.0%}   {:>6.1f}% / {:>5.1f}% {:>8.1f}".format(
             title, ratio, r["rate"], bare["rate"], r["share_a"] * 100, r["share_d"] * 100,
@@ -193,8 +192,8 @@ async def main():
         atk = scaled(top_army, k)
         ratio = (attack_measure(atk, top["learned"], artefact_attack=top["arts"]["attack"],
                                 banner_attack=top["banners"]["attack"]) /
-                 max(1.0, defense_power(top_army, walls[0], artefact_defense=top["arts"]["defense"],
-                                        learned=top["learned"], detinets_level=walls[1],
+                 max(1.0, defense_power(top_army, walls, artefact_defense=top["arts"]["defense"],
+                                        learned=top["learned"],
                                         banner_defense=top["banners"]["defense"])))
         fw = _fight(atk, top_army, top["atk_kw"], dict(top["def_kw"]), True, n, False)
         sw = _fight(atk, top_army, top["atk_kw"], dict(top["def_kw"]), False, n, False)

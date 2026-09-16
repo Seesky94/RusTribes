@@ -3,8 +3,8 @@
 from vkbottle import Keyboard, Text
 
 import db
-from game.banners import BANNERS, banner_earned, banner_effects
-from screens.common import kb_main
+from game.banners import BANNERS, banner_effects
+from game.textfmt import headed
 
 # Русские названия статов бафов (внутренние коды — attack/defense/science/production).
 BONUS_TITLES = {"attack": "атака", "defense": "оборона", "science": "наука", "production": "добыча"}
@@ -27,7 +27,8 @@ async def send_banners_screen(message, player):
     if effects["production"] > 1.0:
         bonus_parts.append("добыча +{}%".format(int((effects["production"] - 1) * 100)))
     if bonus_parts:
-        lines.append("⚡ Бонусы: {}".format(", ".join(bonus_parts)))
+        # Усиления — столбиком: одной строкой перечень уезжает вправо.
+        lines.append(headed("⚡ Бонусы:", bonus_parts))
     else:
         lines.append("⚡ Пока нет бонусов")
     lines.append("")
@@ -43,8 +44,9 @@ async def send_banners_screen(message, player):
     for b in BANNERS:
         if b["code"] in earned_codes:
             lines.append("✅ {} — {}".format(b["title"], b["desc"]))
-            bonus_str = ", ".join("{} +{}%".format(BONUS_TITLES.get(k, k), int(v * 100)) for k, v in b.get("bonus", {}).items())
-            lines.append("   Бонус: {}".format(bonus_str))
+            own = ["{} +{}%".format(BONUS_TITLES.get(k, k), int(v * 100))
+                   for k, v in b.get("bonus", {}).items()]
+            lines.append(headed("   Бонус:", own, indent="     "))
         else:
             progress = _progress_text(b, stats, len(estates))
             lines.append("🔒 {} — {}".format(b["title"], progress))

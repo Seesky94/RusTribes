@@ -16,7 +16,6 @@ from game import worldmap
 from game import tick
 from game import quests
 from game.buildings import BUILDING_BY_CODE, BUILDING_BY_TITLE, CATEGORIES
-from game.nations import NATIONS
 from game.sciences import SCIENCES, SCIENCE_GROUPS
 from game.units import UNIT_BY_CODE, UNITS
 from screens.commands import norm, MENU_ALIASES, TOP_LEVEL_COMMANDS, INFO_TEXT

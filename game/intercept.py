@@ -46,7 +46,7 @@ async def resolve_intercept(march) -> None:
     from game.messaging import notify, kb_full_report
     from game.resolve import (_schedule_returns, _hero_kwargs, _heroes_outcome_after_battle,
                               _volkhvy_buffs_for, field_report)
-    from game.battle import split_army, resolve_pvp, apply_wounds
+    from game.battle import split_army, resolve_pvp
     from game.artefacts import artefact_bonuses as _art_bonus
     from game.banners import banner_effects as _banner_eff
     from game.scouting import position_of, _enrich
@@ -109,7 +109,7 @@ async def resolve_intercept(march) -> None:
         combat, support, target["army"], 0,
         atk_learned=atk_learned,
         def_learned=await db.get_sciences(_owner) if _owner else None,
-        def_art_defense=_d_art["defense"], def_detinets=0,
+        def_art_defense=_d_art["defense"],
         def_banner_mult=_d_banner["defense"],
         atk_art_attack=_a_art["attack"], atk_art_carry=_a_art["carry"],
         atk_banner_mult=_a_banner["attack"],

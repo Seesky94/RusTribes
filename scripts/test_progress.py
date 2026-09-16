@@ -109,10 +109,10 @@ async def main():
     assert clan["detinets_level"] == 1
     from game.raids import defense_power
 
-    d_with = defense_power({"melee": 10}, 0, detinets_level=1)
+    d_with = defense_power({"melee": 10}, 3)
     d_without = defense_power({"melee": 10}, 0)
     assert d_with > d_without
-    print(f"6. детинец ур.1: оборона 10 пехоты {d_without} → {d_with}")
+    print(f"6. стена ур.3: оборона 10 пехоты {d_without} → {d_with}")
 
     ruined = await db.degrade_random_building(vk)
     if ruined:

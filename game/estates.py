@@ -58,8 +58,6 @@ CAPTURE_TIERS = [
     CaptureTier(3, "Разбойничье гнездо", 600, 14, (70, 140), (2, 4), (4, 7)),
 ]
 
-TIER_BY_N = {i + 1: t for i, t in enumerate(CAPTURE_TIERS)}
-
 
 def attack_power(army: dict, learned: set | None = None, artefact_attack: float = 1.0,
                  banner_attack: float = 1.0, hero_mult: dict | None = None) -> float:

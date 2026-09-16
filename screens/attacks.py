@@ -94,10 +94,25 @@ async def try_attack(message, player, x, y, requested=None, march_kind="attack",
             await db.bind_heroes(player["vk_id"], "march:{}".format(m["id"]), codes)
     if march_kind in ("rob", "slaves"):
         await db.log_raid(player["vk_id"], target["vk_id"], x, y)
+    # Стена у цели: предупреждаем сразу, а не после боя. Пролом делают осадным
+    # обозом (марш «Осада») — без него стену можно только оцарапать.
+    wall_note = ""
+    if march_kind in ("attack", "siege", "slaves"):
+        target_levels = await db.get_levels(target["vk_id"])
+        wall_level = target_levels.get("chastokol", {}).get("level", 0)
+        if wall_level:
+            from game.wall import wall_title
+            if march_kind == "siege":
+                wall_note = "\n🏰 У цели {}: осадный обоз в походе — стена под ударом.".format(
+                    wall_title(wall_level))
+            else:
+                wall_note = ("\n🏰 У цели {}: без осадного обоза (марш «Осада») "
+                             "пролома не сделать.").format(wall_title(wall_level))
     emoji, title, _ = KIND_LABELS.get(march_kind, KIND_LABELS["attack"])
-    await message.answer("{} {} на «{}» выступил. Состав: {}. Путь {}.".format(
+    await message.answer("{} {} на «{}» выступил. Состав: {}. Путь {}.{}".format(
         emoji, title, target["city_name"],
-        ", ".join("{} ×{}".format(UNIT_BY_CODE[k].title, v) for k, v in sent.items()), fmt_duration(dur)))
+        ", ".join("{} ×{}".format(UNIT_BY_CODE[k].title, v) for k, v in sent.items()),
+        fmt_duration(dur), wall_note))
 
 
 async def try_sortie(message, player, x, y, requested=None, full=False):
@@ -212,6 +227,22 @@ async def _defense_block(vk_id, x, y) -> list:
     return lines
 
 
+async def _wall_block(vk_id) -> list:
+    """Стена города: уровень, прочность и что она даёт обороне — столбиком.
+
+    Разведка и карточка города показывают стену заранее (`game.wall`), чтобы
+    игрок знал, за что берётся: сколько прочности ломать и какие перки держат
+    оборону. Список идёт по пункту на строку: на верхних уровнях перков так
+    много, что одной строкой они уезжали за край экрана.
+    """
+    from game.wall import defense_lines, wall_title
+    levels = await db.get_levels(int(vk_id))
+    level = levels.get("chastokol", {}).get("level", 0)
+    lines = defense_lines(level, await db.get_sciences(int(vk_id)),
+                          head="🏰 {}".format(wall_title(level)))
+    return lines or ["🏰 Стены нет: пролом делать не нужно."]
+
+
 async def _city_help_block(player, x, y) -> tuple[list, bool]:
     """Кто уже стоит и кто идёт подмогой к этой точке.
 
@@ -297,6 +328,7 @@ async def _show_friendly_card(message, player, target, x, y, rel, clan_name,
         head = "🏰 «{}» ({},{}) — это городище твоей братчины.".format(target["city_name"], x, y)
         sub = "Своим не воюют и в полон не берут. Рать можно привести подмогой."
     lines = list(defense_lines)
+    lines.extend(await _wall_block(target["vk_id"]))
     free = 0
     if own and siege:
         now = int(time.time())
@@ -369,6 +401,7 @@ async def show_city_card(message, player, x, y):
         "⚔ Войско на глаз: ~{}\n"
         "💰 Амбары: {} (оценка)"
     ).format(target["city_name"], x, y, target["name"], nation.get("title", "народ"), rel_line, approx, tier)
+    text += "\n" + "\n".join(await _wall_block(target["vk_id"]))
     kb = Keyboard()
     # Таймер осады чужого города: своя осада тут же снимается, чужая — дело
     # соседей (деблокада). Свой город под осадой — отдельная карточка выше.

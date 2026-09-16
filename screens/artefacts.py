@@ -6,6 +6,7 @@
 
 import db
 from game.artefacts import ARTEFACTS, artefact_bonuses
+from game.textfmt import headed
 
 
 async def send_artefacts_menu(message, player):
@@ -34,7 +35,8 @@ async def send_artefacts_menu(message, player):
             parts.append("📦 Обоз +{:.0f}%".format((b["carry"] - 1) * 100))
         if b["prod"] != 1.0:
             parts.append("💰 Добыча +{:.0f}%".format((b["prod"] - 1) * 100))
-        lines.append("Итоговые бонусы: {}".format(", ".join(parts)))
+        # Бонусы столбиком: одной строкой перечень уезжает далеко вправо.
+        lines.append(headed("Итоговые бонусы:", parts))
     lines.append("")
     lines.append("Эффекты артефактов уже учтены в боях, добыче и обозе.")
     await message.answer("\n".join(lines))

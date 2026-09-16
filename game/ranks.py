@@ -1,6 +1,4 @@
 from game.buildings import BUILDINGS
-from game.sciences import SCIENCES
-from game.units import UNIT_BY_CODE
 
 # Звания игрока: от первого дружинника до правителя державы.
 TITLES = [

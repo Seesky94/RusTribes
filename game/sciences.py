@@ -22,7 +22,6 @@ SCIENCE_GROUPS = [
     ("torgovlya", "💰 Торговля"),
     ("voysko", "🎖 Войско"),
 ]
-GROUP_BY_CODE = dict(SCIENCE_GROUPS)
 
 SCIENCES = [
     # --- 🌾 Хозяйство ---
@@ -61,7 +60,7 @@ SCIENCES = [
     Science("konnoe", "Коневодство", "+15% атака конницы",
             95, {}, 12600, "ratnoe"),
     # --- 🛡 Оборона ---
-    Science("krepostnoe", "Крепостное дело", "+20% оборона от частокола",
+    Science("krepostnoe", "Крепостное дело", "+25% к прочности Стены",
             85, {}, 12000, "oborona"),
     Science("zasechnoe", "Засечное дело", "+30% оборона",
             115, {}, 15000, "oborona"),
@@ -152,9 +151,9 @@ def science_rate_multiplier(learned: set) -> float:
 
 
 def defense_multiplier(learned: set) -> float:
+    """Усиление обороны от наук. «Крепостное дело» сюда не входит: оно даёт
+    не проценты обороны, а прочность самой Стены (см. game/wall.py)."""
     mult = 1.0
-    if "krepostnoe" in learned:
-        mult += 0.20
     if "zasechnoe" in learned:
         mult += 0.30
     return mult

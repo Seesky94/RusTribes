@@ -11,19 +11,18 @@ class MarchType:
     title: str
     loot_share: float
     attack_multiplier: float
-    description: str
 
 
 MARCH_TYPES = {
-    "attack": MarchType("attack", "Поход", 0.20, 1.0, "Обычная атака города."),
-    "raid": MarchType("raid", "Налёт", 0.30, 0.85, "Больше добычи, но слабее удар."),
-    "siege": MarchType("siege", "Осада", 0.10, 1.15, "Сильный удар, но почти без добычи."),
-    "rob": MarchType("rob", "Грабёж", config.ROB_LOOT_SHARE, config.ROB_ATTACK_MULT, f"До половины казни жертвы за раз, не более {config.ROB_MAX_PER_DAY} грабежей в день."),
-    "slaves": MarchType("slaves", "Захват рабов", 0.05, 0.95, "До трети населения уводится в полон — на торгу даёт золото."),
-    "estate_capture": MarchType("estate_capture", "Захват владения", 0.0, 1.0, "Окраска внешнего владения."),
-    "sortie": MarchType("sortie", "Вылазка", 0.0, 1.05, "Удар гарнизона по осаждающей рати."),
-    "relief": MarchType("relief", "Деблокада", 0.0, 1.0, "Поход союзной рати на осаждающих."),
-    "rally": MarchType("rally", "Ратный сбор", 0.0, 1.0, "Рать идёт к точке сбора братчины."),
+    "attack": MarchType("attack", "Поход", 0.20, 1.0),
+    "raid": MarchType("raid", "Налёт", 0.30, 0.85),
+    "siege": MarchType("siege", "Осада", 0.10, 1.15),
+    "rob": MarchType("rob", "Грабёж", config.ROB_LOOT_SHARE, config.ROB_ATTACK_MULT),
+    "slaves": MarchType("slaves", "Захват рабов", 0.05, 0.95),
+    "estate_capture": MarchType("estate_capture", "Захват владения", 0.0, 1.0),
+    "sortie": MarchType("sortie", "Вылазка", 0.0, 1.05),
+    "relief": MarchType("relief", "Деблокада", 0.0, 1.0),
+    "rally": MarchType("rally", "Ратный сбор", 0.0, 1.0),
 }
 
 
