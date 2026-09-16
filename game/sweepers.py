@@ -12,7 +12,7 @@ from pathlib import Path
 
 import config
 import db
-from runtime import log
+from runtime import bot, log, GROUP_ID, BOT_HEARTBEAT_PATH, BOT_VK_PATH
 from game import tick
 from game import quests
 from game import worldmap
@@ -26,6 +26,67 @@ from game.resolve import (
 )
 from screens.common import RES_TITLES, ru_name, _as_dict, fmt_duration
 from vkbottle import Keyboard, Text
+
+
+# Пульс бота для сторожа (`scripts/watchdog.py`). Пути — из `runtime.py`: игра и
+# сторож должны смотреть на одни и те же файлы, а не на свои копии путей.
+# Файлов два, потому что по одному не отличить беду от беды: «жив» — это про
+# процесс и цикл событий, «ВК отвечает» — про сеть и токен. Сторож поднимает бота
+# по первому (завис — значит надо убить и запустить заново), а по второму только
+# пишет в свой лог: упавший на минуту домашний интернет перезапуском не лечится,
+# поллинг сам переподключится (см. `poll_loop` в main.py).
+BOT_HEARTBEAT_SEC = 30
+BOT_VK_CHECK_SEC = 60
+# Про молчащий ВК пишем не каждую минуту, а сначала и потом раз в десять минут:
+# суточный лог не должен превращаться в одну повторяющуюся строку.
+BOT_VK_OFFLINE_REMIND_SEC = 600
+
+
+def _touch_pulse(path):
+    """Отметка времени последнего признака жизни (доли секунды не нужны)."""
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(str(int(time.time())), encoding="ascii")
+    except OSError as exc:
+        log.warning("пульс: не удалось записать %s — %s", path, exc)
+
+
+async def heartbeat_sweeper():
+    """Пульс для сторожа: «жив» каждые 30 с, «ВК отвечает» — раз в минуту."""
+    offline_since = 0
+    last_vk_ok = 0.0
+    last_offline_note = 0.0
+    while True:
+        try:
+            # Пульс пишем до сна: сторож, поднимающий бота, ждёт его появления
+            # сразу, а не через полминуты — иначе сам себя разбудит повторно.
+            _touch_pulse(BOT_HEARTBEAT_PATH)
+            await asyncio.sleep(BOT_HEARTBEAT_SEC)
+            if time.time() - last_vk_ok < BOT_VK_CHECK_SEC:
+                continue
+            try:
+                await bot.api.request("groups.getLongPollServer", {"group_id": GROUP_ID})
+            except Exception as exc:
+                now = time.time()
+                if not offline_since:
+                    offline_since = now
+                    last_offline_note = now
+                    log.warning("пульс: ВК не отвечает — %s", exc)
+                elif now - last_offline_note >= BOT_VK_OFFLINE_REMIND_SEC:
+                    last_offline_note = now
+                    log.warning("пульс: ВК молчит уже %d мин — %s",
+                                int((now - offline_since) / 60), exc)
+                continue
+            last_vk_ok = time.time()
+            _touch_pulse(BOT_VK_PATH)
+            if offline_since:
+                log.info("пульс: ВК снова отвечает (молчал %d мин)",
+                         int((last_vk_ok - offline_since) / 60))
+                offline_since = 0
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log.exception("heartbeat_sweeper: %s", exc)
 
 
 async def build_sweeper():
@@ -906,7 +967,6 @@ async def _raid_tick():
         defense = raid_mod.defense_power(
             army,
             levels.get("chastokol", {}).get("level", 0),
-            detinets_level=levels.get("detinets", {}).get("level", 0),
             learned=learned,
             artefact_defense=_d_art["defense"],
             banner_defense=__import__("game.banners", fromlist=["banner_effects"]).banner_effects(await db.get_banners(vk_id))["defense"],

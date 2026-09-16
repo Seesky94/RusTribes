@@ -20,8 +20,8 @@ import db
 import config
 from runtime import (
     bot, log, GROUP_ID,
-    INSTANCE_LOCK_PATH, BOT_PID_PATH,
-    remember_event, _processed_event_ids,
+    INSTANCE_LOCK_PATH, BOT_PID_PATH, BOT_STOP_FLAG, stop_requested,
+    check_project_modules, remember_event, _processed_event_ids,
 )
 from game import tick
 from game.buildings import (
@@ -112,7 +112,7 @@ from game.sweepers import (
     rally_sweeper, transfer_sweeper, _camp_raid, _raid_tick, raid_sweeper,
     backup_sweeper, market_sweeper, event_sweeper,
     _patrol_kurgans, _patrol_finds, _replenish_wild_estates,
-    arch_kurgan_sweeper, heroes_sweeper,
+    arch_kurgan_sweeper, heroes_sweeper, heartbeat_sweeper,
 )
 from game.meet import meet_sweeper
 from screens.common import (
@@ -124,15 +124,22 @@ from screens.common import (
 )
 
 def _pid_alive(pid: int) -> bool:
-    """Жив ли процесс с данным PID (кросс-платформенно)."""
+    """Жив ли процесс с данным PID (кросс-платформенно).
+
+    Отказ в доступе (ошибка 5) — это НЕ «мёртв»: процесс заведён другим
+    пользователем (например, SYSTEM), и открыть его нам не дают. Считать такой
+    процесс мёртвым значит пустить вторую копию бота рядом с живой — обе начнут
+    читать одни и те же события ВК. Поэтому «не проверить» = «скорее жив».
+    """
     if os.name == "nt":
         import ctypes
+        ERROR_ACCESS_DENIED = 5
         PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
         h = ctypes.windll.kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
-        if not h:
-            return False
-        ctypes.windll.kernel32.CloseHandle(h)
-        return True
+        if h:
+            ctypes.windll.kernel32.CloseHandle(h)
+            return True
+        return ctypes.windll.kernel32.GetLastError() == ERROR_ACCESS_DENIED
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -194,10 +201,17 @@ class ShimMsg:
         self.peer_id = peer_id if peer_id is not None else int(from_id)
     async def answer(self, text, **kwargs): return None
 
-async def poll_loop():
-    if bot is None:
-        log.error("VK_TOKEN is not configured")
-        return
+# Домашний сервер живёт с обычным интернетом, и связь в нём отваливается на минуты.
+# Раньше любая ошибка, пробившая поллинг насквозь, заканчивала main(): процесс
+# выходил, и бот молчал до ручного перезапуска — а его могло не быть до вечера.
+# Теперь падение поллинга — это пауза: ждём и поднимаем заново, удлиняя паузу
+# до минуты, чтобы упавшая сеть не превращала лог в метель.
+POLL_RETRY_MIN_SEC = 5
+POLL_RETRY_MAX_SEC = 60
+
+
+async def _poll_once():
+    """Одна попытка поллинга: штатный runner VKBottle или свой long-poll."""
     runner = getattr(bot, "run_polling", None) or getattr(bot, "run_forever", None)
     if runner is not None:
         # В VKBottle 4 run_polling сам запускает polling и не требует
@@ -222,16 +236,81 @@ async def poll_loop():
                 await dispatcher(ShimMsg(obj.get("from_id"), obj.get("text", ""),
                                          obj.get("peer_id") or obj.get("from_id")))
 
+
+async def poll_loop():
+    if bot is None:
+        log.error("VK_TOKEN is not configured")
+        return
+    delay = POLL_RETRY_MIN_SEC
+    while True:
+        try:
+            await _poll_once()
+            # Штатный поллинг не заканчивается сам: если вернулся — либо сеть
+            # порвалась в момент переподключения, либо руку приложил VK.
+            log.error("поллинг завершился сам — перезапускаю через %d с", delay)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log.exception("поллинг упал (%s) — перезапуск через %d с", exc, delay)
+        await asyncio.sleep(delay)
+        delay = min(delay * 2, POLL_RETRY_MAX_SEC)
+
+# Как часто бот поглядывает на флаг остановки. Чаще пульса (30 с) — закрытие окна
+# расписания не должно ждать полминуты.
+STOP_CHECK_SEC = 5
+
+
+def clear_stale_stop_flag():
+    """Убрать флаг остановки, оставшийся от прошлого запуска.
+
+    Сторож снимает флаг сам, когда игра свернулась или её погасили, но при жёстком
+    падении флаг остаётся — и без уборки новый запуск выключился бы сразу же.
+    """
+    if BOT_STOP_FLAG.exists():
+        BOT_STOP_FLAG.unlink(missing_ok=True)
+        log.info("снят старый флаг остановки — прошлый запуск закончился грубо")
+
+
+async def stop_watcher():
+    """Свернуть работу, когда сторож попросил остановиться (закрылось окно).
+
+    Зачем мягкая остановка, если SQLite и так переживёт жёсткое убийство. Ради
+    ежедневного закрытия окна: в 17:00 бота надо погасить, не обрывая бой на
+    середине и не бросая за собой ни замка, ни повисшего PID — а сторож, которому
+    не ответили, начинает убивать.
+    """
+    while True:
+        try:
+            if stop_requested():
+                log.info("сторож просит остановиться — сворачиваюсь")
+                return
+            await asyncio.sleep(STOP_CHECK_SEC)
+        except asyncio.CancelledError:
+            raise
+
+
 async def main():
     acquire_instance_lock()
     BOT_PID_PATH.write_text(str(os.getpid()), encoding="ascii")
+    clear_stale_stop_flag()
+    # Сломанный модуль виден здесь, а не игроку на кнопке: часть движка
+    # подтягивается лениво, и бот поднялся бы с работоспособной половиной экранов.
+    check_project_modules()
     tasks = []
     try:
         await db.init_db()
-        workers = [build_sweeper, training_sweeper, research_sweeper, expedition_sweeper, scout_sweeper, patrol_sweeper, spy_sweeper, estate_expiry_sweeper, wild_estate_sweeper, march_sweeper, meet_sweeper, siege_sweeper, rally_sweeper, raid_sweeper, transfer_sweeper, market_sweeper, backup_sweeper, event_sweeper, arch_kurgan_sweeper, heroes_sweeper]
+        workers = [build_sweeper, training_sweeper, research_sweeper, expedition_sweeper, scout_sweeper, patrol_sweeper, spy_sweeper, estate_expiry_sweeper, wild_estate_sweeper, march_sweeper, meet_sweeper, siege_sweeper, rally_sweeper, raid_sweeper, transfer_sweeper, market_sweeper, backup_sweeper, event_sweeper, arch_kurgan_sweeper, heroes_sweeper, heartbeat_sweeper]
         tasks = [asyncio.create_task(worker(), name=worker.__name__) for worker in workers]
         log.info("Бот запущен, слушаю события...")
-        await poll_loop()
+        polling = asyncio.create_task(poll_loop(), name="poll_loop")
+        stopping = asyncio.create_task(stop_watcher(), name="stop_watcher")
+        try:
+            await asyncio.wait({polling, stopping},
+                               return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for task in (polling, stopping):
+                task.cancel()
+            await asyncio.gather(polling, stopping, return_exceptions=True)
     finally:
         for task in tasks:
             task.cancel()
@@ -239,6 +318,7 @@ async def main():
             await asyncio.gather(*tasks, return_exceptions=True)
         BOT_PID_PATH.unlink(missing_ok=True)
         release_instance_lock()
+        log.info("бот остановлен: замок снят, PID убран")
 
 if __name__ == "__main__":
     asyncio.run(main())
