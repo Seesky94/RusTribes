@@ -63,7 +63,8 @@ async def send_hunts_screen(message, player):
     deception = {}
     for i, t in enumerate(targets, 1):
         if t["kind"] == "caravan":
-            cargo = intel.approx_cargo(t["res"] or {}, cargo_spread)
+            cargo = intel.approx_cargo(t["res"] or {}, cargo_spread,
+                                      rng=intel.report_rng("caravan", t["id"]))
             res_txt = ", ".join(intel.living_cargo(cargo, cargo_spread)) or "пустой обоз"
             lines.append("{}. 🐎 Караван «{}» → ({},{}), сейчас у ({},{})".format(
                 i, t["owner_name"], t["tx"], t["ty"], t["cx"], t["cy"]))
@@ -75,7 +76,8 @@ async def send_hunts_screen(message, player):
             if owner_id is not None and owner_id not in deception:
                 deception[owner_id] = await intel.target_deception(owner_id)
             spread = intel.spread_of(viewer, deception.get(owner_id))
-            guess, total = intel.approx_army_lines(t["army"] or {}, spread)
+            guess, total = intel.approx_army_lines(
+                t["army"] or {}, spread, rng=intel.report_rng("march", t["id"]))
             # Донесение — живая оценка: «около тысячи всадников», а не «~1360 (±30%)».
             army_txt = ", ".join(intel.living_units(guess, spread)) or "пустая рать"
             lines.append("{}. ⚔ Рать «{}», сейчас у ({},{})".format(

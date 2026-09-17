@@ -287,12 +287,52 @@ async def live_marches():
     print("9. «Походы»: груз каравана показан оценкой ({}): OK".format(caravan))
 
 
+def test_report_is_stable():
+    """10. Доклад не перебрасывается на каждом открытии экрана.
+
+    Иначе игрок открывал бы «Походы» или карточку города десятки раз и
+    усреднял оценки до точного счёта — а дозор затем и на глаз, чтобы числа
+    не выдавали чужую рать до воина. Жребий доклада один на час и на цель.
+    """
+    army = {"melee": 1740, "cavalry": 696, "ranged": 740, "flying": 445,
+            "healer": 200, "caster": 20, "carrier": 2283}
+    seen = {tuple(sorted(intel.approx_army_lines(
+        army, 0.03, rng=intel.report_rng("city", 42))[0].items()))
+        for _ in range(12)}
+    assert len(seen) == 1, "один и тот же доклад обязан быть одинаковым"
+
+    # Жребий — на цель, а не на смотрящего: братчина разведчиков не усреднит
+    # доклад сообща, а разные города считаются своими жребиями.
+    per_target = {intel.approx_total(5000, 0.20, rng=intel.report_rng("city", target))
+                  for target in range(40)}
+    assert len(per_target) > 5, per_target
+
+    # Час в ключе: доклад обновляется сам, но не на каждом нажатии.
+    import time as _time
+    real_time = _time.time
+    try:
+        _time.time = lambda: 1_000_000.0
+        first = intel.report_rng("city", 42).random()
+        _time.time = lambda: 1_000_000.0 + 3600
+        later = intel.report_rng("city", 42).random()
+    finally:
+        _time.time = real_time
+    assert first != later, "через час слух должен обновиться"
+
+    # Вот что даёт свободный жребий: усреднение сорока взглядов точнее одного.
+    random.seed(5)
+    rolls = [intel.approx_total(5000, intel.INTEL_SPREAD_MIN) for _ in range(40)]
+    assert abs(sum(rolls) / len(rolls) - 5000) < abs(rolls[0] - 5000)
+    print("10. доклад стабилен на час и на цель: усреднить его нельзя — OK")
+
+
 def main():
     test_spread_rules()
     test_approximation_adds_up()
     test_notes_never_promise_exact()
     test_living_estimates()
     test_cargo_estimates()
+    test_report_is_stable()
     asyncio.run(live_marches())
     print("\nДОНЕСЕНИЯ: ПРОВЕРКИ ПРОЙДЕНЫ")
 

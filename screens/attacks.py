@@ -339,7 +339,9 @@ async def _show_friendly_card(message, player, target, x, y, rel, clan_name,
         from game import intel
         _spread = intel.spread_of(await intel.viewer_intel(player["vk_id"]),
                                   await intel.target_deception(siege["attacker_vk_id"]))
-        guess, b_total = intel.approx_army_lines(siege.get("army") or {}, _spread)
+        guess, b_total = intel.approx_army_lines(
+            siege.get("army") or {}, _spread,
+            rng=intel.report_rng("siege", siege["attacker_vk_id"]))
         if b_total:
             b_lines = intel.living_units(guess, _spread)
             lines.append("⚔ Осадное войско — {} ({}):\n  {}".format(
@@ -392,7 +394,12 @@ async def show_city_card(message, player, x, y):
     army = await db.get_army(target["vk_id"])
     spread = intel.spread_of(await intel.viewer_intel(player["vk_id"]),
                              await intel.target_deception(target["vk_id"]))
-    approx = intel.approx_total(sum(army.values()), spread) if sum(army.values()) else 0
+    # Жребий доклада один на час и на цель — без смотрящего, чтобы оценку
+    # нельзя было усреднить ни открытиями экрана, ни десятком своих же
+    # разведчиков из братчины.
+    approx = intel.approx_total(sum(army.values()), spread,
+                                rng=intel.report_rng("city", target["vk_id"])) \
+        if sum(army.values()) else 0
     nation = NATIONS.get(target["nation"], {})
     wealth = sum(target.get(k, 0) for k in ("gold", "wood", "grain", "stone", "iron"))
     tier = "богато" if wealth >= 6000 else ("средне" if wealth >= 1500 else "бедно")

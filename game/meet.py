@@ -169,7 +169,11 @@ async def alert_incoming(now: int | None = None) -> int:
         if deception.get(int(m["vk_id"])) is None:
             deception[int(m["vk_id"])] = await intel.target_deception(int(m["vk_id"]))
         spread = intel.spread_of(viewers[target_vk], deception.get(int(m["vk_id"])))
-        seen_total = intel.approx_total(sum((m.get("army") or {}).values()), spread)
+        # Жребий доклада один на час и на рать (game/intel.report_rng):
+        # весть о ней не меняется оттого, сколько раз её перечитать.
+        seen_total = intel.approx_total(
+            sum((m.get("army") or {}).values()), spread,
+            rng=intel.report_rng("incoming", m["id"]))
         # Донесение — живой оценкой: «около тысячи воинов», без числа до воина.
         await notify(
             target_vk,

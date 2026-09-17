@@ -91,7 +91,10 @@ async def build_scout_report(vk_id, x, y):
     from game import intel
     spread = intel.spread_of(await intel.viewer_intel(vk_id),
                              await intel.target_deception(city["vk_id"]))
-    guess, total_approx = intel.approx_army_lines(army, spread)
+    # Донесение перебрасывается раз в час, а не на каждом открытии экрана:
+    # иначе оценку можно было бы усреднить до точного счёта.
+    seen_rng = intel.report_rng("scout", city["vk_id"])
+    guess, total_approx = intel.approx_army_lines(army, spread, rng=seen_rng)
     if guess:
         # Донесение — живой оценкой: «около 400 пехотинцев», «около тысячи всадников».
         lines.append("⚔ Войско — {}:".format(intel.living_total(total_approx, spread)))
@@ -107,7 +110,8 @@ async def build_scout_report(vk_id, x, y):
             help_units += sum(g.get("army", {}).values())
     if help_units:
         lines.append("🛡 Подмога: {} извне".format(
-            intel.living_total(intel.approx_total(help_units, spread), spread)))
+            intel.living_total(intel.approx_total(help_units, spread, rng=seen_rng),
+                               spread)))
     wealth = sum(city.get(k, 0) for k in ("gold", "wood", "grain", "stone", "iron"))
     tier = "богато" if wealth >= 6000 else ("средне" if wealth >= 1500 else "бедно")
     lines.append("Амбары: {}".format(tier))

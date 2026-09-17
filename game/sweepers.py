@@ -374,7 +374,11 @@ async def spy_sweeper():
                 from game import intel
                 spread = intel.spread_of(await intel.viewer_intel(vk_id),
                                          {"antispy": anti, "sciences": learned})
-                spy_army, spy_total = intel.approx_army_lines(army, spread)
+                # Жребий доклада один на час и на цель: иначе лазутчиков можно
+                # было гонять на одну и ту же клетку и усреднить доклад до
+                # точного счёта.
+                spy_army, spy_total = intel.approx_army_lines(
+                    army, spread, rng=intel.report_rng("spy", x, y))
                 atk = attack_power(spy_army, learned)
                 defense = defense_power(spy_army, tlevels.get("chastokol", {}).get("level", 0), learned=learned)
                 # Донесение лазутчиков — живой оценкой: «около тысячи всадников»
