@@ -2,7 +2,7 @@ import random
 from dataclasses import dataclass
 
 from game.artefacts import ARTEFACT_BY_CODE, drop_artefact
-from game.buildings import storage_cap
+from game.buildings import city_storage_cap
 from game.units import UNIT_BY_CODE, army_carry
 
 
@@ -68,7 +68,7 @@ def _pick_losses(army: dict, tier: KurganTier) -> dict:
 
 
 def resolve_expedition(tier: KurganTier, army: dict, kleti_level: int,
-                       carry_mult: float = 1.0) -> dict:
+                       carry_mult: float = 1.0, learned=None) -> dict:
     """Бросает жребий по итогам экспедиции. Возвращает отчёт."""
     report = {
         "tier": tier.tier,
@@ -83,7 +83,10 @@ def resolve_expedition(tier: KurganTier, army: dict, kleti_level: int,
     if random.random() < SILVER_SMALL_CHANCES.get(tier.tier, 0.05):
         report["silver"] = random.randint(*tier.silver)
 
-    cap = min(report["carry"], storage_cap(kleti_level))
+    # Потолок клада — амбары города со всей наукой («Житница»), а не голая
+    # таблица Клетей: иначе добыча пропадала бы над 90 000, хотя амбары
+    # держат 108 000.
+    cap = min(report["carry"], city_storage_cap({"kleti": {"level": kleti_level}}, learned))
     room = cap
     for r in tier.loot_res:
         if room <= 0:

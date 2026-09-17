@@ -133,8 +133,73 @@ async def main():
     assert fresh["grain"] >= 0, "еда не уходит в минус"
     assert ev.get("hunger") is not True
 
+    # 11. Торговые ряды богатеют от населения: та же цифра, что видит карточка.
+    from game.buildings import (
+        building_output, city_storage_cap, trade_pop_mult,
+    )
+    torg = BUILDING_BY_CODE["torgovye_ryady"]
+    assert trade_pop_mult(0) == 1.0 and trade_pop_mult(1000) == 2.0
+    bare = building_output(torg, 5, "slovene", 0)
+    busy = building_output(torg, 5, "slovene", 1000)
+    assert abs(busy - bare * 2) < 0.2, (bare, busy)
+    # Полный посад: масштаб надбавки — примерно вдвое, а не копейки.
+    full = building_output(torg, 5, "slovene", 1020)
+    assert full > bare * 1.9, (bare, full)
+    # И тик считает так же: без изб золота меньше, чем с полным посадом.
+    poor = tick.production_per_hour({"torgovye_ryady": {"level": 5}}, "polyane")
+    rich = tick.production_per_hour({"torgovye_ryady": {"level": 5},
+                                     "izby": {"level": 10}}, "polyane")
+    assert rich["gold"] > poor["gold"] * 1.5, (poor, rich)
+    print("11. торговые ряды: выручка растёт от населения ({} -> {}): OK".format(
+        bare, full))
+
+    # 12. Полон возвращается по часам, а не по тикам: тик случается на каждом
+    # действии игрока, и прежнее «не меньше одного за тик» возвращало полон
+    # в десятки раз быстрее обещанных двух в час.
+    await db.add_population_debt(vk, 100)
+    for _ in range(20):
+        # Часы ставим до чтения игрока: collect считает время по той строке,
+        # что ему передали, а не по свежей из базы.
+        async with __import__("aiosqlite").connect(db.DB_PATH) as d:
+            await d.execute("UPDATE players SET last_tick=? WHERE vk_id=?",
+                            (int(time.time()) - 180, vk))
+            await d.commit()
+        cur = await db.get_player(vk)
+        fresh, _ = await tick.collect(cur)
+        back = 100 - (fresh["population_debt"] or 0)
+    print("12. двадцать тиков по три минуты (час игры): вернулось", back)
+    assert 1 <= back <= 3, back
+
+    # 13. Амбары: показ и накопление — один расчёт. На десятом уровне Клетей
+    # без «Житницы» потолок 90 000, с ней — 108 000, и в казне должно копиться
+    # ровно столько, сколько обещает карточка.
+    async with __import__("aiosqlite").connect(db.DB_PATH) as d:
+        await d.execute("UPDATE buildings SET level=10 WHERE vk_id=? AND code='kleti'", (vk,))
+        await d.commit()
+    levels_k = await db.get_levels(vk)
+    assert city_storage_cap(levels_k) == 90000, city_storage_cap(levels_k)
+    assert city_storage_cap(levels_k, {"zhitnitsa"}) == 108000
+    # Казна переполнена: час добычи обязан упереться в потолок и не пойти дальше.
+    for learned, cap_expected in ((set(), 90000), ({"zhitnitsa"}, 108000)):
+        async with __import__("aiosqlite").connect(db.DB_PATH) as d:
+            await d.execute("DELETE FROM sciences WHERE vk_id=?", (vk,))
+            if learned:
+                await d.execute("INSERT INTO sciences (vk_id, code) VALUES (?, ?)",
+                                (vk, "zhitnitsa"))
+            await d.execute("UPDATE players SET gold=?, last_tick=? WHERE vk_id=?",
+                            (cap_expected - 1, int(time.time()) - 3600, vk))
+            await d.commit()
+        cur = await db.get_player(vk)
+        cur, _ = await tick.collect(cur)
+        print("13. амбары {}{}: золото {}".format(
+            cap_expected, " с «Житницей»" if learned else "", cur["gold"]))
+        # Казна упёрлась в потолок именно карточки: час добычи его не пробил
+        # (жалование списывается уже после потолка — отсюда запас в пару единиц).
+        assert cap_expected - 5 <= cur["gold"] <= cap_expected, (learned, cur["gold"], cap_expected)
+
     async with __import__("aiosqlite").connect(db.DB_PATH) as d:
         await d.execute("DELETE FROM buildings WHERE vk_id=?", (vk,))
+        await d.execute("DELETE FROM sciences WHERE vk_id=?", (vk,))
         await d.execute("DELETE FROM players WHERE vk_id=?", (vk,))
         await d.commit()
     print("\nВСЕ ТЕСТЫ ПРОЙДЕНЫ")

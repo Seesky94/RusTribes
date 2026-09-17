@@ -4,7 +4,7 @@ import db
 from game import tick
 from game.sciences import SCIENCES
 from game.nations import NATIONS
-from game.buildings import storage_cap
+from game.buildings import city_storage_cap
 from screens.common import (
     RES_TITLES, RES_ORDER, EMOJI, city_of, _as_dict, kb_main,
 )
@@ -32,7 +32,8 @@ async def send_profile(message, player):
     defense = city["power"]
     nation = NATIONS.get(player.get("nation"), {})
     city_level = levels.get("gorodishe", {}).get("level", 0)
-    capacity = storage_cap(levels.get("kleti", {}).get("level", 0))
+    # Амбары — со всей наукой («Житница»): то же число, до которого копит тик.
+    capacity = city_storage_cap(levels, learned)
     estates = await db.get_estates(player["vk_id"])
     artefacts = await db.get_artefacts(player["vk_id"])
     lines = [

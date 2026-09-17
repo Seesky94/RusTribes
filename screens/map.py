@@ -6,7 +6,7 @@ from math import ceil
 from vkbottle import Keyboard, Text
 
 import db
-from game.buildings import storage_cap
+from game.buildings import city_storage_cap
 from game.kurgans import TIERS, carry_capacity, recommend_expedition_army
 from game.units import UNIT_BY_CODE
 
@@ -77,7 +77,8 @@ async def show_kurgan_card(message, player, x, y, back="map"):
     tier = next((t for t in TIERS if t.tier == d["tier"]), TIERS[0])
     army = await db.get_army(player["vk_id"])
     levels = await db.get_levels(player["vk_id"])
-    storage = storage_cap(levels.get("kleti", {}).get("level", 0))
+    # Потолок выноса из кургана — настоящие амбары города, со «Житницей».
+    storage = city_storage_cap(levels, await db.get_sciences(player["vk_id"]))
     rec = recommend_expedition_army(army, tier, storage)
     rec_txt = ", ".join("{} ×{}".format(UNIT_BY_CODE[k].title, v) for k, v in rec.items()) if rec else "нет доступного войска"
     carry = carry_capacity(rec)

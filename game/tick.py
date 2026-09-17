@@ -4,7 +4,7 @@ import config
 import db
 from game import quests as quest_mod
 from game.artefacts import artefact_bonuses
-from game.buildings import BUILDING_BY_CODE, prod_for, storage_cap
+from game.buildings import BUILDING_BY_CODE, building_output, city_storage_cap
 from game.kurgans import TIERS, resolve_expedition
 from game.sciences import prod_multiplier
 from game.season import resource_multiplier
@@ -80,9 +80,10 @@ def production_per_hour(
     """
     learned = learned or set()
     out = {}
+    population_now = population(levels)
     for code, data in levels.items():
         b = BUILDING_BY_CODE[code]
-        p = prod_for(b, data["level"], nation)
+        p = building_output(b, data["level"], nation, population_now)
         if p > 0:
             p *= prod_multiplier(b.prod_resource, learned)
             p *= artefact_mult
@@ -153,10 +154,13 @@ async def collect(player):
 
     if delta_h > 0:
         learned = await db.get_sciences(vk_id)
-        from game.sciences import storage_multiplier, population_recovery_multiplier
+        from game.sciences import population_recovery_multiplier
         from game.banners import banner_effects as _banner_eff
         beff = _banner_eff(await db.get_banners(vk_id))
-        cap = int(storage_cap(levels.get("kleti", {}).get("level", 0)) * storage_multiplier(learned))
+        # Вместимость — тем же расчётом, что видит игрок: со «Житницей».
+        cap = city_storage_cap(levels, learned)
+        # Жители города: от них зависит выручка Торговых рядов (см. buildings).
+        population_now = population(levels, player["population_debt"] or 0)
         army = await db.get_army(vk_id)
         salary = upkeep_per_hour(army)
         amult = await artefact_prod_mult(vk_id)
@@ -188,7 +192,7 @@ async def collect(player):
             b = BUILDING_BY_CODE.get(code)
             if b is None:
                 continue
-            gain = prod_for(b, data["level"], nation) * delta_h
+            gain = building_output(b, data["level"], nation, population_now) * delta_h
             if gain <= 0:
                 continue
             r = b.prod_resource
@@ -237,10 +241,19 @@ async def collect(player):
         if sp_gain > 0:
             await db.add_science_points(vk_id, sp_gain)
 
-        # Угнанные в полон жители постепенно возвращаются (~2 человека в час;
-        # «Скотоводство» ускоряет восстановление в полтора раза).
+        # Угнанные в полон жители постепенно возвращаются (config.POP_RECOVERY_PER_HOUR
+        # в час; «Скотоводство» ускоряет восстановление в полтора раза).
+        # Считаем по часам, а не по тикам: тик случается на каждом действии
+        # игрока, и прежнее «не меньше одного за тик» возвращало полон в
+        # десятки раз быстрее обещанного. Доли копим в том же запасе, что и
+        # дробные ресурсы.
         if (player["population_debt"] or 0) > 0 and delta_h > 0:
-            await db.add_population_debt(vk_id, -max(1, int(delta_h * 2 * population_recovery_multiplier(learned))))
+            rate = config.POP_RECOVERY_PER_HOUR * population_recovery_multiplier(learned)
+            carried = float(frac.get("pop", 0) or 0) + delta_h * rate
+            back = int(carried)
+            frac["pop"] = round(carried - back, 4)
+            if back > 0:
+                await db.add_population_debt(vk_id, -back)
 
         for r, v in salary.items():
             res[r] = res.get(r, 0) - v * delta_h
@@ -278,7 +291,9 @@ async def collect(player):
             # Знамя «Кладоискатель» усиливает и добычу из экспедиций.
             from game.banners import banner_effects as _exp_banner
             _carry_mult = _exp_banner(await db.get_banners(vk_id))["production"]
-            exp_report = resolve_expedition(tier_cfg, sent_army, levels["kleti"]["level"], carry_mult=_carry_mult)
+            exp_report = resolve_expedition(tier_cfg, sent_army, levels["kleti"]["level"],
+                                            carry_mult=_carry_mult,
+                                            learned=await db.get_sciences(vk_id))
             # Лекари в отряде возвращают раненых из потерь.
             from game.battle import apply_wounds
             final_losses, saved = apply_wounds(exp_report.get("losses", {}), sent_army)

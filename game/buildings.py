@@ -214,9 +214,42 @@ BUILD_TIME_MULT = {
 
 
 def storage_cap(kleti_level: int) -> int:
-    """Общая вместимость каждого ресурса; десятый уровень = 90 000."""
+    """Вместимость амбаров без наук; десятый уровень = 90 000."""
     level = max(0, min(10, int(kleti_level or 0)))
     return BASE_STORAGE_CAP + level * 8500
+
+
+def city_storage_cap(levels: dict, learned=None) -> int:
+    """Вместимость амбаров города — вместе с наукой «Житница».
+
+    Один расчёт и на показ, и на накопление: раньше экраны звали
+    `storage_cap` напрямую, а тик умножал её на 1.2 за «Житницу», и на
+    десятом уровне Клетей игрок видел 90 000 там, где реально копилось
+    108 000.
+    """
+    from game.sciences import storage_multiplier
+
+    level = (levels or {}).get("kleti", {}).get("level", 0)
+    return int(storage_cap(level) * storage_multiplier(set(learned or ())))
+
+
+# Торговые ряды кормятся городом: чем больше народа на площади, тем богаче
+# торг. Каждая тысяча жителей удваивает выручку ряда — на полном посаде
+# Торговые ряды дают вдвое больше базовой добычи.
+TRADE_POP_PER_MULT = 1000
+
+
+def trade_pop_mult(population: int) -> float:
+    """Множитель выручки Торговых рядов от населения города."""
+    return 1.0 + max(0, int(population or 0)) / TRADE_POP_PER_MULT
+
+
+def building_output(b, level: int, nation: str, population: int = 0) -> float:
+    """Добыча здания за час — ровно такая, какой её начисляет тик."""
+    value = prod_for(b, level, nation)
+    if value > 0 and getattr(b, "code", "") == "torgovye_ryady":
+        value = round(value * trade_pop_mult(population), 1)
+    return value
 
 
 # --- Дополнительные бонусы зданий без прямой добычи ---

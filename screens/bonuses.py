@@ -166,7 +166,7 @@ async def send_bonuses_menu(message, player):
     if storage_multiplier(learned) != 1.0:
         misc_parts.append("🌾 Амбары +20%")
     if population_recovery_multiplier(learned) != 1.0:
-        misc_parts.append("👥 Население +50%")
+        misc_parts.append("👥 Полон возвращается на 50% быстрее")
     if sell_gain_multiplier(learned) != 1.0:
         misc_parts.append("💰 Продажа +20%")
     if "osadnoe" in learned:
