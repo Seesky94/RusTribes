@@ -19,5 +19,7 @@ rows = report["contingent_losses_d"]
 assert len(rows) == 3
 losses = [sum(row["losses"].values()) for row in rows]
 assert max(losses) - min(losses) <= 1, losses
-assert sum(losses) <= sum(report["losses_d"].values())
+# Оборона платит всю записанную долю: иначе пустышки-гарнизоны
+# растаскивали бы по себе чужие потери, и город выходил бы из боя целым.
+assert sum(losses) == sum(report["losses_d"].values()), (losses, report["losses_d"])
 print("Равные потери общей обороны — OK")

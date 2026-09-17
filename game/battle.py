@@ -1105,6 +1105,48 @@ def engine_losses(tactical: dict) -> tuple[dict, dict]:
     return losses_a, losses_d
 
 
+def _share_losses(total: dict, contingents: list[dict]) -> None:
+    """Разложить общий убыток боя по контингентам — без остатка в никуда.
+
+    Схватка общая, поэтому потери делятся поровну. Доля каждого упирается в то,
+    что он привёл: нельзя потерять род, которого не приводил. Но и пропадать
+    убытку негде — недостающее добирается с тех, у кого этот род ещё есть.
+    Без этого в ратном сборе хватало привести по одному воину, чтобы растащить
+    по себе чужую кровь: десять пустышек уменьшали потери остальных в разы,
+    а прислуга тарана гибла «понарошку» — обозник стоит 25 золота, и платить
+    за него должен тот, кто его привёл.
+    """
+    count = max(1, len(contingents))
+    for contingent in contingents:
+        contingent["losses"] = {}
+    for code, value in total.items():
+        value = int(value or 0)
+        if value <= 0:
+            continue
+        base, remainder = divmod(value, count)
+        for index, contingent in enumerate(contingents):
+            lost = base + (1 if index < remainder else 0)
+            lost = min(lost, int(contingent.get("army", {}).get(code, 0) or 0))
+            if lost:
+                contingent["losses"][code] = lost
+        rest = value - sum(c["losses"].get(code, 0) for c in contingents)
+        # Остаток добирается крупными долями, и не воином за раз: бой идёт
+        # в тике для многих городов сразу, и лишний перебор там ни к чему.
+        while rest > 0:
+            room = [(c, int(c.get("army", {}).get(code, 0) or 0) - c["losses"].get(code, 0))
+                    for c in contingents
+                    if int(c.get("army", {}).get(code, 0) or 0) > c["losses"].get(code, 0)]
+            if not room:
+                break
+            step = max(1, rest // len(room))
+            for contingent, free in room:
+                if rest <= 0:
+                    break
+                take = min(free, step, rest)
+                contingent["losses"][code] = contingent["losses"].get(code, 0) + take
+                rest -= take
+
+
 def resolve_pvp(atk_combat: dict, atk_support: dict, def_army: dict,
                 chastokol_level: int, atk_learned: set | None = None,
                 def_resources: dict | None = None, defender_alive: bool = True,
@@ -1378,37 +1420,35 @@ def resolve_pvp(atk_combat: dict, atk_support: dict, def_army: dict,
         take = max(0, min(int(ram_info["fallen"]), crew_room - already))
         if take:
             report["losses_a"]["carrier"] = already + take
-    if attacker_contingents:
-        # В массовом бою общий объём потерь делится поровну между участниками.
-        # Внутри своей доли потери распределяются только по реально внесённым родам войск.
-        n = len(attacker_contingents)
-        for index, contingent in enumerate(attacker_contingents):
-            contingent["losses"] = {}
-            for code, value in report["losses_a"].items():
-                base, remainder = divmod(value, n)
-                lost = base + (1 if index < remainder else 0)
-                lost = min(lost, contingent.get("army", {}).get(code, 0))
-                if lost:
-                    contingent["losses"][code] = lost
-        report["contingent_losses_a"] = [dict(c) for c in attacker_contingents]
     report["losses_a"] = _apply_hero_loss_nerf(report["losses_a"], atk_hero_flags or set())
-    report["losses_a"], report["saved_a"] = apply_wounds(
-        report["losses_a"], {**atk_combat, **atk_support}, heal_mult=atk_heal_mult)
+    if attacker_contingents:
+        # Потери сбора ложатся на участников и лечатся у каждого своими лекарями
+        # — так же, как у контингентов обороны. Раньше сбор платил по потерям
+        # ДО лечения: карточка боя обещала «лекари вернули в строй», а войско
+        # этого не видело, и лечебные послабления в сборе не работали вовсе.
+        _share_losses(report["losses_a"], attacker_contingents)
+        report["losses_a"], report["saved_a"] = {}, {}
+        for contingent in attacker_contingents:
+            healed, saved = apply_wounds(dict(contingent.get("losses", {})),
+                                         contingent.get("army", {}),
+                                         heal_mult=atk_heal_mult)
+            contingent["losses"] = healed
+            contingent["saved"] = saved
+            for code, amount in healed.items():
+                report["losses_a"][code] = report["losses_a"].get(code, 0) + amount
+            for code, amount in saved.items():
+                report["saved_a"][code] = report["saved_a"].get(code, 0) + amount
+        report["contingent_losses_a"] = [dict(c) for c in attacker_contingents]
+    else:
+        report["losses_a"], report["saved_a"] = apply_wounds(
+            report["losses_a"], {**atk_combat, **atk_support}, heal_mult=atk_heal_mult)
     if defender_contingents:
         # Потери общей обороны сначала раскидываются по контингентам (так же,
         # как у атакующих), и только затем каждый контингент лечится своими
         # лекарями. Раньше лечение шло ДО раздачи — по пустым потерям, — а итог
         # общей обороны обнулялся; защитники выходили из боя бессмертными.
         report["losses_d"] = _apply_hero_loss_nerf(report["losses_d"], def_hero_flags or set())
-        n = len(defender_contingents)
-        for index, contingent in enumerate(defender_contingents):
-            contingent["losses"] = {}
-            for code, value in report["losses_d"].items():
-                base, remainder = divmod(value, n)
-                lost = base + (1 if index < remainder else 0)
-                lost = min(lost, contingent.get("army", {}).get(code, 0))
-                if lost:
-                    contingent["losses"][code] = lost
+        _share_losses(report["losses_d"], defender_contingents)
         # Лечение — отдельно у каждого контингента: свои лекари берегут своих.
         report["losses_d"] = {}
         report["saved_d"] = {}

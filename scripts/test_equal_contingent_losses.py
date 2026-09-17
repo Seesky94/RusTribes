@@ -20,5 +20,7 @@ rows = report["contingent_losses_a"]
 assert len(rows) == 3
 losses = [sum(row["losses"].values()) for row in rows]
 assert max(losses) - min(losses) <= 1, losses
-assert sum(losses) <= sum(report["losses_a"].values())
+# Ни одна потеря не испаряется: что движок записал рати, то и списано людям.
+assert sum(losses) == sum(report["losses_a"].values()), (
+    losses, report["losses_a"])
 print("Равные потери контингентов — OK")
