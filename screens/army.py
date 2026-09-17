@@ -6,6 +6,7 @@ import db
 from game import tick
 from game.balance import COMBAT_SLOTS
 from game.buildings import train_bonus
+from game.textfmt import headed
 from game.units import UNIT_BY_CODE, UNITS, unit_cost, speed_display
 from screens.common import (
     RES_TITLES, city_of, fmt_army, fmt_cost, fmt_duration, kb_army_hub,
@@ -18,13 +19,6 @@ _GARRISON_MARCH_KINDS = {
     "reinforce": "на подмогу",
     "estate_garrison": "в гарнизон владения",
 }
-
-_UNIT_NOM = {
-    "melee": "пехота", "cavalry": "конница", "ranged": "стрелки",
-    "flying": "ловчие птицы", "healer": "целители", "caster": "жрецы",
-    "mercenary": "наёмники", "carrier": "обозники",
-}
-
 
 def unit_stats_line(u) -> str:
     """Статы юнита одной строкой: атака · здоровье · защита · скорость."""
@@ -41,25 +35,6 @@ def carry_note(u) -> str:
     Число в карточке — то же, что берёт движок, а не отдельная выдумка.
     """
     return "📦 Грузоподъёмность: {}".format(getattr(u, "capacity", 0))
-
-
-def counter_matchup(code: str) -> str:
-    """Обе стороны таблицы преимуществ юнита: кого бьёт («Сильна против»)
-    и кто бьёт его («Уязвима к»). Пустая строка, если отношений нет."""
-    from game.battle import COUNTERS
-    strong = []
-    for dst, mult in COUNTERS.get(code, {}).items():
-        strong.append("{} +{}%".format(_UNIT_NOM.get(dst, dst), int(mult * 100)))
-    weak = []
-    for attacker, targets in COUNTERS.items():
-        if attacker != code and code in targets:
-            weak.append("{} +{}%".format(_UNIT_NOM.get(attacker, attacker), int(targets[code] * 100)))
-    parts = []
-    if strong:
-        parts.append("⚔ Сильна против: {}".format(", ".join(strong)))
-    if weak:
-        parts.append("🛡 Уязвима к: {}".format(", ".join(weak)))
-    return "\n".join(parts)
 
 
 async def garrison_place(player, x, y) -> str:
@@ -92,11 +67,30 @@ async def garrison_place(player, x, y) -> str:
     return "покинутое место (там уже нет ни города, ни владения)"
 
 
-def home_composition(army: dict, combat: bool = True) -> str:
-    """Состав войска в порядке родов — как в «Найме», только ненулевые."""
+def home_units(army: dict, combat: bool = True) -> list:
+    """Состав войска по родам — как в «Найме», только ненулевые.
+
+    Списком, а не строкой через запятую: в сводке эти рода идут столбиком,
+    по строке на род, — иначе строка про город уезжает далеко вправо и в
+    мессенджере рвётся сама по себе.
+    """
     codes = [u.code for u in UNITS if (u.code in COMBAT_SLOTS) == combat]
-    return ", ".join("{} ×{}".format(UNIT_BY_CODE[c].title, army[c])
-                     for c in codes if army.get(c))
+    return ["{} ×{}".format(UNIT_BY_CODE[c].title, army[c])
+            for c in codes if army.get(c)]
+
+
+def salary_lines(army: dict) -> list:
+    """Жалование рати — по строке на ресурс."""
+    salary = tick.upkeep_per_hour(army) or {}
+    return ["{} -{}/ч".format(RES_TITLES[r], round(v, 1)) for r, v in salary.items()]
+
+
+def training_lines(trainings: list) -> list:
+    """Очередь найма — по строке на очередь, с остатком времени."""
+    now = int(time.time())
+    return ["{} ×{} — {}".format(ru_name(t["slot"]).capitalize(), t["count"],
+                                 fmt_duration(max(0, t["ready_at"] - now)))
+            for t in trainings]
 
 
 async def help_lines(player) -> list:
@@ -163,18 +157,26 @@ async def send_army_menu(message, player):
     attack = await city_attack(player["vk_id"])
     city = await city_defense(player["vk_id"], player.get("map_x"), player.get("map_y"))
     defense_note = " (с подмогой)" if city["help_warriors"] else ""
+    # Сводка — столбиком, по числу на строку: одной строкой числа уезжали
+    # вправо, и в мессенджере их приходилось собирать из переносов.
     lines = [
         "⚔ Армия — {}".format(city_of(player)),
-        "⚔ Сила атаки: {} | 🛡 Оборона: {}{} | 👥 Воинов дома: {}".format(
-            attack["power"], city["power"], defense_note, total),
+        "⚔ Сила атаки: {}".format(attack["power"]),
+        "🛡 Оборона: {}{}".format(city["power"], defense_note),
+        "👥 Воинов дома: {}".format(total),
     ]
     # Кто именно стоит в городе: без этого видна лишь сумма, и игрок не понимает,
     # что у него в строю, а что в обозе.
-    lines.append("🏠 В городе: {}".format(
-        home_composition(army) or "боевого войска нет"))
-    support = home_composition(army, combat=False)
+    lines.append(headed("🏠 В городе:",
+                        home_units(army) or ["боевого войска нет"]))
+    support = home_units(army, combat=False)
     if support:
-        lines.append("🎒 Обоз и тыл: {}".format(support))
+        lines.append(headed("🎒 Обоз и тыл:", support))
+    # Очередь найма: игрок должен видеть, что нанимается, и не ждать вслепую
+    # конца очереди, как раньше — видеть это можно было только в «Найме».
+    trainings = await db.get_trainings(player["vk_id"])
+    if trainings:
+        lines.append(headed("⏳ Найм:", training_lines(trainings)))
     # И чужая подмога — она тоже держит оборону, но в своём войске не числится.
     lines.extend(await help_lines(player))
     # Что уже вне города — походы, экспедиции, гарнизоны, осады, караваны.
@@ -182,12 +184,12 @@ async def send_army_menu(message, player):
     # «пропала» (например, рать, оставленная гарнизоном).
     busy = await db.get_army_busy(player["vk_id"])
     if busy:
-        lines.append("🚩 В походах, экспедициях и гарнизонах: {}".format(
-            ", ".join("{} ×{}".format(ru_name(s).capitalize(), n) for s, n in sorted(busy.items()) if n)))
-    salary = tick.upkeep_per_hour(army)
+        lines.append(headed("🚩 В походах, экспедициях и гарнизонах:",
+                            ["{} ×{}".format(ru_name(s).capitalize(), n)
+                             for s, n in sorted(busy.items()) if n]))
+    salary = salary_lines(army)
     if salary:
-        lines.append("💰 Жалование: {}".format(
-            ", ".join("{} -{}/ч".format(RES_TITLES[r], round(v, 1)) for r, v in salary.items())))
+        lines.append(headed("💰 Жалование:", salary))
     lines.append("\nВыбери раздел:")
     await message.answer("\n".join(lines), keyboard=kb_army_hub())
     await db.set_menu(player["vk_id"], "army")
@@ -196,7 +198,6 @@ async def send_army_menu(message, player):
 async def send_hire_menu(message, player):
     """Раздел «Найм»: рода войск с числом дома и кнопками найма и роспуска."""
     army = await db.get_army(player["vk_id"])
-    now = int(time.time())
     lines = ["⚔ Найм — {}".format(city_of(player))]
     for i, u in enumerate(UNITS, 1):
         count = army.get(u.code, 0)
@@ -206,17 +207,15 @@ async def send_hire_menu(message, player):
             # Ненанятые — одной строкой без счёта; статы, цена и преимущества
             # против родов живут в карточке юнита (тап по строке).
             lines.append("{}. {}".format(i, u.title))
-    salary = tick.upkeep_per_hour(army)
+    salary = salary_lines(army)
     if salary:
-        lines.append("\n💰 Жалование: {}".format(
-            ", ".join("{} -{}/ч".format(RES_TITLES[r], round(v, 1)) for r, v in salary.items())))
-    for training in await db.get_trainings(player["vk_id"]):
-        lines.append("⏳ Найм: {} ×{} — {}".format(
-            ru_name(training["slot"]), training["count"],
-            fmt_duration(max(0, training["ready_at"] - now))))
+        lines.append("\n" + headed("💰 Жалование:", salary))
+    trainings = await db.get_trainings(player["vk_id"])
+    if trainings:
+        lines.append(headed("⏳ Найм:", training_lines(trainings)))
     limit = await training_queue_limit(player["vk_id"])
     lines.append("\n📋 Очереди найма: {}/{} · Коснись рода кнопкой (или цифрой) — откроется карточка с наймом:".format(
-        len(await db.get_trainings(player["vk_id"])), limit))
+        len(trainings), limit))
     lines.append("💸 Распустить можно командой: «распустить <род> <число>» — вернёт 20% затрат; "
                  "весь род разом — «распустить все <род>».")
     await message.answer("\n".join(lines), keyboard=kb_hire_menu())
@@ -273,9 +272,6 @@ async def send_unit_card(message, player, code):
         pocket = "\n💰 Казна позволяет нанять ещё: {}".format(affordable)
     else:
         pocket = "\n💰 В казне не хватает даже на одного."
-    matchup = counter_matchup(code)
-    if matchup:
-        matchup = "\n" + matchup
     role = "\n" + u.role if u.role else ""
     carry = carry_note(u)
     carry = "\n" + carry if carry else ""
@@ -283,8 +279,8 @@ async def send_unit_card(message, player, code):
     if code == "mercenary":
         # Без разбора правил: игроку достаточно знать, что войско одноразовое.
         warning = "\n⚠️ Наёмники — войско одного удара."
-    await message.answer("{}\n{}\n{}{}{}{}\nЦена: {}\nЖалование: {}{}{}".format(
-        u.title, u.desc, unit_stats_line(u), carry, role, warning, fmt_cost(cost), fmt_cost(u.salary), pocket, matchup), keyboard=kb_hire())
+    await message.answer("{}\n{}\n{}{}{}{}\nЦена: {}\nЖалование: {}{}".format(
+        u.title, u.desc, unit_stats_line(u), carry, role, warning, fmt_cost(cost), fmt_cost(u.salary), pocket), keyboard=kb_hire())
     await db.set_menu(player["vk_id"], "unit:{}".format(code))
 
 

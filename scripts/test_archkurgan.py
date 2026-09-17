@@ -519,8 +519,16 @@ async def _no_formation():
     plain = turn_battle(dict(atk), dict(horde), 1000, 1000, MAX_ROUNDS)
     wild = turn_battle(dict(atk), dict(horde), 1000, 1000, MAX_ROUNDS,
                        def_undisciplined=True)
-    assert plain["turns"] and plain["turns"][0]["counter_d"], plain["turns"]
-    assert wild["turns"][0]["counter_d"] == [], wild["turns"][0]["counter_d"]
+    # Таблицы перевесов рода над родом в игре больше нет — ни у рати, ни
+    # у толпы: в ходах нет ни счётчиков, ни процентов бонуса.
+    for row in plain["turns"] + wild["turns"]:
+        for gone in ("counter_a", "counter_d", "bonus_a", "bonus_d"):
+            assert gone not in row, (gone, sorted(row))
+    # А вот построение у толпы не работает: пехотный щит выключен, и в первом же
+    # ходу оборона теряет больше, чем такая же дисциплинированная (в первом —
+    # нарочно: позже у толпы рать сдаётся раньше и «успевает» сберечь людей).
+    assert wild["turns"][0]["defenders"] < plain["turns"][0]["defenders"], (
+        wild["turns"][0], plain["turns"][0])
 
     # Рать игрока ведёт бой по правилам: тыл (обоз, лекари) стоит за строем и
     # в победном бою не гибнет, а сами боевые рода держат удар.

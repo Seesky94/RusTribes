@@ -8,7 +8,7 @@
   * для боя с добычей в дайджест попадает строка обоза;
   * полный текст сохраняется в battle_history.full_text;
   * «Вести» показывают полный отчёт последнего боя;
-  * нажатие кнопки «📜 Полный отчёт N» открывает сохранённую запись целиком;
+  * нажатие кнопки «📜 Разбор боя N» открывает сохранённую запись целиком;
   * «Назад» из записи возвращает к «Вестям».
 """
 import asyncio
@@ -95,32 +95,32 @@ async def main():
     assert "🏰 Стена ур." in short, short
     assert len(short.splitlines()) <= 12, short
     assert len(short.splitlines()) < len(full.splitlines()) // 2, "дайджест должен быть коротким"
-    kb = json.loads(m.kb_full_report(entry_id))
+    kb = json.loads(m.kb_battle_detail(entry_id))
     labels = [btn.get("action", {}).get("label", "")
               for row in kb.get("buttons", []) for btn in row]
-    assert "📜 Полный отчёт {}".format(entry_id) in labels, labels
+    assert "📜 Разбор боя {}".format(entry_id) in labels, labels
 
     # 2. «Вести» показывают полный отчёт последнего боя.
     msg = Msg(vk)
     msg.text = "вести"
     await m.route_message(msg)
-    assert "Полный отчёт последнего боя" in msg.answers[-1], msg.answers[-1]
+    assert "📜 Разбор боя — последний:" in msg.answers[-1], msg.answers[-1]
     assert full in msg.answers[-1], "в «Вестях» должен быть полный текст отчёта"
     print("2. «Вести» показывают полный отчёт — ок")
 
-    # 3. Кнопка «📜 Полный отчёт N» открывает запись целиком.
+    # 3. Кнопка «📜 Разбор боя N» открывает запись целиком.
     msg2 = Msg(vk)
-    msg2.text = "📜 Полный отчёт {}".format(entry_id)
+    msg2.text = "📜 Разбор боя {}".format(entry_id)
     await m.route_message(msg2)
     assert "Поход на «Аморальск»" in msg2.answers[-1], msg2.answers[-1]
     assert full in msg2.answers[-1], "кнопка должна открыть сохранённую летопись"
-    print("3. кнопка «Полный отчёт N» открывает запись — ок")
+    print("3. кнопка «Разбор боя N» открывает запись — ок")
 
     # 4. «Назад» из записи → «Вести».
     msg3 = Msg(vk)
     msg3.text = "Назад"
     await m.route_message(msg3)
-    assert "Полный отчёт последнего боя" in msg3.answers[-1], msg3.answers[-1]
+    assert "📜 Разбор боя — последний:" in msg3.answers[-1], msg3.answers[-1]
     print("4. «Назад» из записи -> «Вести» — ок")
 
     # 5. В бою с добычей дайджест несёт строку обоза, а расстановка уходит в отчёт.

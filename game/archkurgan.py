@@ -15,7 +15,7 @@ import time
 # для карты, экранов и тестов.
 from game.balance import (
     ARCHKURGAN_X, ARCHKURGAN_Y, ARCHKURGAN_ATTACK_CD, ARCHKURGAN_REWARD_TOP,
-    ARCH_DAMAGE_COEF, ARCH_MORALE_ATTRITION, ARCH_MORALE_EXCHANGE,
+    ARCH_DAMAGE_COEF,
     ARCH_POOL_CAP_PER_RES, ARCH_POOL_TAKE, HORDE_DISCIPLINE,
     HORDE_UNDISCIPLINED,
 )
@@ -371,9 +371,11 @@ def resolve_archkurgan_battle(state: "ArchkurganState", army: Dict[str, int], my
     # (HORDE_DISCIPLINE), а её счётчики, крылья и щиты отключены.
     def_power = max(1, int(round(horde_power(state) * HORDE_DISCIPLINE)))
     atk_combat, atk_support = split_army(army)
+    # Жёсткость орды держится на летальности (ARCH_DAMAGE_COEF): в массовой сече
+    # рати выбивают друг друга быстрее, чем в поле, — и рать, потерявшая треть
+    # строя, оставляет поле первой.
     tactical = turn_battle(atk_combat, horde, max(1, my_power), max(1, def_power), MAX_ROUNDS,
-                           damage_coef=ARCH_DAMAGE_COEF, morale_attrition=ARCH_MORALE_ATTRITION,
-                           morale_exchange=ARCH_MORALE_EXCHANGE,
+                           damage_coef=ARCH_DAMAGE_COEF,
                            atk_support=atk_support,
                            def_undisciplined=HORDE_UNDISCIPLINED)
 
@@ -409,6 +411,9 @@ def resolve_archkurgan_battle(state: "ArchkurganState", army: Dict[str, int], my
     losses_d, saved_d = apply_wounds(losses_d, horde)
 
     return {
+        # objective="arch" — орда не город и не поле: у неё и вердикт свой,
+        # и подпись сил («орда», а не «оборона врага»).
+        "objective": "arch",
         "won": won,
         "power_a": round(my_power),
         "power_d": def_power,

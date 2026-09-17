@@ -13,10 +13,10 @@ async def send_notifications_menu(message, player):
     unread = await db.unread_notifications_count(player["vk_id"])
     lines = ["📜 Вести — летопись и известия"]
     if history:
-        # Последний бой показываем полным отчётом, остальное — кратко.
+        # Последний бой показываем разбором целиком, остальное — кратко.
         latest = next((h for h in history if h.get("full_text")), None)
         if latest:
-            lines.append("\n📜 Полный отчёт последнего боя:")
+            lines.append("\n📜 Разбор боя — последний:")
             lines.append("{} {}".format(latest.get("icon", "•"), latest["title"]))
             lines.append(latest["full_text"])
         lines.append("\n🏛 Летопись (бои и походы):")

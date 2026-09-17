@@ -13,7 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from game.balance import UNIT_TIER, COUNTERS
+from game.balance import UNIT_TIER
 from game.battle import (SHOT_BUCKET_ORDER, _combat_weight, deployment,
                          format_for_attacker, format_for_defender, resolve_pvp)
 from game.units import UNIT_BY_CODE, ru_name
@@ -112,7 +112,8 @@ def main() -> None:
     for row in report["turns"]:
         print(f"  ход {row['turn']:>2} · {row['phase']:<11} · {row['distance']:>3} кл. · "
               f"сила {row['power_a']:>6} / {row['power_d']:<6} · "
-              f"дух {row['morale_a']:>3}/{row['morale_d']:<3}")
+              f"строй {row['attackers']:>5}/{row['defenders']:<5} · "
+              f"выбыло {row['dead_a']:>4}/{row['dead_d']:<4}")
 
 
 if __name__ == "__main__":

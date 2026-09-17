@@ -57,12 +57,17 @@ async def main():
     for vk, x in ((ally, 61), (other, 62), (stranger, 63)):
         await db.set_coords(vk, x, 60)
 
-    # 1. Состав города виден: строй и тыл отдельными строками, в порядке родов.
+    # 1. Состав города виден: строй и тыл отдельными строками, в порядке родов,
+    # и каждое усиление — своим столбиком (одной строкой они уезжали вправо).
     await db.set_army(me, {"melee": 1500, "cavalry": 240, "carrier": 300, "healer": 20})
     out = await send(me, "армия")
-    assert "🏠 В городе: Пехота ×1500, Конница ×240" in out, out
-    assert "🎒 Обоз и тыл: Обозники ×300, Целители ×20" in out, out
+    assert "🏠 В городе:\n  • Пехота ×1500\n  • Конница ×240" in out, out
+    assert "🎒 Обоз и тыл:\n  • Обозники ×300\n  • Целители ×20" in out, out
     assert "Воинов дома: 2060" in out, out
+    # Числа сводки — каждое своей строкой, а не через разделитель.
+    assert "⚔ Сила атаки: {}\n".format(attack_num(out)) in out, out
+    assert "🛡 Оборона: {} ".format(defense_num(out)) in out or \
+        "🛡 Оборона: {}\n".format(defense_num(out)) in out, out
     assert "Подмога" not in out, "подмоги нет — и строки быть не должно"
     # Оборона — тем же числом, что и карточка города, и без пометки о подмоге.
     from game.raids import city_attack, city_defense
@@ -86,7 +91,7 @@ async def main():
     # 2. Пустой город говорит об этом прямо, а не молчит.
     await db.set_army(me, {})
     out = await send(me, "армия")
-    assert "🏠 В городе: боевого войска нет" in out, out
+    assert "🏠 В городе:\n  • боевого войска нет" in out, out
     assert "🎒 Обоз и тыл" not in out, "нет тыла — нет и строки"
     print("2. пустой город честно об этом пишет: OK")
 
@@ -120,8 +125,20 @@ async def main():
     out = await send(me, "армия")
     assert "Чужак" not in out, "подмога чужому городу не наша забота"
     assert "Хозяин" not in out, "свой же гарнизон подмогой не подписываем"
-    assert "🚩 В походах, экспедициях и гарнизонах: Пехота ×7" in out, out
+    assert "🚩 В походах, экспедициях и гарнизонах:\n  • Пехота ×7" in out, out
     print("5. чужая подмога и свой гарнизон в подмогу не попали: OK")
+
+    # 5b. Очередь найма видна прямо на сводке: игрок не должен ждать вслепую,
+    # пока найм дойдёт, — а видеть его можно было только в «Найме».
+    assert "⏳ Найм" not in out, "без очереди строки быть не должно"
+    await db.start_training(me, "melee", 50, int(time.time()) + 90)
+    out = await send(me, "армия")
+    assert "⏳ Найм:\n  • Пехота ×50 — " in out, out
+    await db.start_training(me, "ranged", 20, int(time.time()) + 600)
+    out = await send(me, "армия")
+    assert "⏳ Найм:\n  • Пехота ×50 — " in out, out
+    assert "  • Стрелки ×20 — " in out, out
+    print("5b. очередь найма видна на сводке: OK")
 
     # 6. Двое помощников — две строки, и каждая со своим составом.
     await db.add_garrison(other, 60, 60, {"cavalry": 30})
@@ -129,6 +146,13 @@ async def main():
     assert "🛡 Подмога от «Илья»: Пехота ×200, Стрелки ×50" in out, out
     assert "🛡 Подмога от «Гридь»: Конница ×30" in out, out
     print("6. подмога от двух игроков — двумя строками: OK")
+
+    # 7. Жалование — тем же столбиком, что и всё остальное.
+    await db.set_army(me, {"melee": 100})
+    out = await send(me, "армия")
+    money = out.split("💰 Жалование:", 1)[1].split("\n\n", 1)[0]
+    assert money.count("\n  • ") == 2 and ", " not in money, money
+    print("7. столбики сводки, состава, тыла и жалования: OK")
 
     print("\nТЕСТ ЭКРАНА АРМИИ ПРОЙДЕН")
 

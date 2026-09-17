@@ -18,7 +18,7 @@ for attacker, defender in [
     result = turn_battle(attacker, defender, 500, 500)
     assert 1 <= len(result["turns"]) <= MAX_ROUNDS
     assert result["state"].round <= MAX_ROUNDS
-    assert all("phase" in row and "morale_a" in row and "momentum" in row
+    assert all("phase" in row and "dead_a" in row and "formation_state_a" in row
                for row in result["turns"])
 
 empty = resolve_pvp({"melee": 10}, {}, {}, 0, defender_alive=False)
@@ -36,4 +36,4 @@ for kind in ("rob", "slaves", "siege", "rally"):
     assert report["rounds"] <= (8 if kind == "rob" else MAX_ROUNDS)
     assert "battle_state" in report and "events" in report
 
-print("Battle Engine: 30 раундов, цели походов, фазы, мораль и крайние случаи — OK")
+print("Battle Engine: 30 раундов, цели походов, фазы, строй и крайние случаи — OK")

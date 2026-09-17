@@ -16,7 +16,8 @@ result = turn_battle(
 rows = result["turns"]
 assert rows
 assert len(rows) <= MAX_ROUNDS
-assert all(0 <= row["morale_a"] <= 100 and 0 <= row["morale_d"] <= 100 for row in rows)
+assert all(row["dead_a"] >= 0 and row["dead_d"] >= 0 for row in rows)
+assert all(row["formation_state_a"] in {"крепок", "разрежен", "прорван"} for row in rows)
 assert all(row["phase"] in {"первый удар", "стрельба", "сближение", "столкновение"} for row in rows)
 events = result["state"].events
 assert len(events) == len(set(events)), events

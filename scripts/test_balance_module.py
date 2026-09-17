@@ -24,36 +24,30 @@ import game.units as units  # noqa: E402
 OWNED_BY = {
     "battle": [
         "COMBAT_SLOTS", "SUPPORT_SLOTS", "UNIT_TIER",
-        "BATTLE_DAMAGE_COEF", "BATTLE_MORALE_ATTRITION", "MORALE_EXCHANGE_COST",
-        "MAX_ROUNDS", "SHORT_BATTLE_ROUNDS", "RETREAT_MORALE", "CRITICAL_MORALE",
+        "BATTLE_DAMAGE_COEF",
+        "MAX_ROUNDS", "SHORT_BATTLE_ROUNDS", "ROUT_LOSS_SHARE", "ROUT_KEPT_LEAD",
         "CITY_STORM_EDGE", "WALL_TRAIN_NEEDED_FROM",
-        "START_MORALE", "MORALE_CAP", "COUNTERS", "INFANTRY_SHIELD",
-        "SHIELD_MELEE_RATIO", "CAVALRY_DISORG", "FLYING_COUNTER_SUPPRESS",
+        "INFANTRY_SHIELD",
+        "SHIELD_MELEE_RATIO", "CAVALRY_DISORG", "FLYING_SUPPRESS",
         "RANGED_SHOT_COEF",
         "RANGED_SHOT_CLOSING_MULT", "RANGED_SHOT_COLLISION_MULT",
         "BATTLE_START_DISTANCE", "BATTLE_DISTANCE_STEP",
         "PHASE_SHOOTING_MAX", "PHASE_CLOSING_MAX",
-        "FRONTLESS_MORALE_COST",
+        "FRONTLESS_ROUNDS",
         "WING_SUPERIORITY", "WING_BREAK_SUPERIORITY", "WING_DAMAGE_BONUS",
         "FORMATION_BROKEN_SHARE", "FORMATION_THINNED_SHARE",
-        "MORALE_WEAK_LIMIT", "MORALE_BROKEN_LIMIT",
-        "MORALE_WEAK_DAMAGE", "MORALE_BROKEN_DAMAGE",
-        "HEROISM_CHANCE", "HEROISM_LIMIT_PER_BATTLE", "HEROISM_EDGE",
-        "HEROISM_STAND_MORALE", "HEROISM_WING_MORALE", "HEROISM_MERCENARY_MORALE",
-        "HEROISM_BREACH_MORALE",
         "PURSUIT_SHARE", "PURSUIT_DISORG_MULT",
         "PURSUIT_HP_PER_MAN", "FIELD_TIE_CHANCE",
         "WINNER_TROOP_SHARE", "LOSER_TROOP_SHARE", "WIN_LOOT_SHARE",
         "WOUND_SHARE_MIN", "WOUND_SHARE_MAX", "WOUND_HEAL_HP",
         "HERO_SHIELD_SKILL", "HERO_DISORG_SKILL", "HERO_SUPPRESS_SKILL",
         "HERO_VOLLEY_STRIKES", "HERO_MERCENARY_SURVIVE_SHARE",
-        "HERO_MORALE_FLOOR", "HERO_HEALER_LOSS_KEEP",
+        "HERO_HEALER_LOSS_KEEP",
         # Стена и пролом: числа в складе, движок их переиспользует.
         "WALL_SAP_PER_MAN", "WALL_SAP_CLOSING_SHARE", "WALL_TRAIN_MULT",
         "WALL_STONE_WITHOUT_TRAIN", "WALL_EDGE_SPAN", "WALL_EDGE_FLOOR",
-        "WALL_BREACH_DAMAGE_BONUS", "WALL_BREACH_MORALE",
+        "WALL_BREACH_DAMAGE_BONUS",
         "WALL_LADDER_HP_PER_MAN", "WALL_GATE_KINDS", "WALL_ASSAULT_PATIENCE",
-        "WALL_STUCK_MORALE_COST",
     ],
     # Грузоподъёмность родов: числа в балансе, а рода их переиспользуют.
     "units": [
@@ -76,8 +70,7 @@ OWNED_BY = {
     ],
     "archkurgan": [
         "ARCHKURGAN_X", "ARCHKURGAN_Y", "ARCHKURGAN_ATTACK_CD",
-        "ARCHKURGAN_REWARD_TOP", "ARCH_DAMAGE_COEF", "ARCH_MORALE_ATTRITION",
-        "ARCH_MORALE_EXCHANGE",
+        "ARCHKURGAN_REWARD_TOP", "ARCH_DAMAGE_COEF",
     ],
 }
 
@@ -127,10 +120,11 @@ def test_key_shapes_are_sane():
     """Числа не просто лежат, а лежат в осмысленном порядке."""
     assert 0 < balance.BATTLE_DAMAGE_COEF < 1
     assert balance.ARCH_DAMAGE_COEF > balance.BATTLE_DAMAGE_COEF, "орда должна быть жёстче поля"
-    assert balance.RETREAT_MORALE < balance.CRITICAL_MORALE < balance.START_MORALE
-    # Дух слушает размен громче, чем усталость: иначе бой опять кончают часы
-    # собственной крови, и рать, выигравшая сечу, уходит с поля первой.
-    assert balance.MORALE_EXCHANGE_COST > balance.BATTLE_MORALE_ATTRITION
+    # Перелом считают видимые числа: треть строя — это третий из десяти,
+    # а разрыв, на котором рать считает дело проигранным, — меньше половины
+    # рати, иначе уходить было бы уже нечем.
+    assert 0.5 <= balance.ROUT_LOSS_SHARE < 1
+    assert 0 < balance.ROUT_KEPT_LEAD < balance.ROUT_LOSS_SHARE
     assert 1 < balance.WALL_TRAIN_NEEDED_FROM <= 10
     assert balance.SHORT_BATTLE_ROUNDS < balance.MAX_ROUNDS
     assert 0 < balance.FIELD_TIE_CHANCE < 1

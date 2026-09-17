@@ -1037,8 +1037,10 @@ async def route_message(message):
     if head == "исследование" and len(parts) >= 2:
         await try_research(message, player, parts[1])
         return
-    # «📜 Полный отчёт N» — открывает сохранённую летопись конкретного боя.
-    if command.startswith("📜 полный отчёт"):
+    # «📜 Разбор боя N» — открывает сохранённую летопись конкретного боя.
+    # Старое «📜 Полный отчёт N» принимается тоже: кнопки в уже отправленных
+    # вестях никуда не делись, и игрок по ним ещё будет жать.
+    if command.startswith("📜 разбор боя") or command.startswith("📜 полный отчёт"):
         tokens = command.split()
         entry_id = int(tokens[-1]) if len(tokens) >= 3 and tokens[-1].isdigit() else None
         if entry_id:

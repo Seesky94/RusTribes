@@ -1,10 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Картина сечи в отчёте о бое: фазы, дистанция и дух по ходам.
+"""Картина сечи в отчёте о бое: фазы, дистанция, строй и убыль от стрел.
 
 Игрок должен видеть не только исход боя, но и как он разворачивался: два хода
-перестрелки, два сближения, свалка — с дистанцией в клиометрах и духом обеих
-ратей. Проверяем, что картина есть у обеих сторон, что числа в ней совпадают
-с ходом боя из движка и что она не появляется там, где боя не было.
+перестрелки, два сближения, свалка — с дистанцией в клиометрах и цветными
+клетками, по которым видно, сколько строя у каждой стороны ещё стоит.
+Проверяем, что картина есть у обеих сторон, что числа в ней совпадают с ходом
+боя из движка, что клетки считают ту же долю, что стоит рядом числами, и что
+она не появляется там, где боя не было.
 """
 import random
 import sys
@@ -77,86 +79,71 @@ def test_numbers_match_the_battle():
     text = "\n".join(chart)
     dist_span = "дистанция {}→{} кл.".format(shot[0]["distance"], shot[-1]["distance"])
     assert dist_span in text, (dist_span, chart)
-    assert "{}→{}".format(shot[0]["morale_a"], shot[-1]["morale_a"]) in text
-    assert "{}→{}".format(svalka[0]["morale_d"], svalka[-1]["morale_d"]) in text
+    # Строй стоит на границах фазы: с чего пришли и чем кончили.
+    assert "наш строй {}→{}".format(report["combat_a_total"], shot[-1]["attackers"]) in text, chart
+    foe_ranks = [ln for ln in chart if ln.strip().startswith("вражеский строй")]
+    assert foe_ranks[0].startswith("      вражеский строй {}".format(
+        report["combat_d_total"])), foe_ranks
+    assert "→{}".format(turns[-1]["defenders"]) in foe_ranks[-1], foe_ranks[-1]
     # Ходы фазы названы в самой строке: «ход 3» или «ходы 1–2».
     lo, hi = shot[0]["turn"], shot[-1]["turn"]
     span_txt = "ход {}".format(lo) if lo == hi else "ходы {}–{}".format(lo, hi)
     assert span_txt in text, (span_txt, chart)
-    print("3. Дистанция, дух и число ходов совпадают с боем: OK")
+    print("3. Дистанция, строй и число ходов совпадают с боем: OK")
 
 
-def test_morale_is_labelled():
-    """Дух подписан в строке своей стороны: число, клетки и ступень словом.
+def test_squares_show_what_is_left():
+    """У строя видны цветные клетки, и они считают ту же долю, что числа рядом.
 
-    Раньше дух шёл отдельной строкой «дух: мы … · враг …» с полосой «▓▓░░»,
-    по которой видно было только число, стоящее рядом. Теперь он в строке
-    самого строя («наш строй … · дух 74→70 🟩🟩🟩🟩⬜ держится»): убыток, доля
-    чужих стрел и дух одной стороны читаются вместе. Как устроен дух, в отчёте
-    не рассказывают — для этого есть справка «Инфо».
+    Раньше место в строке занимал дух рати — величина, которой в бою не видно;
+    теперь там клетки самого строя: от чего он пришёл и сколько его ещё стоит
+    от начала боя. Цвет идёт по той же доле, что видна числами, поэтому картинка
+    не спорит с текстом.
     """
     atk = {"melee": 400, "cavalry": 150, "ranged": 200, "flying": 60}
     deff = {"melee": 380, "cavalry": 120, "ranged": 140, "caster": 20}
     report = _fight(atk, deff)
     chart = _chart(report, True)
-    assert chart[0] == "📊 Сеча по фазам:", chart[0]
-    assert "воля рати" not in "\n".join(chart), chart
-    soul = [line for line in chart if " · дух " in line]
-    assert soul, chart
-    for line in soul:
-        low = line.strip()
-        assert low.startswith(("наш строй", "вражеский строй")), line
-        # Клетки подкрашены по ступени, и ступень названа словом. У пустого
-        # метра (рать бежит, дух в нуле) заливки нет вовсе — это и есть его вид.
-        filled = line.count("⬜") != 5
-        assert not filled or any(step[1] in line for step in b._MORALE_STEPS), line
-        assert any(step[2] in line for step in b._MORALE_STEPS), line
-    # На каждой фазе — по строке на сторону, и дух есть у обеих.
+    assert "дух" not in "\n".join(chart), chart
+    ranks = [line for line in chart if " · в строю " in line]
+    assert ranks, chart
+    for line in ranks:
+        assert line.strip().startswith(("наш строй", "вражеский строй")), line
+        cells = line.rsplit("в строю ", 1)[1]
+        assert len(cells) == 5, line
+        assert all(cell in "🟩🟨🟧🟥⬜" for cell in cells), line
+    # На каждой фазе — по строке на сторону, и клетки есть у обеих.
     heads = len(_phase_heads(chart))
     for side in ("наш строй", "вражеский строй"):
-        assert sum(1 for ln in soul if ln.strip().startswith(side)) == heads, chart
-    print("7. Дух подписан (клетки, слово и число в строке своего строя): OK")
+        assert sum(1 for ln in ranks if ln.strip().startswith(side)) == heads, chart
+    # Цвет клеток — по той же доле, что посчитал бы движок.
+    sample = dict(report["turns"][-1])
+    share = sample["attackers"] / report["combat_a_total"]
+    assert b._squares(share) == b._squares(share)
+    assert "в строю {}".format(b._squares(share)) in "\n".join(ranks), (share, ranks)
+    print("5. Строй показан цветными клетками по своей же доле: OK")
 
 
 def test_no_chart_without_battle():
-    """Город без защитников и бой в один ход картины не получают."""
+    """Без сечи картины нет, а бой в один ход — уже картина.
+
+    Раньше картину отдавали только бою в два хода и больше, а работа стрел
+    в коротком бою шла отдельным блоком («🏹 Наши лучники выбили…»). Блока
+    больше нет: вклад стрел живёт в строке того строя, который они проредили,
+    а значит и один ход должен эту строку показать.
+    """
     atk = {"melee": 200, "ranged": 60}
     report = _fight(atk, {}, seed=3, chastokol=0, detinets=0)
     assert not _chart(report, True), _chart(report, True)
-    one_turn = {"turns": [{"round": 1, "turn": 1, "phase": "стрельба", "distance": 85,
-                           "morale_a": 70, "morale_d": 60}]}
-    assert b._phase_picture(one_turn, True) == []
     assert b._phase_picture({"turns": []}, True) == []
-    print("4. Без боя картины нет (один ход или пустые ходы): OK")
-
-
-def test_morale_meter():
-    """Метр духа: пять клеток, цвет по ступени, слово — по порогам механики.
-
-    Слова одной мерки, в летописном ладу: твёрд → крепок → зыбок → изнемог →
-    сломлен. Проверяем и сам лад: ни одна ступень не выпадает из ряда, иначе
-    в отчёте будет и «гнётся», и «держится» рядом. Слабые ступени называют
-    и цену: «зыбок» — это −10% удара, «изнемог» и «сломлен» — −20%, а на этих
-    числах рать ещё и бежит (RETREAT_MORALE), о чём слово говорит прямо.
-    """
-    assert b._morale_meter(100) == "🟩🟩🟩🟩🟩 твёрд"
-    assert b._morale_meter(85) == "🟩🟩🟩🟩⬜ твёрд"
-    assert b._morale_meter(74) == "🟩🟩🟩🟩⬜ крепок"
-    # «Зыбок» бьёт ещё в полную силу — цены у этой ступени нет (см. ниже).
-    assert b._morale_meter(48) == "🟨🟨⬜⬜⬜ зыбок"
-    assert b._morale_meter(30) == "🟧🟧⬜⬜⬜ изнемог, удар −10%"
-    assert b._morale_meter(19) == "🟥⬜⬜⬜⬜ надломлен, удар −20%"
-    assert b._morale_meter(18) == "🟥⬜⬜⬜⬜ сломлен, удар −20%, бежит"
-    assert b._morale_meter(0) == "⬜⬜⬜⬜⬜ сломлен, удар −20%, бежит"
-    assert b._morale_meter(-5) == "⬜⬜⬜⬜⬜ сломлен, удар −20%, бежит"
-    assert b._morale_meter(999) == "🟩🟩🟩🟩🟩 твёрд"
-    words = [step[2] for step in b._MORALE_STEPS]
-    assert words == ["твёрд", "крепок", "зыбок", "изнемог", "надломлен",
-                     "сломлен"], words
-    # Все слова — о духе (мужской род): ряд не должен разъезжаться по родам.
-    for word in words:
-        assert not word.endswith(("а", "лась", "ась")), word
-    print("6. Метр духа: клетки, цвет и летописная ступень словом: OK")
+    one_turn = {"turns": [{"round": 1, "turn": 1, "phase": "стрельба", "distance": 85,
+                           "attackers": 280, "defenders": 180}],
+                "combat_a_total": 300, "combat_d_total": 200}
+    chart = b._phase_picture(one_turn, True)
+    assert chart and chart[0] == "📊 Сеча по фазам:", chart
+    assert any("Стрельба" in ln for ln in chart), chart
+    assert any("в строю" in ln for ln in chart), chart
+    print("4. Без боя картины нет; бой в один ход картину получает: OK")
 
 
 if __name__ == "__main__":
@@ -164,6 +151,5 @@ if __name__ == "__main__":
     test_three_phases_in_order()
     test_numbers_match_the_battle()
     test_no_chart_without_battle()
-    test_morale_is_labelled()
-    test_morale_meter()
+    test_squares_show_what_is_left()
     print("\nКартина сечи в отчёте — проверки пройдены.")

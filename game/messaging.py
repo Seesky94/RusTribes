@@ -101,21 +101,25 @@ def _short_report(text: str, max_lines: int = 12) -> str:
     return "\n".join(picked)
 
 
-def kb_full_report(entry_id: int = 0):
+def kb_battle_detail(entry_id: int = 0):
+    """Кнопка «Разбор боя»: открывает полный отчёт за этой записью «Вестей»."""
     kb = Keyboard().row()
-    kb.add(Text("📜 Полный отчёт {}".format(entry_id) if entry_id else "📜 Полный отчёт"))
+    kb.add(Text("📜 Разбор боя {}".format(entry_id) if entry_id else "📜 Разбор боя"))
     return kb.get_json()
 
 
-async def notify_battle(vk_id, text, entry_id=0):
-    """Уведомление о бое: исход, потери, уцелевшие и добыча + «Полный отчёт».
+async def notify_battle(vk_id, text, entry_id=0, card=None):
+    """Уведомление о бое: карточка боя плюс кнопка «Разбор боя».
 
-    Кнопка показывается, только если полный отчёт содержит больше, чем
-    короткое уведомление (расстановка, картина сечи, летопись ходов).
+    Карточка приходит готовой от того, кто решал бой: у него на руках отчёт,
+    а у карточки свой язык — исход, причина, силы, стена, строй, потери, добыча.
+    Полный отчёт (расстановка, фазы боя со строем и убылью, события) не
+    теряется: он лежит в «Вестях» за кнопкой. Без карточки отправляем прежний
+    дайджест — так короткие вести остальных боёв ничего не теряют.
     """
-    short = _short_report(text)
-    kb = kb_full_report(entry_id) if short != text else None
-    await notify(vk_id, short, kind="battle", keyboard=kb)
+    body = card or _short_report(text)
+    kb = kb_battle_detail(entry_id) if entry_id else None
+    await notify(vk_id, body, kind="battle", keyboard=kb)
 
 
 async def notify_clan_members(clan_id, text):

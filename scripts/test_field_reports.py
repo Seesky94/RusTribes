@@ -19,7 +19,7 @@
      о том же поле со своей стороны (раньше ему доставался чужой отчёт, где
      «Городище взято приступом»);
   6. живьём — встречный бой: обе стороны получают полный отчёт в летопись
-     и кнопку «📜 Полный отчёт» к короткому извещению.
+     и кнопку «📜 Разбор боя» к короткому извещению.
 """
 import asyncio
 import json
@@ -272,8 +272,8 @@ async def test_live_meet_reports():
         my = [(t, kb_labels(kb)) for v, t, kb in sent if v == vk]
         assert my, (vk, sent)
         labels = [lab for _, labs in my for lab in labs]
-        assert any("Полный отчёт" in lab for lab in labels), my
-        assert any(lab.endswith(str(meet["id"])) for lab in labels if "Полный отчёт" in lab), my
+        assert any("Разбор боя" in lab for lab in labels), my
+        assert any(lab.endswith(str(meet["id"])) for lab in labels if "Разбор боя" in lab), my
         assert "Встречный бой" in my[-1][0], my
     print("6. встречный бой: полный отчёт и кнопка у обеих сторон: OK")
 
@@ -323,7 +323,7 @@ async def test_live_intercept_reports():
         assert not SIEGE_WORDS.search(text), (vk, SIEGE_WORDS.search(text).group(0))
         my = [(t, labs) for v, t, labs in sent if v == vk]
         assert my, (vk, sent)
-        assert any("Полный отчёт" in lab for _, labs in my for lab in labs), my
+        assert any("Разбор боя" in lab for _, labs in my for lab in labs), my
     # Жертва узнаёт о бое: раньше набег не удавался — и ей не писали вовсе.
     victim_notes = [t for v, t, _ in sent if v == TRADER]
     assert any("Набег отбит" in t or "разбита" in t for t in victim_notes), victim_notes

@@ -51,7 +51,7 @@ from screens.construction import (
     send_building_detail, building_parameter_text, send_buildings_list, try_build,
 )
 from screens.army import (
-    unit_stats_line, counter_matchup, send_army_menu,
+    unit_stats_line, send_army_menu,
     send_hire_menu, send_garrisons_menu, send_unit_card, training_queue_limit,
     try_hire, try_dismiss,
 )
@@ -94,7 +94,7 @@ from game.kurgans import recommend_expedition_army
 from game.raids import raid_candidates as _raid_candidates
 from game.messaging import (
     notify, notify_battle, notify_clan_members, _notification_last_sent, _short_report,
-    kb_full_report,
+    kb_battle_detail,
 )
 from screens.expeditions import (
     try_scout, build_scout_report, try_patrol, select_army, try_expedition,

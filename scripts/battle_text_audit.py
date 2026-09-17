@@ -18,7 +18,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from game.battle import format_for_attacker, format_for_defender, resolve_pvp
+import config
+
+from game.battle import battle_card, format_for_attacker, format_for_defender, resolve_pvp
 
 OUT = Path(__file__).resolve().parent.parent / "logs" / "battle_text_audit.txt"
 
@@ -52,6 +54,10 @@ SCENARIOS = [
     ("без обоза и лекарей", MELEE, {}, dict(FIELD, **SUPPORT), {"field": True}),
     ("ратный сбор", MELEE, SUPPORT, dict(FIELD, **SUPPORT), {"march_kind": "rally"}),
     ("тысячи в поле", HUGE, SUPPORT, dict(HUGE, **SUPPORT), {"field": True}),
+    ("лагерь ватаги", MELEE, SUPPORT, dict(SMALL, **SUPPORT),
+     {"field": True, "march_kind": "camp"}),
+    ("лагерь ватаги, отбились", SMALL, {}, dict(MELEE, **SUPPORT),
+     {"field": True, "march_kind": "camp"}),
 ]
 
 LINT_PATTERNS = [
@@ -66,12 +72,43 @@ LINT_PATTERNS = [
 ]
 
 
+def _loot_pending(report: dict, kw: dict) -> bool:
+    """Добыча едет с обозом — или сдаётся сразу.
+
+    Обоз везёт трофеи у походов и сборов (и до склада они доедут по возвращении
+    рати). А у лагеря ватаги и у взятого города добыча попадает в казну тут же:
+    обозу везти некуда — рать остаётся в поле.
+    """
+    if not report.get("loot"):
+        return False
+    if kw.get("march_kind") == "camp":
+        return False
+    return not (kw.get("march_kind") == "siege" and report.get("won"))
+
+
 def _battle(atk, sup, deff, kw, seed):
     random.seed(seed)
-    return resolve_pvp(atk, sup, deff, kw.get("chastokol_level", 0),
-                       def_resources=dict(RES),
-                       scale_winner_losses=True,
-                       **{k: v for k, v in kw.items() if k != "chastokol_level"})
+    kw = dict(kw)
+    # Полевой бой зовётся в игре своим именем («встречный бой», «вылазка»): без
+    # него отчёт читает полевую сечь городским голосом и врёт про ворота.
+    if kw.get("field"):
+        kw.setdefault("march_kind", "meet")
+        # И место боя: в игре его берут из клетки похода, а карточка без него
+        # теряет координаты в первой же строке.
+        kw.setdefault("place", (12, 30))
+    report = resolve_pvp(atk, sup, deff, kw.get("chastokol_level", 0),
+                         # Добычу грабят у города: в поле её берут не казной, а
+                         # обозом разбитой рати (встречный бой считает её отдельно).
+                         def_resources=None if kw.get("field") else dict(RES),
+                         scale_winner_losses=True,
+                         **{k: v for k, v in kw.items() if k != "chastokol_level"})
+    # Полон считает сам поход (game/resolve.py), а не движок сечи: в отчёте
+    # без этого числа строка о полоне ни разу не читается — и её двойной
+    # пробел («уведено:  96») было некому поймать.
+    if kw.get("march_kind") == "slaves" and report.get("won"):
+        report["slaves"] = 96
+        report["slave_gold"] = 96 * config.SLAVE_GOLD_PER
+    return report
 
 
 def _lint(text: str) -> list[str]:
@@ -100,17 +137,28 @@ def main() -> None:
             total += 1
             seed = 1000 + rep * 17 + len(name)
             report = _battle(atk, sup, deff, kw, seed)
-            for side, text in (("АТАКУЮЩИЙ", format_for_attacker(report, "Коноха", "Илья",
-                                                                loot_pending=bool(report.get("loot")))),
-                               ("ЗАЩИТНИК", format_for_defender(report, "Коноха"))):
-                head = "=== [{}] {} · прогон {} · {} ===".format(
-                    name, side, rep + 1, "победа атакующего" if report["won"] else "отбились")
+            for kind, side, text in (                    ("ОТЧЁТ", "АТАКУЮЩИЙ", format_for_attacker(
+                        report, "Коноха", "Илья", loot_pending=_loot_pending(report, kw))),
+                    ("ОТЧЁТ", "ЗАЩИТНИК", format_for_defender(report, "Коноха")),
+                    # Карточка — то, что игрок читает первым: её вычитываем
+                    # теми же глазами, а заодно следим, чтобы она не разрослась.
+                    ("КАРТОЧКА", "АТАКУЮЩИЙ", battle_card(
+                        report, True, "Коноха", "Илья", loot_pending=_loot_pending(report, kw))),
+                    ("КАРТОЧКА", "ЗАЩИТНИК", battle_card(
+                        report, False, "Коноха", loot_pending=_loot_pending(report, kw)))):
+                head = "=== [{}] {} {} · прогон {} · {} ===".format(
+                    name, kind, side, rep + 1,
+                    "победа атакующего" if report["won"] else "отбились")
                 buf += [head, text, ""]
                 for p in _lint(text):
-                    problems.append("[{} · {}] {}".format(name, side, p))
+                    problems.append("[{} · {} · {}] {}".format(name, kind, side, p))
+                if kind == "КАРТОЧКА" and len(text.splitlines()) > 12:
+                    problems.append("[{} · КАРТОЧКА · {}] карточка длиннее 12 строк ({})".format(
+                        name, side, len(text.splitlines())))
     OUT.parent.mkdir(exist_ok=True)
     io.open(OUT, "w", encoding="utf-8").write("\n".join(buf))
-    print("отчётов: {} · строк: {} · файл: {}".format(total * 2, len(buf), OUT))
+    print("боёв: {} · текстов: {} · строк: {} · файл: {}".format(
+        total, total * 4, len(buf), OUT))
     print("подозрительных мест: {}".format(len(problems)))
     for p in problems:
         print("  " + p)

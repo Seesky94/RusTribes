@@ -10,11 +10,15 @@ report = resolve_pvp({"melee": 20}, {}, {"ranged": 10}, 0)
 assert report["formation_a"] and report["formation_d"]
 assert report["turns"]
 
-# В каждом ходе — сила сторон и бонусы против родов (новая колонка отчёта).
+# В каждом ходе — сила сторон и состояние их флангов. Проценты перевесов рода
+# над родом из хода убраны вместе с самой таблицей: их больше не показывают ни
+# в отчёте, ни в карточке боя.
 for row in report["turns"]:
     assert "power_a" in row and "power_d" in row, row
-    assert "bonus_a" in row and "bonus_d" in row, row
+    assert "flank_a" in row and "flank_d" in row, row
     assert row["power_a"] > 0 and row["power_d"] > 0, row
+    for gone in ("bonus_a", "bonus_d", "counter_a", "counter_d"):
+        assert gone not in row, (gone, sorted(row))
 
 # Ход 1 стартует в шкале заголовка: power_a ≈ power_a отчёта.
 # Залп стрелков до сближения снимает часть войска уже на 1-м ходу,
@@ -23,14 +27,13 @@ first = report["turns"][0]
 assert abs(first["power_a"] - report["power_a"]) <= max(1, report["power_a"] * 0.2), (
     first["power_a"], report["power_a"])
 
-# Система преимуществ: стрелки эффективны против пехоты (+20% при равных силах).
+# Стрелки против равной пехоты — просто бой, в котором смотреть больше нечего:
+# таблица «род против рода» снята с движка целиком, и в ходах не осталось ни
+# прибавок рода к роду, ни счётчиков, из которых они считались.
 r = resolve_pvp({"ranged": 60}, {}, {"melee": 60}, 0)
-assert r["turns"][0]["bonus_a"] >= 20, r["turns"][0]
-assert r["turns"][0]["bonus_d"] == 0, r["turns"][0]
 
-# Таблицы «род против рода» в отчёте больше нет: перевес родов и так учтён в
-# силах (bonus_a/bonus_d), а печатать игроку общеизвестные правила незачем.
-# Бонус остаётся в движке — проверяем его, а не текст.
+# В отчёте этих правил тоже нет: игроку не пересказывают общеизвестное, а бой
+# идёт без прибавок рода к роду — ни в силах, ни в уроне.
 atk_text = format_for_attacker(r, "Град", "Враг")
 def_text = format_for_defender(r, "Град")
 for txt in (atk_text, def_text):
@@ -68,12 +71,16 @@ assert buffed["power_a"] > base["power_a"], (base["power_a"], buffed["power_a"])
 assert buffed.get("caster_bonus") == 10
 assert "Жрецы" in format_for_attacker(buffed, "Град", "Враг")  # поддержка видна в расстановке
 
-# Наёмники и жрецы больше ни против кого не эффективны (и в таблице, и в бою).
-from game.battle import counter_details
-for code in ("mercenary", "caster"):
-    assert not counter_details({code: 20}, {"melee": 50, "cavalry": 30, "ranged": 20, "flying": 10}), code
-# Наёмники (боевой род) в бою против летунов не получают бонуса против рода.
-assert resolve_pvp({"mercenary": 20}, {}, {"flying": 20}, 0)["turns"][0]["bonus_a"] == 0
+# Таблицы перевесов рода над родом в игре больше нет: ни в движке, ни в ходах,
+# ни в строке отчёта. Проверяем это по самому бою — у хода нет ни счётчиков,
+# ни процентов бонуса, а строка «Род против рода» не появляется вообще.
+import game.balance as _balance
+assert not hasattr(_balance, "COUNTERS")
+_row = resolve_pvp({"melee": 40, "mercenary": 20}, {}, {"cavalry": 40, "ranged": 20}, 0)["turns"][0]
+for gone in ("counter_a", "counter_d", "bonus_a", "bonus_d"):
+    assert gone not in _row, (gone, sorted(_row))
+assert "Род против рода" not in format_for_attacker(
+    resolve_pvp({"melee": 40}, {}, {"cavalry": 40}, 0), "Град", "Враг")
 
 # Наёмники — стеклянная пушка: 1 здоровья, бьют первыми (урон виден в 1-м ходе).
 from game.units import UNIT_BY_CODE

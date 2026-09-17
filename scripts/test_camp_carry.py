@@ -27,14 +27,16 @@ def test_camp_loot_capped_by_carry():
     """Казна больше грузоподъёмности отряда: уносится лишь сколько увезут."""
     guards = camp_army(300)
     loot_pool = camp_loot(300)
-    carry = carry_capacity({"melee": 40})
+    # Отряд с перевесом, но обоза нет — несут только сами бойцы. Сорока мечей
+    # хватало, покуда в игре была таблица перевесов рода над родом (+20%
+    # пехоте против конницы лагеря); её убрали, и теперь нужен настоящий
+    # перевес: тридцать пять мечей и полтора десятка птиц берут лагерь уверенно,
+    # а их грузоподъёмность всё ещё меньше казны — то, ради чего эта проверка.
+    army = {"melee": 35, "flying": 15}
+    carry = carry_capacity(army)
     assert carry < sum(loot_pool.values()), (carry, loot_pool)
-    # Атакующая рать сильнее охраны, но обоза нет — несут только сами бойцы.
-    # Сорок мечей — это перевес и по мощи (бой меряет мощь, а не головы): на
-    # двадцати восьми рать слабее охраны и честно проигрывает, а проверка здесь
-    # не про бой, а про то, сколько добычи уедет.
     report = resolve_pvp(
-        {"melee": 40}, {"healer": 0, "caster": 0, "carrier": 0}, guards, 0,
+        dict(army), {"healer": 0, "caster": 0, "carrier": 0}, guards, 0,
         def_resources=dict(loot_pool), loot_share=1.0,
     )
     assert report["won"], report["power_a"]
@@ -47,12 +49,13 @@ def test_camp_loot_with_carriers_bigger():
     """Обозники увеличивают увозимую казну: тот же отряд, но с обозом."""
     guards = camp_army(300)
     loot_pool = camp_loot(300)
+    army = {"melee": 35, "flying": 15}
     plain = resolve_pvp(
-        {"melee": 40}, {"carrier": 0}, guards, 0,
+        dict(army), {"carrier": 0}, guards, 0,
         def_resources=dict(loot_pool), loot_share=1.0,
     )
     with_carry = resolve_pvp(
-        {"melee": 40}, {"carrier": 2}, guards, 0,
+        dict(army), {"carrier": 2}, guards, 0,
         def_resources=dict(loot_pool), loot_share=1.0,
     )
     assert plain["won"] and with_carry["won"]

@@ -4,8 +4,9 @@
 Раньше работа лучников шла отдельной строкой («наши лучники выбили 170 врагов»)
 и читалась новостью о себе: непонятно было, чей это убыток и входит ли он
 в «потери» ниже. Теперь она стоит в строке того самого строя, который проредила:
-«наш строй 2120→1898, из них 191 — от вражеских стрел». Проверяем, что числа
-в отчёте — из настоящего боя, а не выдумка.
+«наш строй 2120→1898, из них 191 — от вражеских стрел» — и только там: ни
+в карточке, ни в разборе отдельного блока про лучников нет. Проверяем, что
+числа в отчёте — из настоящего боя, а не выдумка.
 """
 
 import random
@@ -125,20 +126,28 @@ def test_phases_follow_battle_order():
     print("test_phases_follow_battle_order: OK")
 
 
-def test_totals_when_no_chart():
-    """Бой в один ход картины не имеет — работа лучников остаётся итогом."""
+def test_short_fight_keeps_the_arrows():
+    """Бой в один ход: вклад стрел остался в картине, отдельного блока нет.
+
+    Раньше такой бой вместо картины получал блок «🏹 Наши лучники выбили…»;
+    теперь блока нет вовсе, а картину отдаём и одному ходу — иначе числа стрел
+    в короткой сече пропали бы.
+    """
     random.seed(31)
     report = b.resolve_pvp({"melee": 60, "ranged": 40}, {},
                            {"melee": 400, "ranged": 30}, 0)
-    assert len(report["turns"]) < 2 or b._phase_picture(report, True), report["turns"]
-    totals = b._archer_totals(report, True)
-    if report["ranged_a"]:
-        assert any("лучники" in ln.lower() for ln in totals), totals
-        assert str(sum(report["ranged_a"].values())) in totals[0], (totals, report["ranged_a"])
-        # Фазы названы словами, а не одним словом «дистанция».
-        assert "на дистанции" in totals[0] or "на сближении" in totals[0] \
-            or "в свалке" in totals[0], totals
-    print("test_totals_when_no_chart: OK")
+    assert not hasattr(b, "_archer_totals"), "отдельный блок стрел снят"
+    assert not hasattr(b, "_archers_card_line"), "отдельной строки в карточке нет"
+    for attacker in (True, False):
+        text = (b.format_for_attacker(report, "Град", "Враг") if attacker
+                else b.format_for_defender(report, "Град"))
+        assert "📊 Сеча по фазам:" in text, text
+        lines = _arrow_lines(text)
+        own = sum((report["ranged_a"] if attacker else report["ranged_d"]).values())
+        foe = sum((report["ranged_d"] if attacker else report["ranged_a"]).values())
+        assert _own_kills(lines) == own, (own, lines)
+        assert _foe_kills(lines) == foe, (foe, lines)
+    print("test_short_fight_keeps_the_arrows: OK")
 
 
 if __name__ == "__main__":
@@ -146,5 +155,5 @@ if __name__ == "__main__":
     test_no_archers_no_line()
     test_one_sided_archers()
     test_phases_follow_battle_order()
-    test_totals_when_no_chart()
+    test_short_fight_keeps_the_arrows()
     print("ВСЁ ЗЕЛЁНОЕ")
