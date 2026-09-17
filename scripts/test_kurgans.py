@@ -106,6 +106,31 @@ async def main():
     assert gold_after == gold_before + 20, (gold_before, gold_after)
     print("9. десятина с добычи кургана видна в отчёте и уходит в казну: OK")
 
+    # 10. В личку идёт короткая весть (исход, добыча и потери), а полная
+    # (описание находки, вышедшие лекарями) ложится в «Вести» — как у боёв.
+    rich = dict(rep, artefact="obereg_rod", losses={"melee": 2}, saved={"melee": 1})
+    short = format_report(rich, brief=True)
+    long_ = format_report(rich)
+    assert "🧿 Найдена находка: «Оберег рода»" in short, short
+    assert "+2% ко всей добыче" not in short, short           # описание — в летописи
+    assert "💚" not in short and "💚" in long_, (short, long_)
+    assert "⚔ Потери:" in short and "пехота −2" in short, short
+    assert len(short.splitlines()) < len(long_.splitlines()), (short, long_)
+
+    # Живой прогон: тик отправляет короткую весть, а полную кладёт в летопись.
+    import main as m
+    await db.start_expedition(vk, 1, int(time.time()) - 1,
+                              {"melee": 30, "carrier": 20, "healer": 8}, 51, 52)
+    await m._bg_tick_player(vk)
+    note = next(n for n in await db.get_notifications(vk)
+                if n["text"].startswith("⛏"))
+    entry = next(h for h in await db.get_history(vk) if h["kind"] == "expedition")
+    assert entry.get("full_text"), entry
+    assert "💚" not in note["text"], note["text"]
+    assert note["text"].splitlines()[0] == entry["full_text"].splitlines()[0], (note, entry)
+    assert len(note["text"].splitlines()) <= len(entry["full_text"].splitlines()), (note, entry)
+    print("10. в личку — короткая весть, в «Вестях» — полная: OK")
+
     await reset(vk)
     print("\nТЕСТЫ КУРГАНОВ ПРОЙДЕНЫ")
 

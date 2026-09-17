@@ -112,36 +112,59 @@ def resolve_expedition(tier: KurganTier, army: dict, kleti_level: int,
     return report
 
 
-def format_report(report: dict, ru_names: dict | None = None) -> str:
+def format_report(report: dict, ru_names: dict | None = None, brief: bool = False) -> str:
+    """Весть об экспедиции — тем же языком, что карточка боя.
+
+    Перечни (добыча, потери, вышедшие лекарями) идут столбиком, рода зовутся
+    как в игре («пехота», «ловчие птицы»), а минус — один и без пробела:
+    «пехота −1», а не «Пехота - 1» в строку через запятую. В строку все это
+    уезжало вправо и на телефоне переносилось не там, где надо.
+
+    brief=True — короткая весть для уведомления: исход, добыча и потери.
+    Описание находки и вышедших лекарями оставляем полному отчёту — он ложится
+    в «Вести», и оттуда его читают целиком; в уведомлении они не решают ничего
+    (что даёт находка, видно на экране «Бонусы»).
+    """
+    from game.textfmt import bullets, headed
     from game.units import RU_FALLBACK
 
     names = ru_names or RU_FALLBACK
     names_res = {"wood": "дерево", "grain": "еда", "stone": "камень",
                  "iron": "железо", "gold": "золото", "silver": "серебро"}
-    # Зачин варьируется по результату: богатый поход, поход с потерями и пустой — каждая история своя.
-    opener = f"⛏ Отряд вернулся с «{report['title']}» — добыча сдана на склад:"
-    if report["losses"] and not (report["silver"] or report["resources"]):
-        opener = f"⛏ Вернулись с «{report['title']}» не с пустыми руками — с голыми щитами:"
-    lines = [opener]
+    losses = report["losses"] or {}
+    haul = [f"{names_res.get(r, r)} +{v}" for r, v in report["resources"].items()]
     if report["silver"]:
-        lines.append(f"  💠 Серебро: {report['silver']}")
-    if report["resources"]:
-        loot = ", ".join(f"{names_res[r]} +{v}" for r, v in report["resources"].items())
-        lines.append(f"  📦 {loot}")
+        haul.append(f"серебро +{report['silver']}")
+    # Зачин — заголовок вести: добыча сдана, вернулись ни с чем или ушли
+    # с голыми щитами (когда добыча была, а унести её не смогли).
+    title = report["title"]
+    if haul:
+        lines = [f"⛏ Отряд вернулся с «{title}» — добыча сдана на склад:"]
+        lines += bullets(haul).splitlines()
+    elif losses:
+        lines = [f"⛏ Вернулись с «{title}» не с пустыми руками — с голыми щитами:"]
+    else:
+        lines = [f"⛏ Отряд вернулся с «{title}» ни с чем:"]
     if report.get("tithe"):
-        t = ", ".join(f"{names_res.get(r, r)} ×{v}" for r, v in report["tithe"].items())
-        lines.append(f"  💰 Десятина в казну братчины: {t}")
+        lines += headed("💰 Десятина в казну братчины:",
+                        [f"{names_res.get(r, r)} ×{v}" for r, v in report["tithe"].items()]
+                        ).splitlines()
     if report.get("artefact"):
         a = ARTEFACT_BY_CODE[report["artefact"]]
-        lines.append(f"  🧿 Найден «{a.title}»! ({a.desc}, навсегда)")
-    if report["losses"]:
-        lost = ", ".join(f"{names.get(code, code)} -{v}" for code, v in report["losses"].items())
-        lines.append(f"  ⚰ Полегло в стычке с диким племенем: {lost}")
-    if report.get("saved"):
-        saved = ", ".join(f"{names.get(code, code)} +{v}" for code, v in report["saved"].items())
-        lines.append(f"  💚 Лекари выходили раненых: {saved}")
-    if not report["silver"] and not report["resources"]:
-        lines.append("  В холме ни зёрнышка — видно, кто-то уж навестил его раньше...")
+        lines.append(f"🧿 Найдена находка: «{a.title}»" if brief
+                     else f"🧿 Найдена находка: «{a.title}» — {a.desc}")
+    if losses:
+        lines += headed("⚔ Потери:",
+                        [f"{names.get(c, c)} −{n}" for c, n in losses.items()]).splitlines()
+    if report.get("saved") and not brief:
+        lines += headed("💚 Лекари вернули в строй:",
+                        [f"{names.get(c, c)} +{n}" for c, n in report["saved"].items()]
+                        ).splitlines()
+    if not haul and not losses:
+        # Добыча в холме есть всегда — её не принесли, только если нести было
+        # некому: у отряда одни наёмники, а они несут ноль.
+        lines.append("  🧺 Клад в холме был, да нести его некому —"
+                     " ни обоза, ни пеших в отряде.")
     return "\n".join(lines)
 
 

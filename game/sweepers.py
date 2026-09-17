@@ -175,7 +175,11 @@ async def _bg_tick_player(vk_id: int) -> None:
             await db.add_notification(vk_id, "⚔ К тебе пришёл витязь: «{}»! Смотри раздел «витязи».".format(title))
     if ev.get("expedition"):
         _exp = ev["expedition"]
-        await notify(vk_id, __import__("game.kurgans", fromlist=["format_report"]).format_report(_exp), kind="expedition")
+        # В уведомление идёт короткая весть (исход, добыча и потери), а полная
+        # (с описанием находки и вышедшими лекарями) ложится в «Вести» — тем же
+        # порядком, что у боёв: карточка в личку, разбор за кнопкой.
+        from game.kurgans import format_report as kurgan_report
+        await notify(vk_id, kurgan_report(_exp, brief=True), kind="expedition")
         _res = []
         if _exp.get("resources"):
             _res.append("добыча: " + ", ".join("{} +{}".format(
@@ -186,12 +190,12 @@ async def _bg_tick_player(vk_id: int) -> None:
         if _exp.get("artefact"):
             _res.append("артефакт")
         if _exp.get("losses"):
-            _res.append("потери: " + ", ".join("{} -{}".format(
-                UNIT_BY_CODE[c].title if UNIT_BY_CODE.get(c) else c, n)
-                for c, n in _exp["losses"].items()))
+            _res.append("потери: " + ", ".join("{} −{}".format(
+                ru_name(c), n) for c, n in _exp["losses"].items()))
         await db.add_history(vk_id, "expedition", "⛏",
                              "Экспедиция «{}»".format(_exp.get("title", "курган")),
-                             "; ".join(_res) if _res else "курган пуст")
+                             "; ".join(_res) if _res else "курган пуст",
+                             full=kurgan_report(_exp))
 
 
 async def expedition_sweeper():
@@ -973,14 +977,14 @@ async def _raid_tick():
         if _raid_won:
             await db.add_win(vk_id)
         fresh = await db.apply_raid_result(vk_id, report)
-        await notify(vk_id, raid_mod.format_raid(report, player["city_name"]))
+        # Короткая весть в личку, полная — в «Вести»: как у боёв.
+        await notify(vk_id, raid_mod.format_raid(report, player["city_name"], brief=True))
         _v = "отбит" if report["won"] else "разграблен"
         _res = "ватага {} против обороны {}".format(ceil(report["raid_power"]), ceil(report["defense"]))
         _losts = report.get("losses") or {}
         if _losts:
             _res += "; потери: " + ", ".join(
-                "{} -{}".format(UNIT_BY_CODE[c].title if UNIT_BY_CODE.get(c) else c, n)
-                for c, n in _losts.items())
+                "{} −{}".format(ru_name(c), n) for c, n in _losts.items())
         await db.add_history(vk_id, "raid", "🔥",
                              "Набег ватаги на «{}» — {}".format(player["city_name"], _v),
                              _res, full=raid_mod.format_raid(report, player["city_name"]))

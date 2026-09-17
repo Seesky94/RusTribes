@@ -251,6 +251,21 @@ async def show_archkurgan_card(message, player):
     await db.set_menu(player["vk_id"], "archkurgan{}".format(":map={}:{}".format(*vp) if vp else ""))
 
 
+def _bullets(head: str, data: dict, sign: str) -> list:
+    """Заголовок и под ним по пункту на строку — как в карточке боя.
+
+    Рода зовутся как в игре (`ru_name`: «пехота», «ловчие птицы»), а ресурсы —
+    тем же словом, что в отчётах о боях (`battle.RES_NAMES`).
+    """
+    from game.battle import RES_NAMES
+    from game.textfmt import headed
+    from game.units import ru_name
+
+    items = ["{} {}{}".format(RES_NAMES.get(c) or ru_name(c), sign, n)
+             for c, n in data.items() if n]
+    return headed(head, items).splitlines()
+
+
 async def try_archkurgan_attack(message, player):
     """Штурм Архикургана всей свободной ратью (мгновенный бой)."""
     from dataclasses import asdict
@@ -364,28 +379,24 @@ async def try_archkurgan_attack(message, player):
         lines.append("🔥 Победа! Орда отступила, понеся тяжёлые потери.")
     else:
         lines.append("💔 Поражение: рать дрогнула и отступила с потерями.")
-    # Орда бьётся толпой: её мощь в бою меньше заявленной (см. HORDE_DISCIPLINE).
-    lines.append("  Наши: {} · Орда (толпой): {}".format(
+    # Строки — как в карточке боя: силы одной строкой, а потери, вышедшие
+    # лекарями и добыча — столбиком по пункту (`game.textfmt.headed`), рода
+    # зовутся как в игре. В строку через запятую это уезжало вправо и на
+    # телефоне читалось кашей.
+    lines.append("Наши силы: {} · орда: {}".format(
         ceil(report["power_a"]), ceil(report["power_d"])))
     if report["losses_a"]:
-        lines.append("  ⚰ Наши потери: {}".format(", ".join(
-            "{} -{}".format(UNIT_BY_CODE[c].title if UNIT_BY_CODE.get(c) else c, n)
-            for c, n in report["losses_a"].items())))
+        lines += _bullets("⚔ Потери:", report["losses_a"], "−")
     if report.get("saved_a"):
-        lines.append("  💚 Лекари выходили раненых: {}".format(", ".join(
-            "{} +{}".format(UNIT_BY_CODE[c].title if UNIT_BY_CODE.get(c) else c, n)
-            for c, n in report["saved_a"].items())))
+        lines += _bullets("💚 Лекари вернули в строй:", report["saved_a"], "+")
     if report["won"]:
-        lines.append("  👹 Орды осталось: {} воинов".format(sum(state.remaining_army.values())))
+        lines.append("👹 Орды осталось: {} воинов".format(sum(state.remaining_army.values())))
         if loot:
-            lines.append("  📦 Добыча сдана на склад: {}".format(", ".join(
-                "{} +{}".format(RES_TITLES.get(r, r), v) for r, v in loot.items())))
+            lines += _bullets("📦 Добыча сдана на склад:", loot, "+")
         if pool_loot:
-            lines.append("  💰 Сокровищница орды взята: {}".format(", ".join(
-                "{} +{}".format(RES_TITLES.get(r, r), v) for r, v in pool_loot.items())))
+            lines += _bullets("💰 Сокровищница орды взята:", pool_loot, "+")
         if tithe:
-            lines.append("  💰 Десятина в казну братчины: {}".format(", ".join(
-                "{} ×{}".format(RES_TITLES.get(r, r), v) for r, v in tithe.items())))
+            lines += _bullets("💰 Десятина в казну братчины:", tithe, "×")
     if slain:
         lines.append("🏴 Архикурган ПАЛ! Орда рассеяна по степям — до её возрождения.")
     if banner_granted:
@@ -415,9 +426,12 @@ async def try_archkurgan_attack(message, player):
                                  len(rewards), d, silver, art_title),
                              kind="general")
     full = "\n".join(lines)
-    result = "; ".join("{} -{}".format(
-        UNIT_BY_CODE[c].title if UNIT_BY_CODE.get(c) else c, n)
-        for c, n in report["losses_a"].items())
+    # Летопись читают списком: рода зовутся как в игре и тем же минусом, что
+    # в карточке боя, — «пехота −18, ловчие птицы −11».
+    from game.units import ru_name as _ru_name
+    result = "потери: " + ", ".join(
+        "{} −{}".format(_ru_name(c), n)
+        for c, n in report["losses_a"].items()) if report["losses_a"] else ""
     await db.add_history(vk_id, "archkurgan", "💀", "Штурм Архикургана",
                          result, full=full)
     await message.answer(full)

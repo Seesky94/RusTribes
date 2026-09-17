@@ -3,7 +3,7 @@ from math import ceil
 
 import db
 from game import worldmap
-from game.units import UNIT_BY_CODE
+from game.units import ru_name
 
 # Числа набегов и лагерей живут в game.balance — править их нужно там.
 # Здесь они берутся в работу: имена остаются доступны и по старому пути
@@ -252,54 +252,60 @@ RES_LABELS = {
 }
 
 
-def _unit_list(d: dict, sign: str) -> str:
-    """«Пехота −3, Стрелки −1» из {слот: число}."""
-    return ", ".join(
-        "{} {} {}".format(
-            UNIT_BY_CODE[c].title if UNIT_BY_CODE.get(c) else c, sign, n)
-        for c, n in d.items() if n)
+def _unit_items(d: dict, sign: str) -> list:
+    """«пехота −3», «стрелки −1» — по пункту на род, как в карточке боя."""
+    return ["{} {}{}".format(ru_name(c), sign, n) for c, n in d.items() if n]
 
 
-def _res_list(d: dict, sign: str) -> str:
-    """«золото −45, дерево −20» из {ресурс: число}."""
-    return ", ".join(
-        "{} {} {}".format(RES_LABELS.get(r, r), sign, n)
-        for r, n in d.items() if n)
+def _res_items(d: dict, sign: str) -> list:
+    """«золото −45», «дерево −20» — по пункту на ресурс."""
+    return ["{} {}{}".format(RES_LABELS.get(r, r), sign, n)
+            for r, n in d.items() if n]
 
 
-def format_raid(report: dict, city_name: str) -> str:
+def format_raid(report: dict, city_name: str, brief: bool = False) -> str:
+    """Весть о набеге — тем же языком, что карточка боя.
+
+    Строки о силах, потерях и разграбленном идут тем же порядком, что в карточке
+    («Наша оборона: …», «⚔ Потери:» с пунктом на род), а не одной строкой через
+    запятую с «Пехота − 18»: в строку всё это уезжало вправо и на телефоне
+    читалось кашей. Рода зовутся как в игре — «пехота», а не «Пехота».
+
+    brief=True — короткая весть для уведомления: исход, потери и разграбленное.
+    Вышедшие лекарями и совет «Строй Стену» остаются полному отчёту — он ложится
+    в «Вести», и оттуда его читают целиком.
+    """
+    from game.textfmt import headed
+
     losses = report.get("losses") or {}
     saved = report.get("saved") or {}
     loot = report.get("loot") or {}
+    forces = "Наша оборона: {} · ватага: {}".format(ceil(report["defense"]),
+                                                ceil(report["raid_power"]))
     if report["won"]:
-        lines = [
-            f"🛡 Нападение на «{city_name}» отбито!",
-            f"  Наши: {report['defense']} против ватаги {report['raid_power']}.",
-        ]
+        lines = [f"🛡 Нападение на «{city_name}» отбито!", forces]
         if losses:
-            lines.append("  ⚰ Потери: " + _unit_list(losses, "−"))
+            lines += headed("⚔ Потери:", _unit_items(losses, "−")).splitlines()
         elif not saved:
-            lines.append("  🛡 Отбились без потерь — ватага разбита у стен.")
-        if saved:
-            lines.append("  💚 Лекари вернули в строй: " + _unit_list(saved, "+"))
+            lines.append("🛡 Отбились без потерь — ватага разбита у стен.")
+        if saved and not brief:
+            lines += headed("💚 Лекари вернули в строй:", _unit_items(saved, "+")).splitlines()
         if report["silver_trophy"]:
-            lines.append("  💠 В догонку враги обронили серебро (+1).")
+            lines.append("💠 В догонку враги обронили серебро (+1).")
     else:
-        lines = [
-            f"🔥 «{city_name}» не устоял!",
-            f"  Ватага {ceil(report['raid_power'])} смяла оборону {ceil(report['defense'])}.",
-        ]
+        lines = [f"🔥 «{city_name}» не устоял!", forces]
         if losses:
-            lines.append("  ⚰ Потери: " + _unit_list(losses, "−"))
+            lines += headed("⚔ Потери:", _unit_items(losses, "−")).splitlines()
         elif saved:
-            lines.append("  ⚰ Раненых немного, лекари вытащили почти всех.")
-        if saved:
-            lines.append("  💚 Лекари вернули в строй: " + _unit_list(saved, "+"))
+            lines.append("⚔ Раненых немного, лекари вытащили почти всех.")
+        if saved and not brief:
+            lines += headed("💚 Лекари вернули в строй:", _unit_items(saved, "+")).splitlines()
         if loot:
-            lines.append("  📦 Разграблено: " + _res_list(loot, "−"))
+            lines += headed("📦 Разграблено:", _res_items(loot, "−")).splitlines()
         else:
-            lines.append("  📦 Разграблено ~{}% казны.".format(int(report['loot_share'] * 100)))
-        lines.append("  Строй Стену и держи больше войска дома.")
+            lines.append("📦 Разграблено: ~{}% казны.".format(int(report['loot_share'] * 100)))
+        if not brief:
+            lines.append("Строй Стену и держи больше войска дома.")
     return "\n".join(lines)
 
 

@@ -6,6 +6,18 @@ from vkbottle import Keyboard, Text
 
 import db
 
+# Виды записей, у которых полный текст — разбор сечи. У курганов, набегов
+# ватаг и захвата владений он свой, и звать его «разбором боя» нельзя: в вести
+# о кургане ни строя, ни потерь врага.
+_BATTLE_KINDS = ("attack", "siege", "sortie", "relief", "meet", "intercept",
+                 "rally", "camp_destroy", "archkurgan")
+
+
+def _full_head(kind: str) -> str:
+    """Заголовок перед полным текстом — по роду дела."""
+    return ("📜 Разбор боя — последний:" if kind in _BATTLE_KINDS
+            else "📜 Последнее дело — целиком:")
+
 
 async def send_notifications_menu(message, player):
     history = await db.get_history(player["vk_id"])
@@ -13,10 +25,10 @@ async def send_notifications_menu(message, player):
     unread = await db.unread_notifications_count(player["vk_id"])
     lines = ["📜 Вести — летопись и известия"]
     if history:
-        # Последний бой показываем разбором целиком, остальное — кратко.
+        # Последнее дело показываем целиком, остальное — кратко.
         latest = next((h for h in history if h.get("full_text")), None)
         if latest:
-            lines.append("\n📜 Разбор боя — последний:")
+            lines.append("\n" + _full_head(latest.get("kind") or ""))
             lines.append("{} {}".format(latest.get("icon", "•"), latest["title"]))
             lines.append(latest["full_text"])
         lines.append("\n🏛 Летопись (бои и походы):")

@@ -2,9 +2,10 @@
 """Как выглядят вести о бое: живые прогоны и готовые сообщения.
 
 Гоняет по одному бою каждого рода — поле, вылазка, деблокада, перехват, грабёж,
-приступ, валы, лагерь ватаги, ратный сбор, Архикурган — и показывает карточку
-(то, что игрок читает сразу) обеим сторонам. Полный отчёт живёт за кнопкой
-«📜 Разбор боя»; здесь он показывается, только если запустить с `--full`.
+приступ, валы, лагерь ватаги, ратный сбор, Архикурган, простые курганы и набег
+ватаги на город — и показывает то, что игрок читает сразу (карточку боя обеим
+сторонам, а у курганов и ватаг — их собственные вести). Полный отчёт живёт за
+кнопкой «📜 Разбор боя»; здесь он показывается только с `--full`.
 
 Запуск:  python scripts/demo_battle_cards.py [--full]
 """
@@ -23,8 +24,12 @@ from battle_text_audit import _battle, _loot_pending  # noqa: E402
 from game.archkurgan import (ArchkurganState, apply_horde_losses,  # noqa: E402
                              generate_army_from_proportions, horde_size_for_power,
                              resolve_archkurgan_battle)
-from game.battle import battle_card, format_for_attacker, format_for_defender  # noqa: E402
+from game.battle import apply_wounds, battle_card, format_for_attacker, format_for_defender  # noqa: E402
 from game.estates import attack_power  # noqa: E402
+from game.kurgans import TIERS as KURGAN_TIERS  # noqa: E402
+from game.kurgans import format_report as kurgan_report  # noqa: E402
+from game.kurgans import resolve_expedition  # noqa: E402
+from game import raids as raid_mod  # noqa: E402
 
 CITY = "Коноха"
 OWNER = "Авернон"
@@ -105,6 +110,95 @@ def _show(title, card_a, card_d, full_a=None, full_d=None, full=False):
     print()
 
 
+def show_kurgans() -> None:
+    """Простые курганы: три тира — как их читает игрок после экспедиции.
+
+    Курган бросает жребий, поэтому берём тот прогон, где видно сразу и добычу,
+    и находку, и потери, — их и стоит вычитывать. К походам приписан тот же
+    шаг, что делает тик: лекари отряда выхаживают часть потерь.
+    """
+    atryad = {"melee": 60, "cavalry": 20, "ranged": 30, "flying": 10,
+              "carrier": 40, "healer": 12}
+    for tier in KURGAN_TIERS:
+        rep = None
+        for seed in range(400):
+            random.seed(seed)
+            trial = resolve_expedition(tier, dict(atryad), kleti_level=8)
+            if trial["resources"] and trial["losses"] and trial["artefact"]:
+                rep = trial
+                break
+            if rep is None and trial["resources"] and trial["losses"]:
+                rep = trial
+        assert rep, "ни одного кургана с добычей и потерями — проверять нечего"
+        final, saved = apply_wounds(rep.get("losses", {}), atryad)
+        rep["losses"] = final
+        if saved:
+            rep["saved"] = saved
+        print("=" * 72)
+        print("⛏ Простой курган: {} (тир {})".format(tier.title, tier.tier))
+        print("=" * 72)
+        print("──── уведомление (короткая весть) ────")
+        print(kurgan_report(rep, brief=True))
+        print("──── «Вести»: полная весть ────")
+        print(kurgan_report(rep))
+        print()
+    # Поход без добычи — своя повесть: нести её было некому.
+    random.seed(3)
+    empty = resolve_expedition(KURGAN_TIERS[0], dict(atryad), kleti_level=8)
+    empty["resources"], empty["silver"], empty["artefact"] = {}, 0, None
+    print("=" * 72)
+    print("⛏ Простой курган: отряд ушёл без обоза (добычу унести нечем)")
+    print("=" * 72)
+    print("──── уведомление (короткая весть) ────")
+    print(kurgan_report(empty, brief=True))
+    print("──── «Вести»: полная весть ────")
+    print(kurgan_report(empty))
+    print()
+
+
+def show_raid() -> None:
+    """Набег ватаги на город: PvE-бой, где рать не уходит из города.
+
+    Потери, лечение и разграбленное кладёт в отчёт `apply_raid_result` (он
+    работает с базой), — здесь тот же расчёт повторяем на месте, чтобы весть
+    была настоящей: доля от войска и доля казны по `troop_share`/`loot_share`.
+    """
+    garnizon = {"melee": 800, "ranged": 400, "cavalry": 150, "healer": 60}
+    kazna = {"gold": 4200, "wood": 5200, "grain": 3100, "stone": 1800, "iron": 900}
+    for title, power, defense in (("🔥 Набег ватаги: отбились у стен", 900, 3200),
+                                  ("🔥 Набег ватаги: ватага прорвалась", 2600, 1400)):
+        random.seed(11)
+        rep = raid_mod.resolve_raid(power, defense)
+        total = sum(garnizon.values())
+        lost = int(round(total * rep["troop_share"]))
+        slots = list(garnizon)
+        losses, left = {}, lost
+        for slot in slots:  # та же доля с каждого рода, что в apply_raid_result
+            take = min(garnizon[slot], int(round(garnizon[slot] / total * lost)))
+            if take:
+                losses[slot] = take
+                left -= take
+        for slot in slots:
+            if left <= 0:
+                break
+            if slot in losses:
+                losses[slot] += 1
+                left -= 1
+        rep["losses"], rep["saved"] = apply_wounds(losses, garnizon)
+        if not rep["saved"]:
+            rep.pop("saved")
+        rep["loot"] = ({k: int(v * rep["loot_share"]) for k, v in kazna.items()}
+                       if not rep["won"] else {})
+        print("=" * 72)
+        print(title)
+        print("=" * 72)
+        print("──── уведомление (короткая весть) ────")
+        print(raid_mod.format_raid(rep, CITY, brief=True))
+        print("──── «Вести»: полная весть ────")
+        print(raid_mod.format_raid(rep, CITY))
+        print()
+
+
 def main() -> None:
     full = "--full" in sys.argv
     for i, (title, atk, sup, deff, kw) in enumerate(SCENES):
@@ -141,6 +235,9 @@ def main() -> None:
         # отчёт: format_for_attacker на отчёте орды не звали (у него нет ни
         # расстановки, ни числа боевых родов), поэтому и здесь не зовём.
         _show(title, card, "(орде вестей не пишут)", full=False)
+
+    show_kurgans()
+    show_raid()
 
 
 if __name__ == "__main__":
