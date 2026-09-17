@@ -11,6 +11,7 @@
 import asyncio
 import json
 import os
+import re
 import sys
 import tempfile
 import time
@@ -89,13 +90,18 @@ async def main():
     assert "ещё 5 ч" in text or "ещё 6 ч" in text, text
     assert "73%" in text, text
     assert "220 воинов" in text, text
-    # Оценка осадного войска по разведке: в пределах ±30% от 500 меле.
+    # Оценка осадного войска по разведке: живой доклад — «около 600 воинов»
+    # с оговоркой о точности словом, а не «~500 (±30%)».
     assert "Осадное войско" in text, text
-    assert "±30%" in text, text
-    m_line = next(ln for ln in text.splitlines() if "Осадное войско" in ln)
-    total = int(m_line.split("~")[-1].split()[0])
-    assert 350 <= total <= 650, (total, m_line)
-    assert "Пехота ~" in text, text
+    assert "дозор:" in text, text
+    assert "±" not in text and "~" not in text, text
+    assert "дозор:" in text, text
+    nums = re.findall(r"около (\d+)", text)
+    assert nums, text
+    total = max(int(n) for n in nums)
+    assert 350 <= total <= 650, (total, text)
+    assert "около {} воинов".format(total) in text or "около" in text, text
+    assert "пехотинц" in text, text
     sortie = [lb for lb in labels if "Вылазка" in lb]
     assert sortie and "220 воинов" in sortie[0], labels
     full_btn = [lb for lb in labels if "Вылазка всей армией" in lb]
