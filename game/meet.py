@@ -142,6 +142,8 @@ async def alert_incoming(now: int | None = None) -> int:
     if not marches:
         return 0
     cities = {}
+    viewers = {}
+    deception = {}
     sent = 0
     for m in marches:
         if m["kind"] not in HOSTILE_KINDS or m.get("alerted"):
@@ -159,13 +161,24 @@ async def alert_incoming(now: int | None = None) -> int:
             continue
         owner = await db.get_player(m["vk_id"])
         owner_name = (owner["name"] if owner else "Неизвестный")
+        # Состав идущей рати дозор считает на глаз: гильдия разведчиков
+        # считает лучше, чужая Тайная служба — хуже (см. game/intel.py).
+        from game import intel
+        if viewers.get(target_vk) is None:
+            viewers[target_vk] = await intel.viewer_intel(target_vk)
+        if deception.get(int(m["vk_id"])) is None:
+            deception[int(m["vk_id"])] = await intel.target_deception(int(m["vk_id"]))
+        spread = intel.spread_of(viewers[target_vk], deception.get(int(m["vk_id"])))
+        seen_total = intel.approx_total(sum((m.get("army") or {}).values()), spread)
+        # Донесение — живой оценкой: «около тысячи воинов», без числа до воина.
         await notify(
             target_vk,
             "🚨 На «{}» идёт рать!\n"
-            "«{}» ведёт: {}\n"
+            "«{}» ведёт рать — {} ({}).\n"
             "Сейчас у ({},{}), прибудет через {}.\n\n"
             "Можно выйти навстречу своей ратью — нажми кнопку или напиши «встреча»."
-            .format(city["city_name"] or "город", owner_name, _army_txt(m.get("army")),
+            .format(city["city_name"] or "город", owner_name,
+                    intel.living_total(seen_total, spread), intel.intel_phrase(spread),
                     mine["cx"], mine["cy"], _fmt(m["ready_at"] - now)),
             keyboard=Keyboard().row().add(Text("⚔ Встретить")).add(Text("🗺 Походы")).get_json(),
         )
@@ -180,7 +193,7 @@ async def _fight_meet(meet: dict, atk: dict, x: int, y: int, now: int) -> None:
     from game.artefacts import artefact_bonuses
     from game.banners import banner_effects
     from game.battle import resolve_pvp, split_army
-    from game.messaging import notify, kb_full_report
+    from game.messaging import notify, kb_battle_detail
     from game.resolve import (_hero_kwargs, _heroes_outcome_after_battle,
                               _schedule_returns, _volkhvy_buffs_for, field_report)
 
@@ -255,39 +268,35 @@ async def _fight_meet(meet: dict, atk: dict, x: int, y: int, now: int) -> None:
     a_end = "остатки возвращаются домой" if a_alive else "рать полегла на поле — домой идти некому"
     city = await db.get_city_at(int(atk["x"]), int(atk["y"]))
     city_name = (city["city_name"] if city else None) or "город"
-    head = "⚔ Встречный бой у ({},{}): рати сошлись в чистом поле.".format(x, y)
+    # Что стало с походом после встречи — единственное, чего нет в карточке
+    # боя: потери и исход игрок видит в ней, а судьбу похода называем словами.
     if attacker_won and keep_going:
-        d_short = ("{}\nНаша вылазка разбита (потери: {}). Неприятель потерял {} "
-                   "и идёт дальше на «{}»; рать его задержалась на поле."
-                   .format(head, d_loss_txt, a_loss_txt, city_name))
-        a_short = ("{}\nВстречную рать мы отбили (наши потери: {}). Поход на «{}» "
-                   "продолжается — рать задержалась на {}."
-                   .format(head, a_loss_txt, city_name, _fmt(config.MEET_DELAY_SEC)))
+        d_tail = ("Неприятель потерял {} и идёт дальше на «{}»; рать его "
+                  "задержалась на поле.".format(a_loss_txt, city_name))
+        a_tail = ("Поход на «{}» продолжается — рать задержалась на {}."
+                  .format(city_name, _fmt(config.MEET_DELAY_SEC)))
     elif attacker_won:
-        d_short = ("{}\nНаша вылазка разбита (потери: {}), но неприятель обескровлен "
-                   "(его потери: {}) — поход на «{}» сорван."
-                   .format(head, d_loss_txt, a_loss_txt, city_name))
-        a_short = ("{}\nВстречную рать мы отбили, но своя рать поредела (потери: {}) — "
-                   "поход на «{}» отменён, возвращаемся домой."
-                   .format(head, a_loss_txt, city_name))
+        d_tail = ("Неприятель обескровлен ({}) — поход на «{}» сорван."
+                  .format(a_loss_txt, city_name))
+        a_tail = ("Своя рать поредела — поход на «{}» отменён, возвращаемся домой."
+                  .format(city_name))
     else:
-        d_short = ("{}\nВражеская рать разбита в поле! Потери вылазки: {}. "
-                   "Поход на «{}» сорван, {}."
-                   .format(head, d_loss_txt, city_name, a_end))
-        a_short = ("{}\nНаша рать разбита вышедшим навстречу войском (потери: {}). "
-                   "Поход на «{}» провален, {}."
-                   .format(head, a_loss_txt, city_name, a_end))
+        d_tail = ("Вражеская рать разбита в поле! Вылазка потеряла {}. "
+                  "Поход на «{}» сорван, {}.".format(d_loss_txt, city_name, a_end))
+        a_tail = "Поход на «{}» провален, {}.".format(city_name, a_end)
     # Разбор сечи обеим сторонам: короткое извещение говорит, что дальше с походом,
     # а расстановка, картина боя и летопись ходов ждут за кнопкой «Полный отчёт».
     label = "поле у ({},{})".format(x, y)
-    a_id, _a_full = await field_report(
+    a_id, _a_full, a_card = await field_report(
         avk, report, label, True, "meet",
         "Встречный бой у ({},{}): {}".format(x, y, "победа" if attacker_won else "поражение"))
-    d_id, _d_full = await field_report(
+    d_id, _d_full, d_card = await field_report(
         dvk, report, label, False, "meet",
         "Встречный бой у ({},{}): {}".format(x, y, "поражение" if attacker_won else "победа"))
-    await notify(dvk, d_short, kind="battle", keyboard=kb_full_report(d_id))
-    await notify(avk, a_short, kind="battle", keyboard=kb_full_report(a_id))
+    await notify(dvk, d_card + "\n" + d_tail, kind="battle",
+                 keyboard=kb_battle_detail(d_id))
+    await notify(avk, a_card + "\n" + a_tail, kind="battle",
+                 keyboard=kb_battle_detail(a_id))
 
 
 async def process_meetings(now: int | None = None) -> int:

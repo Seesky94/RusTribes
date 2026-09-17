@@ -32,10 +32,10 @@ async def show_camp_card(message, player, x, y):
     lines = [
         "🔥 Лагерь ватаги ({},{})".format(x, y),
         "Разбойники осели надолго: грабят караваны и города вокруг.",
-        "🛡 Охрана (~{} воинов): {}".format(sum(guards.values()), guard_txt),
+        "🛡 Охрана — около {} воинов: {}".format(sum(guards.values()), guard_txt),
         "💰 Казна лагеря: {} · унесёшь по грузоподъёмности рати".format(", ".join("{} {}".format(RES_TITLES[r], v) for r, v in loot.items())),
         "⚠ Радиус угрозы: {} клеток · городов в зоне: {}".format(raid_mod.RAID_RADIUS, density),
-        "⚔ Набег в среднем: каждые ~{}".format(fmt_duration(avg_gap)),
+        "⚔ Набег в среднем: каждые {}".format(fmt_duration(avg_gap)),
     ]
     kb = Keyboard()
     kb.row().add(Text("⚔ Разорить лагерь {} {}".format(x, y)))

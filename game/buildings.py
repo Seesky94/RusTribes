@@ -121,7 +121,8 @@ BUILDINGS = [
         {"wood": 140, "grain": 80},
     ),
     Building(
-        "antispy_guild", "Тайная служба", "🗝", "Ловит шпионов противника. Чем выше, тем больше лазутчиков гибнет.",
+        "antispy_guild", "Тайная служба", "🗝",
+        "Свои люди слушают чужое и шепчут чужому своё: чем выше служба, тем путанее и грубее доклады, которые враг получает о твоём городе. Чужих лазутчиков тут же ловят.",
         None, 0,
         {"wood": 150, "stone": 120},
     ),
@@ -374,4 +375,5 @@ def spy_speed_mult(spy_guild_level: int) -> float:
 
 
 def antispy_catch_chance(antispy_level: int) -> float:
+    """Шанс, что Тайная служба перехватит чужих лазутчиков."""
     return min(0.9, int(antispy_level or 0) * ANTISPY_CATCH_PCT / 100.0)

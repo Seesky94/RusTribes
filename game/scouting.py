@@ -185,6 +185,7 @@ async def visible_movements(vk_id: int, player: dict | None = None, now: int = 0
                 reachable = False
         out.append({
             "id": tr["id"], "kind": "caravan", "owner_name": tr["owner_name"],
+            "owner_vk_id": int(tr["vk_from"]),
             "res": tr.get("res") or {}, "army": {},
             "cx": cx, "cy": cy, "tx": tr["x"], "ty": tr["y"],
             "eta": max(0, tr["ready_at"] - now),
@@ -210,6 +211,7 @@ async def visible_movements(vk_id: int, player: dict | None = None, now: int = 0
         army_txt = {s: c for s, c in (mch.get("army") or {}).items() if c}
         out.append({
             "id": mch["id"], "kind": "march", "owner_name": mch["owner_name"],
+            "owner_vk_id": int(mch["vk_id"]),
             "res": {}, "army": army_txt,
             "cx": cx, "cy": cy, "tx": mch["x"], "ty": mch["y"],
             "eta": max(0, mch["ready_at"] - now),

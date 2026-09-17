@@ -16,7 +16,8 @@ from runtime import bot, log, GROUP_ID, BOT_HEARTBEAT_PATH, BOT_VK_PATH
 from game import tick
 from game import quests
 from game import worldmap
-from game.buildings import BUILDING_BY_CODE, storage_cap, patrol_radius, antispy_catch_chance
+from game.buildings import (BUILDING_BY_CODE, city_storage_cap, patrol_radius,
+                            antispy_catch_chance)
 from game.sciences import SCIENCE_BY_CODE
 from game.units import UNIT_BY_CODE
 from game.messaging import notify
@@ -352,7 +353,7 @@ async def spy_sweeper():
                     continue
                 tlevels = await db.get_levels(target["vk_id"])
                 learned = await db.get_sciences(target["vk_id"])
-                from game.sciences import antispy_multiplier, spy_resistance, storage_multiplier
+                from game.sciences import antispy_multiplier, spy_resistance
                 spy_learned = await db.get_sciences(vk_id)
                 anti = tlevels.get("antispy_guild", {}).get("level", 0)
                 catch_chance = antispy_catch_chance(anti) * antispy_multiplier(learned) * spy_resistance(spy_learned)
@@ -363,33 +364,33 @@ async def spy_sweeper():
                 army = await db.get_army(target["vk_id"])
                 from game.estates import attack_power
                 from game.raids import defense_power
-                from game.sciences import spy_spread
-                atk = attack_power(army, learned)
-                defense = defense_power(army, tlevels.get("chastokol", {}).get("level", 0), learned=learned)
-                # Если Тайная служба настороже — доклад примерный (реальный разброс).
-                if anti:
-                    spread = spy_spread(anti, spy_learned)
-                    spy_army = {s: max(1, round(c * random.uniform(1 - spread, 1 + spread)))
-                                for s, c in army.items() if c}
-                    atk = attack_power(spy_army, learned)
-                    defense = defense_power(spy_army, tlevels.get("chastokol", {}).get("level", 0), learned=learned)
-                else:
-                    spy_army = {s: c for s, c in army.items() if c}
-                unit_lines = ["  • {}: {}{}".format(
-                    UNIT_BY_CODE.get(slot).title if UNIT_BY_CODE.get(slot) else slot,
-                    "~" if anti else "", count)
-                    for slot, count in spy_army.items()]
-                granaries = int(storage_cap(tlevels.get("kleti", {}).get("level", 0)) * storage_multiplier(learned))
+                # Доклад лазутчиков всегда примерный — точных чисел не бывает
+                # ни у кого (game/intel.py): точность даёт своя Гильдия
+                # разведчиков и «Ясновидение», смущает — чужая Тайная служба.
+                from game import intel
+                spread = intel.spread_of(await intel.viewer_intel(vk_id),
+                                         {"antispy": anti, "sciences": learned})
+                spy_army, spy_total = intel.approx_army_lines(army, spread)
+                atk = attack_power(spy_army, learned)
+                defense = defense_power(spy_army, tlevels.get("chastokol", {}).get("level", 0), learned=learned)
+                # Донесение лазутчиков — живой оценкой: «около тысячи всадников»
+                # (см. game/intel.living_units), а не числом до воина.
+                unit_lines = ["  • {}".format(line)
+                              for line in intel.living_units(spy_army, spread)]
+                granaries = city_storage_cap(tlevels, learned)
                 town_level = tlevels.get("gorodishe", {}).get("level", 0)
                 lines = ["🕵 Лазутчики вернулись с ({},{}):".format(x, y),
                          "🏰 «{}» — {}: {}".format(target["city_name"] or "Городище",
                                                     target["name"], target["nation"]),
                          "🏛 Городище: ур. {}".format(town_level),
-                         "⚔ Войско по родам:", *unit_lines,
-                         "⚔ Всего: {} (атака ~{}, оборона ~{})".format(sum(spy_army.values()), atk, round(defense)),
+                         "⚔ Войско по родам:",
+                         *unit_lines,
+                         "⚔ Всего: {} (удар около {}, оборона около {})".format(
+                             intel.living_total(spy_total, spread), atk, round(defense)),
+                         "  {}".format(intel.intel_phrase(spread).capitalize()),
                          "🌾 Амбары: {}".format(granaries)]
                 if anti:
-                    lines.append("🗝 Тайная служба противника настороже (ур. {}) — отчёт примерный.".format(anti))
+                    lines.append("🗝 Тайная служба противника (ур. {}) путает след: доклад грубее.".format(anti))
                 await notify(vk_id, "\n".join(lines))
         except asyncio.CancelledError:
             raise
@@ -725,22 +726,12 @@ async def _resolve_arch_rally(rally):
                             ARCHKURGAN_X, ARCHKURGAN_Y)
 
     # Отчёт.
-    lines = ["💀 Ратный сбор против Архикургана — ({};{})".format(ARCHKURGAN_X, ARCHKURGAN_Y)]
-    if report["won"]:
-        lines.append("🔥 Победа! Орда отступила, понеся тяжёлые потери.")
-    else:
-        lines.append("💔 Поражение: рать дрогнула и отступила с потерями.")
-    # Орда бьётся толпой: её мощь в бою меньше заявленной (см. HORDE_DISCIPLINE).
-    lines.append("  Наши: {} · Орда (толпой): {}".format(
-        ceil(report["power_a"]), ceil(report["power_d"])))
-    if report["losses_a"]:
-        lines.append("  ⚰ Потери: {}".format(", ".join(
-            "{} -{}".format(UNIT_BY_CODE[c].title if UNIT_BY_CODE.get(c) else c, n)
-            for c, n in report["losses_a"].items())))
-    if report.get("saved_a"):
-        lines.append("  💚 Лекари выходили раненых: {}".format(", ".join(
-            "{} +{}".format(UNIT_BY_CODE[c].title if UNIT_BY_CODE.get(c) else c, n)
-            for c, n in report["saved_a"].items())))
+    # Карточка боя — тот же экран, что и у остальных сражений (см. battle_card),
+    # а рядом то, что есть только у орды: сколько её осталось и что досталось
+    # дружине. Подробный разбор — за кнопкой «Разбор боя» в «Вестях».
+    from game.battle import battle_card
+    lines = ["💀 Ратный сбор против Архикургана — ({};{})".format(ARCHKURGAN_X, ARCHKURGAN_Y),
+             battle_card(report, True, "Архикурган", "орда")]
     if report["won"]:
         lines.append("  👹 Орды осталось: {} воинов".format(sum(state.remaining_army.values())))
         if loot:

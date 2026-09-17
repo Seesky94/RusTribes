@@ -101,10 +101,16 @@ async def test_alert():
     notes = [r["text"] for r in await db.get_notifications(B)]
     alert = next((t for t in notes if "идёт рать" in t), None)
     assert alert, notes
-    assert "Враг" in alert and "Пехота ×300" in alert and "мин" in alert, alert
+    # Состав идущей рати дозор считает на глаз (game/intel.py): точных
+    # количеств в вести о рати не бывает — доклад говорит живой оценкой
+    # («около 400 воинов»), а проценты игроку не показывают вовсе.
+    assert "Враг" in alert and "мин" in alert, alert
+    assert "ведёт рать — около" in alert and "дозор: счёт" in alert, alert
+    assert "300" not in alert and "200" not in alert, alert
+    assert "~" not in alert and "%" not in alert, alert
     kb = [kb for kb in await db.get_notifications(B) if "идёт рать" in kb["text"]]
     assert kb, "нет записи уведомления"
-    print("1. предупреждение о идущей рати пришло один раз и с составом — ок")
+    print("1. предупреждение о идущей рати пришло один раз и с примерным составом — ок")
 
     # Без Гильдии разведчиков город врага не видит и предупреждения не получает.
     await fresh(guild=0)

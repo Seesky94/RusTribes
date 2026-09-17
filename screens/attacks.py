@@ -1,6 +1,5 @@
 """Походы и осады: атака, вылазка, деблокада, подмога, шпионаж, осада."""
 
-import random
 import time
 
 from vkbottle import Keyboard, Text
@@ -12,7 +11,7 @@ from game.nations import NATIONS
 from game.buildings import spy_speed_mult
 from game.units import UNIT_BY_CODE
 from game.messaging import notify
-from screens.common import _as_dict, fmt_army, fmt_duration, ru_name, split_army_local
+from screens.common import _as_dict, fmt_army, fmt_duration, split_army_local
 from screens.map import _menu_map_viewport
 from screens.expeditions import select_army
 from screens.camp import show_camp_card
@@ -335,17 +334,17 @@ async def _show_friendly_card(message, player, target, x, y, rel, clan_name,
         free = sum((await db.get_army(player["vk_id"])).values())
         lines.append("⏳ Город осаждён: ещё {} · припасы осаждающих {}% · 🏹 для вылазки свободно {} воинов".format(
             fmt_duration(max(0, siege["ends_at"] - now)), siege["supplies"], free))
-        # Сила осадного войска — по разведке, с отклонением ±30% по каждому роду.
-        b_lines, b_total = [], 0
-        for slot, count in (siege.get("army") or {}).items():
-            if not count:
-                continue
-            guess = max(1, round(count * random.uniform(0.7, 1.3)))
-            b_lines.append("{} ~{}".format(ru_name(slot).capitalize(), guess))
-            b_total += guess
+        # Сила осадного войска — по разведке: числа примерные, точность
+        # доклада считает game/intel.py по обеим сторонам.
+        from game import intel
+        _spread = intel.spread_of(await intel.viewer_intel(player["vk_id"]),
+                                  await intel.target_deception(siege["attacker_vk_id"]))
+        guess, b_total = intel.approx_army_lines(siege.get("army") or {}, _spread)
         if b_total:
-            lines.append("⚔ Осадное войско (по разведке, ±30%): ~{} воинов\n  {}".format(
-                b_total, ", ".join(b_lines)))
+            b_lines = intel.living_units(guess, _spread)
+            lines.append("⚔ Осадное войско — {} ({}):\n  {}".format(
+                intel.living_total(b_total, _spread), intel.intel_phrase(_spread),
+                " · ".join(b_lines)))
     elif siege:
         now = int(time.time())
         lines.append("⏳ Город осаждён: ещё {} · припасы осаждающих {}%".format(
@@ -387,20 +386,28 @@ async def show_city_card(message, player, x, y):
         # (и деблокада, если город под осадой). Разведывать своих не даём.
         await _show_friendly_card(message, player, target, x, y, rel, clan_name, siege=siege)
         return
+    # Войско на глаз: числа примерные, и насколько — зависит от своей
+    # Гильдии разведчиков и от чужой Тайной службы (см. game/intel.py).
+    from game import intel
     army = await db.get_army(target["vk_id"])
-    approx = max(1, round(sum(army.values()) / 10) * 10)
+    spread = intel.spread_of(await intel.viewer_intel(player["vk_id"]),
+                             await intel.target_deception(target["vk_id"]))
+    approx = intel.approx_total(sum(army.values()), spread) if sum(army.values()) else 0
     nation = NATIONS.get(target["nation"], {})
     wealth = sum(target.get(k, 0) for k in ("gold", "wood", "grain", "stone", "iron"))
     tier = "богато" if wealth >= 6000 else ("средне" if wealth >= 1500 else "бедно")
     rel_line = ""
     if rel == "war":
         rel_line = "\n🔥 Война с братчиной «{}» — атака усилена на +{}%!".format(clan_name, round((config.WAR_ATTACK_BONUS - 1) * 100))
+    # Донесение — живой оценкой, а точность несёт короткое слово в скобках.
+    seen = "{} ({})".format(intel.living_total(approx, spread),
+                            intel.intel_note(spread)) if approx else "не видно"
     text = (
         "🏰 «{}» ({},{})\n"
         "👑 {}, племя «{}»{}\n"
-        "⚔ Войско на глаз: ~{}\n"
+        "⚔ Войско на глаз: {}\n"
         "💰 Амбары: {} (оценка)"
-    ).format(target["city_name"], x, y, target["name"], nation.get("title", "народ"), rel_line, approx, tier)
+    ).format(target["city_name"], x, y, target["name"], nation.get("title", "народ"), rel_line, seen, tier)
     text += "\n" + "\n".join(await _wall_block(target["vk_id"]))
     kb = Keyboard()
     # Таймер осады чужого города: своя осада тут же снимается, чужая — дело

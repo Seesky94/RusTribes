@@ -82,9 +82,10 @@ async def main():
     report = await m.build_scout_report(vk, 50, 52)
     assert "Лагерь ватаги" in report and "разорить лагерь 50 52" in report, report
 
-    # Доклад о городе раскрывает состав армии, амбары и уровень Городища.
+    # Доклад о городе: примерный состав армии, амбары и уровень Городища.
     report = await m.build_scout_report(vk, 55, 55)
-    assert "⚔ Войско (примерно)" in report and "Амбары:" in report and "🏛 Городище" in report, report
+    assert "⚔ Войско — " in report and "Амбары:" in report and "🏛 Городище" in report, report
+    assert "дозор: счёт" in report.lower(), report
     print("3. разведка находит лагерь: OK")
 
     # 4. Набег из лагеря идёт на город в радиусе, с координатами лагеря.
@@ -100,7 +101,7 @@ async def main():
     out = await send(vk, "🔥 Лагерь 50 52")
     assert "Лагерь ватаги" in out and "Радиус угрозы: 30 клеток" in out and "городов в зоне" in out, out
     assert "Охрана" in out and "Казна лагеря" in out, out
-    assert "Набег в среднем: каждые ~" in out, out
+    assert "Набег в среднем: каждые " in out and "~" not in out, out
     p = await db.get_player(vk)
     assert p["menu"] == "camp:50:52", p["menu"]
     print("5. карточка лагеря с радиусом угрозы: OK")

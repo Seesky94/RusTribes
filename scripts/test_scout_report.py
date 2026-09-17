@@ -46,18 +46,25 @@ async def main():
     # Стена показывается заранее: уровень, прочность и что она даёт обороне,
     # плюс как её ломать — иначе игрок узнавал о стене уже под ней.
     assert "🏰 Стена ур. 3" in report, report
-    assert "прочность 300" in report, report
-    assert "оборона +9%" in report, report
+    assert "прочность стены 300" in report, report
+    assert "оборона города +9%" in report, report
     assert "залп со стены +15%" in report, report
     assert "Пролом делают осадным обозом" in report, report
-    assert "⚔ Войско (примерно):" in report, report
-    assert "Пехота: ~" in report or "Обозники: ~" in report, report
-    # Отклонение ±30%: 100 → 70..130, 50 → 35..65; «Всего» — их сумма.
+    # Доклад всегда примерный, но говорит живой оценкой: «около 90 пехотинцев»,
+    # а не числом до воина и не процентами (см. scripts/test_intel.py).
+    войско = report.split("⚔ Войско")[1].split("🛡")[0]
+    assert войско.startswith(" — "), войско
+    assert "дозор: счёт" in войско.lower(), войско
+    assert "пехотинцев" in войско, "род в донесении зовут по-своему: «пехотинцев»"
+    assert "%" not in войско and "~" not in войско, войско
+    # Отклонение ±30%: 100 → 70..130, 50 → 35..65 — и всё это круглыми числами.
     import re
-    nums = [int(x) for x in re.findall(r"~(\d+)", report)]
-    assert nums, report
-    assert max(nums) <= 200, (nums, report)
-    assert "🛡 Подмога: ~" in report, report
+    nums = [int(x) for x in re.findall(r"около (\d+)", войско)]
+    assert nums, войско
+    assert max(nums) <= 200, (nums, войско)
+    assert all(n % 5 == 0 for n in nums if n >= 25), (nums, войско)
+    assert "🛡 Подмога: около" in report, report
+    assert "~" not in report.split("🛡 Подмога")[1], report
     assert "Амбары:" in report, report
     print("Разведка города: OK\n" + "\n".join("  " + ln for ln in report.splitlines()[:8]))
 

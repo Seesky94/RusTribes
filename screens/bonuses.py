@@ -175,13 +175,13 @@ async def send_bonuses_menu(message, player):
         lines.append(_block("  📦 Прочее:", misc_parts))
     spy_parts = []
     if antispy_multiplier(learned) != 1.0:
-        spy_parts.append("🕵 Тайная стража +30%")
+        spy_parts.append("🗝 Тайная служба сильнее на 30%: и ловит чужих, и путает их доклады")
     if spy_resistance(learned) != 1.0:
-        spy_parts.append("лазутчики реже на 25%")
+        spy_parts.append("🕵 свои лазутчики попадаются реже на 25%")
     if "yasnoglazie" in learned:
-        spy_parts.append("🔍 разведка точнее втрое")
+        spy_parts.append("🔍 доклады о чужом войске вдвое точнее")
     if spy_parts:
-        lines.append(_block("  🕵 Шпионаж:", spy_parts))
+        lines.append(_block("  🕵 Разведка и тайная служба:", spy_parts))
     if not (prod_parts or war_parts or misc_parts or spy_parts):
         lines.append("  Нет изученных — «исследования» в меню.")
     lines.append(_SEP)

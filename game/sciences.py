@@ -64,7 +64,7 @@ SCIENCES = [
             85, {}, 12000, "oborona"),
     Science("zasechnoe", "Засечное дело", "+30% оборона",
             115, {}, 15000, "oborona"),
-    Science("taynaya_strazha", "Тайная стража", "+30% к шансу Тайной службы",
+    Science("taynaya_strazha", "Тайная стража", "+30% к силе Тайной службы: и ловит чужих, и путает их доклады",
             90, {}, 13200, "oborona"),
     # --- 🏹 Походы и разведка ---
     Science("dorozhnoe", "Дорожное дело", "Марши и разведка на 20% быстрее",
@@ -73,7 +73,7 @@ SCIENCES = [
             100, {}, 14400, "pokhody"),
     Science("putevoe", "Путевое знание", "Марши на 30% быстрее",
             130, {}, 16800, "pokhody"),
-    Science("yasnoglazie", "Ясновидение", "Разведка точнее: разброс войска втрое меньше",
+    Science("yasnoglazie", "Ясновидение", "Доклады о чужом войске вдвое точнее",
             90, {}, 12600, "pokhody"),
     Science("sledopyt", "Следопытство", "Лазутчики на 25% реже попадаются",
             80, {}, 12000, "pokhody"),
@@ -176,26 +176,11 @@ def spy_resistance(learned: set) -> float:
     return 0.75 if "sledopyt" in learned else 1.0
 
 
-def spy_spread(antispy_level: int, learned: set) -> float:
-    """Разброс шпионского доклада: чем выше Тайная служба, тем грубее доклад.
-
-    «Ясновидение» у лазутчика вдвое сужает разброс, но точность невозможна,
-    пока чужая служба настороже.
-    """
-    spread = min(0.40, 0.10 + 0.05 * max(0, antispy_level))
-    if "yasnoglazie" in learned:
-        spread *= 0.5
-    return spread
+# Разброс донесений — не здесь: его считает `game/intel.py` сразу с обеих
+# сторон (своя Гильдия разведчиков и науки — против чужой Тайной службы).
 
 
 def sell_gain_multiplier(learned: set) -> float:
     return 1.20 if "pribyl" in learned else 1.0
 
 
-def scout_spread(learned: set) -> float:
-    """Разброс доклада разведки (±% от истины).
-
-    «Ясновидение» сужает разброс, но точное число невозможно никогда:
-    минимум ±10%.
-    """
-    return 0.10 if "yasnoglazie" in learned else 0.30

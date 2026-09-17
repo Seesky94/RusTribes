@@ -4,14 +4,13 @@
 поэтому вынесен в отдельный модуль без зависимостей от main.
 """
 
-import random
 import time
 
 import config
 import db
 from game import worldmap
 from game.kurgans import TIERS, carry_capacity, recommend_expedition_army
-from game.buildings import storage_cap
+from game.buildings import city_storage_cap
 from game.units import UNIT_BY_CODE
 from screens.common import _as_dict, fmt_duration
 
@@ -56,7 +55,7 @@ async def build_scout_report(vk_id, x, y):
         army = camp_army(camp["power"])
         guard_txt = ", ".join("{} ×{}".format(UNIT_BY_CODE[s].title if UNIT_BY_CODE.get(s) else s, n)
                               for s, n in army.items()) or "пусто"
-        lines.append("🔥 Лагерь ватаги! Охрана (~{} воинов): {}".format(sum(army.values()), guard_txt))
+        lines.append("🔥 Лагерь ватаги! Охрана — около {} воинов: {}".format(sum(army.values()), guard_txt))
         lines.append("Уничтожь его: «разорить лагерь {} {}».".format(x, y))
         return "\n".join(lines)
     city = await db.get_city_at(x, y)
@@ -86,22 +85,18 @@ async def build_scout_report(vk_id, x, y):
     else:
         lines.append("🏰 Стены нет — пролом делать не придётся.")
     army = await db.get_army(city["vk_id"])
-    # Приблизительный доклад: разброс ±30% по каждому роду.
-    # «Ясновидение» сужает разброс до ±10%, но точное число невозможно никогда.
-    from game.sciences import scout_spread
-    spread = scout_spread(await db.get_sciences(vk_id))
-    approx_lines = []
-    total_approx = 0
-    for slot, count in army.items():
-        if not count:
-            continue
-        guess = max(1, round(count * random.uniform(1 - spread, 1 + spread)))
-        approx_lines.append("  • {}: ~{}".format(UNIT_BY_CODE.get(slot).title if UNIT_BY_CODE.get(slot) else slot, guess))
-        total_approx += guess
-    if approx_lines:
-        lines.append("⚔ Войско (примерно):")
-        lines.extend(approx_lines)
-        lines.append("⚔ Всего: ~{} воинов".format(total_approx))
+    # Доклад всегда примерный — точных чисел не бывает ни у кого
+    # (см. game/intel.py): точность даёт своя Гильдия разведчиков и
+    # «Ясновидение», смущает — чужая Тайная служба.
+    from game import intel
+    spread = intel.spread_of(await intel.viewer_intel(vk_id),
+                             await intel.target_deception(city["vk_id"]))
+    guess, total_approx = intel.approx_army_lines(army, spread)
+    if guess:
+        # Донесение — живой оценкой: «около 400 пехотинцев», «около тысячи всадников».
+        lines.append("⚔ Войско — {}:".format(intel.living_total(total_approx, spread)))
+        lines.extend("  • {}".format(line) for line in intel.living_units(guess, spread))
+        lines.append("  {}".format(intel.intel_phrase(spread).capitalize()))
     else:
         lines.append("⚔ Войско: не видно — город почти беззащитен")
     # Подкрепление: чужие гарнизоны на клетке города.
@@ -111,7 +106,8 @@ async def build_scout_report(vk_id, x, y):
         if int(g.get("owner_vk_id")) != int(city["vk_id"]):
             help_units += sum(g.get("army", {}).values())
     if help_units:
-        lines.append("🛡 Подмога: ~{} воинов извне".format(max(1, round(help_units * random.uniform(1 - spread, 1 + spread)))))
+        lines.append("🛡 Подмога: {} извне".format(
+            intel.living_total(intel.approx_total(help_units, spread), spread)))
     wealth = sum(city.get(k, 0) for k in ("gold", "wood", "grain", "stone", "iron"))
     tier = "богато" if wealth >= 6000 else ("средне" if wealth >= 1500 else "бедно")
     lines.append("Амбары: {}".format(tier))
@@ -162,7 +158,8 @@ async def try_expedition(message, player, tier, dx=None, dy=None, discovery_id=N
     sent_army = selected or {}
     army = await db.get_army(player["vk_id"])
     levels = await db.get_levels(player["vk_id"])
-    storage = storage_cap(levels.get("kleti", {}).get("level", 0))
+    # Потолок выноса — настоящие амбары города, со «Житницей».
+    storage = city_storage_cap(levels, await db.get_sciences(player["vk_id"]))
     tier_cfg = tier if hasattr(tier, "min_army") else next((t for t in TIERS if t.tier == int(tier)), TIERS[0])
     sent = select_army(army, selected, True) if selected else recommend_expedition_army(army, tier_cfg, storage)
     if selected and not sent:
