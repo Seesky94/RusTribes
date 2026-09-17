@@ -34,6 +34,8 @@ for kind in ("rob", "slaves", "siege", "rally"):
     report = resolve_pvp({"melee": 40}, {}, {"melee": 20}, 0, march_kind=kind)
     assert report["objective"] == kind
     assert report["rounds"] <= (8 if kind == "rob" else MAX_ROUNDS)
-    assert "battle_state" in report and "events" in report
+    assert "battle_state" in report
+    # Текстов событий хода в отчёте больше нет: ход хранит числа, а не рассказ.
+    assert "events" not in report
 
 print("Battle Engine: 30 раундов, цели походов, фазы, строй и крайние случаи — OK")

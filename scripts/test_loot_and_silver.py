@@ -21,7 +21,7 @@ import aiosqlite
 
 import db
 import main as game_main
-from game.battle import resolve_pvp, format_for_attacker, carry_capacity
+from game.battle import resolve_pvp, battle_card, carry_capacity
 from game.sweepers import _process_march
 
 
@@ -42,7 +42,8 @@ def test_silver_is_not_loot():
     assert rep["won"], rep
     assert "silver" not in (rep.get("loot") or {}), rep["loot"]
     assert rep["loot"].get("gold", 0) > 0, rep["loot"]
-    txt = format_for_attacker(rep, "Град", "Враг", loot_pending=True)
+    # Обоз и добыча — в карточке боя: разбор говорит только о распорядке ратей.
+    txt = battle_card(rep, True, "Град", "Враг", loot_pending=True)
     assert "Обоз везёт добычу" in txt, txt
     assert "Серебро" not in txt, txt
     print("1. серебро не грабится и в отчёт не попадает: OK")
@@ -66,14 +67,14 @@ def test_pursuit_wording():
     city = resolve_pvp({"melee": 400}, {}, {"melee": 1}, 0, march_kind="attack")
     city["won"] = True
     city["pursuit"] = True
-    txt = format_for_attacker(city, "Град", "Враг")
+    txt = battle_card(city, True, "Град", "Враг")
     assert "до самых городских ворот" in txt, txt
     assert "продолжила преследование" not in txt, txt
 
     field = resolve_pvp({"melee": 400}, {}, {"melee": 1}, 0, march_kind="raid")
     field["won"] = True
     field["pursuit"] = True
-    txt2 = format_for_attacker(field, "Град", "Враг")
+    txt2 = battle_card(field, True, "Град", "Враг")
     assert "продолжила преследование" in txt2, txt2
     print("3. погоня: до ворот при взятии города, дальше — в поле: OK")
 

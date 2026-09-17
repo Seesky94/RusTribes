@@ -71,6 +71,11 @@ LINT_PATTERNS = [
     ("осиротевшая стрелка", re.compile(r"→\s*(?:\n|$)")),
 ]
 
+# Предел длины карточки боя. Перечни в ней стоят столбиком (по роду на строку),
+# поэтому три десятка строк — это порядок: в самой крупной сечи с обозом, тылом
+# и потерями врага больше и не набирается.
+_CARD_MAX_LINES = 32
+
 
 def _loot_pending(report: dict, kw: dict) -> bool:
     """Добыча едет с обозом — или сдаётся сразу.
@@ -152,9 +157,14 @@ def main() -> None:
                 buf += [head, text, ""]
                 for p in _lint(text):
                     problems.append("[{} · {} · {}] {}".format(name, kind, side, p))
-                if kind == "КАРТОЧКА" and len(text.splitlines()) > 12:
-                    problems.append("[{} · КАРТОЧКА · {}] карточка длиннее 12 строк ({})".format(
-                        name, side, len(text.splitlines())))
+                # Карточка — экран, а не летопись, но перечни в ней теперь стоят
+                # столбиком (по роду на строку): у самой крупной сечи с обозом,
+                # тылом и потерями врага их набирается на три десятка. Стрежём
+                # ширину строки — она-то и превращала карточку в кашу на
+                # телефоне, — а не число строк.
+                if kind == "КАРТОЧКА" and len(text.splitlines()) > _CARD_MAX_LINES:
+                    problems.append("[{} · КАРТОЧКА · {}] карточка длиннее {} строк ({})".format(
+                        name, side, _CARD_MAX_LINES, len(text.splitlines())))
     OUT.parent.mkdir(exist_ok=True)
     io.open(OUT, "w", encoding="utf-8").write("\n".join(buf))
     print("боёв: {} · текстов: {} · строк: {} · файл: {}".format(

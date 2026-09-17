@@ -1,13 +1,14 @@
 # -*- coding: utf-8 -*-
-"""Короткие уведомления о боях и полный отчёт в летописи.
+"""Короткие уведомления о боях и разбор в летописи.
 
 Проверяем:
-  * notify_battle шлёт дайджест — исход, силы, потери, уцелевшие и добычу,
-    а расстановка и картина сечи остаются в полном отчёте (кнопка);
-  * в дайджест не попадают расстановка ратей и летопись ходов;
-  * для боя с добычей в дайджест попадает строка обоза;
+  * notify_battle шлёт карточку боя — исход, причину, силы, строй, потери
+    и добычу, — а разбор за кнопкой остаётся тем, чего в карточке нет:
+    условиями боя и распорядком ратей;
+  * в сообщение не попадают ни расстановка, ни фазы, ни события;
+  * разбор короток: он дополнение к карточке, а не второй экран о том же;
   * полный текст сохраняется в battle_history.full_text;
-  * «Вести» показывают полный отчёт последнего боя;
+  * «Вести» показывают разбор последнего боя;
   * нажатие кнопки «📜 Разбор боя N» открывает сохранённую запись целиком;
   * «Назад» из записи возвращает к «Вестям».
 """
@@ -23,7 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import aiosqlite
 import db
 import main as m
-from game.battle import resolve_pvp, format_for_attacker
+from game.battle import battle_card, format_for_attacker, resolve_pvp
 
 
 class Msg:
@@ -67,46 +68,45 @@ async def main():
         await d.execute("UPDATE players SET map_x=10, map_y=10 WHERE vk_id=?", (vk,))
         await d.commit()
 
-    # Отчёт о проигранном бое — длинный, с потерями, без добычи.
+    # Бой с потерями и стеной: у разбора будет что сказать (условия и распорядок).
     rep = resolve_pvp({"melee": 200, "cavalry": 100, "ranged": 120, "flying": 60},
                       {"carrier": 300, "healer": 20},
                       {"melee": 250, "cavalry": 80, "ranged": 100, "flying": 40}, 5)
     full = format_for_attacker(rep, "Аморальск", "Дмитрий")
-    assert len(full.splitlines()) > 20, "нужен длинный отчёт"
+    card = battle_card(rep, True, "Аморальск", "Дмитрий")
+    # Разбор — короткое дополнение к карточке: распорядок ратей и условия боя.
+    assert len(full.splitlines()) <= 16, full
+    assert "🧭 Расстановка рати:" in full, full
+    assert "⚙ Условия боя:" in full, full
 
     entry_id = await db.add_history(vk, "attack", "⚔", "Поход на «Аморальск» — победа",
                                     "добыча: золото +100", full=full)
-    await m.notify_battle(vk, full, entry_id)
+    await m.notify_battle(vk, full, entry_id, card=card)
 
-    # 1. Уведомление — дайджест: исход, уцелевшие и потери, но не расстановка.
-    # get_notifications отдаёт свежие сверху (ORDER BY id DESC).
+    # 1. В личку уходит карточка, а не разбор: get_notifications отдаёт свежие
+    # сверху (ORDER BY id DESC).
     rows = await db.get_notifications(vk)
     short = rows[0]["text"]
-    print(f"1. уведомление: {len(short.splitlines())} строк из {len(full.splitlines())}")
-    assert short.splitlines()[0] == full.splitlines()[0], "исход первым"
+    print(f"1. уведомление: {len(short.splitlines())} строк карточки, "
+          f"разбор — {len(full.splitlines())}")
+    assert short == card, short
     assert "⚔ Итог: рать уцелела" in short, short
     assert "⚔ Потери:" in short, short
-    assert "🧭 Расстановка" not in short, short
-    assert "Сеча по фазам" not in short, short
-    assert "События боя" not in short, short
-    assert short.endswith("…"), short
-    # Дайджест — не больше половины отчёта и не длиннее 12 строк. Стена в нём
-    # нужна: по ней и понятно, почему приступ не удался.
     assert "🏰 Стена ур." in short, short
-    assert len(short.splitlines()) <= 12, short
-    assert len(short.splitlines()) < len(full.splitlines()) // 2, "дайджест должен быть коротким"
+    for gone in ("🧭 Расстановка", "📊 Сеча по фазам", "⚑ События боя", "Крепит"):
+        assert gone not in short, (gone, short)
     kb = json.loads(m.kb_battle_detail(entry_id))
     labels = [btn.get("action", {}).get("label", "")
               for row in kb.get("buttons", []) for btn in row]
     assert "📜 Разбор боя {}".format(entry_id) in labels, labels
 
-    # 2. «Вести» показывают полный отчёт последнего боя.
+    # 2. «Вести» показывают разбор последнего боя.
     msg = Msg(vk)
     msg.text = "вести"
     await m.route_message(msg)
     assert "📜 Разбор боя — последний:" in msg.answers[-1], msg.answers[-1]
-    assert full in msg.answers[-1], "в «Вестях» должен быть полный текст отчёта"
-    print("2. «Вести» показывают полный отчёт — ок")
+    assert full in msg.answers[-1], "в «Вестях» должен быть разбор боя"
+    print("2. «Вести» показывают разбор последнего боя — ок")
 
     # 3. Кнопка «📜 Разбор боя N» открывает запись целиком.
     msg2 = Msg(vk)
@@ -123,7 +123,7 @@ async def main():
     assert "📜 Разбор боя — последний:" in msg3.answers[-1], msg3.answers[-1]
     print("4. «Назад» из записи -> «Вести» — ок")
 
-    # 5. В бою с добычей дайджест несёт строку обоза, а расстановка уходит в отчёт.
+    # 5. Победа с добычей: карточка несёт обоз, а разбор — распорядок ратей.
     rep_win = resolve_pvp({"melee": 900, "cavalry": 300, "ranged": 400, "flying": 150},
                           {"carrier": 600, "healer": 30},
                           {"melee": 60, "cavalry": 20, "ranged": 20, "flying": 10}, 5,
@@ -131,14 +131,15 @@ async def main():
     assert rep_win["won"], "нужна победа с добычей"
     assert rep_win.get("loot"), "у победы должна быть добыча"
     full_win = format_for_attacker(rep_win, "Аморальск", "Дмитрий", loot_pending=True)
+    card_win = battle_card(rep_win, True, "Аморальск", "Дмитрий", loot_pending=True)
     win_id = await db.add_history(vk, "attack", "⚔", "Поход на «Аморальск» — победа",
                                   "добыча", full=full_win)
-    await m.notify_battle(vk, full_win, win_id)
+    await m.notify_battle(vk, full_win, win_id, card=card_win)
     win_short = (await db.get_notifications(vk))[0]["text"]
     assert "📦 Обоз везёт добычу" in win_short, win_short
     assert "🧭 Расстановка" not in win_short, win_short
-    assert full_win.splitlines()[0] in win_short, win_short
-    print("5. дайджест победы: обоз с добычей есть, расстановки нет — ок")
+    assert "🧭 Расстановка рати:" in full_win, full_win
+    print("5. карточка победы: обоз с добычей есть, распорядка нет — ок")
 
     async with aiosqlite.connect(db.DB_PATH) as d:
         for t in ("players", "buildings", "armies", "trainings"):

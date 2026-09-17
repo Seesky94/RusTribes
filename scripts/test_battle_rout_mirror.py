@@ -41,9 +41,11 @@ def report_of(atk, sup, df, seed=None):
 
 
 def _fight(seed, atk, sup, df):
+    """Бой и то, что читает каждая сторона: карточка с исходом, причиной
+    и потерями — всё это с переездом из отчёта живёт именно в ней."""
     report = report_of(atk, sup, df, seed=seed)
-    return report, b.format_for_attacker(report, "Берестье", "Ратибор"), \
-           b.format_for_defender(report, "Берестье")
+    return (report, b.battle_card(report, True, "Берестье", "Ратибор"),
+            b.battle_card(report, False, "Берестье", "неприятель"))
 
 
 def test_rout_attacker_win_reads_as_victory():
@@ -77,10 +79,10 @@ def test_fleeing_attacker_loses_despite_carrier_majority():
     # остаться без переднего ряда), поэтому проверяем голос отчёта, а не фразу:
     # причина говорит его словами — что ушёл именно он, а не неприятель.
     mine_lost = ("наш строй иссяк" in a_txt or "наш передний строй смяли" in a_txt
-                 or "перелом на" in a_txt)
+                 or "наш строй редел быстрее" in a_txt)
     assert mine_lost, a_txt
     assert "строй неприятеля иссяк" not in a_txt, a_txt
-    assert "перелом на" not in a_txt or "наш уцелел хуже чужого" in a_txt, a_txt
+    assert "строй неприятеля редел быстрее" not in a_txt, a_txt
     assert "Причина:" in a_txt, a_txt
     # Чужих победных строк атакующий не видит.
     assert "взято приступом" not in a_txt, a_txt
@@ -88,7 +90,7 @@ def test_fleeing_attacker_loses_despite_carrier_majority():
     # Оборона читает тот же перелом своей колокольни.
     assert "Защита городища «Берестье» устояла" in d_txt, d_txt
     assert ("строй неприятеля иссяк" in d_txt or "передний строй неприятеля смяли" in d_txt
-            or "строй неприятеля уцелел хуже чужого" in d_txt), d_txt
+            or "строй неприятеля редел быстрее" in d_txt), d_txt
     print("test_fleeing_attacker_loses_despite_carrier_majority: OK")
 
 
@@ -105,6 +107,10 @@ def test_pursuit_mirrored_by_winner():
         line = next(ln for ln in text.splitlines() if ln.startswith("⚔ Итог:"))
         assert "конница" in line, line
         assert not [ln for ln in text.splitlines() if ln.startswith("🏇")], text
+        # Погоня — хвост итога и в разборе не повторяется.
+        full = b.format_for_attacker(report_of(ATK_FLEE, SUP_FLEE, DEF_FLEE, seed=9),
+                                     "Берестье", "Ратибор")
+        assert "конница" not in full, full
     print("test_pursuit_mirrored_by_winner: OK")
 
 

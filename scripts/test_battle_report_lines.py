@@ -29,21 +29,22 @@ def test_defender_report_has_key_phrases():
                             chastokol_level=5, def_resources=None, siege_train=True,
                             march_kind='attack')
     txt = b.format_for_defender(report, 'Шчучыншчына')
+    card = b.battle_card(report, False, 'Шчучыншчына', 'неприятель')
     assert 'Защита городища «Шчучыншчына»' in txt, txt[:60]
-    assert 'Наша оборона:' in txt, txt[:60]
     assert '🧭 Расстановка рати:' in txt
     assert '🧭 Расстановка противника:' in txt
     # Настоящие модификаторы боя: стена (город-то со стеной).
     assert '⚙ Условия боя:' in txt
     assert 'Стена ур. 5' in txt
-    # Пролог больше не отдельный блок: залп до сближения рассказывает сам «Ход 1».
+    # Пролог больше не отдельный блок: залп до сближения рассказывает сам ход боя.
     assert '⚔ Начало боя:' not in txt
-    assert '⚔ Потери:' in txt
-    assert 'Итог: рать уцелела' in txt
-    # Строгий рапорт: у отчёта есть причина исхода и счёт воинов, а не только
-    # художественная летопись. Строка причины объясняет игроку, что случилось.
-    assert 'Причина:' in txt, txt
-    assert 'Воины: у нас' in txt, txt
+    # Что решало бой и чем он обошёлся — в карточке; разбор её не повторяет.
+    assert 'Наша оборона:' in card, card
+    assert 'Причина:' in card, card
+    assert '⚔ Потери:' in card, card
+    assert 'Итог: рать уцелела' in card, card
+    for gone in ('Наша оборона:', 'Причина:', '⚔ Потери:', 'Итог: рать уцелела'):
+        assert gone not in txt, (gone, txt)
     print('test_defender_report_has_key_phrases: OK')
 
 
@@ -71,13 +72,14 @@ def test_attacker_report_has_key_phrases():
                             chastokol_level=3, def_resources=None,
                             march_kind='attack')
     txt = b.format_for_attacker(report, 'Рязань', 'Игорь')
-    assert '⚔' in txt
-    assert 'Наши силы:' in txt
+    card = b.battle_card(report, True, 'Рязань', 'Игорь')
+    assert 'Рязань' in txt.splitlines()[0], txt[:60]
     assert '🧭 Расстановка рати:' in txt
     assert '🧭 Расстановка противника:' in txt
-    assert '⚔ Потери:' in txt
-    assert 'Причина:' in txt
-    assert 'Итог: рать уцелела' in txt
+    for gone in ('Наши силы:', '⚔ Потери:', 'Причина:', 'Итог: рать уцелела'):
+        assert gone not in txt, (gone, txt)
+    assert 'Наши силы:' in card and 'Причина:' in card, card
+    assert '⚔ Потери:' in card and 'Итог: рать уцелела' in card, card
     print('test_attacker_report_has_key_phrases: OK')
 
 
@@ -146,7 +148,7 @@ def test_fully_healed_unit_is_not_invisible():
                             def_resources=None, march_kind='attack')
     saved = report.get('saved_a') or {}
     assert saved, report.get('saved_a')
-    txt = b.format_for_attacker(report, 'Град', 'Враг')
+    txt = b.battle_card(report, True, 'Град', 'Враг')
     assert '💚 Лекари вернули в строй:' in txt, txt
     # Каждый выхоженный род назван в строке лекарей — даже если в чистых
     # потерях его нет вовсе (иначе выходило «лекари воскрешают без потерь»).
@@ -174,12 +176,12 @@ def _block(txt, head):
 
 
 def test_first_strike_is_told_once():
-    """Залп до сближения рассказан один раз — фазой «Стрельба».
+    """Один факт — одно место: ни фаз, ни ходов, ни пересказа механик.
 
-    Раньше то же событие шло и в «Начале боя», и в списке событий, и в картине
-    фаз: игрок читал одно и то же дважды разными словами. Теперь у залпа одно
-    место — фаза стрельбы с дистанцией и работой лучников, а отдельного
-    события у него нет.
+    Раньше залп до сближения шёл и в «Начале боя», и в списке событий, и в
+    картине фаз. Теперь о ходе сечи не рассказывают вовсе: игрок читает исход,
+    свои потери и добычу в карточке, а разбор говорит только о том, чем бой
+    был задан и как рати встали.
     """
     _sed(9)
     report = b.resolve_pvp(atk_combat={'melee': 200, 'mercenary': 40, 'ranged': 120},
@@ -188,13 +190,15 @@ def test_first_strike_is_told_once():
                             chastokol_level=3, def_resources=None,
                             march_kind='attack')
     for txt in (b.format_for_attacker(report, 'Град', 'Враг'),
-                b.format_for_defender(report, 'Град')):
+                b.format_for_defender(report, 'Град'),
+                b.battle_card(report, True, 'Град', 'Враг'),
+                b.battle_card(report, False, 'Град', 'неприятель')):
         assert '⚔ Начало боя:' not in txt, txt
         assert 'первый залп' not in txt, txt
-        # Фаза стрельбы на месте: она и есть рассказ об этом залпе.
-        assert '🏹 Стрельба · ходы 1–2' in txt, txt
-        assert not [ln for ln in txt.splitlines()
-                    if ln.strip().startswith('Ход 1 ·') and 'залп' in ln], txt
+        # Ни фаз, ни ходов, ни списка событий — бой больше не пересказывают.
+        for gone in ('📊 Сеча по фазам:', '⚑ События боя:', 'Ход 1 ·',
+                     '🏹 Стрельба ·', 'дистанция'):
+            assert gone not in txt, (gone, txt)
         for ln in txt.splitlines():
             assert len(ln) <= 130, (len(ln), ln)
     print('test_first_strike_is_told_once: OK')
@@ -203,12 +207,16 @@ def test_first_strike_is_told_once():
 def test_report_lines_fit_and_agree():
     """Мелочи, которые видны только на редком составе: числительные, длина строк."""
     _sed(21)
-    # 1. Один воин на одного: «из 1 воина», а не «из 1 воинов».
+    # 1. Один воин на одного: «из 1 воина», а не «из 1 воинов». Счёт с числами
+    # стоит в итоге, когда строки «Рать» рядом нет (у орды рати нет) — там
+    # числительное и проверяем.
+    assert 'из 1 воина' in b._survival_line(1, {}), b._survival_line(1, {})
     tiny = b.resolve_pvp(atk_combat={'melee': 1}, atk_support={}, def_army={'melee': 1},
                          chastokol_level=0, def_resources=None, march_kind='attack')
+    tiny_card = b.battle_card(tiny, True, 'Град', 'Враг')
+    assert 'наш 0 из 1' in tiny_card or 'наш 1 из 1' in tiny_card, tiny_card
     for txt in (b.format_for_attacker(tiny, 'Град', 'Враг'), b.format_for_defender(tiny, 'Град')):
-        tot = tiny['army_a_total']
-        assert f'из {tot} воина' in txt, txt
+        assert '🧭 Расстановка рати:' in txt, txt
     # 2. Сдавшийся без боя город: «1 воин», а не «1 воинов».
     quick = b.resolve_pvp(atk_combat={'melee': 1}, atk_support={}, def_army={},
                           chastokol_level=0, def_resources={'gold': 100}, march_kind='attack')
@@ -220,11 +228,12 @@ def test_report_lines_fit_and_agree():
                            def_army={'melee': 20}, chastokol_level=0,
                            def_resources={'gold': 5000, 'wood': 5000}, march_kind='attack')
     assert looted['won'] and looted.get('loot'), looted.get('loot')
-    d_txt = b.format_for_defender(looted, 'Град')
-    assert '📦 Потеряно:' in d_txt, d_txt
+    d_txt = b.battle_card(looted, False, 'Град', 'неприятель')
+    assert '📦 Увезено из казны:' in d_txt, d_txt
     # 4. Ни одна строка отчёта не тянется на полторы сотни знаков,
     # и стрелок «N→N» (число не менялось) в летописи не осталось.
-    for txt in (b.format_for_attacker(looted, 'Град', 'Враг'), d_txt):
+    for txt in (b.format_for_attacker(looted, 'Град', 'Враг'), d_txt,
+                b.format_for_attacker(tiny, 'Град', 'Враг')):
         for ln in txt.splitlines():
             assert len(ln) <= 130, (len(ln), ln)
             assert not re.search(r'\b(\d+)→\1\b', ln), ln
@@ -235,7 +244,8 @@ def test_known_text_typos_stay_fixed():
     """Фразы, которые уже один раз вылезали игрокам, не должны вернуться."""
     import io as _io
     src = _io.open('game/battle.py', encoding='utf-8').read()
-    for bad in ('каменное дно', 'у подногия', 'лишь обморками'):
+    for bad in ('каменное дно', 'у подногия', 'лишь обморками',
+                'conocли', 'ваяли', 'т意味'):
         assert bad not in src, bad
     print('test_known_text_typos_stay_fixed: OK')
 

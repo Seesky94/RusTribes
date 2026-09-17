@@ -104,17 +104,26 @@ def test_no_siege_words_in_field_reports():
 
 
 def test_forces_are_named_by_field():
-    """Силы в поле — «Наша рать» и «рать врага», в осаде — «оборона»."""
+    """Силы в поле — «Наша рать» и «рать врага», в осаде — «оборона».
+
+    Строка сил живёт в карточке боя: разбор говорит только о том, чем бой был
+    задан и как рати встали.
+    """
     field = _report("meet")
-    a = b.format_for_attacker(field, "поле", "Враг")
-    d = b.format_for_defender(field, "поле")
+    a = b.battle_card(field, True, "поле", "Враг")
+    d = b.battle_card(field, False, "поле", "неприятель")
     assert "рать врага" in a and "оборона врага" not in a, a
     assert "Наша рать" in d and "Наша оборона" not in d, d
     siege = b.resolve_pvp({"melee": 40}, {}, {"melee": 40}, 2, march_kind="attack")
-    a2 = b.format_for_attacker(siege, "Муром", "Фёдор")
-    d2 = b.format_for_defender(siege, "Муром")
+    a2 = b.battle_card(siege, True, "Муром", "Фёдор")
+    d2 = b.battle_card(siege, False, "Муром", "неприятель")
     assert "оборона врага" in a2, a2
     assert "Наша оборона" in d2, d2
+    # А в разборе есть распорядок ратей — и ни одной чужой подписи сил.
+    for rep, side in ((b.format_for_attacker(field, "поле", "Враг"), "a"),
+                      (b.format_for_defender(field, "поле"), "d")):
+        assert "🧭 Расстановка рати:" in rep, rep
+        assert "Наши силы:" not in rep and "Наша оборона:" not in rep, rep
     print("3. силы подписаны по месту боя: OK")
 
 
@@ -199,16 +208,18 @@ async def test_live_sortie_reports():
     assert city_text and sieger_text, (city_text, sieger_text)
     # Осаждённый — сторона вылазки: его отчёт про свою рать и своё поле.
     assert "Вылазка" in city_text.splitlines()[0], city_text
-    assert "Наши силы" in city_text, city_text
     # Осаждающий — вторая сторона того же боя, и той же сечи, а не чужой победы.
     assert "Вылазка" in sieger_text.splitlines()[0], sieger_text
-    assert "Наша рать" in sieger_text, sieger_text
     assert "Городище" not in sieger_text, sieger_text
     assert not SIEGE_WORDS.search(sieger_text), \
         SIEGE_WORDS.search(sieger_text).group(0)
-    # И обе стороны видят это число: число ходов у боя одно.
+    # В разборе у обеих сторон — распорядок ратей, а исход и силы несут вести:
+    # их короткое извещение приходит обеим сторонам, и обе читают свой бой.
     for text in (city_text, sieger_text):
-        assert "Сеча по фазам" in text or "Ход 1" in text, text
+        assert "🧭 Расстановка рати:" in text, text
+    for vk, own in ((CITY, "Наши силы"), (SIEGER, "Наша рать")):
+        notes = [r["text"] for r in await db.get_notifications(vk)]
+        assert any(own in n for n in notes), (vk, own, notes)
     notes = [r["text"] for r in await db.get_notifications(CITY)]
     assert any("Вылазка" in n or "вылазк" in n.lower() for n in notes), notes
     print("5. вылазка: у обеих сторон свой полевой отчёт: OK")
@@ -266,11 +277,14 @@ async def test_live_meet_reports():
         text = meet["full_text"] or ""
         assert "Встречный бой" in text.splitlines()[0], (vk, text)
         assert not SIEGE_WORDS.search(text), (vk, SIEGE_WORDS.search(text).group(0))
-        assert "Наша рать" in text or "Наши силы" in text, (vk, text)
+        assert "🧭 Расстановка рати:" in text, (vk, text)
         # Короткое извещение несёт кнопку на полный отчёт — и кнопка рабочая:
         # её номер совпадает с записью в летописи.
         my = [(t, kb_labels(kb)) for v, t, kb in sent if v == vk]
         assert my, (vk, sent)
+        # В коротком извещении — карточка боя со своим вердиктом и силами
+        # своей стороны: в поле это «рать врага» у одной и «наша рать» у второй.
+        assert "Встречный бой" in my[-1][0], my
         labels = [lab for _, labs in my for lab in labs]
         assert any("Разбор боя" in lab for lab in labels), my
         assert any(lab.endswith(str(meet["id"])) for lab in labels if "Разбор боя" in lab), my

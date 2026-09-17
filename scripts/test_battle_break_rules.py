@@ -35,7 +35,14 @@ def _field(atk, deff, seed=4, **kw):
 
 
 def _both_texts(report):
-    return (b.format_for_attacker(report, "Поле", "Князь"),
+    """Что читают обе стороны: карточка боя и разбор к ней.
+
+    Исход и причина перелома живут в карточке, а условия боя и распорядок
+    ратей — в разборе за кнопкой: проверка смотрит за словами обоих.
+    """
+    return (b.battle_card(report, True, "Поле", "Князь"),
+            b.battle_card(report, False, "Поле", "неприятель"),
+            b.format_for_attacker(report, "Поле", "Князь"),
             b.format_for_defender(report, "Поле"))
 
 
@@ -64,7 +71,7 @@ def test_ranks_run_out():
     assert report["retreat_why_d"] == "иссяк", report["retreat_why_d"]
     assert report["keep_d"] <= 1 - bal.ROUT_LOSS_SHARE, report["keep_d"]
     assert report["retreat_round"] == 1, report["retreat_round"]
-    text = b.format_for_attacker(report, "Град", "Князь")
+    text = b.battle_card(report, True, "Град", "Князь")
     assert "строй неприятеля иссяк на 1-м ходу" in text, text
     print("2. Строй иссяк — рать ушла, и причина названа словом: OK")
 
@@ -79,7 +86,7 @@ def test_frontless_rout():
     report = _field({"ranged": 60}, {"melee": 500}, seed=4)
     assert report["retreat_why_a"] == "без строя", report["retreat_why_a"]
     assert report["rounds"] == bal.FRONTLESS_ROUNDS, report["rounds"]
-    text = b.format_for_attacker(report, "Поле", "Князь")
+    text = b.battle_card(report, True, "Поле", "Князь")
     assert "наш передний строй смяли на {}-м ходу".format(bal.FRONTLESS_ROUNDS) in text, text
     print("3. Рать без переднего строя уходит через два хода: OK")
 
@@ -111,12 +118,16 @@ def test_crush_ends_before_the_last_round():
     # Победитель при разгроме почти не теряет: бой кончается, покуда чужая
     # рать ещё цела и уходит сама.
     assert report["keep_a"] > 0.9, report["keep_a"]
-    text = b.format_for_attacker(report, "Поле", "Князь")
-    assert "перелом на {}-м ходу: строй неприятеля уцелел хуже чужого".format(
+    text = b.battle_card(report, True, "Поле", "Князь")
+    assert "на {}-м ходу строй неприятеля редел быстрее нашего".format(
         report["rounds"]) in text, text
-    foe_text = b.format_for_defender(report, "Поле")
-    assert "перелом на {}-м ходу: наш уцелел хуже чужого".format(
+    foe_text = b.battle_card(report, False, "Поле", "неприятель")
+    assert "на {}-м ходу наш строй редел быстрее вражеского".format(
         report["rounds"]) in foe_text, foe_text
+    # Прежняя формулировка читалась как приговор рати, а не как причина ухода:
+    # числа уцелевших и так стоят строкой «⚔ Рать», и причина говорит о деле —
+    # чей строй таял быстрее.
+    assert "уцелел хуже чужого" not in text and "уцелел хуже чужого" not in foe_text
     print("5. Разгром кончается переломом, а не последним ходом: OK")
 
 
@@ -129,10 +140,10 @@ def test_wall_holds_the_garrison():
     assert report["retreat_why_a"] == "приступ", report["retreat_why_a"]
     assert report["rounds"] == bal.WALL_ASSAULT_PATIENCE, report["rounds"]
     assert report["won"] is False, report["won"]
-    text = b.format_for_attacker(report, "Берестье", "Князь")
+    text = b.battle_card(report, True, "Берестье", "Князь")
     assert "приступ захлебнулся на {}-м ходу".format(report["rounds"]) in text, text
     # Гарнизон читает то же событие своим голосом и не видит слова про перелом.
-    foe_text = b.format_for_defender(report, "Берестье")
+    foe_text = b.battle_card(report, False, "Берестье", "неприятель")
     assert "наша рать иссякла" not in foe_text and "иссяк" not in foe_text, foe_text
     print("6. Стена держит гарнизон, приступ прекращается сам: OK")
 
@@ -144,7 +155,7 @@ def test_equal_hosts_go_by_the_score():
         assert report.get("decided_by_score"), seed
         assert report["rounds"] == b.MAX_ROUNDS, (seed, report["rounds"])
         assert report["retreat_why_a"] is None and report["retreat_why_d"] is None, seed
-        text = b.format_for_attacker(report, "Поле", "Князь")
+        text = b.battle_card(report, True, "Поле", "Князь")
         assert "никто не сломил соперника" in text, text
         assert "перелом" not in text, text
         # Исход не сдают за бросок монетки: слова «жребий» в отчёте нет.

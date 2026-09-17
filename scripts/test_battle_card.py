@@ -3,8 +3,8 @@
 
 Проверяем договор между карточкой и разбором:
 
-  * карточка коротка (не длиннее десятка строк) и не рассказывает того, что
-    игрок не решает: ни фаз, ни дистанций, ни духа с причинами, ни расстановки;
+  * карточка коротка (перечни в ней столбиком, дают два десятка строк) и не
+    рассказывает того, что игрок не решает: ни фаз, ни дистанций, ни расстановки;
   * при этом всё главное в ней есть — исход, причина, силы, стена, работа
     лучников, строй, потери, добыча и итог;
   * ни один факт не потерян: подробный разбор за кнопкой остался прежним;
@@ -42,15 +42,32 @@ def _lines(card):
     return [ln for ln in card.splitlines() if ln.strip()]
 
 
+def _block(text, head):
+    """Строка-заголовок и её столбик: продолжения идут с отступом в два знака."""
+    lines = [ln for ln in text.splitlines() if ln.strip()]
+    for i, line in enumerate(lines):
+        if not line.startswith(head):
+            continue
+        out = [line]
+        for nxt in lines[i + 1:]:
+            if not nxt.startswith("  "):
+                break
+            out.append(nxt)
+        return out
+    return []
+
+
 def test_card_is_a_screen_not_a_chronicle():
     report = _report(seed=3, kind="siege", train=True)
     card = battle_card(report, True, "Коноха", "Авернон")
     full = format_for_attacker(report, "Коноха", "Авернон")
     lines = _lines(card)
-    # Карточка — не больше десятка строк, и она в разы короче разбора: разбор
-    # остаётся местом, где лежат подробности, а не вторым экраном по умолчанию.
-    assert len(lines) <= 12, card
-    assert len(lines) * 2 < len(_lines(full)), (len(lines), len(_lines(full)))
+    # Карточка — не больше двух десятков строк.
+    # Перечни в ней стоят столбиком — по роду на строку, — поэтому строк
+    # больше прежнего, зато каждая читается с телефона без переносов
+    # (до этого четыре рода в строке уезжали вправо и переносились).
+    assert len(lines) <= 24, card
+    assert len(_lines(full)) <= 16, full
     for word in FORBIDDEN:
         assert word not in card, (word, card)
     # Всё, ради чего карточку читают, на месте: исход, причина, силы, стена,
@@ -62,14 +79,22 @@ def test_card_is_a_screen_not_a_chronicle():
     assert "Наши силы:" in card, card
     assert "🏰 Стена" in card, card
     assert "🏹 Лучники" not in card, card
-    ranks = next(ln for ln in lines if ln.startswith("⚔ Рать:"))
-    assert any(cell in ranks for cell in ("🟩", "🟨", "🟧", "🟥")), ranks
+    # Рати — каждая своей строкой: двумя столбцами они уезжали вправо и на
+    # телефоне читались кашей.
+    ranks = _block(card, "⚔ Рать:")
+    assert len(ranks) == 3, ranks
+    assert ranks[0] == "⚔ Рать:" and ranks[1].startswith("  • наш"), ranks
+    for row in ranks[1:]:
+        assert any(cell in row for cell in ("🟩", "🟨", "🟧", "🟥")), ranks
     assert "█" not in card and "░" not in card, card
     assert "⚔ Потери:" in card or "💚" in card, card
     assert "⚔ Итог: рать уцелела на" in card, card
-    # Подробности никуда не делись — они в разборе.
-    assert "Сеча по фазам" in full and "Расстановка рати" in full, full
-    print("1. карточка коротка, а разбор со всеми подробностями остался: OK")
+    # Подробности никуда не делись — они в разборе, и разбор короток: это
+    # дополнение к карточке, а не второй экран о том же самом.
+    assert "Расстановка рати" in full, full
+    for gone in ("Сеча по фазам", "События боя", "Ход 1", "⚔ Потери:"):
+        assert gone not in full, (gone, full)
+    print("1. карточка коротка, а разбор остался дополнением к ней: OK")
 
 
 def test_field_battle_has_no_siege_words():
@@ -102,8 +127,8 @@ def test_card_mirrors_for_two_sides():
     # у врага «вражий». Разойдись они — и две вести об одном бое читались бы
     # как два разных сражения.
     import re
-    pat = r"⚔ Рать: наш (\d+) из (\d+)"
-    m = re.search(pat, mine)
+    my_ranks = _lines(mine)[_lines(mine).index("⚔ Рать:") + 1]
+    m = re.search(r"наш (\d+) из (\d+)", my_ranks)
     assert m, mine
     assert "вражий {} из {}".format(m.group(1), m.group(2)) in his, (m.groups(), his)
     assert format_for_defender(report, "Коноха").splitlines()[0] in his, his
@@ -211,15 +236,7 @@ def test_slaves_line_reads_clean():
 
 def _enemy_block(text):
     """Строки про потери врага — с продолжениями перечня."""
-    out, grab = [], False
-    for line in text.splitlines():
-        if line.startswith("⚔ Потери врага:"):
-            grab = True
-        elif grab and not line.startswith("  "):
-            grab = False
-        if grab:
-            out.append(line)
-    return out
+    return _block(text, "⚔ Потери врага:")
 
 
 def test_enemy_losses_are_told():
@@ -241,7 +258,8 @@ def test_enemy_losses_are_told():
             full = (format_for_attacker(report, "Коноха", "Авернон") if attacker
                     else format_for_defender(report, "Коноха"))
             block = _enemy_block(card)
-            assert _enemy_block(full), full
+            # Чужие потери — в карточке; разбор её не повторяет.
+            assert not _enemy_block(full), full
             if not sum(foe.values()):
                 # Враг никого не потерял — и строки о нём нет: ноль не счёт.
                 assert not block, (block, card)
@@ -253,7 +271,7 @@ def test_enemy_losses_are_told():
             assert told != sum(mine.values()) or sum(mine.values()) == 0, (block, mine)
             seen += 1
     assert seen, "ни одного боя с чужими потерями — проверять нечего"
-    print("9. потери врага названы в карточке и в разборе: OK")
+    print("9. потери врага названы в карточке: OK")
 
 
 def test_one_measure_for_one_army():
@@ -273,12 +291,12 @@ def test_one_measure_for_one_army():
         report = _report(seed=13, **scene)
         for attacker in (True, False):
             card = battle_card(report, attacker, "Коноха", "Авернон")
-            ranks = next((ln for ln in card.splitlines() if ln.startswith("⚔ Рать")), None)
+            ranks = _block(card, "⚔ Рать:")
             total = report.get("army_a_total" if attacker else "army_d_total")
             if not (ranks and total):
                 continue
             seen += 1
-            left, all_ = (int(n) for n in re.search(r"наш (\d+) из (\d+)", ranks).groups())
+            left, all_ = (int(n) for n in re.search(r"наш (\d+) из (\d+)", ranks[1]).groups())
             losses = report.get("losses_a" if attacker else "losses_d") or {}
             assert all_ == total, (ranks, total)
             assert left == max(0, total - sum(losses.values())), (ranks, losses)
@@ -292,6 +310,22 @@ def test_one_measure_for_one_army():
     print("10. рать и итог считаются одной мерой: OK")
 
 
+def test_squares_grow_with_the_ranks():
+    """Цветные клетки — одна мера от начала боя: чем больше уцелело, тем зеленее.
+
+    Полосы «▓▓░░» в игре больше нет: игрок читает строй клетками, и цвет
+    считает ту же долю, что стоит рядом числом.
+    """
+    assert b._squares(1.0) == "🟩🟩🟩🟩🟩", b._squares(1.0)
+    # От строя осталась пятая часть — одна красная клетка и пустота: не круг
+    # спасений, а то, что осталось от рати.
+    assert b._squares(0.2) == "🟥⬜⬜⬜⬜", b._squares(0.2)
+    assert len(b._squares(0.5)) == 5, b._squares(0.5)
+    greens = [b._squares(share).count("🟩") for share in (1.0, 0.75, 0.5, 0.25, 0.0)]
+    assert greens == sorted(greens, reverse=True), greens
+    print("11. клетки строя считают ту же долю, что и числа: OK")
+
+
 if __name__ == "__main__":
     test_card_is_a_screen_not_a_chronicle()
     test_field_battle_has_no_siege_words()
@@ -303,4 +337,5 @@ if __name__ == "__main__":
     test_slaves_line_reads_clean()
     test_enemy_losses_are_told()
     test_one_measure_for_one_army()
+    test_squares_grow_with_the_ranks()
     print("Все проверки карточки боя прошли.")

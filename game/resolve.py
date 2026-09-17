@@ -11,7 +11,7 @@ import db
 from game import tick
 from game.units import UNIT_BY_CODE
 from game.messaging import (notify, notify_battle, notify_clan_members,
-                            notify_rally_participants, _short_report)
+                            notify_rally_participants)
 from screens.common import RES_TITLES, RES_ORDER
 
 

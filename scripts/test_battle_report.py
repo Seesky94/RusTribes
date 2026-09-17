@@ -3,7 +3,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from game.battle import resolve_pvp, format_for_attacker, format_for_defender
+from game.battle import (resolve_pvp, format_for_attacker, format_for_defender,
+                         battle_card)
 
 # Базовый отчёт: расстановка и ходы на месте.
 report = resolve_pvp({"melee": 20}, {}, {"ranged": 10}, 0)
@@ -39,13 +40,22 @@ def_text = format_for_defender(r, "Град")
 for txt in (atk_text, def_text):
     assert "Род против рода" not in txt, txt
     assert "Перевес в сборке" not in txt, txt
-# Открывающий залп теперь не событие, а сама фаза «Стрельба»: отдельной
-# строкой он не повторяется. Отчёт при этом остаётся отчётом — с картиной
-# фаз и вердиктом своей стороны.
-assert "📊 Сеча по фазам:" in atk_text and "⚔" in atk_text, atk_text
-assert "📊 Сеча по фазам:" in def_text and "🛡" in def_text, def_text
+# Разбор боя — не второй экземпляр карточки: исход, причина, силы, потери
+# и добыча живут в карточке, а здесь осталось только то, чего в ней нет, —
+# условия боя и распорядок ратей. Ни фаз, ни ходов, ни событий.
+# Первой строкой — вердикт своей стороны: у обоих он про свой бой.
+assert "Град" in atk_text.splitlines()[0], atk_text
+assert "Защита городища" in def_text.splitlines()[0], def_text
 for txt in (atk_text, def_text):
     assert txt.count("первый залп") == 0, txt
+    assert "🧭 Расстановка рати:" in txt, txt
+    assert "🧭 Расстановка противника:" in txt, txt
+    for gone in ("📊 Сеча по фазам:", "⚑ События боя:", "⚔ Потери:",
+                 "⚔ Итог:", "Воины:"):
+        assert gone not in txt, (gone, txt)
+# И самый разбор короток: он весь — распорядок ратей и то, чем бой был задан.
+assert len(atk_text.splitlines()) < len(
+    battle_card(r, True, "Град", "Враг").splitlines()) + 6, atk_text
 
 # Итоговая строка «рать уцелела на X% (Y из Z)» — точна по обеим сторонам.
 big = resolve_pvp({"melee": 100, "cavalry": 60, "ranged": 80},
@@ -56,9 +66,16 @@ for side, text in (("a", format_for_attacker(big, "Град", "Враг")),
     total = big[f"army_{side}_total"]
     lost = sum(big[f"losses_{side}"].values())
     left = total - lost
-    line = next(ln for ln in text.splitlines() if ln.startswith("⚔ Итог:"))
-    assert f"({left} из {total} воинов)" in line, line
+    card = battle_card(big, side == "a", "Град", "Враг")
+    line = next(ln for ln in card.splitlines() if ln.startswith("⚔ Итог:"))
     assert "рать уцелела на" in line, line
+    # Об одной рати — один счёт: числа стоят либо строкой «Рать», либо (когда
+    # её нет, как у орды) тут же в итоге, но никогда в двух местах разом.
+    if "⚔ Рать:" in card:
+        assert "наш {} из {}".format(left, total) in card, card
+        assert "(" not in line, line
+    else:
+        assert f"({left} из {total} воинов)" in line, line
 assert big["army_a_total"] == 450, big["army_a_total"]
 assert big["army_d_total"] == 240, big["army_d_total"]
 assert sum(big["losses_a"].values()) < 450 and sum(big["losses_d"].values()) < 240

@@ -162,7 +162,10 @@ async def main():
     history = await db.get_history(leader)
     battle = next((r for r in history if r["kind"] == "rally"), None)
     assert battle is not None
-    assert "Лекари вернули в строй" in (battle.get("full_text") or ""), \
+    # Работу лекарей несёт карточка боя; в разбор идёт распорядок ратей.
+    assert "🧭 Расстановка рати:" in (battle.get("full_text") or ""), battle
+    notes = [r["text"] for r in await db.get_notifications(leader)]
+    assert any("Лекари вернули в строй" in n for n in notes), \
         "лекари сбора не вернули никого в строй — тыл в бой не пошёл"
     await deliver()
     print("4. тыл и обоз идут со сбором, лекари лечат в бою: OK")

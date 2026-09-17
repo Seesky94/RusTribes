@@ -154,11 +154,13 @@ def test_no_place_still_works():
                            march_kind="attack", field=True)
     assert report.get("place") is None, report.get("place")
     txt = b.format_for_attacker(report, "Поле", "Враг")
-    # Строгий рапорт: ни погоды, ни описания места в тексте нет — есть причина.
+    card = b.battle_card(report, True, "Поле", "Враг")
+    # Строгий рапорт: ни погоды, ни описания места в текстах нет — есть исход.
     for line in b.TERRAIN_LINES.values():
-        assert line not in txt, txt
+        assert line not in txt and line not in card, (line, txt, card)
     assert b._weather_line(None) not in txt, txt
-    assert "Причина:" in txt, txt
+    assert b._weather_line(None) not in card, card
+    assert "Причина:" in card, card
     print("6. бой без места не выдумывает картину, но объясняет исход: OK")
 
 
@@ -198,13 +200,19 @@ async def test_live_attack_reports_the_reason():
     assert hist_a and hist_d, (hist_a, hist_d)
     full_a = hist_a[0]["full_text"] or ""
     full_d = hist_d[0]["full_text"] or ""
+    # Разбор — распорядок ратей, исход и причину несёт весть о бое.
+    notes_a = [r["text"] for r in await db.get_notifications(va)]
+    notes_d = [r["text"] for r in await db.get_notifications(vb)]
     for text in (full_a, full_d):
-        assert "Причина:" in text, text
-        assert "Воины: у нас" in text, text
-        assert "⚔ Итог: рать уцелела" in text, text
-        # Погода и место в отчёт не идут: он о том, что решало бой.
+        assert "🧭 Расстановка рати:" in text, text
+        # Погода и место в отчёт не идут: он о том, как рати встали.
         assert b._weather_line((cx, cy)) not in text, text
         assert b.TERRAIN_LINES["🌲"] not in text, text
+    for notes in (notes_a, notes_d):
+        assert notes, notes
+        assert any("Причина:" in n for n in notes), notes
+        assert any("⚔ Итог: рать уцелела" in n for n in notes), notes
+        assert any(b._weather_line((cx, cy)) not in n for n in notes), notes
     print("7. настоящий поход объясняет исход обеим сторонам: OK")
 
 
