@@ -32,7 +32,7 @@ def clamp_level(level) -> int:
 
 
 def wall_hp(level, learned=None) -> int:
-    """Прочность стены: таблица уровня плюс «Насыпь» и «Крепостное дело».
+    """Прочность стены: таблица уровня плюс «Земляной вал»/«Ров» и «Крепостное дело».
 
     learned — либо набор изученных наук, либо готовый признак (bool). Наука
     «Крепостное дело» усиливает саму стену, а не общую оборону: раньше она
@@ -91,14 +91,14 @@ def wall_defense_mult(level) -> float:
 
 
 def level_name(level) -> str | None:
-    """Название уровня: «Тын», «Воротца», «Заборола»…"""
+    """Название уровня: «Ограда», «Бойницы», «Земляной вал»…"""
     lvl = clamp_level(level)
     perk = B.WALL_PERKS.get(lvl)
     return (perk or {}).get("name")
 
 
 def wall_title(level) -> str:
-    """Короткая подпись стены: «Стена ур. 5 «Смола и камни»»."""
+    """Короткая подпись стены: «Стена ур. 5 «Котлы со смолой»»."""
     lvl = clamp_level(level)
     if lvl <= 0:
         return "Стены нет"
@@ -116,22 +116,22 @@ def defense_parts(level, learned=None) -> list:
     if lvl <= 0:
         return []
     perks = wall_perks(lvl)
-    parts = ["оборона +{}%".format(round(B.WALL_DEFENSE_PER_LEVEL * lvl * 100)),
-             "прочность {}".format(wall_hp(lvl, learned))]
+    parts = ["оборона города +{}%".format(round(B.WALL_DEFENSE_PER_LEVEL * lvl * 100)),
+             "прочность стены {}".format(wall_hp(lvl, learned))]
     if perks.get("shot"):
         parts.append("залп со стены +{}%".format(round(perks["shot"] * 100)))
     if perks.get("cover"):
-        parts.append("входящий залп по лучникам на стене −{}%".format(round(perks["cover"] * 100)))
+        parts.append("стрелы врага по лучникам на стене слабее на {}%".format(
+            round(perks["cover"] * 100)))
     if perks.get("ladder"):
         parts.append("штурмующие гибнут на лестницах")
     if perks.get("wing"):
-        parts.append("обход крыльев подавлен")
+        parts.append("враг не может обойти крылья")
     if perks.get("train_harass"):
-        parts.append("осадный обоз слабеет под залпом")
-    if perks.get("breach_morale"):
-        parts.append("пролом мягче для духа")
+        parts.append("залп со стены бьёт осадный обоз")
     if perks.get("hold"):
-        parts.append("лучники на стене ещё {} хода после пролома".format(int(perks["hold"])))
+        parts.append("лучники держатся на стене ещё {} хода после пролома".format(
+            int(perks["hold"])))
     if perks.get("stone"):
         parts.append("без осадного обоза пролома не сделать")
     return parts

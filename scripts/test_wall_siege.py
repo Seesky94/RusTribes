@@ -3,7 +3,7 @@
 
 Проверяем то, ради чего стена перестала быть процентом к обороне:
 
-  * у стены есть прочность, и она растёт с уровнем («Насыпь» и наука
+  * у стены есть прочность, и она растёт с уровнем («Земляной вал» и наука
     «Крепостное дело» усиливают саму стену, а не оборону вообще);
   * карточка здания говорит правду — настоящие проценты и настоящую прочность
     вместо старого «оборона +100» за уровень;
@@ -51,7 +51,7 @@ def _rate(level, mult=1.0, train=False, samples=SAMPLES, kind="attack"):
 def test_wall_strength_grows_with_level():
     hp = [wall_hp(level) for level in range(1, 11)]
     assert hp == sorted(hp) and hp[0] < hp[-1], hp
-    # «Насыпь» (IV уровень) усиливает саму стену, а не оборону вообще.
+    # «Земляной вал» (IV уровень) усиливает саму стену, а не оборону вообще.
     assert wall_hp(4) > wall_hp(3) * 1.9, (wall_hp(3), wall_hp(4))
     # «Крепостное дело» — про прочность стены, а не про проценты обороны.
     assert wall_hp(5, {"krepostnoe"}) == round(wall_hp(5) * 1.25), wall_hp(5, {"krepostnoe"})
@@ -66,8 +66,8 @@ def test_building_card_tells_the_truth():
     wall = BUILDING_BY_CODE["chastokol"]
     assert wall.title == "Стена", wall.title
     text = building_parameter_text(wall, 3, "polyane")
-    assert "оборона +9%" in text, text
-    assert "прочность {}".format(wall_hp(3)) in text, text
+    assert "оборона города +9%" in text, text
+    assert "прочность стены {}".format(wall_hp(3)) in text, text
     assert "залп со стены" in text, text
     assert "+100" not in text, text
     # Усиления идут столбиком, а не одной длинной строкой вправо: у стены
@@ -76,7 +76,7 @@ def test_building_card_tells_the_truth():
     assert len(lines) >= 4, lines
     assert all(line.strip().startswith("•") or line.rstrip().endswith(":")
                for line in lines), lines
-    assert "Насыпь" in (new_level_text(4) or ""), new_level_text(4)
+    assert "Земляной вал" in (new_level_text(4) or ""), new_level_text(4)
     assert wall_title(5).startswith("Стена ур. 5"), wall_title(5)
     # «🎁 Новое» — только у своего здания: перк стены не должен прилипать
     # к дому, пшням и прочим постройкам (раньше прилипал ко всем).
@@ -108,7 +108,7 @@ def test_wall_holds_the_garrison_and_says_so_in_the_report():
     attacker = b.format_for_attacker(report, "Муром", "Фёдор")
     defender = b.format_for_defender(report, "Муром")
     assert "Стена ур. 5" in attacker, attacker
-    assert "устояла: пролом не сделан" in attacker, attacker
+    assert "пролом не сделан" in attacker, attacker
     assert "Защита городища «Муром»" in defender, defender[:80]
     assert "🏰" in defender, defender
     print("4. стена держит гарнизон, отчёт объясняет исход приступа: OK")

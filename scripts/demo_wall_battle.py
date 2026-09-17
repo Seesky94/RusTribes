@@ -20,7 +20,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from game.battle import format_for_attacker, format_for_defender, resolve_pvp, split_army
+from game.battle import (battle_card, format_for_attacker, format_for_defender,
+                         resolve_pvp, split_army)
 from game.messaging import _short_report
 from game.units import ru_name
 from game.wall import wall_hp, wall_title
@@ -94,15 +95,20 @@ def main() -> None:
         print("   в отчёте:  {}".format(wall_line(report)))
         print()
 
-    # Короткое уведомление и полный отчёт — как их видит игрок.
+    # Карточка боя и полный разбор — как их видит игрок: карточка приходит
+    # вестью, разбор лежит за кнопкой «Разбор боя».
     for name in ("A", "B", "C"):
         level, kind, extra, atk, report = reports[name]
         text = format_for_attacker(report, "Демо-град", "Соперник")
         print("=" * 74)
-        print("КОРОТКОЕ УВЕДОМЛЕНИЕ (случай {}: {})".format(name, wall_title(level)))
+        print("КАРТОЧКА БОЯ (случай {}: {})".format(name, wall_title(level)))
         print("=" * 74)
-        print(_short_report(text, max_lines=14))
+        print(battle_card(report, True, "Демо-град", "Соперник"))
         print()
+        if full:
+            print("СТАРЫЙ ДАЙДЖЕСТ, ДЛЯ СРАВНЕНИЯ")
+            print(_short_report(text, max_lines=14))
+            print()
 
     for name in ("A", "B"):
         level, kind, extra, atk, report = reports[name]

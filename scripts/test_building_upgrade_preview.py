@@ -67,7 +67,7 @@ async def main():
     izba = await card(vk, player, "izby")
     assert "📈 При улучшении:" in izba, izba
     assert "🎁 Новое:" not in izba, izba
-    assert "Насыпь" not in izba and "Воротца" not in izba, izba
+    assert "Земляной вал" not in izba and "Бойницы" not in izba, izba
     print("2. изба не приписывает себе перки стены: OK")
 
     # 3. Городище — не стена: тоже без перков.

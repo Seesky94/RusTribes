@@ -35,16 +35,22 @@ assert patrol_radius(5) == 30 and patrol_radius(10) == 100, PATROL_RADII
 assert len(PATROL_RADII) == 10
 print("2. рост стоимости/времени и радиус патруля до 100: OK")
 
-# 3. Бонусы зданий без добычи видимы в карточке.
+# 3. Бонусы зданий без добычи видимы в карточке. Список, а не строка:
+# у здания бывает и добыча, и усиление к ней (Мельница, Избы).
 for code, expected in [
-    ("dvor_druzhiny", "Найм Пехота на 30% быстрее"),
-    ("scout_guild", "Патруль радиусом 100 клеток"),
-    ("spy_guild", "Шпионаж на 50% быстрее"),
-    ("antispy_guild", "Ловит лазутчиков с шансом 40%"),
+    ("dvor_druzhiny", "найм Пехота на 30% быстрее"),
+    ("scout_guild", "патруль радиусом 100 клеток"),
+    ("spy_guild", "шпионаж на 50% быстрее"),
+    ("antispy_guild", "чужие доклады о городе грубее на +40%"),
+    ("antispy_guild", "чужих лазутчиков ловят с шансом 40%"),
 ]:
     b = BUILDING_BY_CODE[code]
-    assert extra_bonus_text(b, 10) == expected, (code, extra_bonus_text(b, 10))
+    assert expected in extra_bonus_text(b, 10), (code, extra_bonus_text(b, 10))
 assert extra_bonus_text(BUILDING_BY_CODE["dvor_drovoseka"], 3) is None  # добыча — свой текст
+# Тайная служба переработана: теперь она не только ловит, но и дезинформирует.
+# Чем выше уровень — тем грубее чужие доклады о городе (см. game/intel.py).
+from game import intel
+assert intel.antispy_extra_pct(1) == 4 and intel.antispy_extra_pct(10) == 40
 print("3. описания бонусов на 10 уровне: OK")
 
 # 4. Найм ускоряется своим зданием; чужой род не получает бонуса.
@@ -107,7 +113,7 @@ async def behavioral():
     out = await send(vk, "строительство")
     out = await send(vk, "4")  # Военные
     out = await send(vk, "1")  # Дружинный двор
-    assert "Найм Пехота на 3% быстрее" in out, out
+    assert "найм Пехота на 3% быстрее" in out, out
     print("8. бонус военного двора виден в карточке: OK")
 
     # Шпионаж: Гильдия лазутчиков ускоряет; доклад приходит через spy_sweeper.
