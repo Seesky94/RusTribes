@@ -499,6 +499,9 @@ async def resolve_march(march):
         for slot, count in g_army.items():
             defender[slot] = defender.get(slot, 0) + count
     tlevels = await db.get_levels(target["vk_id"])
+    # Осадная гильдия атакующего: таран идёт с осадным обозом этого похода.
+    atk_levels = await db.get_levels(march["vk_id"])
+    atk_ram = int((atk_levels.get("siege_guild") or {}).get("level", 0) or 0)
     atk_learned = await db.get_sciences(march["vk_id"])
     def_learned = await db.get_sciences(target["vk_id"])
     # Война братчин: атака против воюющей братчины усилена.
@@ -534,6 +537,7 @@ async def resolve_march(march):
         # Осадный обоз идёт только с осадным маршем: остальные виды похода
         # бьют стену одними топорами.
         siege_train=(kind == "siege"),
+        siege_ram=atk_ram,
         atk_power_mult=mt.attack_multiplier * war_bonus,
         atk_banner_mult=_a_banner["attack"],
         def_banner_mult=_d_banner["defense"],
@@ -745,8 +749,13 @@ async def resolve_rally(rally):
             rally["x"], rally["y"]))
         return
     learned = set()
+    # Сбор свозит в осаду лучшее, что есть у братчины: и науки, и таран
+    # Осадной гильдии — чей бы он ни был.
+    ram_level = 0
     for c in rally["contributions"]:
         learned |= await db.get_sciences(c["vk"])
+        c_levels = await db.get_levels(c["vk"])
+        ram_level = max(ram_level, int((c_levels.get("siege_guild") or {}).get("level", 0) or 0))
     defender = await db.get_army(target["vk_id"])
     tlevels = await db.get_levels(target["vk_id"])
     tgt_dict = dict(target)
@@ -791,6 +800,7 @@ async def resolve_rally(rally):
         march_kind="rally",
         # Ратный сбор братчины идёт на город со всем осадным снарядом.
         siege_train=True,
+        siege_ram=ram_level,
         attacker_contingents=attacker_contingents,
         defender_contingents=defender_contingents,
         atk_art_attack=_a_art["attack"],

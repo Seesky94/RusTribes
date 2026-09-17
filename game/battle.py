@@ -30,6 +30,7 @@ from game.balance import (
     WALL_EDGE_FLOOR, WALL_EDGE_SPAN,
     WALL_BREACH_DAMAGE_BONUS, WALL_LADDER_HP_PER_MAN,
     WALL_GATE_KINDS, WALL_ASSAULT_PATIENCE, WALL_EDGE_CAP,
+    SIEGE_RAM_CREW_LOSS,
     SUPPORT_LOSER_SHARE, SUPPORT_FLEE_SHARE, SUPPORT_PURSUIT_SHARE,
     HERO_SHIELD_SKILL, HERO_DISORG_SKILL, HERO_SUPPRESS_SKILL,
     HERO_VOLLEY_STRIKES, HERO_MERCENARY_SURVIVE_SHARE,
@@ -483,6 +484,64 @@ def _flying_hunt(own: dict, enemy: dict, hero: bool = False) -> float:
     return min(birds * FLYING_HUNT_PER_BIRD * share, float(archers))
 
 
+def _ram_state(wall: dict | None) -> dict | None:
+    """Что известно про таран до боя: уровень гильдии и живой расчёт.
+
+    Таран идёт только с осадным обозом (wall["train"]): в набеге и грабеже
+    он не катится. Расчёт — обозники рати: запасные встают на место убитых,
+    потому и считается живой остаток, а не исходное число.
+    """
+    if not wall or not wall.get("train"):
+        return None
+    level = int(wall.get("ram", 0) or 0)
+    if level <= 0:
+        return None
+    crew = max(0, int(wall.get("crew", 0) or 0))
+    return {"level": level, "crew": crew, "left": float(crew),
+            "rounds": 0, "fallen": 0.0, "share": 0.0, "used": False}
+
+
+def _ram_work(ram: dict | None, perks: dict, stronger: bool, phase: str) -> float:
+    """Множитель тарана на этот ход и расход его расчёта.
+
+    Таран бьёт, когда рать сильнее обороны: правило перевеса он не отменяет,
+    иначе равные рати брали бы город одним тараном. Пока таран стоит у стены,
+    его расчёт редеет — и от огня самой стены (SIEGE_RAM_CREW_LOSS), и от её
+    «Зубцов» (train_harass), которые бьют именно по осадному обозу.
+    """
+    if not ram:
+        return 1.0
+    from game.ram import ram_mult, ram_share
+    if not stronger or ram["left"] <= 0:
+        return 1.0
+    ram["share"] = ram_share(ram["left"])
+    ram["used"] = True
+    mult = ram_mult(ram["level"], ram["share"])
+    # Залп по обозу слабеет на сближении: штурмующие ещё только подходят.
+    loss = SIEGE_RAM_CREW_LOSS + float(perks.get("train_harass", 0.0) or 0.0)
+    if phase == "сближение":
+        loss *= WALL_SAP_CLOSING_SHARE
+    died = min(ram["left"], ram["left"] * loss)
+    ram["left"] -= died
+    ram["fallen"] += died
+    ram["rounds"] += 1
+    return mult
+
+
+def _ram_report(ram: dict | None) -> dict | None:
+    """Что стало с тараном — для отчёта и карточки боя.
+
+    Числа, а не готовые фразы: строку про таран собирает `game/ram.py`, чтобы
+    карточка боя, разбор и летопись говорили одно и то же.
+    """
+    if not ram:
+        return None
+    return {"level": int(ram["level"]), "crew": int(ram["crew"]),
+            "left": int(round(ram["left"])), "fallen": int(round(ram["fallen"])),
+            "rounds": int(ram["rounds"]),
+            "share": round(float(ram["share"]), 3), "used": bool(ram["used"])}
+
+
 def _wall_train_mult(wall: dict, perks: dict, sap_rounds: int,
                      crew: float = 0.0) -> float:
     """Во сколько раз осадный обоз ускоряет пролом на этом ходу.
@@ -619,6 +678,8 @@ def _battle_engine(atk: dict, deff: dict, atk_power: float, def_power: float,
     retreat_why_a: str | None = None
     retreat_why_d: str | None = None
     wall_sap_rounds = 0
+    # Таран осадной гильдии: живой расчёт и его работа по ходам у стены.
+    ram = _ram_state(wall)
     for round_no in range(1, max(1, min(MAX_ROUNDS, max_rounds)) + 1):
         state.round = round_no
         state.distance = max(0, BATTLE_START_DISTANCE - round_no * BATTLE_DISTANCE_STEP)
@@ -745,6 +806,8 @@ def _battle_engine(atk: dict, deff: dict, atk_power: float, def_power: float,
             if state.phase == "сближение":
                 sap *= WALL_SAP_CLOSING_SHARE
             sap *= _wall_train_mult(wall, wall_perks, wall_sap_rounds, crew_share)
+            sap *= _ram_work(ram, wall_perks,
+                             _combat_count(a) > _combat_count(d), state.phase)
             wall_sap_rounds += 1
             # Пролом делают с перевесом в силах: при равенстве сапёры почти не
             # работают, полуторный перевес даёт полную работу (см. balance.py).
@@ -951,6 +1014,7 @@ def _battle_engine(atk: dict, deff: dict, atk_power: float, def_power: float,
             "decided_by_score": decided_by_score, "keep_a": keep_a, "keep_d": keep_d,
             "retreat_why_a": retreat_why_a, "retreat_why_d": retreat_why_d,
             "wall_hp_left": round(wall_hp_left), "wall_breach_round": wall_breach_round,
+            "ram": _ram_report(ram),
             "wall_ladder_kills": wall_ladder_kills, "wall_gave_up": wall_gave_up,
             "retreat_d": retreat_d, "winner_a": winner_a, "pursuit": pursuit,
             "mercenary_lost_a": mercenary_lost_a,
@@ -1061,6 +1125,7 @@ def resolve_pvp(atk_combat: dict, atk_support: dict, def_army: dict,
                 scale_winner_losses: bool = False,
                 field: bool = False,
                 siege_train: bool = False,
+                siege_ram: int = 0,
                 place: tuple | None = None) -> dict:
     from game.estates import attack_measure
     from game.raids import defense_power
@@ -1114,6 +1179,9 @@ def resolve_pvp(atk_combat: dict, atk_support: dict, def_army: dict,
                 "train": bool(siege_train),
                 "crew": crew, "crew_need": crew_need,
                 "crew_share": min(1.0, crew / crew_need),
+                # Уровень Осадной гильдии у атакующего: сам таран — не предмет,
+                # а его умение. Движок возьмёт его только вместе с обозом.
+                "ram": int(siege_ram or 0),
                 "perks": _wall_perks(chastokol_level)}
     tactical = _battle_engine(atk_combat, def_combat, power_a, power_d,
                                MAX_ROUNDS if march_kind not in ("raid", "rob") else SHORT_BATTLE_ROUNDS, march_kind,
@@ -1200,6 +1268,7 @@ def resolve_pvp(atk_combat: dict, atk_support: dict, def_army: dict,
             "crew": wall.get("crew", 0),
             "crew_share": wall.get("crew_share", 0.0),
             "ladder_kills": tactical.get("wall_ladder_kills", 0),
+            "ram": tactical.get("ram"),
         }
     # Потери — по факту убитых в тактическом бою: движок считает их по HP,
     # счётчикам родов, флангам и залпам. Доли 12%/25% остаются
@@ -1299,6 +1368,16 @@ def resolve_pvp(atk_combat: dict, atk_support: dict, def_army: dict,
                 fled=bool(tactical.get("retreat_d")),
                 pursued=pursuit and won).items():
             report["losses_d"][code] = report["losses_d"].get(code, 0) + count
+    # Расчёт тарана — обозники, и их гибель — настоящая потеря: они стоят у
+    # стены в самой гуще, под камнями и смолой. Без этой надбавки прислуга
+    # тарана «оживала» после боя, а обозник стоил бы городу целого тарана.
+    ram_info = ((report.get("wall") or {}).get("ram") or {})
+    crew_room = int((atk_support or {}).get("carrier", 0) or 0)
+    if ram_info.get("fallen") and crew_room > 0:
+        already = int(report["losses_a"].get("carrier", 0) or 0)
+        take = max(0, min(int(ram_info["fallen"]), crew_room - already))
+        if take:
+            report["losses_a"]["carrier"] = already + take
     if attacker_contingents:
         # В массовом бою общий объём потерь делится поровну между участниками.
         # Внутри своей доли потери распределяются только по реально внесённым родам войск.
@@ -1469,11 +1548,15 @@ def _wall_line(report: dict) -> str | None:
     wall = report.get("wall") or {}
     if not wall:
         return None
+    from game.ram import ram_battle_note
     from game.wall import wall_title
     title = wall_title(wall.get("level", 0))
+    ram = ram_battle_note(wall.get("ram"))
     if wall.get("breached"):
-        return "🏰 {} проломлена на {}-м ходу — бой пошёл за стеной.".format(
-            title, wall.get("breach_round"))
+        # Имя тому, кто пробил: без тарана стену прогрызли топорами.
+        who = "тараном " if (wall.get("ram") or {}).get("used") else ""
+        return "🏰 {} проломлена {}на {}-м ходу — бой пошёл за стеной.".format(
+            title, who, wall.get("breach_round"))
     hp, left = wall.get("hp", 0), wall.get("hp_left", 0)
     # Пункты короткие нарочно: строку о стене вычитывает audit (лимит 110 знаков),
     # а всё вместе должно читаться одним взглядом. «Стена ур. 5 …» уже сказано
@@ -1493,6 +1576,8 @@ def _wall_line(report: dict) -> str | None:
             parts.append("обозу не хватало обозников")
         else:
             parts.append("осадный обоз в полную силу")
+    if ram:
+        parts.append(ram)
     return "🏰 {}: {}.".format(title, " · ".join(parts))
 
 

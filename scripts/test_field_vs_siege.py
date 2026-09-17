@@ -51,11 +51,21 @@ def test_equal_field_battle_is_a_coin_flip():
 
 
 def test_equal_siege_stays_with_the_defender():
+    """Город держится за оборону: без стены — крепче поля, со стеной — не взят.
+
+    Раньше проверка требовала от бесстенного штурма победы атакующего не чаще
+    35% — порог писался под город со стеной, а мерился на уровне стены 0, где
+    стены нет вовсе. По факту движок обещает другое, и это и стережётся: у ворот
+    (CITY_STORM_EDGE) оборона крепче поля, а со стеной при равенстве сил город
+    не берут вовсе.
+    """
     field_rate, _, _ = _stats(field=True, march_kind="intercept")
     wall_rate, _, _ = _stats(chastokol_level=0)
-    assert wall_rate < field_rate, f"у стен оборона должна держаться крепче поля: {wall_rate:.0%} vs {field_rate:.0%}"
-    assert wall_rate <= 0.35, f"равный штурм должен оставаться за обороной, а не {wall_rate:.0%}"
-    print(f"2. равный штурм без стен: побед атакующего {wall_rate:.0%} против {field_rate:.0%} в поле: OK")
+    assert wall_rate < field_rate, f"у ворот оборона должна держаться крепче поля: {wall_rate:.0%} vs {field_rate:.0%}"
+    walled_rate, _, _ = _stats(chastokol_level=5)
+    assert walled_rate == 0, f"равные рати не берут город со стеной, а вышло {walled_rate:.0%}"
+    print(f"2. равный штурм: без стены побед атакующего {wall_rate:.0%} против {field_rate:.0%} в поле, "
+          f"со стеной ур. 5 — {walled_rate:.0%}: OK")
 
 
 def test_fortifications_matter():

@@ -134,6 +134,12 @@ BUILDINGS = [
         {"wood": 150, "stone": 120},
     ),
     Building(
+        "siege_guild", "Осадная гильдия", "🐏",
+        "Плотники, кузнецы и самые сильные руки города: собирают таран и бьют им в чужие стены.",
+        None, 0,
+        {"wood": 180, "iron": 120}, build_sec_base=120,
+    ),
+    Building(
         "zolotoy_priisk", "Золотой прииск", "💰", "Моет золото из речных песков. Главный источник золота.",
         "gold", 8,
         {"wood": 140, "stone": 90, "grain": 40},
@@ -167,7 +173,7 @@ CATEGORIES = {
     },
     "gildii": {
         "title": "🕵 Гильдии",
-        "codes": ["spy_guild", "scout_guild", "antispy_guild"],
+        "codes": ["spy_guild", "scout_guild", "antispy_guild", "siege_guild"],
     },
 }
 
@@ -297,6 +303,9 @@ def bonus_parts(b, level: int) -> list | None:
     if b.code == "chastokol":
         from game.wall import defense_parts
         return defense_parts(level)
+    if b.code == "siege_guild":
+        from game.ram import ram_parts
+        return ram_parts(level)
     if b.code == "dvor_volkhvov":
         return volkhvy_lines(level)
     return None
@@ -362,6 +371,9 @@ def new_level_text(b, level: int) -> str | None:
     if b.code == "chastokol":
         from game.wall import new_level_text as wall_new_level_text
         return wall_new_level_text(level)
+    if b.code == "siege_guild":
+        from game.ram import new_level_text as ram_new_level_text
+        return ram_new_level_text(level)
     return None
 
 
