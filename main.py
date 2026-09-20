@@ -67,9 +67,9 @@ from screens.market_cmds import (
 from screens.scrolls import send_scrolls_menu, try_buy_scroll
 from screens.camp import show_camp_card, show_camp_compose, try_destroy_camp
 from screens.attacks import (
-    try_attack, try_sortie, try_relief, _clan_relation, show_city_card,
+    try_attack, _clan_relation, show_city_card,
     show_attack_planner, show_attack_compose, show_reinforce_compose,
-    try_reinforce, try_spy, KIND_LABELS, lift_siege,
+    try_reinforce, try_spy, KIND_LABELS,
 )
 from screens.rally import (
     send_rally_menu, handle_rally, create_rally_cmd, join_rally, cancel_rally,
@@ -102,13 +102,13 @@ from screens.expeditions import (
 )
 from game.resolve import (
     resolve_march, resolve_rally, station_garrison, handle_estate_capture_arrival,
-    resolve_camp_destroy, resolve_sortie, resolve_relief, start_siege_from_march,
+    resolve_camp_destroy,
     _history_battle_result,
 )
 from game.sweepers import (
     build_sweeper, training_sweeper, research_sweeper, _bg_tick_player,
     expedition_sweeper, scout_sweeper, patrol_sweeper, spy_sweeper,
-    wild_estate_sweeper, estate_expiry_sweeper, march_sweeper, siege_sweeper,
+    wild_estate_sweeper, estate_expiry_sweeper, march_sweeper,
     rally_sweeper, transfer_sweeper, _camp_raid, _raid_tick, raid_sweeper,
     backup_sweeper, market_sweeper, event_sweeper,
     _patrol_kurgans, _patrol_finds, _replenish_wild_estates,
@@ -299,7 +299,7 @@ async def main():
     tasks = []
     try:
         await db.init_db()
-        workers = [build_sweeper, training_sweeper, research_sweeper, expedition_sweeper, scout_sweeper, patrol_sweeper, spy_sweeper, estate_expiry_sweeper, wild_estate_sweeper, march_sweeper, meet_sweeper, siege_sweeper, rally_sweeper, raid_sweeper, transfer_sweeper, market_sweeper, backup_sweeper, event_sweeper, arch_kurgan_sweeper, heroes_sweeper, heartbeat_sweeper]
+        workers = [build_sweeper, training_sweeper, research_sweeper, expedition_sweeper, scout_sweeper, patrol_sweeper, spy_sweeper, estate_expiry_sweeper, wild_estate_sweeper, march_sweeper, meet_sweeper, rally_sweeper, raid_sweeper, transfer_sweeper, market_sweeper, backup_sweeper, event_sweeper, arch_kurgan_sweeper, heroes_sweeper, heartbeat_sweeper]
         tasks = [asyncio.create_task(worker(), name=worker.__name__) for worker in workers]
         log.info("Бот запущен, слушаю события...")
         polling = asyncio.create_task(poll_loop(), name="poll_loop")

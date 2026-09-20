@@ -40,8 +40,10 @@ SCENARIOS = [
     ("поле равных ратей", MELEE, SUPPORT, dict(FIELD, **SUPPORT), {"field": True}),
     ("поле, перевес врага", SMALL, {}, dict(MELEE, **SUPPORT), {"field": True}),
     ("поле, лёгкая победа", HUGE, SUPPORT, dict(MELEE, **SUPPORT), {"field": True}),
-    ("осада, взятие города", MELEE, SUPPORT, dict(FIELD, **SUPPORT), {"march_kind": "siege"}),
-    ("осада, отбит приступ", SMALL, {}, dict(HUGE, **SUPPORT), {"march_kind": "siege"}),
+    ("приступ, взятие города", MELEE, SUPPORT, dict(FIELD, **SUPPORT),
+     {"march_kind": "rally", "siege_train": True}),
+    ("приступ, отбились", SMALL, {}, dict(HUGE, **SUPPORT),
+     {"march_kind": "rally", "siege_train": True}),
     ("налёт врасплох", MELEE, SUPPORT, dict(FIELD, **SUPPORT), {"march_kind": "rob"}),
     ("поход за полоном", HUGE, SUPPORT, dict(SMALL, **SUPPORT), {"march_kind": "slaves"}),
     ("зеркальные рати", MIRROR, SUPPORT, dict(MIRROR, **SUPPORT), {"field": True}),
@@ -86,9 +88,7 @@ def _loot_pending(report: dict, kw: dict) -> bool:
     """
     if not report.get("loot"):
         return False
-    if kw.get("march_kind") == "camp":
-        return False
-    return not (kw.get("march_kind") == "siege" and report.get("won"))
+    return kw.get("march_kind") != "camp"
 
 
 def _battle(atk, sup, deff, kw, seed):

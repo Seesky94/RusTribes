@@ -50,7 +50,7 @@ def _fight(atk: dict, deff: dict, atk_kw: dict, def_kw: dict, field: bool,
         random.seed(seed * 7919 + 13)
         combat, support = split_army(dict(atk))
         report = resolve_pvp(combat, support, dict(deff), chastokol,
-                             march_kind="intercept" if field else "siege",
+                             march_kind="intercept" if field else "rally",
                              field=field, siege_train=not field, **def_kw, **atk_kw)
         wins += 1 if report["won"] else 0
         lost_a += sum(report["losses_a"].values())

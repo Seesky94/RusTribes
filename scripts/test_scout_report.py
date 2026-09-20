@@ -43,13 +43,15 @@ async def main():
 
     report = await m.build_scout_report(999603, 55, 55)
     assert "🏛 Городище: ур." in report, report
-    # Стена показывается заранее: уровень, прочность и что она даёт обороне,
-    # плюс как её ломать — иначе игрок узнавал о стене уже под ней.
-    assert "🏰 Стена ур. 3" in report, report
-    assert "прочность стены 300" in report, report
-    assert "оборона города +9%" in report, report
-    assert "залп со стены +15%" in report, report
-    assert "Пролом делают осадным обозом" in report, report
+    # Стена показывается заранее — одной строкой: уровень, название и живая
+    # оценка прочности («на вид невысокая»), без чисел. Перки уровня и команду
+    # штурма дозор не пересказывает: игроку не разжёвывают механику.
+    wall_line = [line for line in report.splitlines() if line.startswith("🏰 Стена")]
+    assert len(wall_line) == 1, report
+    assert wall_line[0] == "🏰 Стена ур. 3 «Бойницы» — на вид невысокая.", wall_line[0]
+    assert "прочность стены" not in report, report
+    assert "оборона города" not in report, report
+    assert "Приступ" not in report, report
     # Доклад всегда примерный, но говорит живой оценкой: «около 90 пехотинцев»,
     # а не числом до воина и не процентами (см. scripts/test_intel.py).
     войско = report.split("⚔ Войско")[1].split("🛡")[0]
@@ -77,8 +79,7 @@ async def main():
         await d.commit()
     report = await m.build_scout_report(999603, 55, 55)
     assert "город почти беззащитен" in report, report
-    # Стена снесена вместе с городом: разведка честно говорит, что пролома
-    # не потребуется, и не обещает осадной работы.
+    # Стена снесена вместе с городом: разведка честно говорит, что стены нет.
     assert "🏰 Стены нет" in report, report
     print("Разведка беззащитного города: OK")
 

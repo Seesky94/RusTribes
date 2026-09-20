@@ -1,13 +1,10 @@
 # -*- coding: utf-8 -*-
-"""Живая демонстрация штурма города: стена, пролом и осадный обоз.
+"""Живая демонстрация штурма города: стена, пролом, обоз и таран.
 
 Берём две РАВНЫЕ по силе рати (одна и та же рать с обеих сторон) и гоняем один
-и тот же штурм в трёх видах:
-
-  A. у города стена II уровня, рать идёт «Походом» (без обоза) — приступ отбит;
-  B. тот же город и те же рати, но идёт «Осада» (с осадным обозом) — пролом;
-  C. у города стена V уровня, «Осада» — даже с обозом равной рати не пробить;
-  D. стена V, «Осада» и рать в полтора раза больше — вот тут стена падает.
+и тот же штурм разными видами похода: снаряд («Поход» и сбор везут обоз и таран,
+грабёж — нет) и перевес берутся у `game.military`, чтобы демонстрация
+не расходилась с игрой.
 
 Запуск:
 
@@ -22,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from game.battle import (battle_card, format_for_attacker, format_for_defender,
                          resolve_pvp, split_army)
+from game.military import march_type
 from game.units import ru_name
 from game.wall import wall_hp, wall_title
 
@@ -31,13 +29,14 @@ ARMY = {"melee": 1200, "cavalry": 300, "ranged": 500, "flying": 120,
         "carrier": 400, "healer": 40, "caster": 20}
 
 CASES = (
-    ("A", 2, "attack", 0.0, 0, "стена II · «Поход» — без осадного обоза"),
-    ("B", 2, "siege", 0.0, 0, "стена II · «Осада» — с осадным обозом"),
-    ("C", 5, "siege", 0.0, 0, "стена V · «Осада» — равная рать"),
-    ("D", 5, "siege", 0.5, 0, "стена V · «Осада» — рать в полтора раза больше"),
-    ("E", 6, "siege", 0.5, 0, "стена VI · рать в полтора раза больше, без гильдии"),
-    ("F", 6, "siege", 0.5, 3, "стена VI · то же с тараном III уровня"),
-    ("G", 10, "siege", 1.0, 10, "стена X · двойной перевес и таран X уровня"),
+    ("A", 2, "attack", 0.0, 0, "стена II · Поход, равные рати"),
+    ("B", 2, "attack", 0.5, 0, "стена II · Поход, рать в полтора раза больше"),
+    ("C", 5, "attack", 0.5, 0, "стена V · Поход, полтора перевеса, без гильдии"),
+    ("D", 5, "attack", 1.0, 3, "стена V · Поход, двойной перевес и таран III"),
+    ("E", 6, "attack", 0.5, 0, "стена VI · полтора перевеса, без гильдии"),
+    ("F", 6, "attack", 0.5, 3, "стена VI · то же с тараном III"),
+    ("G", 10, "attack", 1.0, 10, "стена X · двойной перевес и таран X"),
+    ("H", 2, "rob", 0.5, 10, "стена II · грабёж снаряд не возит"),
 )
 
 
@@ -48,15 +47,17 @@ def fmt_army(army: dict) -> str:
 def run_case(seed: int, level: int, kind: str, extra: float, ram: int = 0):
     """Один штурм: атакующий — та же рать, при extra>0 — умноженная.
 
-    ram — уровень Осадной гильдии: таран идёт только с обозом (kind «siege»).
+    Снаряд и множитель удара берём у самого вида похода (`march_type`), а не
+    задаём руками: демонстрация обязана показывать то, что бывает в игре.
     """
+    mt = march_type(kind)
     atk = {code: int(count * (1 + extra)) for code, count in ARMY.items()}
     random.seed(seed)
     combat, support = split_army(dict(atk))
     report = resolve_pvp(combat, support, dict(ARMY), level, march_kind=kind,
-                         siege_train=(kind == "siege"),
-                         siege_ram=ram,
-                         atk_power_mult=1.15 if kind == "siege" else 1.0)
+                         siege_train=bool(mt.siege_train),
+                         siege_ram=ram if mt.siege_train else 0,
+                         atk_power_mult=mt.attack_multiplier)
     return atk, report
 
 

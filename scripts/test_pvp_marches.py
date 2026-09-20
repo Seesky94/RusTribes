@@ -24,23 +24,25 @@ async def main():
     await db.init_db()
 
     # 1. Типы походов существуют и дают правильные доли добычи.
-    for code in ("rob", "slaves", "raid", "siege"):
+    for code in ("rob", "slaves", "raid"):
         assert code in military.MARCH_TYPES, code
     assert military.march_type("rob").loot_share == 0.5
     assert military.march_type("slaves").title == "Захват рабов"
     assert military.march_type("raid").loot_share == 0.30
     assert military.march_type("raid").attack_multiplier == 0.85
-    assert military.march_type("siege").loot_share == 0.10
-    assert military.march_type("siege").attack_multiplier == 1.15
     assert "demolish" not in military.MARCH_TYPES, "атака «разрушение» должна быть удалена"
-    print("1. Типы походов rob/slaves/raid/siege зарегистрированы, demolish удалён: OK")
+    # Осадного марша и осадного кольца в игре больше нет: на город ходят
+    # походом, грабежом и за полоном.
+    for gone in ("siege", "sortie", "relief"):
+        assert gone not in military.MARCH_TYPES, gone
+    print("1. Типы походов rob/slaves/raid зарегистрированы, осады и demolish нет: OK")
 
-    # 1a. Роутер: «налёт» ведёт на kind="raid" (а не на грабёж), «осада» — на "siege".
+    # 1a. Роутер: «налёт» ведёт на kind="raid".
     src = Path("screens/router.py").read_text(encoding="utf-8")
     assert '"налёт": "raid"' in src, "налёт должен создавать kind=raid"
-    assert '"осада": "siege"' in src
+    assert '"осада"' not in src, "команда осады должна быть снята"
     assert '"raid": ("⚡", "Налёт", "налёт")' in Path("screens/attacks.py").read_text(encoding="utf-8"), "KIND_LABELS без налёта"
-    print("1a. Роутер налёт→raid, осада→siege, ярлык налёта: OK")
+    print("1a. Роутер налёт→raid, осады нет, ярлык налёта: OK")
 
     # 2. (Удалено: формула разрушения больше не существует)
 

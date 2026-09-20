@@ -158,22 +158,7 @@ async def main():
         "налёт не должен считаться грабежом"
     print(f"6. налёт: +{gained} золота (30%), лимит грабежей не тронут: OK")
 
-    # --- 7. Осада: малая добыча (10%), усиленный удар ---
-    await reset([va, vb, vc])
-    await make_player(va, "Осаждающий", 20, 20)
-    await make_player(vb, "Крепость", 22, 22)
-    await db.add_army(va, "melee", 100)
-    await db.add_army(va, "carrier", 2)
-    await db.add_army(vb, "melee", 1)
-    await db.save_resources(vb, {"gold": 1000, "wood": 0, "grain": 0,
-                                 "stone": 0, "iron": 0})
-    gold_before = (await db.get_player(va))["gold"]
-    await do_march(va, 22, 22, {"melee": 100, "carrier": 2}, "siege")
-    gained = (await db.get_player(va))["gold"] - gold_before
-    assert 50 <= gained <= 150, f"осада дала {gained} золота (ожидали ~100)"
-    print(f"7. осада: +{gained} золота (10%), множитель ×1.15: OK")
-
-    # --- 8. Множители применяются к силе удара ---
+    # --- 7. Налёт: множитель ×0.85 применяется к силе удара ---
     from game.battle import resolve_pvp
     from game.estates import attack_measure
     atk = {"melee": 100}
@@ -182,11 +167,8 @@ async def main():
     base = attack_measure(atk, set())
     r_raid = resolve_pvp(atk, {}, {"melee": 1}, 0, atk_learned=set(),
                          def_resources={}, atk_power_mult=0.85)
-    r_siege = resolve_pvp(atk, {}, {"melee": 1}, 0, atk_learned=set(),
-                          def_resources={}, atk_power_mult=1.15)
     assert abs(r_raid["power_a"] - base * 0.85) <= 1, r_raid["power_a"]
-    assert abs(r_siege["power_a"] - base * 1.15) <= 1, r_siege["power_a"]
-    print(f"8. множители: налёт ×0.85 ({r_raid['power_a']}), осада ×1.15 ({r_siege['power_a']}): OK")
+    print(f"7. множитель налёта ×0.85 ({r_raid['power_a']}): OK")
 
     await reset([va, vb, vc])
     print("\nТЕСТЫ ВИДОВ ПОХОДА ПРОЙДЕНЫ")

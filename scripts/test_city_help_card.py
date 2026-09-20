@@ -85,9 +85,14 @@ async def main():
     assert "через " in text, text
     # 3. Кнопка отзыва своей подмоги — только когда моя рать там стоит.
     assert "Вернуть мою подмогу 22 22" in kb_txt, kb_txt
-    # 4. Итоговая оборона: своё войско плюс чужая подмога, одной мощью.
-    assert "🛡 Оборона:" in text and "мощь " in text, text
-    assert "подмога " in text and "своё войско " in text, text
+    # 4. Итоговая оборона: своё войско плюс чужая подмога, одной мощью —
+    # но живой оценкой: точных чисел о чужом городе в игре нет нигде.
+    assert "🛡 Оборона: около" in text and "мощь около" in text, text
+    assert "своё войско" in text and "подмога около" in text, text
+    from game.raids import city_defense as _city_defense
+    truth = await _city_defense(ally, 22, 22)
+    for number in (truth["warriors"], truth["power"], truth["help_warriors"]):
+        assert str(number) not in text, (number, text)
     print("1. карточка союзного города показывает всю подмогу со сроками: OK")
 
     # 1a. Оборона считается тем же числом, что и бой: войско владельца +
@@ -119,11 +124,21 @@ async def main():
     text2 = "\n".join(m2.answers)
     assert "это городище твоей братчины" in text2, text2
     assert "🛡 Стоит подмога от «Ходок»" in text2 and "Пехота ×120" in text2, text2
-    assert "🛡 Оборона:" in text2 and "подмога 120" in text2, text2
+    assert "🛡 Оборона: около" in text2 and "подмога около" in text2, text2
     print("3. карточка города своей братчины тоже водит подмогу: OK")
 
-    # 6. Своя карточка города: без осады раньше её не показывали вовсе —
-    #    теперь там видна оборона с чужой подмогой и возврат своей рати.
+    # 3a. Чем лучше свой дозор, тем вернее оценка: та же карточка со своей
+    # Гильдией разведчиков говорит уже почти в точности.
+    await db.start_construction(me, "scout_guild", 10, 1)
+    await db.finish_constructions(me, 2)
+    m4 = Msg(me, "")
+    await game_main.show_city_card(m4, game_main._as_dict(await db.get_player(me)), 30, 30)
+    sharp = "\n".join(m4.answers)
+    assert "почти" in sharp, sharp
+    print("3a. со своей Гильдией разведчиков оценка точнее: OK")
+
+    # 6. Своя карточка города: видна оборона с чужой подмогой и возврат своей
+    #    рати из гарнизона.
     await db.add_garrison(helper, 10, 10, {"melee": 30})
     m3 = Msg(me, "")
     await game_main.show_city_card(m3, game_main._as_dict(await db.get_player(me)), 10, 10)

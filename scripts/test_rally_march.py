@@ -170,12 +170,12 @@ async def main():
     await deliver()
     print("4. тыл и обоз идут со сбором, лекари лечат в бою: OK")
 
-    # 5. Дальнего участника не ждут бесконечно: отказ с объяснением.
+    # 5. Дальнего участника не ждут бесконечно: отказ называет причину.
     await db.set_army(leader, {"melee": 200})
     await db.set_army(far, {"melee": 50})
     await send(leader, "сбор 100 105 30")
     out = await send(far, "сбор в бой")
-    assert "сбор выступит раньше" in out and "с окном побольше" in out, out
+    assert "сбор выступит раньше" in out, out
     assert all(int(m["vk_id"]) != far for m in await db.get_rally_marches(clan_id)), \
         "дальняя рать не должна вставать в очередь сбора"
     assert sum((await db.get_army(far)).values()) == 50, "войско осталось дома"

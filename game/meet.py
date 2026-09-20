@@ -20,7 +20,7 @@
   предупреждения и выхода нет.
 * Своих и союзников встречать нельзя.
 * Навстречу выходит не больше одной рати: пока она в поле, вторую не отправить.
-* **Токен-отряд не спасает город.** Если вылазка проиграла, атакующая рать
+* **Токен-отряд не спасает город.** Если встреча проиграна, атакующая рать
   продолжает поход (если уцелела хотя бы половина — см. ``MEET_CONTINUE_MIN_SHARE``).
   Проиграть бой одним пехотинцем и «задержать» целую армию нельзя.
 * Если атакующий победил, но рать обескровлена (уцелело меньше половины), поход
@@ -28,16 +28,16 @@
 * Встреча не отменяет стены: если рати не сошлись до подхода к городу, бой идёт
   как обычный штурм.
 """
-import json
 import time
 
 import config
 import db
+from game import claim, outcome
 from game.buildings import patrol_radius
 from game.scouting import position_of
 
 # Рати, идущие на город, о которых стоит предупреждать.
-HOSTILE_KINDS = {"attack", "rob", "slaves", "siege"}
+HOSTILE_KINDS = {"attack", "rob", "slaves"}
 
 
 def _fmt(seconds: int) -> str:
@@ -192,8 +192,19 @@ async def alert_incoming(now: int | None = None) -> int:
     return sent
 
 
-async def _fight_meet(meet: dict, atk: dict, x: int, y: int, now: int) -> None:
-    """Столкновение встречных ратей: бой в чистом поле и его последствия."""
+async def _fight_meet(meet: dict, atk: dict, x: int, y: int, now: int,
+                      claimed: bool = False) -> None:
+    """Столкновение встречных ратей: бой в чистом поле и его последствия.
+
+    Перед боем обе рати берутся заявкой. Свою встречу (`meet`) забирает тот,
+    кто её разрешает: сюда её приносит либо задачник по прибытии
+    (`claimed=True` — строку он уже забрал), либо дозорный проход
+    `process_meetings` (берём заявкой здесь; если строку уже забрал
+    задачник — бой ведёт он, не мы).
+    Чужой поход держит `game.claim`: бой длится десятки `await`, и за это
+    время рать могла созреть и уехать домой своим ходом — тогда остатки от
+    нашей сечи поехали бы вторым рейсом.
+    """
     from game.artefacts import artefact_bonuses
     from game.banners import banner_effects
     from game.battle import resolve_pvp, split_army
@@ -202,55 +213,70 @@ async def _fight_meet(meet: dict, atk: dict, x: int, y: int, now: int) -> None:
                               _schedule_returns, _volkhvy_buffs_for, field_report)
 
     dvk, avk = int(meet["vk_id"]), int(atk["vk_id"])
-    d_army = {s: c for s, c in (meet.get("army") or {}).items() if c}
-    a_army = {s: c for s, c in (atk.get("army") or {}).items() if c}
-    a_total, d_total = sum(a_army.values()), sum(d_army.values())
-    meet_ref = "march:{}".format(meet["id"])
-    atk_ref = "march:{}".format(atk["id"])
-    combat_a, support_a = split_army(a_army)
+    # Заявка на встречу: строку уже мог забрать задачник — тогда бой ведёт он.
+    if not claimed and not await db.delete_march_by_id(meet["id"]):
+        return
+    enemy = await claim.take("march", int(atk["id"]), int(atk.get("ready_at") or 0),
+                             vk_id=avk, now=now)
+    if enemy is None:
+        # Неприятеля на месте уже нет (ушёл своим ходом или его бьёт кто-то
+        # ещё): бой против призрака не ведём, рать возвращается домой.
+        await _schedule_returns([(dvk, dict(meet.get("army") or {}))], x, y)
+        await notify(dvk, "⚔ Рать вышла навстречу, но бой не состоялся: неприятеля "
+                          "на месте уже нет — возвращаемся домой.")
+        return
+    # Бой идёт под заявкой: сбой отпустит чужой поход — он пойдёт своим путём.
+    async with claim.guard(enemy):
+        d_army = {s: c for s, c in (meet.get("army") or {}).items() if c}
+        a_army = {s: c for s, c in (atk.get("army") or {}).items() if c}
+        a_total, d_total = sum(a_army.values()), sum(d_army.values())
+        meet_ref = "march:{}".format(meet["id"])
+        atk_ref = "march:{}".format(atk["id"])
+        combat_a, support_a = split_army(a_army)
 
-    a_art = artefact_bonuses(await db.get_artefacts(avk))
-    d_art = artefact_bonuses(await db.get_artefacts(dvk))
-    a_banner = banner_effects(await db.get_banners(avk))
-    d_banner = banner_effects(await db.get_banners(dvk))
-    report = resolve_pvp(
-        combat_a, support_a, d_army, 0,
-        atk_learned=await db.get_sciences(avk),
-        def_learned=await db.get_sciences(dvk),
-        atk_art_attack=a_art["attack"], atk_art_carry=a_art["carry"],
-        def_art_defense=d_art["defense"],
-        atk_banner_mult=a_banner["attack"], def_banner_mult=d_banner["defense"],
-        atk_buffs=await _volkhvy_buffs_for(avk),
-        def_buffs=await _volkhvy_buffs_for(dvk),
-        march_kind="meet",
-        # Обе рати в открытом поле: ни стен, ни ворот — равенство сил не должно
-        # решаться в чью-то пользу «по умолчанию».
-        field=True,
-        # Рати сошлись вот на этой клетке — отсюда зачин берёт рельеф и погоду.
-        place=(x, y),
-        **await _hero_kwargs(avk, atk_ref, a_army, "atk"),
-        **await _hero_kwargs(dvk, meet_ref, d_army, "def"),
-    )
+        a_art = artefact_bonuses(await db.get_artefacts(avk))
+        d_art = artefact_bonuses(await db.get_artefacts(dvk))
+        a_banner = banner_effects(await db.get_banners(avk))
+        d_banner = banner_effects(await db.get_banners(dvk))
+        report = resolve_pvp(
+            combat_a, support_a, d_army, 0,
+            atk_learned=await db.get_sciences(avk),
+            def_learned=await db.get_sciences(dvk),
+            atk_art_attack=a_art["attack"], atk_art_carry=a_art["carry"],
+            def_art_defense=d_art["defense"],
+            atk_banner_mult=a_banner["attack"], def_banner_mult=d_banner["defense"],
+            atk_buffs=await _volkhvy_buffs_for(avk),
+            def_buffs=await _volkhvy_buffs_for(dvk),
+            march_kind="meet",
+            # Обе рати в открытом поле: ни стен, ни ворот — равенство сил не должно
+            # решаться в чью-то пользу «по умолчанию».
+            field=True,
+            # Рати сошлись вот на этой клетке — отсюда зачин берёт рельеф и погоду.
+            place=(x, y),
+            **await _hero_kwargs(avk, atk_ref, a_army, "atk"),
+            **await _hero_kwargs(dvk, meet_ref, d_army, "def"),
+        )
 
-    a_surv = {s: max(0, c - (report["losses_a"] or {}).get(s, 0)) for s, c in a_army.items()}
-    a_surv = {s: c for s, c in a_surv.items() if c}
-    d_surv = {s: max(0, c - (report["losses_d"] or {}).get(s, 0)) for s, c in d_army.items()}
-    d_surv = {s: c for s, c in d_surv.items() if c}
+    # Потери обеих ратей — одним помощником (game/outcome), как в любом бою.
+    await outcome.apply_battle_outcome(report.get("losses_a"), field=a_army)
+    await outcome.apply_battle_outcome(report.get("losses_d"), field=d_army)
+    a_surv = {s: c for s, c in a_army.items() if c}
+    d_surv = {s: c for s, c in d_army.items() if c}
     attacker_won = bool(report["won"])
     # Продолжит ли атакующий поход: только если победил и не слишком поредел.
     keep_going = attacker_won and a_total > 0 and sum(a_surv.values()) >= \
         config.MEET_CONTINUE_MIN_SHARE * a_total
 
-    await db.delete_march_by_id(meet["id"])          # вылазка своё отходила
+    # Чужая строка ещё наша? Победивший поход обновляем заявкой, побеждённый
+    # снимаем; если строки уже нет — остатки домой не отправляем: они уехали
+    # своим ходом, а второй рейс их бы удвоил.
     if keep_going:
         # Поле боя отняло время: рать подойдёт к городу позже.
-        await db.execute_update(
-            "UPDATE marches SET army_json = ?, ready_at = ready_at + ? WHERE id = ?",
-            (json.dumps(a_surv), config.MEET_DELAY_SEC, atk["id"]))
+        enemy_kept = await claim.settle(enemy, a_surv, delay_sec=config.MEET_DELAY_SEC)
     else:
-        await db.delete_march_by_id(atk["id"])       # поход сорван
+        enemy_kept = await claim.settle(enemy)                   # поход сорван
     await _schedule_returns([(dvk, d_surv)], x, y)
-    if not keep_going:
+    if not keep_going and enemy_kept:
         await _schedule_returns([(avk, a_surv)], x, y)
 
     # Витязи: обе рати дрались. Если поход продолжается — уцелевших берём снова.
@@ -274,7 +300,12 @@ async def _fight_meet(meet: dict, atk: dict, x: int, y: int, now: int) -> None:
     city_name = (city["city_name"] if city else None) or "город"
     # Что стало с походом после встречи — единственное, чего нет в карточке
     # боя: потери и исход игрок видит в ней, а судьбу похода называем словами.
-    if attacker_won and keep_going:
+    if not enemy_kept:
+        # Строку у нас перехватили: поход разрешён своим ходом. Весть об этом
+        # честнее выдуманной задержки — в базе уже другой расклад.
+        d_tail = "Неприятель ушёл своим ходом — бой на его поход уже не повлиял."
+        a_tail = "Твой поход разрешён раньше — этот бой его уже не меняет."
+    elif attacker_won and keep_going:
         d_tail = ("Неприятель потерял {} и идёт дальше на «{}»; рать его "
                   "задержалась на поле.".format(a_loss_txt, city_name))
         a_tail = ("Поход на «{}» продолжается — рать задержалась на {}."
@@ -319,7 +350,7 @@ async def process_meetings(now: int | None = None) -> int:
         target_id = int(m.get("target_id") or 0)
         atk = by_id.get(target_id)
         if atk is None:
-            # Неприятеля уже нет (доехал или повернул) — вылазка возвращается.
+            # Неприятеля уже нет (доехал или повернул) — своя рать возвращается.
             await db.delete_march_by_id(m["id"])
             await _schedule_returns([(int(m["vk_id"]), m["army"])], m["x"], m["y"])
             await notify(int(m["vk_id"]), "⚔ Рать вышла навстречу, но неприятеля уже нет — возвращаемся домой.")
@@ -330,7 +361,15 @@ async def process_meetings(now: int | None = None) -> int:
         mpos = position_of(dict(m, from_x=fx, from_y=fy), now)
         apos = position_of(dict(atk, from_x=ax, from_y=ay), now)
         if max(abs(mpos[0] - apos[0]), abs(mpos[1] - apos[1])) <= config.MEET_RADIUS:
-            await _fight_meet(m, atk, apos[0], apos[1], now)
+            try:
+                await _fight_meet(m, atk, apos[0], apos[1], now)
+            except Exception:
+                # Сбой в бою: встретившая рать возвращается домой, чтобы не пропала.
+                # Строку мог снять и сам бой — тогда удаление вернёт 0 строк и
+                # второй рейс не поедет.
+                if await db.delete_march_by_id(m["id"]):
+                    await _schedule_returns([(int(m["vk_id"]), m["army"])], m["x"], m["y"])
+                raise
             done += 1
     return done
 
@@ -353,7 +392,8 @@ async def resolve_meet_arrival(march) -> None:
         fx, fy = origins[int(atk["vk_id"])]
         ax, ay = position_of(dict(atk, from_x=fx, from_y=fy), now)
         if max(abs(ax - int(march["x"])), abs(ay - int(march["y"]))) <= config.MEET_RADIUS:
-            await _fight_meet(dict(march), atk, ax, ay, now)
+            # Строку встречи уже забрал задачник — разрешаем её мы.
+            await _fight_meet(dict(march), atk, ax, ay, now, claimed=True)
             return
     await _schedule_returns([(int(march["vk_id"]), march["army"])], march["x"], march["y"])
     await notify(int(march["vk_id"]),
@@ -391,8 +431,8 @@ async def try_meet(message, player, x: int | None = None, y: int | None = None,
 
     if await _guild_radius(vk_id) <= 0:
         await message.answer(
-            "Гильдия разведчиков не видит дальше стен — о подходе врага ты узнаешь\n"
-            "только по удару. Построй и подними Гильдию, чтобы встречать рати в поле.")
+            "Гильдия разведчиков не видит дальше стен — о подходе врага\n"
+            "ты узнаешь только по удару.")
         return
     for m in await db.get_active_marches(now):
         if int(m["vk_id"]) == vk_id and m["kind"] == "meet":
@@ -406,13 +446,12 @@ async def try_meet(message, player, x: int | None = None, y: int | None = None,
         targets = [t for t in targets if int(t["id"]) == int(march_id)]
         if not targets:
             await message.answer(
-                "⚔ Этой рати уже не видно: она дошла до города, повернула домой\n"
-                "или ушла из дозора. Открой «🗺 Походы» — там свежий список.")
+                "⚔ Этой рати уже не видно: она вышла из дозора.\n"
+                "Открой «🗺 Походы» — там свежий список.")
             return
     if not targets:
         await message.answer(
-            "🐎 На твой город сейчас никто не идёт, либо враг ещё вне дозора.\n"
-            "Загляни в «🗺 Походы»: там видно всё, что замечает дозор.")
+            "🐎 На твой город сейчас никто не идёт — либо враг ещё вне дозора.")
         return
     if x is not None and y is not None and march_id is None:
         targets = [t for t in targets
@@ -435,7 +474,10 @@ async def try_meet(message, player, x: int | None = None, y: int | None = None,
     dur = worldmap.travel_seconds(px, py, target["cx"], target["cy"],
                                   config.MARCH_BASE_ATTACK, config.MARCH_PER_DIST_ATTACK,
                                   army=sent)
-    await db.add_army_multi(vk_id, {s: -c for s, c in sent.items()})
+    # Заявка на войско: два нажатия подряд не должны вывести одну рать дважды.
+    if not await db.take_army(vk_id, sent):
+        await message.answer("Войско уже вышло — проверь свои рати в «Походах».")
+        return
     try:
         march = await db.start_march(vk_id, int(target["cx"]), int(target["cy"]), sent,
                                      now + dur, kind="meet",
@@ -452,8 +494,7 @@ async def try_meet(message, player, x: int | None = None, y: int | None = None,
     owner = await db.get_player(int(target["vk_id"]))
     owner_name = owner["name"] if owner else "Неизвестный"
     await message.answer(
-        "⚔ Рать вышла навстречу «{}».\nСостав: {}\nВстреча ожидается через {} у ({},{}).\n"
-        "Если рати не сойдутся, войско вернётся домой само."
+        "⚔ Рать вышла навстречу «{}».\nСостав: {}\nВстреча ожидается через {} у ({},{})."
         .format(owner_name, ", ".join(
             "{} ×{}".format(UNIT_BY_CODE[s].title if UNIT_BY_CODE.get(s) else s, c)
             for s, c in sent.items()),

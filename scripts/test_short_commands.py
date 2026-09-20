@@ -69,8 +69,8 @@ async def main():
     print("2. «🏗 Улучшить Двор дровосека» запускает стройку: OK")
 
     # 3. Снос зданий убрали: команда отказывает, здание остаётся.
-    await db.start_construction(vk, "dvor_drovoseka", 1, int(time.time()) - 1)
-    await db.finish_constructions(vk, int(time.time()))
+    # Стройку из пункта 2 доводим до конца её же путём: заявка уже взята.
+    await db.finish_constructions(vk, int(time.time()) + 10 ** 9)
     out = await send(vk, "🧱 Снести Двор дровосека")
     assert "убрали" in out, out
     levels = await db.get_levels(vk)

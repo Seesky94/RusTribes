@@ -30,7 +30,7 @@ DEFENDER = {"melee": 900, "cavalry": 150, "ranged": 200, "flying": 60,
             "carrier": 300, "healer": 40, "caster": 8}
 
 
-def siege(whale_army, small, ram, seeds=(21, 22, 23, 24), healers=0):
+def with_train(whale_army, small, ram, seeds=(21, 22, 23, 24), healers=0):
     """Осадный бой с ратным сбором: сколько записано рати и сколько списано людям."""
     charged = recorded = 0
     carrier_whale = carrier_small = crew = 0
@@ -46,7 +46,7 @@ def siege(whale_army, small, ram, seeds=(21, 22, 23, 24), healers=0):
             {code: count for code, count in whale.items()
              if code in ("melee", "cavalry", "ranged", "flying")},
             {code: whale[code] for code in ("carrier", "healer", "caster") if whale.get(code)},
-            dict(DEFENDER), 6, march_kind="siege", siege_train=True, siege_ram=ram,
+            dict(DEFENDER), 6, march_kind="rally", siege_train=True, siege_ram=ram,
             attacker_contingents=contingents,
         )
         charged += sum(sum(c["losses"].values()) for c in report["contingent_losses_a"])
@@ -79,7 +79,7 @@ def main():
 
     # 2. Пустышки чужую кровь не растаскивают: кит и четверо по одному воину.
     small = [{"melee": 1}] * 4
-    data = siege(WHALE, small, ram=10)
+    data = with_train(WHALE, small, ram=10)
     if data["charged"] != data["recorded"]:
         print("ПРОВАЛ: сбор заплатил {} из записанных {} — потери испарились".format(
             data["charged"], data["recorded"]))
@@ -101,7 +101,7 @@ def main():
             data["crew"]))
     # 3б. Прислугу не размазывают по пустышкам: один в поле владелец обоза
     # платит за таран столько же, сколько с оравой односельчан по одному воину.
-    alone = siege(WHALE, [], ram=10)
+    alone = with_train(WHALE, [], ram=10)
     if data["carrier_whale"] < alone["carrier_whale"] * 0.9:
         print("ПРОВАЛ: пустышки сберегли обоз владельцу ({} против {} в одиночку)"
               .format(data["carrier_whale"], alone["carrier_whale"]))
@@ -111,7 +111,7 @@ def main():
             data["carrier_whale"], alone["carrier_whale"]))
 
     # 4. Лекари сбора работают: раненая кровь не уезжает в потери участника.
-    with_healers = siege(WHALE, small, ram=10, healers=60)
+    with_healers = with_train(WHALE, small, ram=10, healers=60)
     if with_healers["charged"] >= data["charged"] or with_healers["charged"] != with_healers["recorded"]:
         print("ПРОВАЛ: лекари в сборе не сберегли никого ({} против {} без них)".format(
             with_healers["charged"], data["charged"]))

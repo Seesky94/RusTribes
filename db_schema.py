@@ -26,6 +26,9 @@ CREATE TABLE IF NOT EXISTS players (
     stone INTEGER NOT NULL,
     iron INTEGER NOT NULL,
     silver INTEGER NOT NULL,
+    -- Сколько серебра игрок добыл за всю службу. Рейтинг считает именно это,
+    -- а не остаток: трата на свиток или выкуп витязя не должна ронять славу.
+    silver_earned INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 """
@@ -153,22 +156,10 @@ CREATE TABLE IF NOT EXISTS marches (
     target_kind TEXT NOT NULL DEFAULT '',
     target_id INTEGER NOT NULL DEFAULT 0,
     loot_json TEXT NOT NULL DEFAULT '{}',
-    alerted INTEGER NOT NULL DEFAULT 0
-);
-"""
-
-_CREATE_SIEGES = """
-CREATE TABLE IF NOT EXISTS sieges (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    attacker_vk_id INTEGER NOT NULL,
-    target_vk_id INTEGER NOT NULL,
-    x INTEGER NOT NULL,
-    y INTEGER NOT NULL,
-    army_json TEXT NOT NULL,
-    started_at INTEGER NOT NULL,
-    ends_at INTEGER NOT NULL,
-    supplies INTEGER NOT NULL DEFAULT 100,
-    status TEXT NOT NULL DEFAULT 'active'
+    alerted INTEGER NOT NULL DEFAULT 0,
+    -- Заявка на строку (game.claim): до этого срока рать или обоз заняты боем,
+    -- и никто другой их не тронет.
+    held_until INTEGER NOT NULL DEFAULT 0
 );
 """
 
@@ -182,7 +173,8 @@ CREATE TABLE IF NOT EXISTS transfers (
     ready_at INTEGER NOT NULL,
     created_at INTEGER NOT NULL DEFAULT 0,
     kind TEXT NOT NULL DEFAULT 'transfer',
-    army_json TEXT NOT NULL DEFAULT '{}'
+    army_json TEXT NOT NULL DEFAULT '{}',
+    held_until INTEGER NOT NULL DEFAULT 0
 );
 """
 
@@ -333,15 +325,6 @@ CREATE TABLE IF NOT EXISTS caravan_raids (
 );
 """
 
-_CREATE_EVENT_PENDING = """
-CREATE TABLE IF NOT EXISTS event_pending (
-    vk_id INTEGER PRIMARY KEY,
-    kind TEXT NOT NULL,
-    expires_at INTEGER NOT NULL,
-    data_json TEXT NOT NULL
-);
-"""
-
 _CREATE_TREASURY_LOG = """
 CREATE TABLE IF NOT EXISTS clan_treasury_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -464,7 +447,6 @@ async def init_db() -> None:
         await db.execute(_CREATE_SCOUTS)
         await db.execute(_CREATE_MARCHES)
         await db.execute(_CREATE_TRANSFERS)
-        await db.execute(_CREATE_SIEGES)
         await db.execute(_CREATE_CLANS)
         await db.execute(_CREATE_ARCH_KURGAN)
         await db.execute(_CREATE_CLAN_MEMBERS)
@@ -480,7 +462,6 @@ async def init_db() -> None:
         await db.execute(_CREATE_CLAN_PENDING)
         await db.execute(_CREATE_EVENT_LOG)
         await db.execute(_CREATE_CARAVAN_RAIDS)
-        await db.execute(_CREATE_EVENT_PENDING)
         await db.execute(_CREATE_TREASURY_LOG)
         await db.execute(_CREATE_PATROLS)
         await db.execute(_CREATE_DISCOVERIES)
@@ -491,6 +472,7 @@ async def init_db() -> None:
         await db.execute(_CREATE_NOTIFICATIONS)
         await db.execute(_CREATE_BATTLE_HISTORY)
         await db.execute(_CREATE_TOP_SNAPSHOT)
+        await _migrate_sieges_away(db)
         await _cleanup_estate_location_overflow(db)
         await _thin_wild_estates(db)
         await _migrate_trainings(db)
@@ -614,6 +596,13 @@ async def init_db() -> None:
         if mcols and "loot_json" not in mcols:
             # Добыча едет вместе с обозом и сдаётся на склад по возвращении рати.
             await db.execute("ALTER TABLE marches ADD COLUMN loot_json TEXT NOT NULL DEFAULT '{}'")
+        if mcols and "held_until" not in mcols:
+            # Заявка на строку: до этого срока рать занята чужим боем.
+            await db.execute(
+                "ALTER TABLE marches ADD COLUMN held_until INTEGER NOT NULL DEFAULT 0")
+        if trcols and "held_until" not in trcols:
+            await db.execute(
+                "ALTER TABLE transfers ADD COLUMN held_until INTEGER NOT NULL DEFAULT 0")
         cur = await db.execute("PRAGMA table_info(clans)")
         ccols = {row[1] for row in await cur.fetchall()}
         cur = await db.execute("PRAGMA table_info(clan_members)")
@@ -630,6 +619,14 @@ async def init_db() -> None:
             await db.execute(
                 "ALTER TABLE players ADD COLUMN market_trades INTEGER NOT NULL DEFAULT 0"
             )
+        if "silver_earned" not in cols:
+            await db.execute(
+                "ALTER TABLE players ADD COLUMN silver_earned INTEGER NOT NULL DEFAULT 0"
+            )
+            # Истории добычи серебра нигде не хранилось: нынешним игрокам
+            # засеваем счётчик остатком в казне. Дальше он только растёт, и
+            # трата на свиток или выкуп витязя славы больше не срезает.
+            await db.execute("UPDATE players SET silver_earned = silver WHERE silver > 0")
         # Строения, добавленные после регистрации игрока (например, Золотой
         # прииск), раньше не имели строк в buildings — UPDATE постройки молча
         # ничего не делал. Гарантируем строку на каждое здание каждого игрока.
@@ -675,10 +672,36 @@ async def init_db() -> None:
         await db.execute("CREATE INDEX IF NOT EXISTS idx_marches_vk ON marches(vk_id, id)")
         await db.execute("CREATE INDEX IF NOT EXISTS idx_expeditions_vk ON expeditions(vk_id)")
         await db.execute("CREATE INDEX IF NOT EXISTS idx_transfers_vk ON transfers(vk_from, id)")
-        await db.execute("CREATE INDEX IF NOT EXISTS idx_sieges_target ON sieges(target_vk_id, status)")
         await db.execute("CREATE INDEX IF NOT EXISTS idx_garrisons_owner ON garrisons(owner_vk_id)")
         await db.execute("CREATE INDEX IF NOT EXISTS idx_clan_members_vk ON clan_members(vk_id)")
         await db.commit()
+
+
+async def _migrate_sieges_away(db) -> None:
+    """Осад в игре больше нет: рати под стенами возвращаются домой, таблица — вон.
+
+    Осаждённая рать лежала не в городе и не в походе — только в строке осады.
+    Убрать таблицу, не вернув войско, значило бы стереть игроку армию: потому
+    рать сначала возвращается в город (идемпотентно — второй проход найдёт
+    пустую таблицу), и только потом строка удаляется.
+    """
+    cur = await db.execute(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'sieges'"
+    )
+    if not await cur.fetchone():
+        return
+    cur = await db.execute("SELECT attacker_vk_id, army_json FROM sieges")
+    for attacker_vk_id, army_json in await cur.fetchall():
+        army = json.loads(army_json or "{}")
+        for slot, count in (army or {}).items():
+            if count:
+                await db.execute(
+                    "INSERT INTO armies (vk_id, slot, count) VALUES (?, ?, ?) "
+                    "ON CONFLICT(vk_id, slot) DO UPDATE SET count = count + excluded.count",
+                    (attacker_vk_id, slot, count),
+                )
+    await db.execute("DROP TABLE IF EXISTS sieges")
+    await db.commit()
 
 
 async def _migrate_trainings(db) -> None:

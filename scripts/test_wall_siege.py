@@ -8,8 +8,7 @@
   * карточка здания говорит правду — настоящие проценты и настоящую прочность
     вместо старого «оборона +100» за уровень;
   * пока стена цела, гарнизон за ней держится, и равный приступ город не берёт;
-  * стена падает от осадного обоза (марш «Осада») и перевеса в силах, а на
-    «приступ» одними топорами — нет;
+  * стену берёт перевес в силах, а с обозом ратного сбора она падает быстрее;
   * в отчёте и летописи видно, что стало со стеной, а не непонятный процент.
 """
 import random
@@ -21,7 +20,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import game.battle as b
 from game.buildings import BUILDING_BY_CODE
 from game.wall import (
-    defense_lines, new_level_text, wall_defense_mult, wall_hp, wall_perks, wall_title,
+    new_level_text, scout_line, wall_defense_mult, wall_glance, wall_hp, wall_perks,
+    wall_title,
 )
 
 MIRROR = {"melee": 800, "ranged": 300, "cavalry": 240, "flying": 80,
@@ -33,8 +33,7 @@ def _fight(atk, deff, seed, level, train=False, kind="attack"):
     random.seed(seed)
     combat, support = b.split_army(dict(atk))
     return b.resolve_pvp(combat, support, dict(deff), level, march_kind=kind,
-                         siege_train=train,
-                         atk_power_mult=1.15 if kind == "siege" else 1.0)
+                         siege_train=train)
 
 
 def _rate(level, mult=1.0, train=False, samples=SAMPLES, kind="attack"):
@@ -56,7 +55,7 @@ def test_wall_strength_grows_with_level():
     # «Крепостное дело» — про прочность стены, а не про проценты обороны.
     assert wall_hp(5, {"krepostnoe"}) == round(wall_hp(5) * 1.25), wall_hp(5, {"krepostnoe"})
     assert wall_defense_mult(0) == 1.0 and wall_defense_mult(10) < 1.5
-    assert wall_hp(0) == 0 and defense_lines(0) == []
+    assert wall_hp(0) == 0 and wall_title(0) == "Стены нет"
     print("1. прочность и перки растут с уровнем, «Крепостное дело» крепит стену: OK")
 
 
@@ -114,32 +113,42 @@ def test_wall_holds_the_garrison_and_says_so_in_the_report():
     print("4. стена держит гарнизон, отчёт объясняет исход приступа: OK")
 
 
-def test_siege_train_breaks_a_mid_wall():
-    """Стену ломают обозом и перевесом: осадный марш берёт то, что приступ не берёт."""
+def test_the_train_breaks_a_mid_wall():
+    """Стену ломают обозом и перевесом: обоз сбора берёт то, что топоры не берут."""
     strong = {code: int(count * 1.5) for code, count in MIRROR.items()}
     plain, _ = _rate(5, mult=1.5, train=False, samples=SAMPLES, kind="attack")
-    with_train, breached = _rate(5, mult=1.5, train=True, samples=SAMPLES, kind="siege")
+    with_train, breached = _rate(5, mult=1.5, train=True, samples=SAMPLES, kind="attack")
     assert plain == 0, f"одними топорами стену ур.5 не сломать: {plain:.0%}"
     assert with_train > 0.5, f"осадный обоз должен брать стену ур.5: {with_train:.0%}"
     assert breached > 0.5, breached
-    report = _fight(strong, MIRROR, 1, 5, train=True, kind="siege")
+    report = _fight(strong, MIRROR, 1, 5, train=True, kind="attack")
     wall = report.get("wall") or {}
     assert wall.get("train") is True, wall
     if wall.get("breached"):
         assert isinstance(wall.get("breach_round"), int) and wall["breach_round"] > 0, wall
         text = b.format_for_attacker(report, "Муром", "Фёдор")
         assert "проломлена на" in text, text
-    print("5. осадный обоз ломает стену, а приступ — нет: OK")
+    print("5. обоз сбора ломает стену, а одни топоры — нет: OK")
 
 
-def test_stone_wall_needs_the_siege_train():
-    """X уровень — каменная стена: на приступ её не сломать, с обозом — можно."""
-    huge = {code: int(count * 3) for code, count in MIRROR.items()}
-    _, breached_without = _rate(10, mult=3.0, train=False, samples=8, kind="attack")
-    _, breached_with = _rate(10, mult=3.0, train=True, samples=8, kind="siege")
-    assert breached_without == 0, f"без обоза каменную стену не проломить: {breached_without:.0%}"
-    assert breached_with > 0, "с обозом и большой ратью пролом должен быть возможен"
-    print("6. каменная стена: без обоза пролома нет, с обозом — есть: OK")
+def test_stone_wall_needs_the_train():
+    """X уровень — каменная стена: одними топорами её не берут даже с перевесом.
+
+    Каменную стену ломает обоз ратного сбора братчины — в одиночном походе
+    обоза не возят, и стена держит даже при вдвое большей рати. Даром она
+    никому не даётся: сбор идёт с обозом и тараном (test_the_train_*).
+    """
+    equal, breached_equal = _rate(10, mult=1.0, samples=8, kind="attack")
+    plain, breached_plain = _rate(10, mult=2.5, samples=8, kind="attack")
+    with_train, breached_train = _rate(10, mult=2.5, train=True, samples=8,
+                                       kind="attack")
+    assert equal == 0 and breached_equal == 0, \
+        f"равная рать каменную стену не берёт: {equal:.0%}"
+    assert breached_plain == 0 and plain == 0, \
+        f"одни топоры каменную стену не берут: {breached_plain:.0%}"
+    assert breached_train > 0, "с обозом и перевесом пролом должен быть"
+    assert with_train > 0, "и город взят"
+    print("6. каменная стена: топоры не берут, обоз сбора берёт: OK")
 
 
 def test_ladders_cost_the_attackers_lives():
@@ -168,12 +177,37 @@ def test_field_battles_are_not_touched_by_the_wall():
     print("8. полевой бой стены не знает: OK")
 
 
+def test_scout_calls_the_wall_in_words():
+    """Дозор называет чужую стену словом, а не числом прочности.
+
+    Слова тяжелеют вместе со стеной, «Крепостное дело» владельца крепит её,
+    и в строке дозора нет ни одного числа — ни прочности, ни перков.
+    """
+    from game.wall import WALL_GLANCE
+
+    order = [word for _, word in WALL_GLANCE]
+    words = [wall_glance(wall_hp(level)) for level in range(1, 11)]
+    ranks = [order.index(word) for word in words]
+    assert ranks == sorted(ranks), words
+    assert words[0] == "ветхая" and words[-1] == "не по зубам", words
+    # Слово не пересказывает уровень: соседние уровни называют одинаково,
+    # и точной прочности за ним не прочесть.
+    assert words[0] == words[1], words
+    line = scout_line(6)
+    assert line.startswith("🏰 Стена ур. 6") and "на вид" in line, line
+    assert not any(ch.isdigit() for ch in line.split("—", 1)[1]), line
+    assert scout_line(0) == "🏰 Стены нет.", scout_line(0)
+    assert wall_glance(0) == "" and wall_glance(None) == "", wall_glance(None)
+    print("9. дозор называет стену словом, без чисел и перков: OK")
+
+
 test_wall_strength_grows_with_level()
 test_building_card_tells_the_truth()
+test_scout_calls_the_wall_in_words()
 test_equal_assault_cannot_take_a_walled_city()
 test_wall_holds_the_garrison_and_says_so_in_the_report()
-test_siege_train_breaks_a_mid_wall()
-test_stone_wall_needs_the_siege_train()
+test_the_train_breaks_a_mid_wall()
+test_stone_wall_needs_the_train()
 test_ladders_cost_the_attackers_lives()
 test_field_battles_are_not_touched_by_the_wall()
 print("\nСтена, перки уровней и пролом — проверки пройдены.")

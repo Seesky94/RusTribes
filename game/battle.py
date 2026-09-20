@@ -26,11 +26,11 @@ from game.balance import (
     WINNER_TROOP_SHARE, LOSER_TROOP_SHARE, WIN_LOOT_SHARE,
     WOUND_SHARE_MIN, WOUND_SHARE_MAX, WOUND_HEAL_HP,
     WALL_DEFENSE_PER_LEVEL, WALL_SAP_PER_MAN, WALL_SAP_CLOSING_SHARE,
-    WALL_TRAIN_MULT, WALL_STONE_WITHOUT_TRAIN, WALL_TRAIN_NEEDED_FROM,
+    WALL_TRAIN_MULT,
     WALL_EDGE_FLOOR, WALL_EDGE_SPAN,
     WALL_BREACH_DAMAGE_BONUS, WALL_LADDER_HP_PER_MAN,
     WALL_GATE_KINDS, WALL_ASSAULT_PATIENCE, WALL_EDGE_CAP,
-    SIEGE_RAM_CREW_LOSS,
+    SIEGE_RAM_CREW_LOSS, SIEGE_RAM_EDGE,
     SUPPORT_LOSER_SHARE, SUPPORT_FLEE_SHARE, SUPPORT_PURSUIT_SHARE,
     HERO_SHIELD_SKILL, HERO_DISORG_SKILL, HERO_SUPPRESS_SKILL,
     HERO_VOLLEY_STRIKES, HERO_MERCENARY_SURVIVE_SHARE,
@@ -180,6 +180,38 @@ def _combat_weight(army: dict) -> float:
         if count > 0:
             total += unit_durability(UNIT_BY_CODE[code]) * count
     return total
+
+
+def _live_power(army: dict, initial: dict, power: float) -> float:
+    """Боевая мощь стороны на этот ход: сила стороны, урезанная живым строем.
+
+    power — сила стороны на начало боя со всеми усилениями (науки, знамёна,
+    реликвии, жрецы), initial — рать, с которой бой начался. Мерой убыли
+    служит живучесть боевых родов (`_combat_weight`) — та же шкала, по которой
+    считаются и удар, и оборона, поэтому обе стороны мерятся одним весом.
+    """
+    full = _combat_weight(initial)
+    if full <= 0:
+        return 0.0
+    return float(power or 0.0) * (_combat_weight(army) / full)
+
+
+def _ram_edge(a: dict, d: dict, atk_power: float, def_power: float,
+              initial_a: dict, initial_d: dict) -> float:
+    """Перевес ратей по боевой мощи — не по счёту воинов.
+
+    Счёт воинов обманывал: масса дешёвой пехоты «перевешивала» рать, которая
+    бьёт сильнее, и таран шёл в дело у того, кто слабее. Здесь сходятся живые
+    силы обеих ратей со всеми усилениями (науки, знамёна, реликвии, жрецы) —
+    та же мера, что игрок читает в «наших силах и обороне». Стена в перевес не
+    входит: она сама по себе, а не рать, и своё у неё в прочности и перках
+    (def_power приходит уже без её множителя).
+    """
+    foe = _live_power(d, initial_d, def_power)
+    if foe <= 0:
+        # Обороняться некому — перевес такой, что таран идёт в полную силу.
+        return float(WALL_EDGE_CAP / WALL_EDGE_SPAN + 2.0)
+    return _live_power(a, initial_a, atk_power) / foe
 
 
 # Фаза боя → как она называется в летописи о работе лучников.
@@ -487,8 +519,8 @@ def _flying_hunt(own: dict, enemy: dict, hero: bool = False) -> float:
 def _ram_state(wall: dict | None) -> dict | None:
     """Что известно про таран до боя: уровень гильдии и живой расчёт.
 
-    Таран идёт только с осадным обозом (wall["train"]): в набеге и грабеже
-    он не катится. Расчёт — обозники рати: запасные встают на место убитых,
+    Таран идёт только с осадным обозом (wall["train"]) — тот возят «Поход»
+    и ратный сбор братчины; в грабеже, набеге и у рабов он не катится. Расчёт — обозники рати: запасные встают на место убитых,
     потому и считается живой остаток, а не исходное число.
     """
     if not wall or not wall.get("train"):
@@ -504,8 +536,9 @@ def _ram_state(wall: dict | None) -> dict | None:
 def _ram_work(ram: dict | None, perks: dict, stronger: bool, phase: str) -> float:
     """Множитель тарана на этот ход и расход его расчёта.
 
-    Таран бьёт, когда рать сильнее обороны: правило перевеса он не отменяет,
-    иначе равные рати брали бы город одним тараном. Пока таран стоит у стены,
+    Таран бьёт, когда рать сильнее обороны по боевой мощи (`_ram_edge`),
+    а не по числу воинов: правило перевеса он не отменяет, иначе равные рати
+    брали бы город одним тараном. Пока таран стоит у стены,
     его расчёт редеет — и от огня самой стены (SIEGE_RAM_CREW_LOSS), и от её
     «Зубцов» (train_harass), которые бьют именно по осадному обозу.
     """
@@ -546,8 +579,8 @@ def _wall_train_mult(wall: dict, perks: dict, sap_rounds: int,
                      crew: float = 0.0) -> float:
     """Во сколько раз осадный обоз ускоряет пролом на этом ходу.
 
-    Без обоза (марш не «Осада») остаётся только пехота с топорами — множитель
-    единица. «Зубцы» (VII уровень) бьют по обозу: каждый ход осадной
+    Без обоза (грабёж, рабы и налёт его не возят) остаётся только пехота
+    с топорами — множитель единица. «Зубцы» (VII уровень) бьют по обозу: каждый ход осадной
     работы его вклад слабеет, пока не останутся только топоры. Счёт идёт именно
     по ходам работы у стены, а не по ходам боя: иначе обоз успевал сгореть ещё
     на перестрелке, до которой ему дела нет.
@@ -806,20 +839,18 @@ def _battle_engine(atk: dict, deff: dict, atk_power: float, def_power: float,
             if state.phase == "сближение":
                 sap *= WALL_SAP_CLOSING_SHARE
             sap *= _wall_train_mult(wall, wall_perks, wall_sap_rounds, crew_share)
-            sap *= _ram_work(ram, wall_perks,
-                             _combat_count(a) > _combat_count(d), state.phase)
             wall_sap_rounds += 1
+            # Таран катят с перевесом в боевой мощи (см. `_ram_edge`), а не по
+            # счёту воинов: стену берёт та рать, которая и без него сильнее.
+            # Множитель стены из обороны убираем — своё у неё в прочности и перках.
+            wall_mult = float(wall.get("defense_mult", 1.0) or 1.0)
+            sap *= _ram_work(ram, wall_perks, _ram_edge(
+                a, d, atk_power, def_power / max(1e-6, wall_mult),
+                initial_a, initial_d) >= SIEGE_RAM_EDGE, state.phase)
             # Пролом делают с перевесом в силах: при равенстве сапёры почти не
             # работают, полуторный перевес даёт полную работу (см. balance.py).
             edge = (_combat_count(a) / max(1, _combat_count(d)) - 1.0) * WALL_EDGE_SPAN
             sap *= max(WALL_EDGE_FLOOR, min(WALL_EDGE_CAP, edge))
-            if not wall.get("train") and (
-                    int(wall.get("level", 0) or 0) >= WALL_TRAIN_NEEDED_FROM
-                    or wall_perks.get("stone")):
-                # Без осадного обоза высокую стену за время приступа не
-                # разгрызть: работа идёт в четверть силы. Низкую стену
-                # ломают и топорами — для того порог и есть.
-                sap *= WALL_STONE_WITHOUT_TRAIN
             wall_hp_left = max(0.0, wall_hp_left - sap)
             if wall_hp_left <= 0:
                 wall_breach_round = round_no
@@ -970,7 +1001,7 @@ def _battle_engine(atk: dict, deff: dict, atk_power: float, def_power: float,
     elif retreat_d and not retreat_a:
         winner_a = True
     elif field:
-        # Полевой бой (перехват рати или каравана, вылазка, деблокада, лагерь):
+        # Полевой бой (перехват рати или каравана, лагерь, встреча):
         # держаться не за что — ни стен, ни ворот. Коли никто не сломил
         # соперника — дрогнули обе рати или никто не дрогнул до конца ходов, —
         # поле остаётся за тем, кто сохранил большую долю своего строя.
@@ -983,7 +1014,7 @@ def _battle_engine(atk: dict, deff: dict, atk_power: float, def_power: float,
             else random.random() < FIELD_TIE_CHANCE
     elif retreat_a and retreat_d:
         # Штурм: обе рати разом откатились — никто не сломил соперника, а
-        # позиция осталась за обороной: город стоит, осада не удалась.
+        # позиция осталась за обороной: город стоит, приступ не удался.
         winner_a = False
     else:
         # Штурм без бегства до конца ходов: приступ захлебнулся. Здесь счёт
@@ -1604,18 +1635,18 @@ def _wall_line(report: dict) -> str | None:
     parts = ["пролом не сделан (прочность {:.0f} из {:.0f})".format(left, hp)
              if left < hp else "встретила приступ целой"]
     if not wall.get("train"):
-        parts.append("осадного обоза не было")
+        parts.append("обоза в походе не было")
     else:
         # Обозу нужна прислуга — обозники. Без них орудиям и тарану работать
         # некому, а с ними пролом идёт скорее (см. balance.SIEGE_CREW_*).
         crew = int(wall.get("crew", 0) or 0)
         share = float(wall.get("crew_share", 0.0) or 0.0)
         if crew <= 0:
-            parts.append("осадный обоз без прислуги")
+            parts.append("обоз без прислуги")
         elif share < 0.999:
             parts.append("обозу не хватало обозников")
         else:
-            parts.append("осадный обоз в полную силу")
+            parts.append("обоз в полную силу")
     if ram:
         parts.append(ram)
     return "🏰 {}: {}.".format(title, " · ".join(parts))
@@ -1762,9 +1793,9 @@ def _forces_line(report: dict, attacker: bool) -> str:
     повтор.
 
     Подписи «Наши силы:» и «Наша рать:» сохранены: игрок узнаёт знакомую
-    строку, и это же ждут проверки старых тестов. В осаде у стороны есть
-    оборона (город), в поле — только рать: там «оборона врага» звучала бы
-    про стену, которой в чистом поле нет.
+    строку, и это же ждут проверки старых тестов. У города у стороны есть
+    оборона (стены и посад), в поле — только рать: там «оборона врага»
+    звучала бы про стену, которой в чистом поле нет.
     """
     field = bool(report.get("field"))
     if _is_undefended(report):
@@ -1809,7 +1840,7 @@ def _pursuit_clause(report: dict, attacker: bool) -> str | None:
     # боя уже нет. Смотрим на поле боя, а не на название похода: лагерь ватаги
     # бьётся тем же «attack», но стоит в чистом поле, и городских ворот там нет.
     if (not report.get("field")
-            and report.get("objective") in ("attack", "rob", "slaves", "siege")):
+            and report.get("objective") in ("attack", "rob", "slaves")):
         return "наша конница гнала бегущих до самых городских ворот"
     return "наша конница продолжила преследование отступающих"
 
@@ -1880,12 +1911,10 @@ def _is_undefended(report: dict) -> bool:
     return report["won"] and round(report.get("power_d", 0)) == 0 and not report.get("turns")
 
 
-# Как называется полевая сеча в отчёте: вылазка, деблокада, перехват, встречный
-# бой. Города в ней нет, поэтому и вердикт — про поле, а не про городище.
+# Как называется полевая сеча в отчёте: перехват, встречный бой, лагерь ватаги.
+# Города в ней нет, поэтому и вердикт — про поле, а не про городище.
 _FIELD_HEADS = {
     "meet": "Встречный бой",
-    "sortie": "Вылазка",
-    "relief": "Деблокада",
     "intercept": "Перехват",
     "camp": "Лагерь ватаги",
     "raid": "Налёт в поле",

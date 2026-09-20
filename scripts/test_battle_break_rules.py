@@ -132,10 +132,16 @@ def test_crush_ends_before_the_last_round():
 
 
 def test_wall_holds_the_garrison():
-    """Целая стена держит гарнизон, а затянувшийся приступ рать прекращает сама."""
+    """Целая стена держит гарнизон, а затянувшийся приступ рать прекращает сама.
+
+    Стена взята VIII уровня, а не VI: после снятия осады у одиночного похода
+    больше нет «каменной четверти» в работе сапёров, и средние стены рать
+    с перевесом берёт (замер: 1100 против 600 ломают VI к 16-му ходу), а вот
+    высокие по-прежнему держат — их берут обозом ратного сбора.
+    """
     random.seed(4)
     combat, support = b.split_army({"melee": 900, "ranged": 200})
-    report = b.resolve_pvp(combat, support, {"melee": 600}, 6, march_kind="attack")
+    report = b.resolve_pvp(combat, support, {"melee": 600}, 8, march_kind="attack")
     assert report["retreat_why_d"] is None, report["retreat_why_d"]
     assert report["retreat_why_a"] == "приступ", report["retreat_why_a"]
     assert report["rounds"] == bal.WALL_ASSAULT_PATIENCE, report["rounds"]

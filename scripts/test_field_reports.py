@@ -1,24 +1,21 @@
 # -*- coding: utf-8 -*-
 """Отчёты полевых боёв: в поле нет ни города, ни стен.
 
-Встречный бой, вылазка, деблокада и перехват идут в чистом поле, но обе стороны
-читали осадные формулировки: защитник — «Защита городища «X» пала», «защитники
-замерли на валу», «натиск штурмующих захлебнулся», «лекари уносят раненых
-с вала». У рати в поле нет ни вала, ни посада, ни ворот, поэтому отчёт должен
+Встречный бой и перехват идут в чистом поле, но обе стороны читали осадные
+формулировки: защитник — «Защита городища «X» пала», «защитники замерли на
+валу», «натиск штурмующих захлебнулся», «лекари уносят раненых с вала».
+У рати в поле нет ни вала, ни посада, ни ворот, поэтому отчёт должен
 говорить про поле.
 
 Проверяем:
   1. вердикт полевого боя — про поле и назван своим именем (встречный бой,
-     вылазка, деблокада, перехват), а не про городище;
+     перехват), а не про городище;
   2. во всём полевом отчёте — обеим сторонам — нет осадных слов ни в зачине,
      ни в летописи ходов, ни в концовке;
   3. силы подписаны как «Наша рать» / «рать врага»: «оборона врага» в поле
      читалась бы про стену, которой нет;
   4. осадный отчёт не пострадал: у города те же вердикты, вал и приступ на месте;
-  5. живьём — вылазка: осаждённый читает разбор своей вылазки, осаждающий —
-     о том же поле со своей стороны (раньше ему доставался чужой отчёт, где
-     «Городище взято приступом»);
-  6. живьём — встречный бой: обе стороны получают полный отчёт в летопись
+  5. живьём — встречный бой: обе стороны получают полный отчёт в летопись
      и кнопку «📜 Разбор боя» к короткому извещению.
 """
 import asyncio
@@ -45,9 +42,8 @@ SIEGE_WORDS = re.compile(
     r"\b(вал\w*|стен\w*|стен|частокол\w*|приступ\w*|осад\w*|осажд\w*|осаждающ\w*|"
     r"городищ\w*|город\w*|башн\w*|детин\w*|ворот\w*|сдал\w*)", re.IGNORECASE)
 
-FIELD_KINDS = ("meet", "sortie", "relief", "intercept")
-HEADS = {"meet": "Встречный бой", "sortie": "Вылазка",
-         "relief": "Деблокада", "intercept": "Перехват"}
+FIELD_KINDS = ("meet", "intercept")
+HEADS = {"meet": "Встречный бой", "intercept": "Перехват"}
 
 
 def _report(kind, power_a=12000, power_d=9000, place=(40, 40), **kw):
@@ -186,45 +182,6 @@ async def clear_armies(*vks):
         await d.commit()
 
 
-async def test_live_sortie_reports():
-    """Вылазка: у каждой стороны свой разбор боя в поле."""
-    await fresh()
-    await clear_armies(CITY, SIEGER)
-    # Город осаждён, в городе — гарнизон, который и делает вылазку.
-    await db.add_army(SIEGER, "melee", 400)
-    await db.create_siege(SIEGER, CITY, CITY_POS[0], CITY_POS[1], {"melee": 400},
-                          int(time.time()), int(time.time()) + 6 * 3600, 100)
-    await db.add_army(CITY, "melee", 60)
-    march = await db.start_march(CITY, CITY_POS[0], CITY_POS[1],
-                                 {"melee": 60}, int(time.time()), kind="sortie")
-    await m.resolve_sortie(dict(march))
-
-    city_hist = await db.get_history(CITY)
-    sieger_hist = await db.get_history(SIEGER)
-    assert city_hist and city_hist[0]["kind"] == "sortie", city_hist
-    assert sieger_hist and sieger_hist[0]["kind"] == "sortie", sieger_hist
-    city_text = city_hist[0]["full_text"] or ""
-    sieger_text = sieger_hist[0]["full_text"] or ""
-    assert city_text and sieger_text, (city_text, sieger_text)
-    # Осаждённый — сторона вылазки: его отчёт про свою рать и своё поле.
-    assert "Вылазка" in city_text.splitlines()[0], city_text
-    # Осаждающий — вторая сторона того же боя, и той же сечи, а не чужой победы.
-    assert "Вылазка" in sieger_text.splitlines()[0], sieger_text
-    assert "Городище" not in sieger_text, sieger_text
-    assert not SIEGE_WORDS.search(sieger_text), \
-        SIEGE_WORDS.search(sieger_text).group(0)
-    # В разборе у обеих сторон — распорядок ратей, а исход и силы несут вести:
-    # их короткое извещение приходит обеим сторонам, и обе читают свой бой.
-    for text in (city_text, sieger_text):
-        assert "🧭 Расстановка рати:" in text, text
-    for vk, own in ((CITY, "Наши силы"), (SIEGER, "Наша рать")):
-        notes = [r["text"] for r in await db.get_notifications(vk)]
-        assert any(own in n for n in notes), (vk, own, notes)
-    notes = [r["text"] for r in await db.get_notifications(CITY)]
-    assert any("Вылазка" in n or "вылазк" in n.lower() for n in notes), notes
-    print("5. вылазка: у обеих сторон свой полевой отчёт: OK")
-
-
 A, B = 700201, 700202
 A_POS, B_POS = (30, 35), (40, 40)
 
@@ -349,7 +306,6 @@ async def run():
     test_no_siege_words_in_field_reports()
     test_forces_are_named_by_field()
     test_siege_report_still_siege()
-    await test_live_sortie_reports()
     await test_live_meet_reports()
     await test_live_intercept_reports()
     print("\nВсе проверки полевых отчётов пройдены.")

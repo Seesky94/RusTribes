@@ -1,14 +1,14 @@
 # -*- coding: utf-8 -*-
-"""Таран по всему пути игрока: здание, «Осада», «Поход» — и чем его не обойти.
+"""Таран по всему пути игрока: здание, «Поход», ратный сбор — и чем его не обойти.
 
 Движковые проверки (лестница, прислуга, правило перевеса) лежат в
 `test_siege_ram.py`. Здесь — живой путь через базу: заявка на постройку и её
-завершение, настоящие походы на чужой город, а вместе с ними и то, чем механику
-можно было бы обойти:
+завершение, настоящий поход на чужой город и ратный сбор братчины, а вместе
+с ними и то, чем механику можно было бы обойти:
 
-* «Поход» без осадного обоза тарана не получает вовсе;
-* рать из одних обозников тараном стену не бьёт — таран идёт за живым строем;
-* гибель расчёта не превышает числа обозников, которых привели в поход;
+* «Поход» возит обоз и таран как свою базовую механику (снаряд задаёт
+  `MARCH_TYPES`), а грабёж, рабы и налёт — нет;
+* сбор идёт с тараном даже тогда, когда гильдия есть у другого братчика;
 * уровень гильдии выше десятого и вовсе отрицательный бой не ломают;
 * в поле тарана нет даже с гильдией: стены там не бывает.
 """
@@ -111,48 +111,28 @@ async def main():
     # Дальше проверяется бой, а не сроки стройки: уровень поднимаем сразу.
     await build(va, "siege_guild", 6)
 
-    # 1. «Поход» без осадного обоза: тарана нет, хотя гильдия есть.
+    # 1. Обоз и таран — базовая механика «Похода»: гильдия у атакующего есть,
+    # и он идёт на город со всем снарядом.
     await strike(va, "attack", ARMY)
     text = await news(va)
-    assert "тараном" not in text and "🐏" not in text, text
-    print("1. «Поход» без обоза: тарана в вести нет — гильдия правила обоза не отменяет: OK")
+    assert "🐏" in text or "тараном" in text, text
+    print("1. «Поход» идёт с обозом и тараном: весть говорит о таране: OK")
 
-    # 2. Рать из одних обозников: тарану не за кем идти — живого строя нет.
-    await strike(va, "siege", {"carrier": 300})
-    text = await news(va)
-    assert "тараном" not in text and "простоял без дела" in text, text
-    assert await db.get_siege_for_target(vd) is None, "город взят одними обозниками?"
-    print("2. одни обозники: таран простоял без дела, города нет — он идёт только за строем: OK")
+    # 1a. Что снаряд задаёт сам вид похода — проверяет test_military: у грабежа,
+    # рабов и налёта `siege_train` выключен, у «Похода» включён.
 
-    # 3. «Осада» с гильдией: таран в деле, пролом виден обеим сторонам.
-    await strike(va, "siege", ARMY)
-    text_a = await news(va)
-    text_d = await news(vd)
-    assert "тараном" in text_a, text_a
-    assert "тараном" in text_d, text_d
-    siege = await db.get_siege_for_target(vd)
-    assert siege and siege["status"] == "active", siege
-    print("3. «Осада»: пролом тараном виден и осаждающему, и защитнику, город обложен: OK")
-
-    # 4. Гибель расчёта — настоящие потери, и их не больше, чем привели обозников.
-    breach = [r["text"] for r in await db.get_notifications(va) if "тараном" in r["text"]]
-    assert breach, "нет вести с проломом тараном"
-    lost = [int(n) for n in re.findall(r"обозники −(\d+)", breach[-1])]
-    assert (not lost) or max(lost) <= 300, (lost, breach[-1])
-    print("4. прислуга в потерях: обозников списано {} (привели 300): OK".format(lost or "никого"))
-
-    # 5. Уровень гильдии за пределами лестницы бой не ломает.
+    # 2. Уровень гильдии за пределами лестницы бой не ломает.
     assert ram_mult(99) == ram_mult(10) and ram_mult(-3) == 1.0
-    print("5. уровни вне шкалы: 99 — как 10, отрицательный — как отсутствие тарана: OK")
+    print("2. уровни вне шкалы: 99 — как 10, отрицательный — как отсутствие тарана: OK")
 
-    # 6. В поле тарана нет вовсе: гильдия — осадный инструмент, а не полевой.
+    # 3. В поле тарана нет вовсе: гильдия — осадный инструмент, а не полевой.
     combat, support = split_army(dict(ARMY))
     report = resolve_pvp(combat, support, dict(ARMY), 0, field=True,
                          march_kind="intercept", siege_train=True, siege_ram=10)
     assert "wall" not in report, report.get("wall")
     field_text = format_for_attacker(report, "Лагерь", "Враг")
     assert "🏰" not in field_text and "тараном" not in field_text, field_text
-    print("6. полевой бой с гильдией: стены и тарана в отчёте нет: OK")
+    print("3. полевой бой с гильдией: стены и тарана в отчёте нет: OK")
 
     await rally_with_the_guild_of_a_member()
 
@@ -200,9 +180,16 @@ async def rally_with_the_guild_of_a_member():
     assert len(due) == 1, due
     game_main._notification_last_sent.clear()
     await game_main.resolve_rally(due[0])
-    text = await news(vk_glava)
-    assert "тараном" in text or "🐏" in text, text
-    print("7. ратный сбор: гильдия у дружинника — таран всё равно в деле (сбор свозит лучший): OK")
+    text_glava = await news(vk_glava)
+    text_vrag = await news(vk_vrag)
+    assert "тараном" in text_glava or "🐏" in text_glava, text_glava
+    # Пролом виден обеим сторонам, а прислуга тарана — обозники рати.
+    assert "тараном" in text_vrag or "🐏" in text_vrag, text_vrag
+    lost = [int(n) for n in re.findall(r"обозники −(\d+)", text_glava)]
+    carriers = 150 + 150
+    assert (not lost) or max(lost) <= carriers, (lost, carriers)
+    print("4. ратный сбор: таран в деле у обеих сторон, прислуга в потерях "
+          "(обозников списано {} из {}): OK".format(lost or "никого", carriers))
 
 
 asyncio.run(main())

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Как выглядят вести о бое: живые прогоны и готовые сообщения.
 
-Гоняет по одному бою каждого рода — поле, вылазка, деблокада, перехват, грабёж,
+Гоняет по одному бою каждого рода — поле, встреча, перехват, грабёж,
 приступ, валы, лагерь ватаги, ратный сбор, Архикурган, простые курганы и набег
 ватаги на город — и показывает то, что игрок читает сразу (карточку боя обеим
 сторонам, а у курганов и ватаг — их собственные вести). Полный отчёт живёт за
@@ -51,12 +51,6 @@ SCENES = [
      STROY, dict(TIJL), dict(OBORONA), {"field": True, "place": (44, 44)}),
     ("⚔ Встречный бой в поле — отступили",
      GORST, {}, dict(OBORONA), {"field": True, "place": (12, 30)}),
-    ("🗡 Вылазка из осаждённого города",
-     STROY, dict(TIJL), dict(OBORONA), {"field": True, "march_kind": "sortie",
-                                        "place": (44, 44)}),
-    ("🛡 Деблокада: осаду сняли",
-     STROY, dict(TIJL), dict(OBORONA), {"field": True, "march_kind": "relief",
-                                        "place": (44, 44)}),
     ("🏹 Перехват чужой рати в пути",
      STROY, dict(TIJL), dict(OBORONA), {"field": True, "march_kind": "intercept",
                                         "place": (77, 15)}),
@@ -68,13 +62,13 @@ SCENES = [
      STROY, dict(TIJL), dict(GORST), {"march_kind": "slaves",
                                       "siege_train": True, "chastokol_level": 2}),
     ("🏰 Приступ: город взят",
-     SILA, dict(SILA_TIJL), dict(OBORONA), {"march_kind": "siege", "siege_train": True,
+     SILA, dict(SILA_TIJL), dict(OBORONA), {"march_kind": "rally", "siege_train": True,
                                             "chastokol_level": 3}),
     ("🛡 Приступ: отбились",
-     GORST, {}, dict(OBORONA), {"march_kind": "siege", "siege_train": True,
+     GORST, {}, dict(OBORONA), {"march_kind": "rally", "siege_train": True,
                                 "chastokol_level": 4}),
     ("🏰 Город на валах: стена держит",
-     STROY, dict(TIJL), dict(OBORONA), {"march_kind": "siege", "siege_train": True,
+     STROY, dict(TIJL), dict(OBORONA), {"march_kind": "rally", "siege_train": True,
                                         "chastokol_level": 8}),
     ("🏚 Город без защитников",
      STROY, dict(TIJL), {}, {"march_kind": "attack"}),

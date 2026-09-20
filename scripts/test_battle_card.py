@@ -58,7 +58,7 @@ def _block(text, head):
 
 
 def test_card_is_a_screen_not_a_chronicle():
-    report = _report(seed=3, kind="siege", train=True)
+    report = _report(seed=3, kind="rally", train=True)
     card = battle_card(report, True, "Коноха", "Авернон")
     full = format_for_attacker(report, "Коноха", "Авернон")
     lines = _lines(card)
@@ -112,7 +112,7 @@ def test_field_battle_has_no_siege_words():
 
 
 def test_card_mirrors_for_two_sides():
-    report = _report(seed=7, kind="siege", level=2, train=True, atk_mult=1.5)
+    report = _report(seed=7, kind="rally", level=2, train=True, atk_mult=1.5)
     assert report["won"], "для зеркала нужен взятый город"
     mine = battle_card(report, True, "Коноха", "Авернон")
     his = battle_card(report, False, "Коноха", "неприятель")
@@ -284,7 +284,7 @@ def test_one_measure_for_one_army():
     """
     scenes = ({"kind": "attack", "train": True, "level": 4},
               {"kind": "meet", "field": True, "level": 0},
-              {"kind": "siege", "train": True, "level": 2, "atk_mult": 1.5},
+              {"kind": "rally", "train": True, "level": 2, "atk_mult": 1.5},
               {"kind": "camp", "field": True, "level": 0})
     seen = 0
     for scene in scenes:

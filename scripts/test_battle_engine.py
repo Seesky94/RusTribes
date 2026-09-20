@@ -30,7 +30,7 @@ assert raid["objective"] == "raid"
 assert raid["rounds"] <= 8
 
 # Специальные цели сохраняются в отчёте и не обходят общий движок.
-for kind in ("rob", "slaves", "siege", "rally"):
+for kind in ("rob", "slaves", "rally"):
     report = resolve_pvp({"melee": 40}, {}, {"melee": 20}, 0, march_kind=kind)
     assert report["objective"] == kind
     assert report["rounds"] <= (8 if kind == "rob" else MAX_ROUNDS)

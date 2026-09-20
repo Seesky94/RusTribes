@@ -26,7 +26,7 @@ OWNED_BY = {
         "COMBAT_SLOTS", "SUPPORT_SLOTS", "UNIT_TIER",
         "BATTLE_DAMAGE_COEF",
         "MAX_ROUNDS", "SHORT_BATTLE_ROUNDS", "ROUT_LOSS_SHARE", "ROUT_KEPT_LEAD",
-        "CITY_STORM_EDGE", "WALL_TRAIN_NEEDED_FROM",
+        "CITY_STORM_EDGE",
         "INFANTRY_SHIELD",
         "SHIELD_MELEE_RATIO", "CAVALRY_DISORG", "FLYING_SUPPRESS",
         "RANGED_SHOT_COEF",
@@ -45,7 +45,7 @@ OWNED_BY = {
         "HERO_HEALER_LOSS_KEEP",
         # Стена и пролом: числа в складе, движок их переиспользует.
         "WALL_SAP_PER_MAN", "WALL_SAP_CLOSING_SHARE", "WALL_TRAIN_MULT",
-        "WALL_STONE_WITHOUT_TRAIN", "WALL_EDGE_SPAN", "WALL_EDGE_FLOOR",
+        "WALL_EDGE_SPAN", "WALL_EDGE_FLOOR",
         "WALL_BREACH_DAMAGE_BONUS",
         "WALL_LADDER_HP_PER_MAN", "WALL_GATE_KINDS", "WALL_ASSAULT_PATIENCE",
     ],
@@ -58,7 +58,7 @@ OWNED_BY = {
         "RAID_CHECK_INTERVAL_SEC", "RAID_SPAWN_CHANCE_PER_CHECK", "RAID_RADIUS",
         "MIN_PLAYER_AGE_HOURS", "TRAVEL_BASE", "TRAVEL_PER_DIST",
         "DEFEAT_LOOT_SHARE", "DEFEAT_TROOP_SHARE", "DEFEAT_TROOP_SHARE_CAP",
-        "VICTORY_TROOP_SHARE", "SILVER_TROPHY_CHANCE", "MAX_CAMPS",
+        "VICTORY_TROOP_SHARE", "MAX_CAMPS",
         "CAMP_RAID_CHANCE_PER_CHECK", "CAMP_RAID_DENSITY_EXTRA",
         "CAMP_RAID_CHANCE_CAP", "CAMP_GUARD_DIV", "CAMP_MIN_GUARDS",
         "CAMP_LOOT_GOLD_MULT", "CAMP_LOOT_MIN_GOLD", "CAMP_MELEE_SHARE",
@@ -125,7 +125,7 @@ def test_key_shapes_are_sane():
     # рати, иначе уходить было бы уже нечем.
     assert 0.5 <= balance.ROUT_LOSS_SHARE < 1
     assert 0 < balance.ROUT_KEPT_LEAD < balance.ROUT_LOSS_SHARE
-    assert 1 < balance.WALL_TRAIN_NEEDED_FROM <= 10
+    assert balance.WALL_ASSAULT_PATIENCE >= 3, "приступ должен терпеть хотя бы три хода"
     assert balance.SHORT_BATTLE_ROUNDS < balance.MAX_ROUNDS
     assert 0 < balance.FIELD_TIE_CHANCE < 1
     assert balance.WALL_DEFENSE_PER_LEVEL > 0 and balance.WALL_TRAIN_MULT > 1

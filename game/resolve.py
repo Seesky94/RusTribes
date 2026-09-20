@@ -1,4 +1,4 @@
-"""Разрешение исходов походов, осад, сборов и захватов.
+"""Разрешение исходов походов, сборов и захватов.
 
 Вынесено из main.py: фоновый march_sweeper/resolve_* не должны тащить
 весь диспетчер команд. Здесь нет Message — только данные похода (march/rally).
@@ -8,7 +8,7 @@ import time
 
 import config
 import db
-from game import tick
+from game import outcome, tick
 from game.units import UNIT_BY_CODE
 from game.messaging import (notify, notify_battle, notify_clan_members,
                             notify_rally_participants)
@@ -36,7 +36,7 @@ async def _heroes_outcome_after_battle(vk_id: int, busy_ref: str, army: dict, wo
 
     Победа: победы по родам рати + лечение вдвое. Поражение: ранение на
     8 часов (раненый повторно — пал). По умолчанию витязей освобождаем;
-    release=False оставляет их привязанными (осада — рать остаётся в поле).
+    release=False оставляет их привязанными к маршу-возвращению.
     Возвращает коды участвовавших витязей.
 
     ВАЖНО: счётчик побед по родам растёт у ВСЕХ победителей, даже ещё не
@@ -188,11 +188,9 @@ async def resolve_camp_destroy(march):
     await _note_battle_deeds(march["vk_id"], march["army"], bool(report.get("won")))
     # Лекари уже вернули раненых внутри resolve_pvp: повторное лечение здесь
     # выкашивало ещё четверть потерь и врало в отчёте о числе спасённых.
-    for slot, loss in report["losses_a"].items():
-        march["army"][slot] = max(0, march["army"].get(slot, 0) - loss)
-    for slot, count in march["army"].items():
-        if count:
-            await db.add_army(march["vk_id"], slot, count)
+    # Потери и возвращение уцелевших — одним помощником (game/outcome).
+    await outcome.apply_battle_outcome(report["losses_a"], field=march["army"],
+                                       home=march["vk_id"])
     res = ""
     if report.get("losses_a"):
         res = "; потери: " + ", ".join("{} -{}".format(UNIT_BY_CODE[c].title if UNIT_BY_CODE.get(c) else c, n)
@@ -203,7 +201,7 @@ async def resolve_camp_destroy(march):
         # отряда (как у курганов и городов) — берём готовую, не полную казну.
         loot = report.get("loot") or {}
         tithe = await db.apply_robbery_loot(march["vk_id"], loot)
-        # Свой экран и у лагеря: карточка боя — тот же язык, что у осады и
+        # Свой экран и у лагеря: карточка боя — тот же язык, что у похода и
         # полевой сечи, а в ней нет только одного — что сталось с самим лагерем.
         # Об этом говорим строкой ниже. Потери, лекарей и добычу повторять
         # незачем: они уже в карточке.
@@ -257,7 +255,7 @@ async def field_report(vk_id: int, report: dict, label: str, i_am_attacker: bool
 
     В поле нет города: обе стороны читают один и тот же бой со своей колокольни —
     своя рать, свой перевес, свои потери. Собирается он тем же движком, что
-    осадный отчёт, но вердикт у него про поле («Вылазка: мы удержали поле»),
+    городской отчёт, но вердикт у него про поле («Встречный бой: поле за нами»),
     а не про городище, которого рядом нет.
 
     Возвращаются две вещи: подробный разбор (его читают в «Вестях» за кнопкой)
@@ -273,168 +271,6 @@ async def field_report(vk_id: int, report: dict, label: str, i_am_attacker: bool
     return entry, text, card
 
 
-async def resolve_sortie(march):
-    city = await db.get_city_at(march["x"], march["y"])
-    siege = await db.get_siege_for_target(city["vk_id"]) if city else None
-    if not city or not siege:
-        for slot, count in march["army"].items():
-            if count:
-                await db.add_army(march["vk_id"], slot, count)
-        return
-    from game.battle import split_army, resolve_pvp
-    sortie_army = dict(march["army"])
-    attackers, support = split_army(sortie_army)
-    besiegers, besieger_support = split_army(siege["army"])
-    from game.artefacts import artefact_bonuses as _art_bonus
-    _a_art = _art_bonus(await db.get_artefacts(march["vk_id"]))
-    _d_art = _art_bonus(await db.get_artefacts(siege["attacker_vk_id"]))
-    _a_vol = await _volkhvy_buffs_for(march["vk_id"])
-    _d_vol = await _volkhvy_buffs_for(siege["attacker_vk_id"])
-    # Науки и знамёна обеих ратей: раньше вылазка считалась без них, и решал
-    # один atk_power_mult=1.05 — усиления вылазки засчитывались, а обороны нет.
-    from game.banners import banner_effects as _banner_eff
-    _a_banner = _banner_eff(await db.get_banners(march["vk_id"]))
-    _d_banner = _banner_eff(await db.get_banners(siege["attacker_vk_id"]))
-    march_ref = "march:{}".format(march.get("id")) if march.get("id") else None
-    atk_hero_kw = await _hero_kwargs(march["vk_id"], march_ref, march["army"], "atk")
-    def_hero_kw = await _hero_kwargs(siege["attacker_vk_id"], "siege:{}".format(siege["id"]), siege["army"], "def")
-    report = resolve_pvp(attackers, support, besiegers, 0, march_kind="sortie", atk_power_mult=1.05,
-                         field=True, place=(march["x"], march["y"]),
-                         atk_learned=await db.get_sciences(march["vk_id"]),
-                         def_learned=await db.get_sciences(siege["attacker_vk_id"]),
-                         atk_art_attack=_a_art["attack"], atk_art_carry=_a_art["carry"],
-                         def_art_defense=_d_art["defense"],
-                         atk_buffs=_a_vol, def_buffs=_d_vol,
-                         atk_banner_mult=_a_banner["attack"], def_banner_mult=_d_banner["defense"],
-                         **atk_hero_kw, **def_hero_kw)
-    # Лекари вылазки уже отработали в resolve_pvp — второй раз не лечим.
-    # Исход витязей: вылазка победила → витязи осаждающего (оборонялись) ранены
-    # и освобождаются вместе с ратью; вылазка отбита → витязи вылазки ранены.
-    hero_won = bool(report.get("won"))
-    if march_ref:
-        await _heroes_outcome_after_battle(march["vk_id"], march_ref, march["army"], hero_won)
-    await _heroes_outcome_after_battle(siege["attacker_vk_id"], "siege:{}".format(siege["id"]),
-                                       siege["army"], not hero_won)
-    await db.add_win(march["vk_id"] if hero_won else siege["attacker_vk_id"])
-    for slot, loss in report["losses_a"].items():
-        sortie_army[slot] = max(0, sortie_army.get(slot, 0) - loss)
-    for slot, count in sortie_army.items():
-        if count:
-            await db.add_army(city["vk_id"], slot, count)
-    if report["won"]:
-        await db.update_siege(siege["id"], status="broken")
-        for slot, count in siege["army"].items():
-            if count:
-                await db.add_army(siege["attacker_vk_id"], slot, count)
-        await notify(city["vk_id"], "🏹 Вылазка удалась — осада снята.")
-    else:
-        await notify(city["vk_id"], "🛡 Вылазка отбита — осада продолжается.")
-    # В отчёте вылазка — атакующая сторона, осаждающие — обороняющаяся: было
-    # наоборот, и осаждающий читал разбор боя со стен своего противника
-    # («Городище взято приступом» — про то же городище, которое он осаждает).
-    sortie_kw = dict(report=report, label=city["city_name"], kind="sortie")
-    s_id, s_text, s_card = await field_report(
-        city["vk_id"], i_am_attacker=True,
-        title="Вылазка из «{}» — {}".format(city["city_name"],
-                                            "победа" if report.get("won") else "поражение"),
-        **sortie_kw)
-    b_id, b_text, b_card = await field_report(
-        siege["attacker_vk_id"], i_am_attacker=False,
-        title="Вылазка на «{}» — {}".format(city["city_name"],
-                                            "поражение" if report.get("won") else "победа"),
-        **sortie_kw)
-    await notify_battle(city["vk_id"], s_text, s_id, card=s_card)
-    await notify_battle(siege["attacker_vk_id"], b_text, b_id, card=b_card)
-
-
-async def resolve_relief(march):
-    city = await db.get_city_at(march["x"], march["y"])
-    siege = await db.get_siege_for_target(city["vk_id"]) if city else None
-    if not city or not siege:
-        for slot, count in march["army"].items():
-            if count:
-                await db.add_army(march["vk_id"], slot, count)
-        return
-    from game.battle import split_army, resolve_pvp
-    relief, support = split_army(march["army"])
-    besiegers, _ = split_army(siege["army"])
-    from game.artefacts import artefact_bonuses as _art_bonus
-    _a_art = _art_bonus(await db.get_artefacts(march["vk_id"]))
-    _d_art = _art_bonus(await db.get_artefacts(siege["attacker_vk_id"]))
-    _a_vol = await _volkhvy_buffs_for(march["vk_id"])
-    _d_vol = await _volkhvy_buffs_for(siege["attacker_vk_id"])
-    # Науки и знамёна должны работать и в деблокаде — у обеих ратей, как и в поле.
-    from game.banners import banner_effects as _banner_eff
-    _a_banner = _banner_eff(await db.get_banners(march["vk_id"]))
-    _d_banner = _banner_eff(await db.get_banners(siege["attacker_vk_id"]))
-    march_ref = "march:{}".format(march.get("id")) if march.get("id") else None
-    atk_hero_kw = await _hero_kwargs(march["vk_id"], march_ref, march["army"], "atk")
-    def_hero_kw = await _hero_kwargs(siege["attacker_vk_id"], "siege:{}".format(siege["id"]), siege["army"], "def")
-    report = resolve_pvp(relief, support, besiegers, 0, march_kind="relief",
-                         field=True, place=(march["x"], march["y"]),
-                         atk_learned=await db.get_sciences(march["vk_id"]),
-                         def_learned=await db.get_sciences(siege["attacker_vk_id"]),
-                         atk_art_attack=_a_art["attack"], atk_art_carry=_a_art["carry"],
-                         def_art_defense=_d_art["defense"],
-                         atk_buffs=_a_vol, def_buffs=_d_vol,
-                         atk_banner_mult=_a_banner["attack"], def_banner_mult=_d_banner["defense"],
-                         **atk_hero_kw, **def_hero_kw)
-    hero_won = bool(report.get("won"))
-    if march_ref:
-        await _heroes_outcome_after_battle(march["vk_id"], march_ref, march["army"], hero_won)
-    await _heroes_outcome_after_battle(siege["attacker_vk_id"], "siege:{}".format(siege["id"]),
-                                       siege["army"], not hero_won)
-    await db.add_win(march["vk_id"] if hero_won else siege["attacker_vk_id"])
-    if report["won"]:
-        await db.update_siege(siege["id"], status="broken")
-        for slot, count in siege["army"].items():
-            if count:
-                await db.add_army(siege["attacker_vk_id"], slot, count)
-        await notify(city["vk_id"], "🕊 Деблокада удалась — осада снята.")
-    else:
-        await notify(city["vk_id"], "🔥 Деблокада не удалась — осада продолжается.")
-    # Деблокада — бой в поле у самых стен: и помогавшей рати, и осаждающему
-    # достаётся свой разбор сечи, а не одна строка «осада снята/продолжается».
-    relief_kw = dict(report=report, label="поле у ({},{})".format(march["x"], march["y"]),
-                     kind="relief")
-    r_id, r_text, r_card = await field_report(
-        march["vk_id"], i_am_attacker=True,
-        title="Деблокада «{}» — {}".format(city["city_name"],
-                                            "победа" if report.get("won") else "поражение"),
-        **relief_kw)
-    b_id, b_text, b_card = await field_report(
-        siege["attacker_vk_id"], i_am_attacker=False,
-        title="Деблокада «{}» — {}".format(city["city_name"],
-                                            "поражение" if report.get("won") else "победа"),
-        **relief_kw)
-    await notify_battle(march["vk_id"], r_text, r_id, card=r_card)
-    await notify_battle(siege["attacker_vk_id"], b_text, b_id, card=b_card)
-    for slot, count in march["army"].items():
-        if count:
-            await db.add_army(march["vk_id"], slot, count)
-
-
-async def start_siege_from_march(march):
-    target = await db.get_city_at(march["x"], march["y"])
-    if not target or int(target["vk_id"]) == int(march["vk_id"]):
-        for slot, count in march["army"].items():
-            if count:
-                await db.add_army(march["vk_id"], slot, count)
-        return
-    existing = await db.get_siege_for_target(target["vk_id"])
-    if existing:
-        for slot, count in march["army"].items():
-            if count:
-                await db.add_army(march["vk_id"], slot, count)
-        await notify(march["vk_id"], "⚔ Город уже осаждён. Твоя рать вернулась домой.")
-        return
-    now = int(time.time())
-    ends_at = now + 6 * 3600
-    await db.create_siege(march["vk_id"], target["vk_id"], march["x"], march["y"], march["army"], now, ends_at, 100)
-    await notify(march["vk_id"], "⚔ Осада городища «{}» началась. Запас припасов рассчитан на 6 часов.".format(target["city_name"]))
-    await notify(target["vk_id"], "🔥 Твоё городище «{}» осаждено войском с ({},{}).".format(target["city_name"], march["x"], march["y"]))
-
-
 async def _volkhvy_buffs_for(vk_id: int) -> dict:
     """Усиление рати от «Двора волхвов» (атака/здоровье/броня) по уровню здания."""
     from game.buildings import volkhvy_buffs
@@ -445,12 +281,6 @@ async def _volkhvy_buffs_for(vk_id: int) -> dict:
 async def resolve_march(march):
     if march.get("kind") == "camp_destroy":
         await resolve_camp_destroy(march)
-        return
-    if march.get("kind") == "sortie":
-        await resolve_sortie(march)
-        return
-    if march.get("kind") == "relief":
-        await resolve_relief(march)
         return
     if march.get("kind") == "intercept":
         # Разбой на тракте: перехват каравана игрока.
@@ -470,7 +300,7 @@ async def resolve_march(march):
     kind = march.get("kind") or "attack"
     # Страховка на случай смены дипломатии в пути: если цель стала своей или
     # союзной братчиной — бой не состоится, рать возвращается домой.
-    if kind in ("attack", "rob", "slaves", "siege"):
+    if kind in ("attack", "rob", "slaves"):
         from screens.attacks import _clan_relation as _rel_check
         _rel, _rname = await _rel_check({"vk_id": march["vk_id"]}, target)
         if _rel in ("same", "alliance"):
@@ -480,14 +310,6 @@ async def resolve_march(march):
             await notify(march["vk_id"], "🤝 Пока рать шла, с «{}» заключён мир: братчина теперь своя или союзная. Войско вернулось домой без меча.".format(target["city_name"]))
             return
     mt = march_type(kind)
-    if kind == "siege":
-        existing = await db.get_siege_for_target(target["vk_id"])
-        if existing:
-            for slot, count in march["army"].items():
-                if count:
-                    await db.add_army(march["vk_id"], slot, count)
-            await notify(march["vk_id"], "⚔ Город уже осаждён. Рать вернулась домой.")
-            return
     combat, support = split_army(march["army"])
     # Оборона города: своё войско + гарнизоны подмоги.
     defender = await db.get_army(target["vk_id"])
@@ -499,7 +321,9 @@ async def resolve_march(march):
         for slot, count in g_army.items():
             defender[slot] = defender.get(slot, 0) + count
     tlevels = await db.get_levels(target["vk_id"])
-    # Осадная гильдия атакующего: таран идёт с осадным обозом этого похода.
+    # Осадная гильдия атакующего: обоз и таран — базовая механика «Похода»
+    # (снаряд задаёт сам вид похода, см. `MARCH_TYPES`), у грабежа, рабов
+    # и налёта стена берётся одними топорами.
     atk_levels = await db.get_levels(march["vk_id"])
     atk_ram = int((atk_levels.get("siege_guild") or {}).get("level", 0) or 0)
     atk_learned = await db.get_sciences(march["vk_id"])
@@ -534,9 +358,7 @@ async def resolve_march(march):
         def_resources={k: tgt_dict[k] for k in RES_ORDER if k in tgt_dict},
         def_learned=def_learned,
         loot_share=share,
-        # Осадный обоз идёт только с осадным маршем: остальные виды похода
-        # бьют стену одними топорами.
-        siege_train=(kind == "siege"),
+        siege_train=bool(mt.siege_train),
         siege_ram=atk_ram,
         atk_power_mult=mt.attack_multiplier * war_bonus,
         atk_banner_mult=_a_banner["attack"],
@@ -554,8 +376,6 @@ async def resolve_march(march):
         **def_hero_kw,
     )
     # Исход для витязей атакующего (поражение → ранение) и защитника (оборона).
-    # При победе осадного марша рать остаётся в осаде — витязей не освобождаем,
-    # а перепривязываем на "siege:<id>" ниже.
     hero_won = bool(report.get("won"))
     # Победа в PvP-бою: атакующему при взятии, защитнику при отбитии.
     # (Счётчик wins оживляет «Первый стяг» и «Сотню» — раньше он
@@ -564,46 +384,24 @@ async def resolve_march(march):
         await db.add_win(march["vk_id"])
     else:
         await db.add_win(target["vk_id"])
-    keep_siege = kind == "siege" and hero_won
-    hero_codes = []
     if march_ref:
-        hero_codes = await _heroes_outcome_after_battle(
-            march["vk_id"], march_ref, march["army"], hero_won, release=not keep_siege)
+        await _heroes_outcome_after_battle(
+            march["vk_id"], march_ref, march["army"], hero_won)
     await _heroes_outcome_home(target["vk_id"], defender, not hero_won)
     # Лекари обеих сторон уже вернули раненых внутри resolve_pvp (по каждому
     # контингенту отдельно) — повторных лечений здесь быть не должно.
-    for slot, loss in report["losses_a"].items():
-        march["army"][slot] = max(0, march["army"].get(slot, 0) - loss)
+    await outcome.apply_battle_outcome(report["losses_a"], field=march["army"])
     # Добыча: у побеждённого она забирается сразу, а победителю едет домой
-    # вместе с обозом — на склад попадёт по возвращении рати. Исключение —
-    # взятие города в осаду: рать остаётся в поле и добычу сдаёт сразу.
+    # вместе с обозом — на склад попадёт по возвращении рати.
     loot = report.get("loot") or {}
-    tithe = {}
-    loot_pending = False
+    loot_pending = bool(loot)
     if loot:
         await db.deduct_resources(target["vk_id"], loot)
-        if kind == "siege" and report.get("won"):
-            tithe = await db.apply_robbery_loot(march["vk_id"], loot)
-        else:
-            loot_pending = True
-    # Лучшая рать не возвращается домой: она обкладывает городище осадой.
-    if not (kind == "siege" and report.get("won")):
-        await _schedule_returns([(march["vk_id"], march["army"])], march["x"], march["y"],
-                                loot_by_owner={int(march["vk_id"]): loot} if loot_pending else None)
-    # Потери и лечение общей обороны уже равномерно разделены движком.
-    for contingent in defender_contingents:
-        owner = contingent["owner_vk_id"]
-        losses = contingent.get("losses", {})
-        if "garrison_id" in contingent:
-            garrison = next(g for g in garrisons if g["id"] == contingent["garrison_id"])
-            garrison_army = garrison.get("army", {})
-            for slot, lost in losses.items():
-                garrison_army[slot] = max(0, garrison_army.get(slot, 0) - lost)
-                if not garrison_army[slot]:
-                    garrison_army.pop(slot, None)
-            await db.update_garrison_army(garrison["id"], garrison_army)
-        else:
-            await db.apply_losses(owner, losses)
+    await _schedule_returns([(march["vk_id"], march["army"])], march["x"], march["y"],
+                            loot_by_owner={int(march["vk_id"]): loot} if loot_pending else None)
+    # Потери и лечение общей обороны уже равномерно разделены движком:
+    # городская рать и каждый гарнизон подмоги получают своё.
+    await outcome.apply_battle_outcome(contingents=defender_contingents)
     # Особые виды похода.
     if report.get("won"):
         if kind == "slaves":
@@ -614,17 +412,13 @@ async def resolve_march(march):
                 await db.add_gold(march["vk_id"], slaves * config.SLAVE_GOLD_PER)
                 report["slaves"] = slaves
                 report["slave_gold"] = slaves * config.SLAVE_GOLD_PER
-    tithe_txt = ""
-    if tithe:
-        tithe_txt = "\n💰 В казну братчины ушло: {}".format(
-            ", ".join("{} ×{}".format(RES_TITLES[r], v) for r, v in tithe.items()))
     from game.battle import battle_card as _battle_card
     a_text = format_for_attacker(report, target["city_name"], target["name"],
-                                loot_pending=loot_pending) + tithe_txt
+                                loot_pending=loot_pending)
     d_text = format_for_defender(report, target["city_name"])
     # Карточка — то, что игрок видит в вести: разбор остаётся за кнопкой.
     a_card = _battle_card(report, True, target["city_name"], target["name"],
-                          loot_pending=loot_pending) + tithe_txt
+                          loot_pending=loot_pending)
     d_card = _battle_card(report, False, target["city_name"], "неприятель")
     city_label = target["city_name"] or "Новое городище"
     # Летопись хранит полный отчёт; уведомление несёт только его начало.
@@ -637,16 +431,6 @@ async def resolve_march(march):
                                 _history_battle_result(report), full=d_text)
     await notify_battle(march["vk_id"], a_text, a_id, card=a_card)
     await notify_battle(target["vk_id"], d_text, d_id, card=d_card)
-    if kind == "siege" and report.get("won"):
-        now = int(time.time())
-        siege_id = await db.create_siege(march["vk_id"], target["vk_id"], march["x"], march["y"], march["army"], now, now + 6 * 3600, 100)
-        report["siege_started"] = True
-        # Витязи остались с осадной ратью: перепривязываем на осаду.
-        if hero_codes:
-            await db.bind_heroes(march["vk_id"], "siege:{}".format(siege_id), hero_codes)
-        await notify(march["vk_id"], "⚔ Городище «{}» взято в кольцо. Началась осада на срок до 6 часов.".format(city_label))
-        await notify(target["vk_id"], "🔥 Вокруг городища «{}» сомкнулось осадное кольцо.".format(city_label))
-
 
 async def _rally_march_home(march, text: str) -> None:
     """Рать сбора не попала в дружину: идёт домой обратным маршем."""
@@ -749,7 +533,7 @@ async def resolve_rally(rally):
             rally["x"], rally["y"]))
         return
     learned = set()
-    # Сбор свозит в осаду лучшее, что есть у братчины: и науки, и таран
+    # Сбор везёт на приступ лучшее, что есть у братчины: и науки, и таран
     # Осадной гильдии — чей бы он ни был.
     ram_level = 0
     for c in rally["contributions"]:
@@ -757,10 +541,20 @@ async def resolve_rally(rally):
         c_levels = await db.get_levels(c["vk"])
         ram_level = max(ram_level, int((c_levels.get("siege_guild") or {}).get("level", 0) or 0))
     defender = await db.get_army(target["vk_id"])
+    # Оборона города — та же, что и против одиночного похода: своё войско
+    # плюс гарнизоны подмоги, что стоят на клетке. Раньше сбор бил по одной
+    # городской рати, а подмога не считалась и потерь не несла.
+    garrisons = await db.get_garrisons_at(rally["x"], rally["y"])
     tlevels = await db.get_levels(target["vk_id"])
     tgt_dict = dict(target)
     attacker_contingents = [{"owner_vk_id": c["vk"], "army": dict(c["army"])} for c in rally["contributions"]]
     defender_contingents = [{"owner_vk_id": target["vk_id"], "army": dict(defender)}]
+    for g in garrisons:
+        g_army = dict(g.get("army", {}))
+        defender_contingents.append({"owner_vk_id": g["owner_vk_id"],
+                                     "garrison_id": g["id"], "army": g_army})
+        for slot, count in g_army.items():
+            defender[slot] = defender.get(slot, 0) + count
     # Артефакты: атаку сборного войска усиливают реликвии инициатора.
     from game.artefacts import artefact_bonuses as _art_bonus
     _a_art = _art_bonus(await db.get_artefacts(rally["initiator"]))
@@ -791,6 +585,14 @@ async def resolve_rally(rally):
                 atk_hero_kw[k] = atk_hero_kw.get(k, 1.0) * v
         atk_hero_codes[int(c["vk"])] = [h["code"] for h in heroes]
     def_hero_kw = await _hero_kwargs(target["vk_id"], None, defender, "def")
+    # Война братчин: сбор идёт против братчины врага — атака усилена, как и
+    # в одиночном походе.
+    war_bonus = 1.0
+    tclan = await db.get_member_clan(target["vk_id"])
+    if tclan and int(tclan["id"]) != int(rally["clan_id"]):
+        rel = await db.get_diplomacy(rally["clan_id"], tclan["id"])
+        if rel and rel["kind"] == "war":
+            war_bonus = config.WAR_ATTACK_BONUS
     report = resolve_pvp(
         combat, support, defender,
         tlevels.get("chastokol", {}).get("level", 0),
@@ -798,7 +600,9 @@ async def resolve_rally(rally):
         def_resources={k: tgt_dict[k] for k in RES_ORDER if k in tgt_dict},
         def_learned=await db.get_sciences(target["vk_id"]),
         march_kind="rally",
-        # Ратный сбор братчины идёт на город со всем осадным снарядом.
+        atk_power_mult=war_bonus,
+        # Ратный сбор братчины идёт на город со всем осадным снарядом:
+        # обоз, прислуга и таран.
         siege_train=True,
         siege_ram=ram_level,
         attacker_contingents=attacker_contingents,
@@ -843,17 +647,18 @@ async def resolve_rally(rally):
     await _heroes_outcome_home(target["vk_id"], defender, not rally_won)
     shares = [(c["vk"], sum(c["army"].values())) for c in rally["contributions"]]
     total_units = sum(s for _, s in shares) or 1
-    # Потери уже разделены движком поровну между контингентами.
-    contingent_losses = report.get("contingent_losses_a") or []
-    # Применяем результат к сохранённому составу каждого участника.
-    for contingent in contingent_losses:
-        owner = next((c for c in rally["contributions"] if int(c["vk"]) == int(contingent["owner_vk_id"])), None)
-        if not owner:
-            continue
-        for slot, lost in contingent.get("losses", {}).items():
-            owner["army"][slot] = max(0, owner["army"].get(slot, 0) - lost)
-            if owner["army"].get(slot, 0) == 0:
-                owner["army"].pop(slot, None)
+    # Потери уже разделены движком поровну между контингентами: применяем
+    # результат к сохранённому составу каждого участника — его рать идёт домой
+    # поредевшей (в памяти, у каждого своя) — и к обороне города: своё войско
+    # и чужие гарнизоны на стене. Без второго сбор отбирал казну, а
+    # оборонявшиеся оставались целыми.
+    loss_by_owner = {int(c["owner_vk_id"]): c.get("losses") or {}
+                     for c in (report.get("contingent_losses_a") or [])}
+    atk_contingents = [{"vk": c["vk"], "army": c["army"],
+                        "losses": loss_by_owner.get(int(c["vk"]), {})}
+                       for c in rally["contributions"]]
+    await outcome.apply_battle_outcome(contingents=atk_contingents)
+    await outcome.apply_battle_outcome(contingents=defender_contingents)
     # Добыча делится по доле войска и едет домой с обозом каждого участника:
     # на склад она попадёт по возвращении, там же уйдёт и десятина братчине.
     loot_by_owner: dict = {}
@@ -909,7 +714,7 @@ async def handle_estate_capture_arrival(march):
         _rel, _rname = await _rel_check({"vk_id": march["vk_id"]}, {"vk_id": owner})
         if _rel in ("same", "alliance"):
             await _schedule_returns([(march["vk_id"], march["army"])], march["x"], march["y"])
-            await notify(march["vk_id"], "🤝 Владение ({},{}) теперь принадлежит своей или союзной братчине — хватать его не станем. Рать возвращается домой.".format(march["x"], march["y"]))
+            await notify(march["vk_id"], "🤝 Владение ({},{}) теперь принадлежит своей или союзной братчине. Рать возвращается домой.".format(march["x"], march["y"]))
             return
     # Владение защищает ТОЛЬКО гарнизон. Армия владельца в городе не
     # участвует в обороне его владений: иначе одна большая армия держала бы
@@ -976,8 +781,9 @@ async def handle_estate_capture_arrival(march):
                     cfg = hero_mod.HERO_BY_CODE.get(code)
                     if cfg:
                         await notify(owner, "💀 Витязь {} пал, защищая владение! Выкупить: «витязь выкупить {}».".format(cfg["title"], code))
-    for slot, loss in report.get("losses", {}).items():
-        march["army"][slot] = max(0, march["army"].get(slot, 0) - loss)
+    # Потери захвата (у защитников движок их не распределяет — владение
+    # держит только гарнизон, и он либо уходит домой, либо сдаётся).
+    await outcome.apply_battle_outcome(report.get("losses"), field=march["army"])
     claimed = False
     if report.get("won"):
         if owner:
@@ -1011,6 +817,18 @@ async def handle_estate_capture_arrival(march):
             TYPE_BY_CODE.get(estate.get("type"), type("T", (), {"title": "владение"})()).title,
             march["x"], march["y"], player["city_name"] or "Новое городище",
             player["map_x"], player["map_y"]))
+    if claimed:
+        _typ = TYPE_BY_CODE.get(estate.get("type"))
+        if _typ is not None and _typ.resource == "silver":
+            # Соляной промысел — публичная добыча: о нём узнаёт весь мир, иначе
+            # драться за варницы никто не станет.
+            _who = player["city_name"] or "Новое городище"
+            if owner and int(owner) != int(march["vk_id"]):
+                await db.notify_all("🧂 «{}» отбил соляной промысел ({},{}) у чужой рати.".format(
+                    _who, march["x"], march["y"]))
+            elif not owner:
+                await db.notify_all("🧂 Рать из «{}» заняла соляной промысел ({},{}) — в мире их всего пять.".format(
+                    _who, march["x"], march["y"]))
     surviving = {s: c for s, c in march["army"].items() if c}
     if report.get("won") and claimed and surviving:
         # Победившая рать занимает владение и остаётся в нём гарнизоном;

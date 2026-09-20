@@ -1,5 +1,5 @@
 """Фоновые задачи («sweeper'ы»): стройки, найм, исследования, экспедиции,
-разведка, патрули, набеги, осады, сборы, караваны, бэкапы, рынок.
+разведка, патрули, набеги, сборы, караваны, бэкапы, рынок.
 
 Вынесено из main.py, чтобы диспетчер команд не тащил бесконечные циклы.
 """
@@ -15,6 +15,7 @@ import db
 from runtime import bot, log, GROUP_ID, BOT_HEARTBEAT_PATH, BOT_VK_PATH
 from game import tick
 from game import quests
+from game import outcome
 from game import worldmap
 from game.buildings import (BUILDING_BY_CODE, city_storage_cap, patrol_radius,
                             antispy_catch_chance)
@@ -278,11 +279,11 @@ async def _patrol_finds(vk_id, locations) -> list:
         if random.random() >= 0.30:
             continue
         roll = random.random()
-        if roll < 0.45:
+        if roll < 0.50:
             gold = random.randint(80, 220)
             await db.apply_loot(vk_id, {"gold": gold})
             finds.append("🗺 Клад разбойников: золото +{}".format(gold))
-        elif roll < 0.80:
+        elif roll < 0.95:
             res = random.choice(["wood", "stone", "iron"])
             amt = random.randint(60, 160)
             await db.apply_loot(vk_id, {res: amt})
@@ -290,7 +291,9 @@ async def _patrol_finds(vk_id, locations) -> list:
                 {"wood": "Заросли кедра", "stone": "Каменная осыпь", "iron": "Железная жила"}[res],
                 RES_TITLES[res], amt))
         else:
-            silver = random.randint(2, 8)
+            # Древняя ладья — редкая находка (5%): серебро в мире идёт с варниц,
+            # и дозор приносит лишь горсть монет со дна.
+            silver = random.randint(1, 2)
             await db.apply_loot(vk_id, {"silver": silver})
             finds.append("🏺 Древняя ладья: серебро +{}".format(silver))
         if len(finds) >= 3:
@@ -392,11 +395,19 @@ async def spy_sweeper():
                                                     target["name"], target["nation"]),
                          "🏛 Городище: ур. {}".format(town_level),
                          "⚔ Войско по родам:",
-                         *unit_lines,
-                         "⚔ Всего: {} (удар около {}, оборона около {})".format(
-                             intel.living_total(spy_total, spread), atk, round(defense)),
-                         "  {}".format(intel.intel_phrase(spread).capitalize()),
-                         "🌾 Амбары: {}".format(granaries)]
+                         *unit_lines]
+                # Удар и оборона — тем же примерным войском и теми же словами:
+                # числа до единицы о чужом городе не называет ни один доклад
+                # (game/intel.py), даже оплаченный лазутчиками.
+                total = intel.living_total(spy_total, spread)
+                if total:
+                    lines.append("⚔ Всего: {} — удар {}, оборона {}".format(
+                        total, intel.living_number(atk, spread),
+                        intel.living_number(defense, spread)))
+                else:
+                    lines.append("⚔ Войска не видно — город почти беззащитен")
+                lines += ["  {}".format(intel.intel_phrase(spread).capitalize()),
+                          "🌾 Амбары: {}".format(granaries)]
                 if anti:
                     lines.append("🗝 Тайная служба противника (ур. {}) путает след: доклад грубее.".format(anti))
                 await notify(vk_id, "\n".join(lines))
@@ -425,7 +436,7 @@ async def wild_estate_sweeper():
 async def _replenish_wild_estates():
     """Добирает дикие владения до бюджета: не более трёх в локации 10×10,
     не на занятые клетки (города, лагеря, владения), варницы — редко (≤ 5)."""
-    from game.estates import ESTATE_TYPES
+    from game.estates import ESTATE_TYPES, SILVER_ESTATE_CAP
 
     budget = getattr(db, "WILD_ESTATE_BUDGET", 100) or 100
     now = int(time.time())
@@ -438,8 +449,10 @@ async def _replenish_wild_estates():
     occupied.update((c["x"], c["y"]) for c in await db.get_camps())
     common = [e for e in ESTATE_TYPES if e.resource != "silver"]
     silver_types = [e for e in ESTATE_TYPES if e.resource == "silver"]
-    silver_now = await db.count_wild_silver_estates(now)
-    silver_cap = 5
+    # Варниц в мире всего пять — и занятые тоже считаются: промысел должен
+    # оставаться редкостью, за которую дерутся, а не размножаться с каждым захватом.
+    silver_now = await db.count_silver_estates(now)
+    silver_cap = SILVER_ESTATE_CAP
     silver_here = 0
     spawned = 0
     attempts = 0
@@ -574,33 +587,6 @@ async def march_sweeper():
             log.exception("march_sweeper: %s", exc)
 
 
-async def siege_sweeper():
-    """Поддерживает активные осады и завершает их по сроку или припасам."""
-    while True:
-        try:
-            await asyncio.sleep(60)
-            now = int(time.time())
-            for siege in await db.get_active_sieges():
-                if siege["ends_at"] <= now:
-                    # Статус и возврат рати — одной транзакцией: ни краш, ни
-                    # повторный запуск не теряют и не удваивают войско.
-                    if not await db.finish_siege_return_army(
-                            siege["id"], siege["attacker_vk_id"], siege["army"]):
-                        continue
-                    # Витязи, осаждавшие город, освобождаются вместе с ратью.
-                    await db.release_heroes_by_ref(siege["attacker_vk_id"],
-                                                   "siege:{}".format(siege["id"]))
-                    await notify(siege["attacker_vk_id"], "🏳 Осада у ({},{}) завершена: припасы иссякли или истёк срок. Рать возвращается домой.".format(siege["x"], siege["y"]))
-                    await notify(siege["target_vk_id"], "🛡 Осада городища снята: неприятель отступил.")
-                    continue
-                # Внутри осады нет автоматических боёв и расхода припасов.
-                # Осада продолжается до срока или ручного снятия.
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            log.exception("siege_sweeper: %s", exc)
-
-
 async def _resolve_arch_rally(rally):
     """Дружина дошла до Архикургана: общий штурм орды всей братчиной."""
     from dataclasses import asdict
@@ -670,14 +656,12 @@ async def _resolve_arch_rally(rally):
 
     # Потери рати: каждый род делим между теми, кто его вёл, пропорционально
     # вкладу и ровно в объёме потерь (раньше каждый участник терял минимум
-    # одного бойца, и при малых потерях отчёт расходился с базой).
-    for c, slot_losses in zip(contribs, split_rally_losses(
-            [c["army"] for c in contribs], report["losses_a"])):
-        for slot, lost in slot_losses.items():
-            my = c["army"].get(slot, 0)
-            c["army"][slot] = max(0, my - lost)
-            if c["army"][slot] == 0:
-                c["army"].pop(slot, None)
+    # одного бойца, и при малых потерях отчёт расходился с базой). Списание —
+    # общим помощником, чтобы опись сошлась с потерями отчёта.
+    share_losses = split_rally_losses([c["army"] for c in contribs], report["losses_a"])
+    await outcome.apply_battle_outcome(contingents=[
+        {"vk": c["vk"], "army": c["army"], "losses": slot_losses}
+        for c, slot_losses in zip(contribs, share_losses)])
 
     slain = report["won"] and sum(state.remaining_army.values()) <= 0
     rewards = []
@@ -940,7 +924,7 @@ async def _raid_tick():
                 await notify(
                     vk_id,
                     "🔥 Ватага из лагеря ({},{}) выступила на «{}»! "
-                    "Сила ~{}. Прибудет через {}. Успей усилить оборону или разори лагерь: «разорить лагерь {} {}».".format(
+                    "Сила ~{}. Прибудет через {}. Разорить лагерь: «разорить лагерь {} {}».".format(
                         camp["x"], camp["y"], target_p["city_name"] if target_p else "город",
                         raid[1], eta, camp["x"], camp["y"]),
                     kind="raid",
@@ -977,9 +961,11 @@ async def _raid_tick():
         # и лечение, поражение ранит витязей, чьи роды были в армии.
         from game.resolve import _heroes_outcome_home as _heroes_defeat
         _raid_won = bool(report.get("won"))
+        # Подвиги витязей и родов идут своим порядком (`_note_battle_deeds`
+        # внутри): победа в обороне города от ватаги считается. А в счёт
+        # побед над соседями набег ватаги не входит — ватага не сосед, и
+        # условие «50 побед над соседями» должно означать ровно это.
         await _heroes_defeat(vk_id, army, _raid_won)
-        if _raid_won:
-            await db.add_win(vk_id)
         fresh = await db.apply_raid_result(vk_id, report)
         # Короткая весть в личку, полная — в «Вести»: как у боёв.
         await notify(vk_id, raid_mod.format_raid(report, player["city_name"], brief=True))
@@ -1084,7 +1070,7 @@ async def _fire_event(vk_id, now):
     from game.events import pick_event, apply_event
     ev = pick_event()
     if ev.code == "caravan":
-        guards = random.randint(200, 700) * scale
+        guards = random.randint(150, 450) * scale
         loot = {"gold": random.randint(400, 900) * scale,
                 random.choice(["wood", "grain", "stone", "iron"]): random.randint(120, 300) * scale}
         await db.spawn_caravan(vk_id, now + config.CARAVAN_WINDOW_SEC, loot, guards)
@@ -1092,31 +1078,7 @@ async def _fire_event(vk_id, now):
         kb.row().add(Text("🛡 Разграбить караван"))
         await notify(vk_id,
                      "🐎 Мимо твоих земель идёт купеческий караван с добром. "
-                     "Охрана — примерно {} воинов.\n"
-                     "Пока он не ушёл, можешь отправить конницу: «караван разграбить».".format(guards),
-                     keyboard=kb.get_json())
-    elif ev.code == "strannik":
-        give_res = random.choice(["wood", "stone"])
-        get_res = random.choice(["iron", "grain"])
-        give_amt = random.randint(80, 160)
-        get_amt = random.randint(60, 130)
-        data = {"give": {give_res: give_amt}, "get": {get_res: get_amt}}
-        await db.set_pending_event(vk_id, "strannik", now + config.EVENT_CHOICE_WINDOW_SEC, data)
-        kb = Keyboard(inline=True)
-        kb.row().add(Text("🤝 Принять обмен")).row().add(Text("🚶 Отказаться"))
-        await notify(vk_id,
-                     "🧑‍🦯 Странник у костра предлагает обмен: отдай {} {}, получишь {} {}.\n"
-                     "«обмен принять» или «обмен отказаться».".format(
-                         give_amt, RES_TITLES[give_res], get_amt, RES_TITLES[get_res]),
-                     keyboard=kb.get_json())
-    elif ev.code == "dan":
-        gold = random.randint(120, 300)
-        await db.set_pending_event(vk_id, "dan", now + config.EVENT_CHOICE_WINDOW_SEC, {"gold": gold})
-        kb = Keyboard(inline=True)
-        kb.row().add(Text("💰 Дать дань")).row().add(Text("🚫 Прогнать ватагу"))
-        await notify(vk_id,
-                     "⚔ Ватага разбойников встала у ворот и требует дань — {} золота.\n"
-                     "«дать дань» или «прогнать ватагу».".format(gold),
+                     "Охрана — примерно {} воинов. Набег: «караван разграбить».".format(guards),
                      keyboard=kb.get_json())
     else:
         text, changes, silver, sp = apply_event(ev.code, player, kleti, scale)
@@ -1153,9 +1115,6 @@ async def event_sweeper():
             expired = await db.cleanup_expired_caravans(now)
             if expired:
                 log.info("event_sweeper: %s караванов ушли неразграбленными", expired)
-            expired_choices = await db.cleanup_expired_pending_events(now)
-            if expired_choices:
-                log.info("event_sweeper: %s событий с выбором истекли", expired_choices)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -1230,17 +1189,24 @@ async def _arch_kurgan_tick():
         hour = utc_now.hour
         minute = utc_now.minute
 
+        # Окно шире периода задачника (5 мин) — иначе проход может ни разу в него
+        # не попасть: предупреждение за полчаса шло только в одну минуту из пяти
+        # и доставалось игрокам через раз. От повторов стережёт ключ волны.
         attack_hours = {9, 17}
         notify_hours = {8, 16}
-        notify_minutes = {30}
+        attack_window = 10
+        notify_window = range(30, 40)
+        # Ключи старше сегодняшнего дня не нужны: день прошёл — волна своё отыграла.
+        state.hit_cities_this_wave = {k for k in state.hit_cities_this_wave
+                                      if str(utc_now.date()) in k}
 
-        if hour in attack_hours and minute < 5:
+        if hour in attack_hours and minute < attack_window:
             wave_key = "{}-{}".format(utc_now.date(), hour)
             if wave_key not in state.hit_cities_this_wave:
                 state.hit_cities_this_wave.add(wave_key)
                 await _arch_kurgan_attack_wave(state)
 
-        if hour in notify_hours and minute in notify_minutes:
+        if hour in notify_hours and minute in notify_window:
             notify_key = "notify-{}-{}".format(utc_now.date(), hour)
             if notify_key not in state.hit_cities_this_wave:
                 state.hit_cities_this_wave.add(notify_key)

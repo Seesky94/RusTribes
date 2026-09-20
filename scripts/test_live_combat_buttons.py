@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
-"""Вживую через тестовые нажатия кнопок: бой, осада и ратный сбор.
+"""Вживую через тестовые нажатия кнопок: бой и ратный сбор.
 
 Каждый сценарий гоняется через реальный роутер (route_message): игрок жмёт
 кнопки с карточек города/братчины, марши и сборы разрешаются как в
 march_sweeper/rally_sweeper. Проверяется, что ни один экран не выкидывает
-на главный, и что после боя/осады/сбора всё замкнуто (походы, осада, войско).
+на главный, и что после боя и сбора всё замкнуто (походы, войско).
 """
 import asyncio
 import os
@@ -122,42 +122,14 @@ async def run():
         army_after = await db.get_army(a)
         print("1. БОЙ через кнопки: история={} записей, армия после={}".format(len(hist), len(army_after)))
 
-        # ============ 2. ОСАДА через кнопки ============
-        await send(a, "🎮 Карта 54 54")
-        await db.add_army(a, "melee", 800)
-        await db.add_army(a, "carrier", 100)
-        out = await send(a, "🏰 Город (52;52)")
-        assert "Выбери действие" in out, out
+        # ============ 2. ОСАДЫ в игре нет: команда и кнопка не работают ============
+        await db.add_army(a, "melee", 300)
         out = await send(a, "осада 52 52")
-        assert "Состав текстом" in out or "осаду" in out.lower(), out
-        out = await send(a, "осада 52 52 всей армией")
-        assert "выступил" in out.lower() or "осада" in out.lower(), out
-        kinds = await resolve_marches("siege")
-        assert "siege" in kinds, kinds
-        siege = await db.get_siege_for_target(d)
-        assert siege and siege["status"] == "active", siege
-        print("2. ОСАДА: активна после победы (срок до {} мин)".format(
-            (siege["ends_at"] - int(time.time())) // 60))
-
-        # Вылазка защитника (слабым отрядом) — осада остаётся.
-        await db.add_army(d, "melee", 200)
+        assert "Осада" not in out and "осада" not in out.lower(), out
+        assert "Не понял" in out or "меню" in out.lower(), out
         out, kb = await send2(d, "🏰 Город (52;52)")
-        assert any("Вылазка" in lb for lb in kb), (out, kb)
-        out, kb = await send2(d, "🏹 Вылазка 52 52")
-        assert "использовать часть своего войска" in out or "состав" in out.lower() or "вылазк" in out.lower(), (out, kb)
-        march = await db.get_march(d)
-        assert march and march["kind"] == "sortie" and march["x"] == 52 and march["y"] == 52, march
-        await resolve_marches("sortie")
-        assert await db.get_siege_for_target(d), "вылазка не должна снять осаду"
-        print("3. ОСАДА: неудавшаяся вылазка не сняла осаду")
-
-        # Ручное снятие осады атакующим через карточку своего города.
-        siege = await db.get_siege_for_target(d)
-        class _M:  # lift_siege требует message.answer
-            async def answer(self, *a, **k): pass
-        await m.lift_siege(_M(), {"vk_id": a}, 52, 52)
-        assert await db.get_siege_for_target(d) is None, "ручное снятие не сработало"
-        print("4. ОСАДА: ручное снятие — осады нет, рать вернулась")
+        assert not any("Деблокад" in lb or "Вылазк" in lb for lb in kb), (out, kb)
+        print("2. ОСАДЫ нет: ни команды, ни кнопок осады, вылазки и деблокады")
 
         # ============ 3. РАТНЫЙ СБОР через кнопки ============
         b = 8113  # второй участник братчины

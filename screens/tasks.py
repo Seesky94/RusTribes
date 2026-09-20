@@ -53,10 +53,9 @@ async def send_tasks_menu(message, player):
     _MARCH_VERBS = {
         "attack": "рать идёт в атаку", "raid": "рать идёт в налёт",
         "rob": "рать идёт на грабёж",
-        "slaves": "рать идёт за полоном", "siege": "рать идёт на приступ",
+        "slaves": "рать идёт за полоном",
         "estate_capture": "рать идёт на захват владения",
         "reinforce": "идёт подмога", "estate_garrison": "идёт гарнизон",
-        "sortie": "рать идёт в вылазку", "relief": "рать идёт на деблокаду",
         "camp_destroy": "рать идёт на лагерь ватаги", "intercept": "конница идёт на перехват",
         "rally": "рать идёт к точке сбора",
     }
@@ -119,12 +118,6 @@ async def send_tasks_menu(message, player):
         lines.append("⚠ Город в зоне угрозы лагеря ({}, {}) — {} клеток; радиус угрозы {}".format(
             camp["x"], camp["y"], distance, RAID_RADIUS))
 
-    # Активные осады: таймер и остаток припасов видны обеим сторонам.
-    for siege in await db.get_sieges_for_player(player["vk_id"]):
-        role = "осаждаешь" if int(siege["attacker_vk_id"]) == int(player["vk_id"]) else "город осаждён"
-        lines.append("⚔ Осада: {} ({}, {}) — {} · припасы {}%".format(
-            role, siege["x"], siege["y"],
-            fmt_duration(max(0, siege["ends_at"] - now)), siege["supplies"]))
 
     # Ватаги на подходе: лагерь в точке, таймер до прибытия.
     for raid in await db.get_pending_raids(player["vk_id"]):
@@ -141,7 +134,7 @@ async def send_tasks_menu(message, player):
             fmt_duration(max(0, caravan.get("ready_at", now) - now))))
     # Разбой на тракте: чужие караваны видны по команде «караваны».
     if await db.get_active_transfers(int(time.time())):
-        lines.append("🐎 По трактам идут чужие караваны — «караваны»: выследи и перехвати.")
+        lines.append("🐎 По трактам идут чужие караваны — «караваны».")
 
     if len(lines) == 1:
         lines.append("Свободно: долгих дел нет.")

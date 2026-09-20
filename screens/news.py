@@ -9,7 +9,7 @@ import db
 # Виды записей, у которых полный текст — разбор сечи. У курганов, набегов
 # ватаг и захвата владений он свой, и звать его «разбором боя» нельзя: в вести
 # о кургане ни строя, ни потерь врага.
-_BATTLE_KINDS = ("attack", "siege", "sortie", "relief", "meet", "intercept",
+_BATTLE_KINDS = ("attack", "meet", "intercept",
                  "rally", "camp_destroy", "archkurgan")
 
 

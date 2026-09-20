@@ -18,8 +18,8 @@ RES_TITLES_RU = {"gold": "золото", "wood": "дерево", "grain": "ед�
 
 # Кто показывается в «Походах»: любые войска игроков, кроме своих.
 # Экспедиции (курганы) идут отдельной таблицей и в дозор не попадают.
-VISIBLE_KINDS = {"attack", "rob", "slaves", "siege", "reinforce", "sortie",
-                 "relief", "intercept", "estate_capture", "estate_garrison",
+VISIBLE_KINDS = {"attack", "rob", "slaves", "reinforce",
+                 "intercept", "estate_capture", "estate_garrison",
                  "camp_destroy", "return",
                  # Рать, идущая к точке ратного сбора: её тоже видно в «Походах»
                  # и можно перехватить, как любую чужую рать в поле.

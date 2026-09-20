@@ -11,18 +11,18 @@ class MarchType:
     title: str
     loot_share: float
     attack_multiplier: float
+    # Осадный снаряд (обоз и таран Осадной гильдии) катится с тем походом,
+    # что идёт брать город: у «Похода» он свой, у коротких набегов — нет.
+    siege_train: bool = False
 
 
 MARCH_TYPES = {
-    "attack": MarchType("attack", "Поход", 0.20, 1.0),
+    "attack": MarchType("attack", "Поход", 0.20, 1.0, siege_train=True),
     "raid": MarchType("raid", "Налёт", 0.30, 0.85),
-    "siege": MarchType("siege", "Осада", 0.10, 1.15),
     "rob": MarchType("rob", "Грабёж", config.ROB_LOOT_SHARE, config.ROB_ATTACK_MULT),
     "slaves": MarchType("slaves", "Захват рабов", 0.05, 0.95),
     "estate_capture": MarchType("estate_capture", "Захват владения", 0.0, 1.0),
-    "sortie": MarchType("sortie", "Вылазка", 0.0, 1.05),
-    "relief": MarchType("relief", "Деблокада", 0.0, 1.0),
-    "rally": MarchType("rally", "Ратный сбор", 0.0, 1.0),
+    "rally": MarchType("rally", "Ратный сбор", 0.0, 1.0, siege_train=True),
 }
 
 

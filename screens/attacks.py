@@ -1,4 +1,4 @@
-"""Походы и осады: атака, вылазка, деблокада, подмога, шпионаж, осада."""
+"""Походы: атака, подмога и шпионаж."""
 
 import time
 
@@ -10,7 +10,6 @@ from game import worldmap
 from game.nations import NATIONS
 from game.buildings import spy_speed_mult
 from game.units import UNIT_BY_CODE
-from game.messaging import notify
 from screens.common import _as_dict, fmt_army, fmt_duration, split_army_local
 from screens.map import _menu_map_viewport
 from screens.expeditions import select_army
@@ -21,9 +20,6 @@ KIND_LABELS = {
     "raid": ("⚡", "Налёт", "налёт"),
     "rob": ("💰", "Грабёж", "грабёж"),
     "slaves": ("⛓", "Захват рабов", "рабы"),
-    "siege": ("⚔", "Осада", "осада"),
-    "sortie": ("🏹", "Вылазка", "вылазка"),
-    "relief": ("🕊", "Деблокада", "деблокада"),
     "reinforce": ("🛡", "Подмога", "подмога"),
 }
 
@@ -47,9 +43,9 @@ async def try_attack(message, player, x, y, requested=None, march_kind="attack",
     rel, _name = await _clan_relation(player, target)
     if rel in ("same", "alliance") and march_kind != "reinforce":
         if rel == "same":
-            await message.answer("🛡 Это городище твоей братчины — своим не ходим с мечом. Зато можно отправить 🛡 подмогу.")
+            await message.answer("🛡 Это городище твоей братчины.")
         else:
-            await message.answer("🤝 «{}» — союзная братчина. Нельзя нападать на союзников.\nЗато можно отправить 🛡 подмогу: «подмога {} {}».".format(_name, x, y))
+            await message.answer("🤝 «{}» — союзная братчина. На союзников не нападают.".format(_name))
         return
     if march_kind in ("rob", "slaves"):
         limit = config.ROB_MAX_PER_DAY if march_kind == "rob" else config.SLAVE_MAX_PER_DAY
@@ -69,8 +65,10 @@ async def try_attack(message, player, x, y, requested=None, march_kind="attack",
                                for c, n in sorted(busy.items()) if n) or "нет"
         await message.answer("Всё войско уже в походе. Дождись возвращения.\nВне города сейчас: {}.".format(busy_txt))
         return
-    for slot, cnt in sent.items():
-        await db.add_army(player["vk_id"], slot, -cnt)
+    # Заявка на войско: два нажатия подряд не должны вывести одну рать дважды.
+    if not await db.take_army(player["vk_id"], sent):
+        await message.answer("Войско уже ушло — попробуй ещё раз.")
+        return
     dist = worldmap.distance(player["map_x"], player["map_y"], target["map_x"], target["map_y"])
     # «Свиток быстрых ног» ускоряет и боевые марши, а не только разведку.
     from game import scrolls as sc_mod
@@ -85,109 +83,28 @@ async def try_attack(message, player, x, y, requested=None, march_kind="attack",
             await db.add_army(player["vk_id"], slot, cnt)
         await message.answer("Не удалось отправить поход: войско сохранено.")
         return
-    # Именные витязи уходят только в PvP-походы (атака, грабёж, рабы, осада, подмога).
-    if march_kind in ("attack", "rob", "slaves", "siege", "reinforce"):
+    # Именные витязи уходят только в PvP-походы (атака, грабёж, рабы, подмога).
+    if march_kind in ("attack", "rob", "slaves", "reinforce"):
         from game.heroes import heroes_for_army
         codes = heroes_for_army(await db.get_heroes(player["vk_id"]), sent)
         if codes:
             await db.bind_heroes(player["vk_id"], "march:{}".format(m["id"]), codes)
     if march_kind in ("rob", "slaves"):
         await db.log_raid(player["vk_id"], target["vk_id"], x, y)
-    # Стена у цели: предупреждаем сразу, а не после боя. Пролом делают осадным
-    # обозом (марш «Осада») — без него стену можно только оцарапать.
+    # Стена у цели — одной подписью: игрок видит, что город прикрыт, и сам
+    # решает, чем идти. Что даёт стена и чем её ломать, в вести не разжёвываем.
     wall_note = ""
-    if march_kind in ("attack", "siege", "slaves"):
+    if march_kind in ("attack", "slaves"):
         target_levels = await db.get_levels(target["vk_id"])
         wall_level = target_levels.get("chastokol", {}).get("level", 0)
         if wall_level:
             from game.wall import wall_title
-            if march_kind == "siege":
-                wall_note = "\n🏰 У цели {}: осадный обоз в походе — стена под ударом.".format(
-                    wall_title(wall_level))
-            else:
-                wall_note = ("\n🏰 У цели {}: без осадного обоза (марш «Осада») "
-                             "пролома не сделать.").format(wall_title(wall_level))
+            wall_note = "\n🏰 У цели {}.".format(wall_title(wall_level))
     emoji, title, _ = KIND_LABELS.get(march_kind, KIND_LABELS["attack"])
     await message.answer("{} {} на «{}» выступил. Состав: {}. Путь {}.{}".format(
         emoji, title, target["city_name"],
         ", ".join("{} ×{}".format(UNIT_BY_CODE[k].title, v) for k, v in sent.items()),
         fmt_duration(dur), wall_note))
-
-
-async def try_sortie(message, player, x, y, requested=None, full=False):
-    """Вылазка: защитник бьёт по осадному кольцу своего города."""
-    city = await db.get_city_at(int(x), int(y))
-    if not city or int(city["vk_id"]) != int(player["vk_id"]):
-        await message.answer("Вылазку можно делать только из своего города под осадой.")
-        return
-    siege = await db.get_siege_for_target(city["vk_id"])
-    if not siege:
-        await message.answer("Твой город не осаждают — вылазку делают под осадой.")
-        return
-    army = await db.get_army(player["vk_id"])
-    free = {s: c for s, c in army.items() if c > 0}
-    sent = dict(free) if full else select_army(free, requested or split_army_local(free)[0], True)
-    if not sent:
-        await message.answer("Всё войско уже в походе.")
-        return
-    for slot, cnt in sent.items():
-        await db.add_army(player["vk_id"], slot, -cnt)
-    from game import scrolls as sc_mod
-    dur = 120 + worldmap.travel_seconds(player["map_x"], player["map_y"], int(x), int(y),
-                                        config.MARCH_BASE_ATTACK, config.MARCH_PER_DIST_ATTACK,
-                                        speed_mult=await sc_mod.speed_mult(player["vk_id"]),
-                                        army=sent)
-    try:
-        m = await db.start_march(player["vk_id"], int(x), int(y), sent, int(time.time()) + dur, kind="sortie")
-    except Exception:
-        for slot, cnt in sent.items():
-            await db.add_army(player["vk_id"], slot, cnt)
-        await message.answer("Не удалось выступить: войско сохранено.")
-        return
-    from game.heroes import heroes_for_army
-    codes = heroes_for_army(await db.get_heroes(player["vk_id"]), sent)
-    if codes:
-        await db.bind_heroes(player["vk_id"], "march:{}".format(m["id"]), codes)
-    await message.answer("🏹 Вылазка выступила. Состав: {}. Путь {}.".format(
-        ", ".join("{} ×{}".format(UNIT_BY_CODE[k].title, v) for k, v in sent.items()), fmt_duration(dur)))
-
-
-async def try_relief(message, player, x, y, requested=None, full=False):
-    """Деблокада: союзник бьёт по осадному кольцу чужого города."""
-    city = await db.get_city_at(int(x), int(y))
-    if not city:
-        await message.answer("Там нет города под осадой.")
-        return
-    siege = await db.get_siege_for_target(city["vk_id"])
-    if not siege:
-        await message.answer("«{}» не под осадой — деблокировать нечего.".format(city["city_name"]))
-        return
-    army = await db.get_army(player["vk_id"])
-    free = {s: c for s, c in army.items() if c > 0}
-    sent = dict(free) if full else select_army(free, requested or split_army_local(free)[0], True)
-    if not sent:
-        await message.answer("Всё войско уже в походе.")
-        return
-    for slot, cnt in sent.items():
-        await db.add_army(player["vk_id"], slot, -cnt)
-    from game import scrolls as sc_mod
-    dur = 120 + worldmap.travel_seconds(player["map_x"], player["map_y"], int(x), int(y),
-                                        config.MARCH_BASE_ATTACK, config.MARCH_PER_DIST_ATTACK,
-                                        speed_mult=await sc_mod.speed_mult(player["vk_id"]),
-                                        army=sent)
-    try:
-        m = await db.start_march(player["vk_id"], int(x), int(y), sent, int(time.time()) + dur, kind="relief")
-    except Exception:
-        for slot, cnt in sent.items():
-            await db.add_army(player["vk_id"], slot, cnt)
-        await message.answer("Не удалось выступить: войско сохранено.")
-        return
-    from game.heroes import heroes_for_army
-    codes = heroes_for_army(await db.get_heroes(player["vk_id"]), sent)
-    if codes:
-        await db.bind_heroes(player["vk_id"], "march:{}".format(m["id"]), codes)
-    await message.answer("🕊 Деблокада выступила к {}. Состав: {}. Путь {}.".format(
-        city["city_name"], ", ".join("{} ×{}".format(UNIT_BY_CODE[k].title, v) for k, v in sent.items()), fmt_duration(dur)))
 
 
 async def _clan_relation(player, target):
@@ -206,40 +123,74 @@ async def _clan_relation(player, target):
     return (None, None)
 
 
-async def _defense_block(vk_id, x, y) -> list:
+async def _defense_block(player, vk_id, x, y, own=False) -> list:
     """Итоговая оборона города: сколько воинов и какая мощь — с чужой подмогой.
 
     Считает тем же числом, что и настоящий бой за город: своё войско плюс все
     стоящие гарнизоны, с науками, реликвиями, знаменем, Двором волхвов,
     витязями и стенами владельца (game.raids.city_defense). Без этой строки
     игрок видел только своё войско и не знал, что подмога тоже держит удар.
+
+    own=True — своя оборона и свои числа. Чужая (город союзника или братчины)
+    идёт живой оценкой: точных чисел о чужом городе в игре нет нигде
+    (game/intel.py), и обороны это касается так же, как состава рати.
     """
     from game.raids import city_defense
     d = await city_defense(int(vk_id), int(x), int(y))
     if d["warriors"] <= 0:
         return ["🛡 Оборона: пусто — в городе нет войска."]
-    lines = ["🛡 Оборона: {} воинов · мощь {}".format(d["warriors"], d["power"])]
-    parts = ["своё войско {}".format(d["own_warriors"])]
-    if d["help_warriors"]:
-        parts.append("подмога {}".format(d["help_warriors"]))
-    lines.append("   " + " · ".join(parts))
+    if own:
+        lines = ["🛡 Оборона: {} воинов · мощь {}".format(d["warriors"], d["power"])]
+        parts = ["своё войско {}".format(d["own_warriors"])]
+        if d["help_warriors"]:
+            parts.append("подмога {}".format(d["help_warriors"]))
+        lines.append("   " + " · ".join(parts))
+        return lines
+    # Чужая оборона — оценкой, как и чужое войско. Множитель доклада один на
+    # всю строку: войско, подмога и мощь не должны расходиться между собой
+    # (один наблюдатель — одна ошибка, game/intel.py).
+    from game import intel
+    spread = intel.spread_of(await intel.viewer_intel(player["vk_id"]),
+                             await intel.target_deception(vk_id))
+    k = intel.skew(spread, intel.report_rng("city", vk_id))
+
+    def guess(count):
+        return intel.living_number(intel.approx_count(count, k, spread), spread)
+
+    lines = ["🛡 Оборона: {} ({}) · мощь {}".format(
+        intel.living_total(intel.approx_count(d["warriors"], k, spread), spread),
+        intel.intel_note(spread), guess(d["power"]))]
+    parts = []
+    for label, count in (("своё войско", d["own_warriors"]),
+                         ("подмога", d["help_warriors"])):
+        value = guess(count)
+        if value:
+            parts.append("{} {}".format(label, value))
+    if parts:
+        lines.append("   " + " · ".join(parts))
     return lines
 
 
-async def _wall_block(vk_id) -> list:
-    """Стена города: уровень, прочность и что она даёт обороне — столбиком.
+async def _wall_block(vk_id, glance=False) -> list:
+    """Стена города одной строкой: уровень и название.
 
-    Разведка и карточка города показывают стену заранее (`game.wall`), чтобы
-    игрок знал, за что берётся: сколько прочности ломать и какие перки держат
-    оборону. Список идёт по пункту на строку: на верхних уровнях перков так
-    много, что одной строкой они уезжали за край экрана.
+    Стена видна заранее — до похода, а не под ней. Но перки уровня игроку не
+    разжёвывают: это факт о цели («🏰 Стена ур. 10 «Каменная стена»»), а что
+    стена даёт в бою, видно в самом бою.
+
+    glance=True — чужой город: стену называют так, как её видит дозор, —
+    живой оценкой прочности («на вид могучая»), без чисел. Свою стену
+    оценивать нечего, её и без того знаешь.
     """
-    from game.wall import defense_lines, wall_title
-    levels = await db.get_levels(int(vk_id))
+    from game.wall import scout_line, wall_title
+    vk_id = int(vk_id)
+    levels = await db.get_levels(vk_id)
     level = levels.get("chastokol", {}).get("level", 0)
-    lines = defense_lines(level, await db.get_sciences(int(vk_id)),
-                          head="🏰 {}".format(wall_title(level)))
-    return lines or ["🏰 Стены нет: пролом делать не нужно."]
+    if level <= 0:
+        return ["🏰 Стены у города нет."]
+    if glance:
+        return [scout_line(level, await db.get_sciences(vk_id))]
+    return ["🏰 {}".format(wall_title(level))]
 
 
 async def _city_help_block(player, x, y) -> tuple[list, bool]:
@@ -304,63 +255,34 @@ async def _city_help_block(player, x, y) -> tuple[list, bool]:
 
 
 async def _show_friendly_card(message, player, target, x, y, rel, clan_name,
-                               own=False, siege=None):
+                               own=False):
     """Карточка своего/союзного города: оборона, подмога и мир вместо атак.
 
-    own=True — это карточка собственного города игрока: тогда видна и осада,
-    с вылазкой. Иначе — город братчины или союзника.
+    own=True — это карточка собственного города игрока. Иначе — город
+    братчины или союзника.
     """
     kb = Keyboard()
-    defense_lines = await _defense_block(target["vk_id"], x, y)
+    defense_lines = await _defense_block(player, target["vk_id"], x, y, own=own)
     # Вся подмога у этого города: чужая и своя, стоящая и идущая. Свою рать
     # тут же можно отозвать домой — не только на экране Армии, но и там,
     # куда игрок естественно смотрит.
     help_lines, own_garrison = await _city_help_block(player, x, y)
     if own:
         head = "🏰 «{}» ({},{}) — твой город.".format(target["city_name"], x, y)
-        sub = "Здесь стоит твоё войско; чужая подмога держит оборону вместе с ним."
+        sub = "Здесь стоит твоё войско."
     elif rel == "alliance":
         head = "🤝 «{}» ({},{}) — городище союзной братчины «{}».".format(
             target["city_name"], x, y, clan_name or "союзник")
-        sub = "С союзниками не воюют. Рать можно только привести на подмогу."
+        sub = "С союзниками не воюют."
     else:
         head = "🏰 «{}» ({},{}) — это городище твоей братчины.".format(target["city_name"], x, y)
-        sub = "Своим не воюют и в полон не берут. Рать можно привести подмогой."
+        sub = "Своим не воюют и в полон не берут."
     lines = list(defense_lines)
     lines.extend(await _wall_block(target["vk_id"]))
-    free = 0
-    if own and siege:
-        now = int(time.time())
-        free = sum((await db.get_army(player["vk_id"])).values())
-        lines.append("⏳ Город осаждён: ещё {} · припасы осаждающих {}% · 🏹 для вылазки свободно {} воинов".format(
-            fmt_duration(max(0, siege["ends_at"] - now)), siege["supplies"], free))
-        # Сила осадного войска — по разведке: числа примерные, точность
-        # доклада считает game/intel.py по обеим сторонам.
-        from game import intel
-        _spread = intel.spread_of(await intel.viewer_intel(player["vk_id"]),
-                                  await intel.target_deception(siege["attacker_vk_id"]))
-        guess, b_total = intel.approx_army_lines(
-            siege.get("army") or {}, _spread,
-            rng=intel.report_rng("siege", siege["attacker_vk_id"]))
-        if b_total:
-            b_lines = intel.living_units(guess, _spread)
-            lines.append("⚔ Осадное войско — {} ({}):\n  {}".format(
-                intel.living_total(b_total, _spread), intel.intel_phrase(_spread),
-                " · ".join(b_lines)))
-    elif siege:
-        now = int(time.time())
-        lines.append("⏳ Город осаждён: ещё {} · припасы осаждающих {}%".format(
-            fmt_duration(max(0, siege["ends_at"] - now)), siege["supplies"]))
     lines.extend(help_lines)
     if lines:
         sub += "\n" + "\n".join(lines)
     kb.row().add(Text("🛡 Подмога {} {}".format(x, y)))
-    if own and siege:
-        kb.row().add(Text("🏹 Вылазка ({} воинов) {} {}".format(free, x, y)))
-        kb.row().add(Text("🏹 Вылазка всей армией {} {}".format(x, y)))
-    elif rel == "alliance" and siege:
-        kb.row().add(Text("🕊 Деблокада {} {}".format(x, y)))
-        kb.row().add(Text("🕊 Деблокада всей армией {} {}".format(x, y)))
     if own_garrison:
         kb.row().add(Text("🏠 Вернуть мою подмогу {} {}".format(x, y)))
     kb.row().add(Text("Назад"))
@@ -375,18 +297,16 @@ async def show_city_card(message, player, x, y):
         await message.answer("На ({},{}) больше нет города.".format(x, y))
         return
     is_own = int(target["vk_id"]) == int(player["vk_id"])
-    siege = await db.get_siege_for_target(target["vk_id"])
     rel, clan_name = await _clan_relation(player, target)
     if is_own:
-        # Свой город: оборона вместе с чужой подмогой, а под осадой — вылазка.
-        # Раньше карточку своего города без осады не показывали вовсе.
+        # Свой город: оборона вместе с чужой подмогой.
         await _show_friendly_card(message, player, target, x, y, "same", clan_name,
-                                  own=True, siege=siege)
+                                  own=True)
         return
     if rel in ("same", "alliance"):
-        # Дружественная карточка: вместо атакующих кнопок — оборона, подмога
-        # (и деблокада, если город под осадой). Разведывать своих не даём.
-        await _show_friendly_card(message, player, target, x, y, rel, clan_name, siege=siege)
+        # Дружественная карточка: вместо атакующих кнопок — оборона и подмога.
+        # Разведывать своих не даём.
+        await _show_friendly_card(message, player, target, x, y, rel, clan_name)
         return
     # Войско на глаз: числа примерные, и насколько — зависит от своей
     # Гильдии разведчиков и от чужой Тайной службы (см. game/intel.py).
@@ -415,24 +335,13 @@ async def show_city_card(message, player, x, y):
         "⚔ Войско на глаз: {}\n"
         "💰 Амбары: {} (оценка)"
     ).format(target["city_name"], x, y, target["name"], nation.get("title", "народ"), rel_line, seen, tier)
-    text += "\n" + "\n".join(await _wall_block(target["vk_id"]))
+    text += "\n" + "\n".join(await _wall_block(target["vk_id"], glance=True))
     kb = Keyboard()
-    # Таймер осады чужого города: своя осада тут же снимается, чужая — дело
-    # соседей (деблокада). Свой город под осадой — отдельная карточка выше.
-    if siege:
-        now = int(time.time())
-        left = fmt_duration(max(0, siege["ends_at"] - now))
-        text += "\n⏳ Город осаждён: ещё {} · припасы осаждающих {}%".format(left, siege["supplies"])
     text += "\n\nВыбери действие:"
-    if siege:
-        kb.row().add(Text("🕊 Деблокада {} {}".format(x, y)))
-        kb.row().add(Text("🕊 Деблокада всей армией {} {}".format(x, y)))
     kb.row().add(Text("⚔ Атаковать {} {}".format(x, y)))
     kb.row().add(Text("👁 Разведать {} {}".format(x, y)))
     kb.row().add(Text("🛡 Подмога {} {}".format(x, y)))
     kb.row().add(Text("Назад"))
-    if siege and int(siege["attacker_vk_id"]) == int(player["vk_id"]):
-        kb.row().add(Text("🏳 Снять осаду {} {}".format(x, y)))
     await message.answer(text, keyboard=kb.get_json())
     vp = _menu_map_viewport(player)
     await db.set_menu(player["vk_id"], "city:{}:{}{}".format(x, y, ":map={}:{}".format(*vp) if vp else ""))
@@ -465,8 +374,7 @@ async def show_attack_planner(message, player, x, y):
         "• ⚔ Поход — обычная атака (20% добычи)\n"
         "• 💰 Грабёж — до 50% казны, не чаще 2 раз в день\n"
         "• ⛓ Захват рабов — до 30% жителей в полон (золото по возвращении)\n"
-        "📦 Добычу увозит рать: пехотинец несёт 10, конный 20, обозник 120 — "
-        "больше обозников, больше увезёшь.\n"
+        "📦 Добычу увозит рать: обозник несёт 120, конный 20, пеший 10.\n"
         "После выбора вида укажешь состав: «поход {} {} пехота 10 обозники 2» или всей армией."
     ).format(target["city_name"], x, y, war_hint, army_line, x, y)
     kb = Keyboard()
@@ -487,7 +395,7 @@ async def show_attack_compose(message, player, x, y, kind):
         return
     rel, _ = await _clan_relation(player, target)
     if rel in ("same", "alliance") and kind != "reinforce":
-        await message.answer("🤝 Это городище своей или союзной братчины — поход с мечом не собирают. Доступна только 🛡 подмога: «подмога {} {}».".format(x, y))
+        await message.answer("🤝 Это городище своей или союзной братчины — поход с мечом не собирают.")
         return
     emoji, title, cmd = KIND_LABELS.get(kind, KIND_LABELS["attack"])
     army = await db.get_army(player["vk_id"])
@@ -563,17 +471,3 @@ async def try_spy(message, player, x, y):
     dur = max(30, int(dur * spy_speed_mult(levels.get("spy_guild", {}).get("level", 0))))
     await db.start_spy_mission(player["vk_id"], x, y, int(time.time()) + dur)
     await message.answer("🕵 Лазутчики отправлены к ({},{}), вернутся через {}.".format(x, y, fmt_duration(dur)))
-
-
-async def lift_siege(message, player, x, y):
-    target = await db.get_city_at(int(x), int(y))
-    siege = await db.get_siege_for_target(target["vk_id"]) if target else None
-    if not siege or int(siege["attacker_vk_id"]) != int(player["vk_id"]):
-        await message.answer("Активной осады, которую можно снять, нет.")
-        return
-    await db.update_siege(siege["id"], status="cancelled")
-    for slot, count in siege["army"].items():
-        if count:
-            await db.add_army(player["vk_id"], slot, count)
-    await notify(target["vk_id"], "🕊 Осадное кольцо снято: неприятельская рать отступила.")
-    await message.answer("🏳 Осада снята. Рать возвращается домой.")

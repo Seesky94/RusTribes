@@ -59,8 +59,10 @@ async def _start_rally_march(player, clan, x, y, chosen, eta=None,
     витязей не берут — там PvE и своих витяжьих механик нет.
     """
     eta = eta or await _rally_eta(player, x, y, chosen)
-    for code, count in chosen.items():
-        await db.add_army(player["vk_id"], code, -count)
+    # Заявка на войско: два нажатия подряд не должны вывести одну рать дважды.
+    # None возвращается наверх — вызывающий не записывает вклад и объясняет отказ.
+    if not await db.take_army(player["vk_id"], chosen):
+        return None
     march = await db.start_march(player["vk_id"], x, y, chosen, eta,
                                  kind="rally", target_kind=target_kind,
                                  target_id=int(clan["id"]))
@@ -225,6 +227,9 @@ async def create_rally_cmd(message, player, clan, x, y, minutes=None):
         return
     now = int(time.time())
     eta = await _start_rally_march(player, clan, x, y, chosen)
+    if eta is None:
+        await message.answer("Войско уже ушло — попробуй ещё раз.")
+        return
     # Окно сбора не может захлопнуться раньше, чем дойдёт своя же рать.
     window = now + _minutes(minutes) * 60
     arrive_at = max(window, eta)
@@ -235,7 +240,7 @@ async def create_rally_cmd(message, player, clan, x, y, minutes=None):
             fmt_duration(eta - now))
     await notify_clan_members(clan["id"],
                               "⚔ Ратный сбор объявлен у ({}, {})! Вступи: «сбор в бой» или кнопкой в разделе.\n"
-                              "Рать идёт к точке настоящим походом — её видно в «Походах» и можно перехватить.\n"
+                              "Рать идёт к точке настоящим походом — её видно в «Походах».\n"
                               "Дружина выступит через {}.{}".format(
                                   x, y, fmt_duration(max(0, arrive_at - now)), tail))
     await send_rally_menu(message, player, clan)
@@ -283,7 +288,7 @@ async def create_arch_rally_cmd(message, player, clan):
     await notify_clan_members(
         clan["id"],
         "💀 Сбор братчины на Архикурган объявлен! Вступи: «сбор в бой» или кнопкой в разделе.\n"
-        "Рать идёт к орде настоящим походом — её видно в «Походах» и можно перехватить.\n"
+        "Рать идёт к орде настоящим походом — её видно в «Походах».\n"
         "Дружина выступит через {}.".format(fmt_duration(max(0, arrive_at - now))))
     await send_rally_menu(message, player, clan)
 
@@ -344,13 +349,15 @@ async def _join_rally_march(message, player, clan, rally, target_kind, x, y, res
     cap = max(int(rally["arrive_at"]), now) + RALLY_MAX_MINUTES * 60
     if eta > cap:
         await message.answer(
-            "🕐 Твоя рать дойдёт до точки только через {} — сбор выступит раньше.\n"
-            "Объяви свой сбор ближе к цели или с окном побольше: «сбор X Y {}».".format(
-                fmt_duration(eta - now), RALLY_MAX_MINUTES))
+            "🕐 Твоя рать дойдёт до точки только через {} — сбор выступит раньше.".format(
+                fmt_duration(eta - now)))
         return
-    await _start_rally_march(player, clan, x, y, chosen, eta=eta,
-                             target_kind=target_kind,
-                             with_heroes=(target_kind == "rally"))
+    started = await _start_rally_march(player, clan, x, y, chosen, eta=eta,
+                                       target_kind=target_kind,
+                                       with_heroes=(target_kind == "rally"))
+    if started is None:
+        await message.answer("Войско уже ушло — попробуй ещё раз.")
+        return
     if target_kind == "arch_rally":
         await db.set_arch_rally_arrive_at(clan["id"], eta, only_extend=True)
         head = "💀 {} выступил к Архикургану: {} воинов."
@@ -417,7 +424,7 @@ async def cancel_rally(message, player, clan):
         return
     target = rally if rally else arch_rally
     if role not in ("leader", "officer") and int(target["initiator"]) != int(player["vk_id"]):
-        await message.answer("Ты не можешь отменить сбор — это может глава, старшина или тот, кто его объявил.")
+        await message.answer("Сбор отменяют глава, старшина или тот, кто его объявил.")
         return
     target_kind, _mark, title = _rally_kinds(target)
     # Рати в пути тоже возвращаются домой — иначе сбора нет, а войско идёт.
