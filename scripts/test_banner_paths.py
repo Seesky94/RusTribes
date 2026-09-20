@@ -84,14 +84,14 @@ async def main():
     assert "strazh" in banners, banners
     print("5. гарнизоны (100 воинов) → «Страж»: OK")
 
-    # 6. Путь «рейтинг»: серебро даёт рейтинг, 9000 → «Княжий стяг».
+    # 6. Путь «рейтинг»: добытое серебро даёт славу, 9000 → «Княжий стяг».
     await _fresh(106, "Князь")
     async with aiosqlite.connect(db.DB_PATH) as d:
-        await d.execute("UPDATE players SET silver = 500 WHERE vk_id=106")
+        await d.execute("UPDATE players SET silver_earned = 9000 WHERE vk_id=106")
         await d.commit()
     banners = await _collect(106)
     assert "knyaz" in banners, banners
-    print("6. рейтинг (серебро 500 → 10000 очков) → «Княжий стяг»: OK")
+    print("6. рейтинг (добыто 9000 серебра → 9000 очков) → «Княжий стяг»: OK")
 
     # 7. Отсутствие подвигов — коллекция пуста (кроме «Знамя Орды», оно за падение).
     await _fresh(107, "Новичок")

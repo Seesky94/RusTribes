@@ -61,7 +61,7 @@ def _pct_f(v: float) -> str:
 async def send_bonuses_menu(message, player):
     vk_id = player["vk_id"]
     learned = set(await db.get_sciences(vk_id))
-    lines = ["⚡ Бонусы — все активные усиления", ""]
+    lines = ["⚡ Бонусы", ""]
 
     # ─── 🌾 Племя ───
     nation_key = player["nation"] or ""
@@ -175,7 +175,7 @@ async def send_bonuses_menu(message, player):
         lines.append(_block("  📦 Прочее:", misc_parts))
     spy_parts = []
     if antispy_multiplier(learned) != 1.0:
-        spy_parts.append("🗝 Тайная служба сильнее на 30%: и ловит чужих, и путает их доклады")
+        spy_parts.append("🗝 Тайная служба сильнее на 30%")
     if spy_resistance(learned) != 1.0:
         spy_parts.append("🕵 свои лазутчики попадаются реже на 25%")
     if "yasnoglazie" in learned:
@@ -275,6 +275,5 @@ async def send_bonuses_menu(message, player):
                 lines.append("  • «{}» — ⚔ атака ×{}".format(w["name"], config.WAR_ATTACK_BONUS))
             lines.append(_SEP)
 
-    lines.append("Бонусы уже учтены в боях, добыче и походах.")
     await message.answer("\n".join(lines))
     await db.set_menu(vk_id, "bonuses")

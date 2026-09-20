@@ -167,8 +167,11 @@ async def collect(player):
         smult = await harvest_mult(vk_id)
         estates = await db.get_estates(vk_id)
         from game.estates import estate_income
+        # Варница без своего гарнизона даёт половину — доход считаем по тем же
+        # клеткам, где стоят наши рати, а не по одному факту владения.
+        own_cells = {(g.get("x"), g.get("y")) for g in await db.get_own_garrisons(vk_id)}
 
-        for r, per_hour in estate_income(estates).items():
+        for r, per_hour in estate_income(estates, garrison_cells=own_cells).items():
             mult = (
                 prod_multiplier(r, learned)
                 * amult
@@ -301,11 +304,11 @@ async def collect(player):
             if saved:
                 exp_report["saved"] = saved
             # Войско было списано при отправке. Возвращаем выживших именно из
-            # отправленного состава, а не заменяем ими армию города.
-            returned = dict(sent_army)
-            for slot, lost in exp_report.get("losses", {}).items():
-                returned[slot] = max(0, returned.get(slot, 0) - lost)
-            await db.return_expedition_army(vk_id, sent_army, exp_report.get("losses", {}))
+            # отправленного состава, а не заменяем ими армию города: потери
+            # и возврат — общим помощником (game/outcome).
+            from game import outcome
+            await outcome.apply_battle_outcome(exp_report.get("losses") or {},
+                                               field=sent_army, home=vk_id)
             fresh_p = await db.apply_expedition_rewards(vk_id, exp_report)
             # Курган разграблен по-настоящему: насыпь исчезает у ВСЕХ игроков.
             # Здесь, а не при отправке отряда — иначе второй игрок не успел бы
@@ -332,7 +335,8 @@ async def collect(player):
     levels = await db.get_levels(vk_id)
     army_now = await db.get_army(vk_id)
     sciences_now = await db.get_sciences(vk_id)
-    estates_count = len(await db.get_estates(vk_id))
+    estates_now = await db.get_estates(vk_id)
+    estates_count = len(estates_now)
     player_now = await db.get_player(vk_id)
     if player_now is None:
         # Игрок удалён между вызовами — тик нечего крутить.
@@ -345,26 +349,17 @@ async def collect(player):
     )
 
     from game import achievements as ach_mod
-    from game.ranks import compute_rating
 
-    stats = {
-        "wins": player_now["wins"] or 0,
-        "expeditions": exped_done_cnt,
-        "artefacts": await db.get_artefacts(vk_id),
-        "clan_id": None,
-        "rating": compute_rating(player_now, levels, sciences_now),
-        "garrison_total": sum(sum(g.get("army", {}).values())
-                              for g in await db.get_own_garrisons(vk_id)),
-        "market_trades": dict(player_now).get("market_trades") or 0,
-    }
-    member_clan = await db.get_member_clan(vk_id)
-    stats["clan_id"] = member_clan["id"] if member_clan else None
+    # Успехи собирает один помощник — им же живут экраны достижений и знамён,
+    # поэтому выданное здесь и показанное там не расходятся.
+    stats = await ach_mod.gather_stats(player_now, levels, army_now, sciences_now, estates_now)
     have = await db.get_achievements(vk_id)
     achievements_earned = []
     for a in ach_mod.ACHIEVEMENTS:
         if a["code"] in have:
             continue
-        if a["check"](stats, player_now, levels, army_now, sciences_now, estates_count):
+        if ach_mod.achievement_earned(a, stats, player_now, levels, army_now,
+                                      sciences_now, estates_count):
             if await db.grant_achievement(vk_id, a["code"]):
                 achievements_earned.append(a["title"])
 

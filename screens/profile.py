@@ -21,7 +21,8 @@ async def send_profile(message, player):
     levels = await db.get_levels(player["vk_id"])
     army = await db.get_army(player["vk_id"])
     learned = await db.get_sciences(player["vk_id"])
-    rating = compute_rating(player, levels, learned)
+    estates = await db.get_estates(player["vk_id"])
+    rating = compute_rating(player, levels, learned, estates)
     pop = tick.population(levels, player.get("population_debt", 0) or 0)
     # Атака и оборона — тем же расчётом, что бой, карточка города и экран
     # «Армия»: реликвии, знамёна, волхвы и витязи в ударе; стены и чужая
@@ -34,7 +35,6 @@ async def send_profile(message, player):
     city_level = levels.get("gorodishe", {}).get("level", 0)
     # Амбары — со всей наукой («Житница»): то же число, до которого копит тик.
     capacity = city_storage_cap(levels, learned)
-    estates = await db.get_estates(player["vk_id"])
     artefacts = await db.get_artefacts(player["vk_id"])
     lines = [
         "🌾 🏰 {} — координаты ({};{})".format(city_of(player), player.get("map_x", "?"), player.get("map_y", "?")),
@@ -50,10 +50,12 @@ async def send_profile(message, player):
     amult = await tick.artefact_prod_mult(player["vk_id"])
     smult = await sc_mod.harvest_mult(player["vk_id"])
     map_y = player.get("map_y") or 100
+    own_cells = {(g.get("x"), g.get("y")) for g in await db.get_own_garrisons(player["vk_id"])}
     income = tick.production_per_hour(
         levels, player["nation"], learned,
         artefact_mult=amult, scroll_mult=smult, banner_mult=beff["production"],
-        biome_y=map_y, estates=estate_income(await db.get_estates(player["vk_id"])))
+        biome_y=map_y,
+        estates=estate_income(await db.get_estates(player["vk_id"]), garrison_cells=own_cells))
     expense = tick.upkeep_per_hour(army)
     # Налог с населения — часть прихода золота: в казну он капает одним
     # потоком с добычей, значит и на экране должен быть в плюсе золота.
@@ -74,12 +76,12 @@ async def send_profile(message, player):
     warnings = []
     grain_deficit = round(expense.get("grain", 0) - income.get("grain", 0), 1)
     if grain_deficit > 0:
-        warnings.append("🍞 Еды не хватает (−{}/ч): запасы зерна иссякают. Улучши Мельницу или распусти лишнее войско.".format(grain_deficit))
+        warnings.append("🍞 Еды не хватает (−{}/ч): запасы зерна иссякают.".format(grain_deficit))
     # Налог уже в income["gold"] — считаем дефицит жалования от всего прихода золота.
     gold_inc = income.get("gold", 0)
     gold_deficit = round(expense.get("gold", 0) - gold_inc, 1)
     if gold_deficit > 0:
-        warnings.append("💰 Жалование не покрывается (−{}/ч): казна иссякает. Открой Золотой прииск или распусти лишнее войско.".format(gold_deficit))
+        warnings.append("💰 Жалование не покрывается (−{}/ч): казна иссякает.".format(gold_deficit))
     if warnings:
         lines.append("⚠ " + "\n⚠ ".join(warnings))
     lines.append("──────────────────────")

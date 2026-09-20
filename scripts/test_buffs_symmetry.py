@@ -132,19 +132,24 @@ def test_equal_modifiers_give_equal_measure_and_coin_flip():
 def test_all_battle_paths_pass_both_sides_modifiers():
     """Сторож на боевые пути: где бой PvP, там обе рати с усилениями.
 
-    Раньше перехват, вылазка и деблокада передавали усиления только
-    нападающему, а защитник входил в бой голым.
+    Раньше перехват и встреча передавали усиления только нападающему,
+    а защитник входил в бой голым.
     """
     intercept = (ROOT / "game" / "intercept.py").read_text(encoding="utf-8")
     resolve = (ROOT / "game" / "resolve.py").read_text(encoding="utf-8")
     for token in ("def_learned=", "def_art_defense=_d_art", "def_banner_mult=_d_banner",
                   "atk_buffs=", "def_buffs="):
         assert token in intercept, f"перехват не передаёт усиление: {token}"
-    for token in ("atk_banner_mult=_a_banner[\"attack\"], def_banner_mult=_d_banner[\"defense\"]",
-                  "def_learned=await db.get_sciences("):
-        assert token in resolve, f"вылазка/деблокада не передают усиление: {token}"
-    assert resolve.count("atk_banner_mult=_a_banner") >= 4, "не все боевые ветки применяют знамя атаки"
-    print("6. боевые пути: перехват, вылазка, деблокада и лагерь передают усиления обеим сторонам: OK")
+    assert "def_learned=await db.get_sciences(" in resolve, \
+        "города и сбор не читают науки защитника"
+    # Считаем по строкам, а не одной подстрокой: ветки в коде разнесены на
+    # соседние строки, и признак — что усиления обеим сторонам переданы
+    # в обеих ветках (поход и ратный сбор), а не порядок токенов в строке.
+    assert resolve.count("atk_banner_mult=_a_banner[\"attack\"]") >= 2, \
+        "не все боевые ветки применяют знамя атаки"
+    assert resolve.count("def_banner_mult=_d_banner[\"defense\"]") >= 2, \
+        "не все боевые ветки применяют знамя обороны"
+    print("6. боевые пути: перехват, встреча, поход и сбор передают усиления обеим сторонам: OK")
 
 
 test_artefacts_work_for_both_sides()

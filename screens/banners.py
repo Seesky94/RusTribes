@@ -33,13 +33,12 @@ async def send_banners_screen(message, player):
         lines.append("⚡ Пока нет бонусов")
     lines.append("")
 
+    from game.achievements import gather_stats
     estates = await db.get_estates(vk_id)
-    from game.ranks import compute_rating
     levels = await db.get_levels(vk_id)
     army = await db.get_army(vk_id)
     learned = await db.get_sciences(vk_id)
-    rating = compute_rating(player, levels, learned)
-    stats = _gather_stats(player, len(estates), army, rating)
+    stats = await gather_stats(player, levels, army, learned, estates)
 
     for b in BANNERS:
         if b["code"] in earned_codes:
@@ -56,26 +55,17 @@ async def send_banners_screen(message, player):
     await db.set_menu(vk_id, "banners")
 
 
-def _gather_stats(player, estates_count, army, rating):
-    """Собирает статистику игрока для проверки условий знамён."""
-    return {
-        "wins": player.get("wins", 0) or 0,
-        "expeditions": player.get("expeditions_done", 0) or 0,
-        "estates": estates_count,
-        "market_trades": player.get("market_trades", 0) or 0,
-        "garrison_total": sum(army.values()),
-        "rating": rating,
-    }
-
-
 def _progress_text(banner, stats, estates_count):
-    """Текст прогресса для неполученного знамени."""
+    """Прогресс неполученного знамени: «38/50 побед над соседями».
+
+    Голого «38/50» мало: игрок видит счёт, но не знает, чего ждать. Мера берётся
+    из самого знамени (`unit`).
+    """
     stat = banner.get("stat")
-    need = banner.get("need", 1)
+    desc = banner.get("desc", "")
     if not stat:
-        return "условие неизвестно"
-    if stat == "estates":
-        current = estates_count
-    else:
-        current = stats.get(stat, 0)
-    return "{}/{}".format(min(current, need), need)
+        return desc
+    need = banner.get("need", 1)
+    current = estates_count if stat == "estates" else stats.get(stat, 0)
+    unit = banner.get("unit") or desc
+    return "{}/{} {}".format(min(current, need), need, unit).strip()

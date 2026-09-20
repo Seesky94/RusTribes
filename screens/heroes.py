@@ -44,8 +44,7 @@ async def send_heroes_screen(message, player):
             lines.append("🔒 {} — {}/{} · {}".format(
                 h["title"], prog, h["deed"], h["deed_desc"]))
     lines.append("")
-    lines.append("Витязи открываются подвигами: победами в боях с игроками и в обороне.")
-    lines.append("У Торвальда счёт иной — он идёт за бои, где наёмники ударили первыми.")
+    lines.append("Витязи открываются победами в боях с игроками и в обороне.")
     lines.append("Тапни по витязю ниже — откроются его подробности и выкуп.")
     lines.append("Команды: «витязь <имя>» — подробности, «витязь выкупить <имя>» — {} серебра сразу или {} и 24 часа.".format(
         RANSOM_FAST, RANSOM_SLOW))
@@ -88,7 +87,7 @@ async def send_hero_detail(message, player, code):
     # Без разбора правил: что она делает, игрок видит в бою.
     mech = MECHANIC_RULES.get(cfg.get("mechanic") or "")
     if mech:
-        lines.append("Механика: {}".format(mech[0]))
+        lines.append("Умение: {}".format(mech[0]))
     bonus_txt = []
     b = cfg.get("bonus", {})
     if b.get("attack"):

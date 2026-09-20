@@ -37,7 +37,5 @@ async def send_artefacts_menu(message, player):
             parts.append("💰 Добыча +{:.0f}%".format((b["prod"] - 1) * 100))
         # Бонусы столбиком: одной строкой перечень уезжает далеко вправо.
         lines.append(headed("Итоговые бонусы:", parts))
-    lines.append("")
-    lines.append("Эффекты артефактов уже учтены в боях, добыче и обозе.")
     await message.answer("\n".join(lines))
     await db.set_menu(vk_id, "artefacts")

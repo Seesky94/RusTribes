@@ -54,9 +54,11 @@ async def main():
     s = {"wins": 3, "expeditions": 12, "artefacts": {}, "clan_id": None,
          "rating": 500}
     earned = []
+    # Проверка одна на всех — та же, что в тике и на экране (game.achievements).
+    from game.achievements import achievement_earned
     for a in ACHIEVEMENTS:
-        if a["check"](s, p, await db.get_levels(vk), await db.get_army(vk),
-                      await db.get_sciences(vk), 0):
+        if achievement_earned(a, s, p, await db.get_levels(vk), await db.get_army(vk),
+                              await db.get_sciences(vk), 0):
             if await db.grant_achievement(vk, a["code"]):
                 earned.append(a["title"])
     print(f"4. достижения по статам wins=3, exp=12: {earned}")

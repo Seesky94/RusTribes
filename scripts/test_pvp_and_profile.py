@@ -51,13 +51,16 @@ def test_estate_capture_report_has_no_title_crash():
 
 
 def test_rating_ignores_army():
-    player = {"silver": 10}
+    # В рейтинге считается ДОБЫТОЕ серебро, а не остаток в казне: он не должен
+    # мерить бережливость и падать от свитка или выкупа витязя.
+    player = {"silver": 10, "silver_earned": 0}
     levels = {}
     learned = set()
     base = compute_rating(player, levels, learned)
     with_army = compute_rating(player, levels, learned)
     assert base == with_army  # войско не влияет на рейтинг
-    assert compute_rating({"silver": 20}, {}, set()) > base
+    assert compute_rating({"silver": 500, "silver_earned": 0}, {}, set()) == base
+    assert compute_rating({"silver": 0, "silver_earned": 20}, {}, set()) > base
 
 
 def test_population_is_settlement_scale():

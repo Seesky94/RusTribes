@@ -35,9 +35,10 @@ async def press(vk, text):
     return msg
 
 
-async def set_silver(vk, amount):
+async def set_rating(vk, points):
+    """Славу даёт добытое серебро (а не остаток в казне), его и ставим."""
     async with aiosqlite.connect(db.DB_PATH) as d:
-        await d.execute("UPDATE players SET silver = ? WHERE vk_id = ?", (amount, vk))
+        await d.execute("UPDATE players SET silver_earned = ? WHERE vk_id = ?", (points, vk))
         await d.commit()
 
 
@@ -56,8 +57,8 @@ async def main():
     await db.init_db()
     await db.create_player(101, 'А', 'polyane')
     await db.create_player(102, 'Б', 'slovene')
-    await set_silver(101, 10)   # рейтинг = 10 × 20 = 200
-    await set_silver(102, 0)    # рейтинг = 0
+    await set_rating(101, 200)   # рейтинг = 200
+    await set_rating(102, 0)     # рейтинг = 0
 
     # 1. Первый запрос — считает и сохраняет снапшот, показывает пометку.
     out1 = await press(101, 'списки')
@@ -66,7 +67,7 @@ async def main():
     assert '1. 🏰' in text1 and 'А' in text1.split('1. 🏰')[1][:20], text1
 
     # 2. В течение суток топ стабилен, даже если лидер сменился.
-    await set_silver(102, 30)   # Б теперь сильнее (600 > 200)
+    await set_rating(102, 600)   # Б теперь сильнее (600 > 200)
     out2 = await press(101, 'списки')
     text2 = ' '.join(out2.answers)
     assert text1 == text2, 'снапшот пересчитался раньше 24 часов!'
