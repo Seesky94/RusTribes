@@ -1035,6 +1035,12 @@ async def backup_sweeper():
                 await db.backup_to(str(BACKUP_DIR / ("game_" + time.strftime("%Y%m%d_%H%M") + ".db")))
                 log.info("backup_sweeper: создан бэкап %s", time.strftime("%Y%m%d_%H%M"))
                 _prune_backups(BACKUP_DIR)
+                # Заодно уборка: старые ручные копии, снимки кода и разовые
+                # выгрузки прогонов — по правилам game/janitor.py.
+                from game import janitor
+                doomed, freed = janitor.cleanup(apply=True)
+                if doomed:
+                    log.info("janitor: убрано %s объектов, %s", len(doomed), freed)
             first_run = False
         except asyncio.CancelledError:
             raise

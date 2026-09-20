@@ -1,0 +1,134 @@
+# -*- coding: utf-8 -*-
+"""Уборка мусора: копии и выгрузки не должны решать, сколько весит проект.
+
+Зачем отдельный модуль. За считанные дни в папке накопилось то, что копится
+само: ежедневные копии базы (тридцать — так и задумано), снимки кода в
+backups/snapshots (их делает scripts/backup_project.py), разовые выгрузки
+прогонов и проб в logs/. По отдельности ничего страшного, вместе — десятки
+мегабайт, среди которых половина не нужна никому: снимки кода недельной
+давности, старые копии базы, отчёты проб, которых уже нет.
+
+Правила — по сроку и по числу, а не по памяти о том, что когда писалось:
+
+* ``data/backups`` — ежедневные копии базы (месяц хранит свипер бота); здесь
+  подчищаются те, которых свипер не видит: ручные ``game.db.bak_*``;
+* ``backups/snapshots`` — снимки кода: держим последние несколько;
+* ``logs`` — рабочие файлы бота (bot.log и его ротации, пульс, pid, лок) не
+  трогаем никогда, а разовые выгрузки старше суток убираем.
+
+Ничего не удаляется молча: сначала план — «что уйдёт и сколько это весит».
+"""
+import shutil
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+KEEP_DAILY_DB = 30      # столько же, сколько хранит свипер бота
+KEEP_MANUAL_DB = 3      # ручные копии базы в data/
+KEEP_SNAPSHOTS = 8      # снимки кода в backups/snapshots
+LOGS_SCRATCH_AGE = 24 * 3600
+
+# Что в logs/ трогать нельзя: без этих файлов бот не поднимется или потеряет
+# связь с тем, кто за ним следит.
+LOG_KEEP_NAMES = {
+    "bot.pid", "bot.heartbeat", "bot.vk", "bot_stderr.log", "bot_stdout.log",
+    "console.log", "my_rpg.lock", "full_test.log", "full_test.err",
+}
+LOG_KEEP_PREFIXES = ("bot.log",)
+
+
+def _size(path: Path) -> int:
+    """Сколько занимает файл или папка (без падения на битых путях)."""
+    try:
+        if path.is_dir():
+            return sum(f.stat().st_size for f in path.rglob("*") if f.is_file())
+        return path.stat().st_size
+    except OSError:
+        return 0
+
+
+def _remove(path: Path) -> None:
+    if path.is_dir():
+        shutil.rmtree(path, ignore_errors=True)
+    else:
+        path.unlink(missing_ok=True)
+
+
+def _newest_first(paths: list) -> list:
+    return sorted(paths, key=lambda p: p.stat().st_mtime, reverse=True)
+
+
+def plan(root=ROOT, now=None) -> list:
+    """Что уйдёт при уборке: [(путь, байт, почему)] — без единого удаления."""
+    root = Path(root)
+    now = time.time() if now is None else now
+    doomed = []
+
+    daily = _newest_first([p for p in (root / "data" / "backups").glob("game_*.db")])
+    for path in daily[KEEP_DAILY_DB:]:
+        doomed.append((path, _size(path), "копей базы больше, чем хранит свипер"))
+
+    manual = _newest_first(list((root / "data").glob("game.db.bak_*")))
+    for path in manual[KEEP_MANUAL_DB:]:
+        doomed.append((path, _size(path), "старая ручная копия базы"))
+
+    snaps = _newest_first([p for p in (root / "backups" / "snapshots").glob("*")])
+    for path in snaps[KEEP_SNAPSHOTS:]:
+        doomed.append((path, _size(path), "снимок кода постарше"))
+
+    logs = root / "logs"
+    if logs.is_dir():
+        for path in sorted(logs.iterdir()):
+            if path.is_dir():
+                continue
+            if path.name in LOG_KEEP_NAMES:
+                continue
+            if any(path.name.startswith(pref) for pref in LOG_KEEP_PREFIXES):
+                continue
+            try:
+                age = now - path.stat().st_mtime
+            except OSError:
+                continue
+            if age > LOGS_SCRATCH_AGE:
+                doomed.append((path, _size(path), "разовая выгрузка прогона"))
+    return doomed
+
+
+def cleanup(root=ROOT, apply=False, now=None) -> tuple:
+    """(план, освобождено байт). Удаляет только при apply=True."""
+    root = Path(root)
+    doomed = plan(root, now)
+    freed = 0
+    if apply:
+        for path, size, _why in doomed:
+            _remove(path)
+            freed += size
+    else:
+        freed = sum(size for _p, size, _why in doomed)
+    return doomed, freed
+
+
+def format_report(doomed: list, freed: int, applied: bool) -> str:
+    """Отчёт уборки: строки «что и почему» и общий итог."""
+    head = "Уборка: {} объектов, {} — {}".format(
+        len(doomed), _mb(freed), "удалено" if applied else "можно убрать")
+    lines = [head]
+    for path, size, why in doomed[:20]:
+        lines.append("   {} ({}) — {}".format(_short(path), _mb(size), why))
+    if len(doomed) > 20:
+        lines.append("   … и ещё {}".format(len(doomed) - 20))
+    return "\n".join(lines)
+
+
+def _short(path: Path) -> str:
+    try:
+        return str(path.relative_to(ROOT)).replace("\\", "/")
+    except ValueError:
+        return str(path)
+
+
+def _mb(size: int) -> str:
+    if size >= 1024 * 1024:
+        return "{:.1f} МБ".format(size / 1024 / 1024)
+    return "{:.0f} КБ".format(size / 1024)
