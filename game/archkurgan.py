@@ -15,6 +15,7 @@ import time
 # для карты, экранов и тестов.
 from game.balance import (
     ARCHKURGAN_X, ARCHKURGAN_Y, ARCHKURGAN_ATTACK_CD, ARCHKURGAN_REWARD_TOP,
+    ARCHKURGAN_GRACE_DAYS, ARCHKURGAN_RESPAWN_MAX_DAYS, ARCHKURGAN_RESPAWN_MIN_DAYS,
     ARCH_DAMAGE_COEF,
     ARCH_POOL_CAP_PER_RES, ARCH_POOL_TAKE, HORDE_DISCIPLINE,
     HORDE_UNDISCIPLINED,
@@ -63,6 +64,7 @@ class ArchkurganState:
     spawn_time: Optional[float] = None      # когда сповался (Unix timestamp)
     grace_end: Optional[float] = None       # когда заканчивается неделя покоя
     fallen_time: Optional[float] = None     # когда пал (если был)
+    respawn_at: Optional[float] = None      # когда вернётся (выпало при падении)
     arch_power: int = 5000                  # мощь орды (минимум 5000)
     remaining_army: Optional[Dict[str, int]] = None  # текущая армия
     escalation: float = 1.0               # множитель урона с течением дней
@@ -165,6 +167,34 @@ def archkurgan_fall_rewards(state: "ArchkurganState") -> list:
     shares = [0.5, 0.3, 0.2]
     return [(pid, d, int(pool * shares[i]), random_reward_artefact())
             for i, (pid, d) in enumerate(top)]
+
+
+def roll_respawn_at(fallen_time: float) -> float:
+    """Когда орда вернётся: срок в 10–14 дней от падения, выпавший один раз."""
+    days = random.randint(ARCHKURGAN_RESPAWN_MIN_DAYS, ARCHKURGAN_RESPAWN_MAX_DAYS)
+    return fallen_time + days * 86400
+
+
+def respawn_at_of(state: "ArchkurganState") -> Optional[float]:
+    """Срок возвращения орды для карточки и подсказок.
+
+    Для записей, сделанных до появления поля `respawn_at`, берём самый
+    ранний срок: обещать точный день, которого никто не назначал, нельзя.
+    """
+    if state.respawn_at:
+        return state.respawn_at
+    if state.fallen_time:
+        return state.fallen_time + ARCHKURGAN_RESPAWN_MIN_DAYS * 86400
+    return None
+
+
+def mark_fallen(state: "ArchkurganState", now: float) -> None:
+    """Орда сокрушена: падение, пустая рать и назначенный однажды срок возврата."""
+    state.alive = False
+    state.fallen_time = now
+    state.respawn_at = roll_respawn_at(now)
+    state.remaining_army = {}
+    state.last_attack_cycle = now
 
 
 def player_attack_remaining(state: "ArchkurganState", vk_id: int, now: float = None) -> float:
@@ -424,8 +454,11 @@ def tick_archkurgan(state: ArchkurganState, now: float, server_arch_power: Optio
     суммарной атаки сервера, минимум 5000); используется при возрождении,
     чтобы новая орда росла вместе с сервером.
     """
-    # Если орда еще не spawned — ждем 10 дней после старта сервера
-    if state.spawn_time is None:
+    # Если орда еще не spawned — ждем 10 дней после старта сервера.
+    # Условие про `alive` важно: у павшей орды дня появления может не быть
+    # (запись правили или восстанавливали из неполного JSON), и тогда этот
+    # возврат оставлял бы её спать навсегда.
+    if state.spawn_time is None and state.alive:
         # spawn_time устанавливается при старте бота или первым тиком
         # Пока возвращаем текущее состояние без изменений
         return state
@@ -434,11 +467,18 @@ def tick_archkurgan(state: ArchkurganState, now: float, server_arch_power: Optio
     # Новая орда масштабируется от текущей мощи сервера (40%), а размер
     # армии — от её мощи: сервер растёт — орда растёт.
     if not state.alive and state.fallen_time:
-        if now - state.fallen_time > random.randint(10, 14) * 86400:
+        # Срок возврата бросается один раз — в миг падения (mark_fallen) или
+        # здесь, для записей, сделанных до появления поля. Иначе проверка
+        # бросала бы кости каждые пять минут и орда вставала бы всегда на
+        # десятый день, сколько бы ей ни выпало.
+        if state.respawn_at is None:
+            state.respawn_at = roll_respawn_at(state.fallen_time)
+        if now >= state.respawn_at:
             # Возрождение!
             state.alive = True
             state.spawn_time = now
-            state.grace_end = now + 7 * 86400  # 7 дней grace
+            state.respawn_at = None
+            state.grace_end = now + ARCHKURGAN_GRACE_DAYS * 86400
             state.arch_power = max(5000, int(server_arch_power or 0))  # масштаб от сервера
             state.remaining_army = generate_army_from_proportions(
                 horde_size_for_power(state.arch_power))
@@ -450,10 +490,15 @@ def tick_archkurgan(state: ArchkurganState, now: float, server_arch_power: Optio
             state.pool = {}
         return state
 
+    if not state.alive:
+        # Пал, но дня падения нет — считать срок не от чего. Разбудить такую
+        # орду может только рука: эскалацию мёртвой рати подкручивать незачем.
+        return state
+
     # Живой Архикурган
     if state.spawn_time is not None and state.grace_end is None:
-        # Устанавливаем grace week: 7 дней с момента спавна
-        state.grace_end = state.spawn_time + 7 * 86400
+        # Устанавливаем grace week с момента спавна
+        state.grace_end = state.spawn_time + ARCHKURGAN_GRACE_DAYS * 86400
 
     # Обновляем эскалацию раз в день
     if now - state.last_escalation_update >= 86400:

@@ -74,6 +74,14 @@ def fmt_duration(sec):
     return f"{sec} с"
 
 
+def fmt_wait(sec):
+    """Срок в днях, когда он измеряется днями: «3 д. 4 ч» вместо «76 ч 0 мин»."""
+    sec = int(sec)
+    if sec >= 86400:
+        return f"{sec // 86400} д. {(sec % 86400) // 3600} ч"
+    return fmt_duration(sec)
+
+
 def fmt_cost(cost):
     return ", ".join(f"{v} {RES_TITLES.get(k, k).lower()}" for k, v in cost.items())
 

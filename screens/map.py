@@ -155,9 +155,9 @@ async def show_archkurgan_card(message, player):
     """Карточка Архикургана на карте."""
     from game.archkurgan import (
         ARCHKURGAN_X, ARCHKURGAN_Y, ArchkurganState, horde_power,
-        player_attack_remaining,
+        player_attack_remaining, respawn_at_of,
     )
-    from screens.common import RES_TITLES, _as_dict, fmt_duration
+    from screens.common import RES_TITLES, _as_dict, fmt_duration, fmt_wait
 
     raw = await db.get_arch_kurgan_state()
     state = ArchkurganState(**raw) if raw else ArchkurganState()
@@ -169,17 +169,16 @@ async def show_archkurgan_card(message, player):
         if state.fallen_time:
             days_since = int((now - state.fallen_time) / 86400)
             lines.append("🔥 Уничтожен {} д. назад".format(days_since))
-            respawn_min = 10 - days_since
-            respawn_max = 14 - days_since
-            if respawn_min > 0:
-                lines.append("⏳ Возрождение через {}–{} дн.".format(respawn_min, respawn_max))
+            left = int((respawn_at_of(state) or 0) - now)
+            if left > 0:
+                lines.append("⏳ Орда вернётся через {}".format(fmt_wait(left)))
             else:
-                lines.append("⏳ Мог возродиться в любой момент")
+                lines.append("⏳ Орда вернётся со дня на день")
         else:
             lines.append("💤 Ещё не пробудился")
     elif state.spawn_time and now < (state.grace_end or 0):
         left = int((state.grace_end or 0) - now)
-        lines.append("🛡 Неделя покоя — осталось {}".format(fmt_duration(left)))
+        lines.append("🛡 Неделя покоя — осталось {}".format(fmt_wait(left)))
         lines.append("⚔ Атаки начнутся после окончания покоя")
     else:
         lines.append("⚔ Активен! Эскалация: ×{:.1f}".format(state.escalation))
@@ -278,6 +277,7 @@ async def try_archkurgan_attack(message, player):
     from dataclasses import asdict
     from game.archkurgan import (
         ARCHKURGAN_ATTACK_CD, ARCHKURGAN_X, ARCHKURGAN_Y, ArchkurganState,
+        mark_fallen,
         apply_horde_losses, arch_attack_power, archkurgan_banner_winner,
         archkurgan_fall_rewards, archkurgan_loot, player_attack_remaining,
         resolve_archkurgan_battle,
@@ -344,10 +344,7 @@ async def try_archkurgan_attack(message, player):
     rewards = []
     pool_loot = {}
     if slain:
-        state.alive = False
-        state.fallen_time = now
-        state.remaining_army = {}
-        state.last_attack_cycle = now
+        mark_fallen(state, now)
         # Награды топ-3 по урону орде: серебро (50/30/20) + артефакт каждому.
         rewards = archkurgan_fall_rewards(state)
         for pid, _dmg, silver, art in rewards:

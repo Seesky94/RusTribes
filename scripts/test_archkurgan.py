@@ -577,6 +577,80 @@ async def _pool_rebirth():
     print("  возрождение орды обнуляет становище — OK")
 
 
+def test_respawn_window_holds_once_rolled():
+    asyncio.run(_respawn_window())
+
+
+async def _respawn_window():
+    """Срок возврата орды выпадает один раз — в миг падения — и держится 10–14 дней."""
+    from game.archkurgan import (
+        ARCHKURGAN_RESPAWN_MAX_DAYS, ARCHKURGAN_RESPAWN_MIN_DAYS,
+        ArchkurganState, mark_fallen, respawn_at_of, tick_archkurgan,
+    )
+    now = time.time()
+    state = ArchkurganState(spawn_time=now - 30 * 86400, grace_end=now - 20 * 86400,
+                            remaining_army={"arch_inf": 100})
+    mark_fallen(state, now)
+    days = (state.respawn_at - now) / 86400
+    assert ARCHKURGAN_RESPAWN_MIN_DAYS <= days <= ARCHKURGAN_RESPAWN_MAX_DAYS, days
+    assert state.remaining_army == {}, state.remaining_army
+    print("  падение назначает срок возврата в 10–14 дней — OK")
+
+    # До срока орда спит, и бросок не делается заново.
+    early = ArchkurganState(alive=False, fallen_time=now - 11 * 86400,
+                            respawn_at=now + 86400)
+    out = tick_archkurgan(early, now, server_arch_power=7000)
+    assert out.alive is False, out.alive
+    assert out.respawn_at == now + 86400, out.respawn_at
+    print("  до назначенного срока орда не встаёт — OK")
+
+    # Срок вышел — орда встаёт с пустым становищем и неделей покоя.
+    late = ArchkurganState(alive=False, fallen_time=now - 12 * 86400,
+                           respawn_at=now - 60, pool={"gold": 900})
+    out = tick_archkurgan(late, now, server_arch_power=7000)
+    assert out.alive is True, out.alive
+    assert out.respawn_at is None, out.respawn_at
+    assert out.pool == {}, out.pool
+    assert out.grace_end - now > 6 * 86400, out.grace_end
+    print("  по истечении срока орда пробуждается с неделей покоя — OK")
+
+    # Старая запись без срока: он считается от дня падения, а не от «сейчас».
+    legacy = ArchkurganState(alive=False, fallen_time=now - 15 * 86400)
+    assert respawn_at_of(legacy) - legacy.fallen_time == 10 * 86400
+    out = tick_archkurgan(legacy, now, server_arch_power=7000)
+    assert out.alive is True, out.alive
+    print("  запись без срока возвращается по сроку от дня падения — OK")
+
+
+def test_revival_is_announced_once():
+    asyncio.run(_revival_announced())
+
+
+async def _revival_announced():
+    """О возвращении орды игрок узнаёт вестью, а не первой волной — и весть одна."""
+    db.DB_PATH = os.path.join(tempfile.mkdtemp(), "test_arch_revival.db")
+    await db.init_db()
+    vk = 999912
+    await setup_player(vk, {"melee": 100})
+    now = time.time()
+    state = ArchkurganState(
+        spawn_time=now - 20 * 86400, grace_end=now - 13 * 86400,
+        alive=False, fallen_time=now - 12 * 86400, respawn_at=now - 60,
+        arch_power=5500, escalation=1.2, pool={"gold": 700})
+    await db.set_arch_kurgan_state(state.__dict__)
+    await _arch_kurgan_tick()
+    raw = await db.get_arch_kurgan_state()
+    assert raw["alive"] is True, raw["alive"]
+    assert raw["respawn_at"] is None, raw["respawn_at"]
+    notifs = await db.get_notifications(vk)
+    assert any("Архикурган пробудился" in n["text"] for n in notifs), notifs
+    # Вторая проверка: живая орда не шлёт весть о пробуждении заново.
+    await _arch_kurgan_tick()
+    notifs = await db.get_notifications(vk)
+    assert len([n for n in notifs if "Архикурган пробудился" in n["text"]]) == 1, notifs
+    print("  о возвращении орды приходит одна весть — OK")
+
+
 def main():
     """Раннер запускает файл целиком — здесь и прогоняются все проверки."""
     checks = [name for name in sorted(globals()) if name.startswith("test_")]

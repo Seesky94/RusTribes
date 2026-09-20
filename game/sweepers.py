@@ -593,7 +593,8 @@ async def _resolve_arch_rally(rally):
     from game.archkurgan import (
         ARCHKURGAN_X, ARCHKURGAN_Y, ArchkurganState, apply_horde_losses,
         arch_attack_power, archkurgan_banner_winner, archkurgan_fall_rewards,
-        archkurgan_loot, resolve_archkurgan_battle, split_pool, split_rally_losses,
+        archkurgan_loot, mark_fallen, resolve_archkurgan_battle, split_pool,
+        split_rally_losses,
     )
     from game.artefacts import ARTEFACT_BY_CODE, artefact_bonuses
     from game.banners import banner_effects
@@ -669,10 +670,7 @@ async def _resolve_arch_rally(rally):
     banner_winner = None
     pool_shares = {}
     if slain:
-        state.alive = False
-        state.fallen_time = now
-        state.remaining_army = {}
-        state.last_attack_cycle = now
+        mark_fallen(state, now)
         rewards = archkurgan_fall_rewards(state)
         for pid, _d, silver, art in rewards:
             await db.apply_robbery_loot(pid, {"silver": silver})
@@ -1172,9 +1170,11 @@ async def _arch_kurgan_tick():
         ArchkurganState, generate_army_from_proportions,
         horde_size_for_power, tick_archkurgan,
     )
+    from game.balance import ARCHKURGAN_GRACE_DAYS
     now = _time.time()
     raw = await db.get_arch_kurgan_state()
     state = ArchkurganState(**raw) if raw else ArchkurganState()
+    was_alive = state.alive
 
     # Первый тик после запуска бота: Архикурган пробуждается на 10-й день
     # с неделей покоя (все волны атак начинаются только после grace_end).
@@ -1182,7 +1182,7 @@ async def _arch_kurgan_tick():
     # армии масштабируется от мощи, чтобы штурм был по-настоящему тяжёлым.
     if state.spawn_time is None:
         state.spawn_time = now
-        state.grace_end = now + 7 * 86400
+        state.grace_end = now + ARCHKURGAN_GRACE_DAYS * 86400
         state.arch_power = await compute_server_arch_power()
         state.remaining_army = generate_army_from_proportions(
             horde_size_for_power(state.arch_power))
@@ -1191,6 +1191,11 @@ async def _arch_kurgan_tick():
         state.pool = {}
 
     state = tick_archkurgan(state, now, server_arch_power=await compute_server_arch_power())
+
+    # Орда встала после падения — об этом знает весь мир: орда уходит в степь
+    # молча, и без вести игроки узнают о её возвращении только по первой волне.
+    if state.alive and not was_alive:
+        await _arch_kurgan_notify_revival(state)
 
     if state.alive and state.spawn_time and now >= (state.grace_end or 0):
         import datetime
@@ -1282,6 +1287,21 @@ async def _arch_kurgan_notify_wave(state):
     for p in players:
         if p.get("map_x") is not None:
             await notify(p["vk_id"], "💀 Через 30 минут Архикурган обрушит волну атак! Укрепляй оборону.")
+
+
+async def _arch_kurgan_notify_revival(state):
+    """Вести о пробуждении орды: игроку важен день, когда пойдут волны."""
+    import datetime
+    from game.messaging import notify
+
+    msg = "💀 Архикурган пробудился! Орда вернулась в степь."
+    if state.grace_end:
+        when = datetime.datetime.fromtimestamp(state.grace_end)
+        msg += "\n🛡 Неделя покоя до {:%d.%m} — потом волны на города.".format(when)
+    players = await db.get_all_players()
+    for p in players:
+        if p.get("map_x") is not None:
+            await notify(p["vk_id"], msg)
 
 
 async def arch_kurgan_sweeper():
