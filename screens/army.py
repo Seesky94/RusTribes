@@ -79,9 +79,9 @@ def home_units(army: dict, combat: bool = True) -> list:
             for c in codes if army.get(c)]
 
 
-def salary_lines(army: dict) -> list:
-    """Жалование рати — по строке на ресурс."""
-    salary = tick.upkeep_per_hour(army) or {}
+def salary_lines(army: dict, learned=None) -> list:
+    """Жалование рати — по строке на ресурс (с наукой «Урочное дело»)."""
+    salary = tick.upkeep_per_hour(army, learned) or {}
     return ["{} -{}/ч".format(RES_TITLES[r], round(v, 1)) for r, v in salary.items()]
 
 
@@ -187,7 +187,7 @@ async def send_army_menu(message, player):
         lines.append(headed("🚩 В походах, экспедициях и гарнизонах:",
                             ["{} ×{}".format(ru_name(s).capitalize(), n)
                              for s, n in sorted(busy.items()) if n]))
-    salary = salary_lines(army)
+    salary = salary_lines(army, await db.get_sciences(player["vk_id"]))
     if salary:
         lines.append(headed("💰 Жалование:", salary))
     lines.append("\nВыбери раздел:")
@@ -207,7 +207,7 @@ async def send_hire_menu(message, player):
             # Ненанятые — одной строкой без счёта; статы, цена и преимущества
             # против родов живут в карточке юнита (тап по строке).
             lines.append("{}. {}".format(i, u.title))
-    salary = salary_lines(army)
+    salary = salary_lines(army, await db.get_sciences(player["vk_id"]))
     if salary:
         lines.append("\n" + headed("💰 Жалование:", salary))
     trainings = await db.get_trainings(player["vk_id"])

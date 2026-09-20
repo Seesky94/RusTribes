@@ -20,9 +20,17 @@ import db
 
 
 async def _clear(vk):
+    """Убирает игрока и ВСЕ очереди найма в этой копии базы.
+
+    Раннер даёт каждому тесту свою копию живой базы, и в ней могут лежать
+    чужие недоделанные наймы — тогда `finish_trainings_due` закроет и их,
+    а перехваченный `notify` запишет уведомления чужих игроков. Без чистки
+    проверка ловила бы не удвоение, а случайное содержимое базы.
+    """
     async with aiosqlite.connect(db.DB_PATH) as d:
-        for t in ("players", "armies", "trainings"):
+        for t in ("players", "armies"):
             await d.execute(f"DELETE FROM {t} WHERE vk_id=?", (vk,))
+        await d.execute("DELETE FROM trainings")
         await d.commit()
 
 
@@ -76,13 +84,14 @@ async def main():
         gsweepers.notify = original_notify
 
     army = await db.get_army(vk)
+    mine = [t for _id, t in sent if _id == vk]
     assert army == {"melee": 2}, f"найм удвоился: {army}"
     assert calls["add_army"] == 0, (
         f"training_sweeper повторно вызвал add_army ({calls['add_army']} раз) — "
         "finish_trainings_due уже зачислил войско, это и есть удвоение"
     )
-    assert len(sent) == 1 and "Найм завершён" in sent[0][1] and "×2" in sent[0][1], sent
-    print(f"OK: нанято 2 → в войске {army}; add_army вызывался 0 раз; уведомление: {sent[0][1]}")
+    assert len(mine) == 1 and "Найм завершён" in mine[0] and "×2" in mine[0], sent
+    print(f"OK: нанято 2 → в войске {army}; add_army вызывался 0 раз; уведомление: {mine[0]}")
     print("ВСЕ ТЕСТЫ НАЙМА БЕЗ УДВОЕНИЯ ПРОЙДЕНЫ")
 
 

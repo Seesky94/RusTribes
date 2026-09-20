@@ -5,9 +5,14 @@ import time
 import db
 from game.textfmt import headed
 from screens.common import kb_heroes, kb_hero_ransom, kb_hero_ransom_confirm, fmt_duration
-
 from game.heroes import (HEROES, HERO_BY_CODE, MECHANIC_RULES, resolve_hero_code, deed_progress,
-                         RANSOM_FAST, RANSOM_SLOW)
+                         ransom_fast, ransom_slow)
+
+
+async def _ransoms(player) -> tuple:
+    """Цены выкупа с наукой игрока: «Витяжий устав» делает выкуп дешевле."""
+    learned = await db.get_sciences(player["vk_id"])
+    return ransom_fast(learned), ransom_slow(learned)
 
 
 async def send_heroes_screen(message, player):
@@ -46,8 +51,9 @@ async def send_heroes_screen(message, player):
     lines.append("")
     lines.append("Витязи открываются победами в боях с игроками и в обороне.")
     lines.append("Тапни по витязю ниже — откроются его подробности и выкуп.")
+    _fast, _slow = await _ransoms(player)
     lines.append("Команды: «витязь <имя>» — подробности, «витязь выкупить <имя>» — {} серебра сразу или {} и 24 часа.".format(
-        RANSOM_FAST, RANSOM_SLOW))
+        _fast, _slow))
     lines.append("Получено: {}/{}".format(earned, len(HEROES)))
     await message.answer("\n".join(lines), keyboard=kb_heroes())
     await db.set_menu(player["vk_id"], "heroes")
@@ -104,9 +110,10 @@ async def send_hero_detail(message, player, code):
         # Усиления витязя — столбиком: одной строкой перечень уезжает вправо.
         lines.append(headed("Баф:", bonus_txt))
     if row["dead"]:
+        _fast, _slow = await _ransoms(player)
         lines.append("💀 Витязь пал в бою.")
-        lines.append("«витязь выкупить {}» — {} серебра сразу, или {} и 24 часа.".format(cfg["title"], RANSOM_FAST, RANSOM_SLOW))
-        lines.append("Нажми «💫 Выкупить ({} 💠)», чтобы вернуть его в строй мгновенно.".format(RANSOM_FAST))
+        lines.append("«витязь выкупить {}» — {} серебра сразу, или {} и 24 часа.".format(cfg["title"], _fast, _slow))
+        lines.append("Нажми «💫 Выкупить ({} 💠)», чтобы вернуть его в строй мгновенно.".format(_fast))
     elif row.get("wounded_until") and row["wounded_until"] > now:
         lines.append("🤕 Ранен — вернётся в строй через {}.".format(fmt_duration(row["wounded_until"] - now)))
     elif row["state"] != "home":
@@ -134,14 +141,15 @@ async def send_hero_ransom_confirm(message, player):
         await message.answer("Нет такого витязя.")
         return
     silver = dict(player).get("silver", 0) or 0
-    if silver < RANSOM_FAST:
+    _fast, _slow = await _ransoms(player)
+    if silver < _fast:
         await message.answer("Не хватает серебра: мгновенный выкуп — {} (у тебя {}), долгий — {} и 24 часа.".format(
-            RANSOM_FAST, silver, RANSOM_SLOW), keyboard=kb_heroes())
+            _fast, silver, _slow), keyboard=kb_heroes())
         await db.set_menu(vk_id, "heroes")
         return
     await message.answer(
         "💫 Выкупить «{}» за {} серебра? Витязь сразу вернётся в строй.".format(
-            cfg["title"], RANSOM_FAST),
+            cfg["title"], _fast),
         keyboard=kb_hero_ransom_confirm())
     await db.set_menu(vk_id, "hero:ransom:confirm:{}".format(code))
 
@@ -171,12 +179,13 @@ async def handle_hero_ransom(message, player, code):
         await message.answer("«{}» не пал — выкупать нечего.".format(cfg["title"]))
         return
     silver = dict(player).get("silver", 0) or 0
-    if silver < RANSOM_FAST:
+    _fast, _slow = await _ransoms(player)
+    if silver < _fast:
         await message.answer("Не хватает серебра: мгновенный выкуп — {} (у тебя {}), долгий — {} и 24 часа.".format(
-            RANSOM_FAST, silver, RANSOM_SLOW))
+            _fast, silver, _slow))
         return
-    if await db.ransom_hero(vk_id, code, RANSOM_FAST):
-        await message.answer("💫 Витязь «{}» возвращён в строй за {} серебра.".format(cfg["title"], RANSOM_FAST), keyboard=kb_heroes())
+    if await db.ransom_hero(vk_id, code, _fast):
+        await message.answer("💫 Витязь «{}» возвращён в строй за {} серебра.".format(cfg["title"], _fast), keyboard=kb_heroes())
     else:
         await message.answer("Не удалось выкупить: не хватает серебра.", keyboard=kb_heroes())
     await db.set_menu(vk_id, "heroes")

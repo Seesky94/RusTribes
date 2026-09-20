@@ -110,8 +110,12 @@ def production_per_hour(
     return out
 
 
-def upkeep_per_hour(army: dict) -> dict:
+def upkeep_per_hour(army: dict, learned: set | None = None) -> dict:
+    """Жалование войска за час. «Урочное дело» платит меньше — доля в balance."""
+    from game.sciences import upkeep_multiplier
+
     out = {}
+    mult = upkeep_multiplier(set(learned or ()))
     for code, count in army.items():
         if count <= 0:
             continue
@@ -120,6 +124,8 @@ def upkeep_per_hour(army: dict) -> dict:
             continue
         for r, v in u.salary.items():
             out[r] = round(out.get(r, 0) + v * count, 2)
+    if mult != 1.0:
+        out = {r: round(v * mult, 2) for r, v in out.items()}
     return out
 
 
@@ -162,7 +168,7 @@ async def collect(player):
         # Жители города: от них зависит выручка Торговых рядов (см. buildings).
         population_now = population(levels, player["population_debt"] or 0)
         army = await db.get_army(vk_id)
-        salary = upkeep_per_hour(army)
+        salary = upkeep_per_hour(army, learned)
         amult = await artefact_prod_mult(vk_id)
         smult = await harvest_mult(vk_id)
         estates = await db.get_estates(vk_id)

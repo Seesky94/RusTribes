@@ -218,7 +218,8 @@ async def try_expedition(message, player, tier, dx=None, dy=None, discovery_id=N
     # игрок успевает собрать и отправить свой отряд и тоже побороться за насыпь.
     await message.answer("🚩 Отряд выступил к кургану ({},{}): {}.\n🏠 В городе осталось: {}.\nПуть займёт {}.{}".format(
         x, y, ", ".join("{} ×{}".format(UNIT_BY_CODE[k].title, v) for k, v in sent.items()), remain_txt, fmt_duration(dur),
-        "\n⚠ Обозников нет: отряд унесёт не больше {} добычи.".format(carry_capacity(sent)) if warn_no_carriers else ""))
+        "\n⚠ Обозников нет: отряд унесёт не больше {} добычи.".format(
+            carry_capacity(sent, learned=await db.get_sciences(player["vk_id"]))) if warn_no_carriers else ""))
     # Автоматический возврат туда, откуда открыта карточка кургана:
     # из «Курганов» — на список доступных курганов, с карты — на тот же кадр.
     menu = player.get("menu") or ""

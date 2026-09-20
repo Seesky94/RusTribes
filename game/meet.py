@@ -86,9 +86,19 @@ async def _is_friendly(vk_a: int, vk_b: int) -> bool:
 
 
 async def _guild_radius(vk_id: int) -> int:
+    """На сколько клеток вокруг города видит дозор.
+
+    «Набат» бьёт дальше: весть о чужой рати приходит раньше, а с ней и время
+    выйти навстречу.
+    """
+    from game.sciences import recon_multiplier
+
     levels = await db.get_levels(vk_id)
     guild = levels.get("scout_guild", {}).get("level", 0) or 0
-    return patrol_radius(guild) if guild > 0 else 0
+    if guild <= 0:
+        return 0
+    radius = patrol_radius(guild)
+    return int(round(radius * recon_multiplier(await db.get_sciences(vk_id))))
 
 
 async def _visible_incoming(come_for: int, now: int) -> list:

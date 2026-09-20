@@ -146,7 +146,11 @@ async def visible_movements(vk_id: int, player: dict | None = None, now: int = 0
     levels = await db.get_levels(vk_id)
     guild = levels.get("scout_guild", {}).get("level", 0) or 0
     # Без гильдии постоянного обзора нет — только разведанные тракты.
-    r = patrol_radius(guild) if guild > 0 else 0
+    # «Набат» расширяет обзор тем же множителем, что и дозор в поле (`game/meet`),
+    # иначе список «Походов» расходился бы с вестью о чужой рати.
+    from game.sciences import recon_multiplier
+    r = (int(round(patrol_radius(guild) * recon_multiplier(await db.get_sciences(vk_id))))
+         if guild > 0 else 0)
     rects = [(max(0, px - r), max(0, py - r),
               min(199, px + r), min(199, py + r))] \
         if r > 0 else []

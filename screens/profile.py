@@ -56,7 +56,7 @@ async def send_profile(message, player):
         artefact_mult=amult, scroll_mult=smult, banner_mult=beff["production"],
         biome_y=map_y,
         estates=estate_income(await db.get_estates(player["vk_id"]), garrison_cells=own_cells))
-    expense = tick.upkeep_per_hour(army)
+    expense = tick.upkeep_per_hour(army, learned)
     # Налог с населения — часть прихода золота: в казну он капает одним
     # потоком с добычей, значит и на экране должен быть в плюсе золота.
     tax_show = tick.tax_gold_per_hour(levels, player.get("population_debt", 0) or 0)

@@ -110,14 +110,15 @@ def split_army(army: dict) -> tuple:
     return combat, support
 
 
-def carry_capacity(marched: dict, carry_mult: float = 1.0) -> int:
+def carry_capacity(marched: dict, carry_mult: float = 1.0, learned=None) -> int:
     """Сколько добычи увезёт ушедшая рать (см. game.units.army_carry).
 
     Считается по всему войску, а не по одному обозу: каждый воин несёт свою
-    долю, обозник — больше всех. Множитель — от витязей и знамён.
+    долю, обозник — больше всех. Множитель — от витязей и знамён, learned —
+    науки (своё «Обозное дело»).
     """
     from game.units import army_carry
-    return army_carry(marched, carry_mult)
+    return army_carry(marched, carry_mult, learned)
 
 
 def apply_healers(losses: dict, army: dict, healers: int, heal_mult: float = 1.0) -> dict:
@@ -529,7 +530,9 @@ def _ram_state(wall: dict | None) -> dict | None:
     if level <= 0:
         return None
     crew = max(0, int(wall.get("crew", 0) or 0))
+    # Умение бить тараном — наука «Таранное дело» у атакующего рати.
     return {"level": level, "crew": crew, "left": float(crew),
+            "skill": max(0.0, float(wall.get("ram_skill", 1.0) or 1.0)),
             "rounds": 0, "fallen": 0.0, "share": 0.0, "used": False}
 
 
@@ -549,7 +552,7 @@ def _ram_work(ram: dict | None, perks: dict, stronger: bool, phase: str) -> floa
         return 1.0
     ram["share"] = ram_share(ram["left"])
     ram["used"] = True
-    mult = ram_mult(ram["level"], ram["share"])
+    mult = ram_mult(ram["level"], ram["share"], ram.get("skill", 1.0))
     # Залп по обозу слабеет на сближении: штурмующие ещё только подходят.
     loss = SIEGE_RAM_CREW_LOSS + float(perks.get("train_harass", 0.0) or 0.0)
     if phase == "сближение":
@@ -1246,6 +1249,7 @@ def resolve_pvp(atk_combat: dict, atk_support: dict, def_army: dict,
         crew = int(atk_all.get("carrier", 0) or 0)
         crew_need = max(1, int(round(sum(c for c in atk_all.values() if c > 0)
                                      * SIEGE_CREW_SHARE)))
+        from game.sciences import ram_skill_multiplier
         wall = {"level": int(chastokol_level),
                 "hp": _wall_hp(chastokol_level, def_learned),
                 "defense_mult": _wall_def(chastokol_level),
@@ -1253,8 +1257,10 @@ def resolve_pvp(atk_combat: dict, atk_support: dict, def_army: dict,
                 "crew": crew, "crew_need": crew_need,
                 "crew_share": min(1.0, crew / crew_need),
                 # Уровень Осадной гильдии у атакующего: сам таран — не предмет,
-                # а его умение. Движок возьмёт его только вместе с обозом.
+                # а его умение. Движок возьмёт его только вместе с обозом,
+                # а «Таранное дело» усилит работу обоза тем же тараном.
                 "ram": int(siege_ram or 0),
+                "ram_skill": ram_skill_multiplier(atk_learned),
                 "perks": _wall_perks(chastokol_level)}
     tactical = _battle_engine(atk_combat, def_combat, power_a, power_d,
                                MAX_ROUNDS if march_kind not in ("raid", "rob") else SHORT_BATTLE_ROUNDS, march_kind,
@@ -1284,7 +1290,7 @@ def resolve_pvp(atk_combat: dict, atk_support: dict, def_army: dict,
     # тот, кто сохранил больше строя, а не «по умолчанию» защитник.
     won = bool(atk_combat) and (not defender_alive or tactical["winner_a"])
     report = {"won": won, "power_a": power_a, "power_d": power_d, "losses_a": {}, "losses_d": {},
-              "loot": {}, "carry": int(carry_capacity({**atk_combat, **atk_support}, atk_art_carry) * atk_carry_mult),
+              "loot": {}, "carry": int(carry_capacity({**atk_combat, **atk_support}, atk_art_carry, atk_learned) * atk_carry_mult),
               "objective": march_kind,
               "rounds": len(tactical["turns"]),
               "formation_a": formation(atk_combat), "formation_d": formation(def_army),

@@ -45,14 +45,16 @@ def ram_work(level) -> float:
                for step in range(1, lvl + 1))
 
 
-def ram_mult(level, share: float = 1.0) -> float:
+def ram_mult(level, share: float = 1.0, skill: float = 1.0) -> float:
     """Множитель работы обоза от тарана: 1.0 — тарана нет или расчёт выбит.
 
     share — доля живого расчёта (см. `ram_share`): неполная прислуга бьёт
     слабее, потому что таскать и бить приходится тем же людям.
+    skill — умение рати бить тараном (наука «Таранное дело»): множит саму
+    работу, а не долю расчёта — без тарана наука ничего не даёт.
     """
     share = max(0.0, min(1.0, float(share or 0.0)))
-    return 1.0 + ram_work(level) * share
+    return 1.0 + ram_work(level) * share * max(0.0, float(skill or 1.0))
 
 
 def ram_share(crew, need: int | None = None) -> float:

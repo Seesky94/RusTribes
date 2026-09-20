@@ -78,7 +78,7 @@ def resolve_expedition(tier: KurganTier, army: dict, kleti_level: int,
         "resources": {},
         "artefact": None,
         "losses": {},
-        "carry": carry_capacity(army, carry_mult),
+        "carry": carry_capacity(army, carry_mult, learned),
     }
 
     if random.random() < SILVER_SMALL_CHANCE:

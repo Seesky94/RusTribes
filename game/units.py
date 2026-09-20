@@ -186,14 +186,19 @@ def army_strength(army: dict, hero_mult: dict | None = None) -> float:
     return round(total)
 
 
-def army_carry(army: dict, carry_mult: float = 1.0) -> int:
+def army_carry(army: dict, carry_mult: float = 1.0, learned=None) -> int:
     """Сколько добычи увезёт рать: сумма грузоподъёмности всех воинов.
 
     Каждый род несёт по-своему (`UnitSlot.capacity`): обозник — 120, конный —
     20, пеший — 10, ловчая птица — 2; жрецы, целители и наёмники не несут
     ничего. Раньше вместимость считалась по одному числу обозников плюс
     «базовая» вместимость рати — теперь это честная сумма по родам.
+
+    carry_mult — от витязей и знамён, learned — науки («Обозное дело»):
+    своя наука множит вместимость у любого носителя.
     """
+    from game.sciences import carry_multiplier
+
     total = 0
     for code, cnt in (army or {}).items():
         if cnt <= 0:
@@ -201,7 +206,7 @@ def army_carry(army: dict, carry_mult: float = 1.0) -> int:
         u = UNIT_BY_CODE.get(code)
         if u is not None:
             total += u.capacity * cnt
-    return int(total * carry_mult)
+    return int(total * carry_mult * carry_multiplier(set(learned or ())))
 
 
 def army_speed(army: dict) -> float:

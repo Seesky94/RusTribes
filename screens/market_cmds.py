@@ -140,11 +140,12 @@ async def try_sell_dump(message, player, args):
     if amount <= 0:
         await message.answer("Количество должно быть положительным.")
         return
-    gain = sell_gain(resource, amount)
+    learned = await db.get_sciences(player["vk_id"])
+    gain = sell_gain(resource, amount, learned)
     if gain < 0:
         await message.answer("По бросовой цене скупают дерево, еду, камень и железо.")
         return
-    gain = int(gain * sell_gain_multiplier(await db.get_sciences(player["vk_id"])))
+    gain = int(gain * sell_gain_multiplier(learned))
     if not await db.spend_resources(player["vk_id"], {resource: amount}):
         await message.answer("Не хватает {}.".format(RES_TITLES.get(resource, resource).lower()))
         return

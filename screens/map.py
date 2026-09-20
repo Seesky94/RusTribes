@@ -85,10 +85,11 @@ async def show_kurgan_card(message, player, x, y, back="map"):
     army = await db.get_army(player["vk_id"])
     levels = await db.get_levels(player["vk_id"])
     # Потолок выноса из кургана — настоящие амбары города, со «Житницей».
-    storage = city_storage_cap(levels, await db.get_sciences(player["vk_id"]))
+    learned = await db.get_sciences(player["vk_id"])
+    storage = city_storage_cap(levels, learned)
     rec = recommend_expedition_army(army, tier, storage)
     rec_txt = ", ".join("{} ×{}".format(UNIT_BY_CODE[k].title, v) for k, v in rec.items()) if rec else "нет доступного войска"
-    carry = carry_capacity(rec)
+    carry = carry_capacity(rec, learned=learned)
     text = ["⛏ {} ({},{})".format(tier.title, x, y), tier.desc, "🛡 Охрана: у холма сидят дикие люди — чужаков не любят", "Минимум воинов: {}".format(tier.min_army), "Рекомендуемый отряд: {}".format(rec_txt), "Грузоподъёмность: {}".format(carry)]
     if rec and not rec.get("carrier"):
         # Честное предупреждение: без обозников груз несут только бойцы, а это немного.

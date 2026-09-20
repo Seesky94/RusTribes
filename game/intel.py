@@ -38,6 +38,9 @@ INTEL_BASE_SPREAD = 0.32
 INTEL_GUILD_STEP = 0.025
 # Сколько разброса добавляет уровень чужой Тайной службы.
 INTEL_ANTISPY_STEP = 0.04
+# «Ложный след»: свой шаг смуты, который работает и без Тайной службы —
+# иначе наука за 160 очков молчала бы у игрока без постройки.
+INTEL_DECEPTION_STEP = 0.07
 # Пол: доклад никогда не становится точным счётом.
 INTEL_SPREAD_MIN = 0.03
 # Потолок: смутный доклад остаётся докладом, а не выдумкой.
@@ -60,14 +63,20 @@ def intel_spread(scout_guild_level=0, my_sciences=(), antispy_level=0,
     (важно «Ясновидение»), antispy_level и their_sciences — Тайная служба и
     науки того, о ком докладывают.
     """
-    from game.sciences import antispy_multiplier
+    from game.sciences import antispy_multiplier, deception_multiplier
 
     spread = INTEL_BASE_SPREAD - INTEL_GUILD_STEP * _clamp_level(scout_guild_level)
     if "yasnoglazie" in set(my_sciences or ()):
         spread *= 0.5
+    their = set(their_sciences or ())
+    # «Ложный след» у цели: чужие доклады о ней грубее. Свой след работает и
+    # без Тайной службы, а с ней — умножает её смуту.
+    dec = deception_multiplier(their)
+    if dec != 1.0:
+        spread += INTEL_DECEPTION_STEP
     anti = _clamp_level(antispy_level)
     if anti:
-        spread += INTEL_ANTISPY_STEP * anti * antispy_multiplier(set(their_sciences or ()))
+        spread += INTEL_ANTISPY_STEP * anti * antispy_multiplier(their) * dec
     return round(min(INTEL_SPREAD_MAX, max(INTEL_SPREAD_MIN, spread)), 4)
 
 

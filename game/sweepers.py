@@ -333,6 +333,20 @@ async def patrol_sweeper():
             log.exception("patrol_sweeper: %s", exc)
 
 
+async def _return_road(march) -> tuple:
+    """Дорога, которой обоз возвращался: от места добычи до своего города."""
+    home = _as_dict(await db.get_player(march["vk_id"])) or {}
+    hx = home.get("map_x") if home.get("map_x") is not None else march["x"]
+    hy = home.get("map_y") if home.get("map_y") is not None else march["y"]
+    return ((int(march["x"]), int(march["y"])), (int(hx), int(hy)))
+
+
+async def _agent_name(vk_id) -> str:
+    """Имя того, кто послал лазутчиков, — для «Двойного агента»."""
+    who = _as_dict(await db.get_player(vk_id)) or {}
+    return who.get("name") or "неизвестный"
+
+
 async def spy_sweeper():
     """Лазутчики возвращаются: доклад о цели или гибель от Тайной службы."""
     while True:
@@ -366,7 +380,11 @@ async def spy_sweeper():
                 catch_chance = antispy_catch_chance(anti) * antispy_multiplier(learned) * spy_resistance(spy_learned)
                 if anti and random.random() < catch_chance:
                     await notify(vk_id, "🕵 Лазутчики не вернулись с ({},{}): их перехватила Тайная служба противника.".format(x, y))
-                    await notify(target["vk_id"], "🗝 Твоя Тайная служба поймала чужих лазутчиков у ({},{}).".format(x, y))
+                    caught = "🗝 Твоя Тайная служба поймала чужих лазутчиков у ({},{}).".format(x, y)
+                    if "dvoynoy_agent" in learned:
+                        caught += "\n🎭 Двойной агент вызнал, чьи они: «{}».".format(
+                            await _agent_name(vk_id))
+                    await notify(target["vk_id"], caught)
                     continue
                 army = await db.get_army(target["vk_id"])
                 from game.estates import attack_power
@@ -411,6 +429,12 @@ async def spy_sweeper():
                 if anti:
                     lines.append("🗝 Тайная служба противника (ур. {}) путает след: доклад грубее.".format(anti))
                 await notify(vk_id, "\n".join(lines))
+                # «Двойной агент»: даже удачная вылазка не остаётся тайной —
+                # хозяин города узнаёт, чьи лазутчики снимали его стены.
+                if "dvoynoy_agent" in learned:
+                    await notify(target["vk_id"],
+                                 "👁 Тебя разведали: лазутчики «{}» снимали твой город.".format(
+                                     await _agent_name(vk_id)))
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -535,12 +559,27 @@ async def _process_march(march) -> None:
             # Добыча едет с обозом: начисляется только здесь, по возвращении.
             loot = {r: v for r, v in (march.get("loot") or {}).items() if v}
             if loot:
-                tithe = await db.apply_robbery_loot(march["vk_id"], loot)
-                text += "\n📦 Обоз сдал на склад: " + ", ".join(
-                    "{} +{}".format(RES_TITLES.get(r, r), v) for r, v in loot.items())
+                # Пошлина «Мыто»: чужая добыча, что шла мимо владений, платит
+                # хозяину земли — рейдер везёт домой меньше (game/customs.py).
+                from game import customs
+                loot, duties = await customs.collect(
+                    march["vk_id"], await _return_road(march), loot)
+                tithe = await db.apply_robbery_loot(march["vk_id"], loot) if loot else {}
+                if loot:
+                    text += "\n📦 Обоз сдал на склад: " + ", ".join(
+                        "{} +{}".format(RES_TITLES.get(r, r), v) for r, v in loot.items())
                 if tithe:
                     text += "\n💰 В казну братчины: " + ", ".join(
                         "{} ×{}".format(RES_TITLES.get(r, r), v) for r, v in tithe.items())
+                for owner, part in duties.items():
+                    got = await db.apply_robbery_loot(owner, part)
+                    await notify(owner, "🛃 Мыто с чужого обоза: рать шла мимо твоих "
+                                        "земель — в казну {}.{}".format(
+                                            ", ".join("{} +{}".format(RES_TITLES.get(r, r), v)
+                                                      for r, v in part.items()),
+                                            "\n💰 В казну братчины: " + ", ".join(
+                                                "{} ×{}".format(RES_TITLES.get(r, r), v)
+                                                for r, v in got.items()) if got else ""))
             await notify(march["vk_id"], text)
         else:
             await resolve_march(march)

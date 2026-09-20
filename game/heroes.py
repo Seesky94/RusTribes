@@ -16,9 +16,28 @@ MIN_SHARE = 0.25
 MIN_COUNT = 10
 
 # Сколько длится ранение и сколько стоит мгновенный/долгий выкуп.
+# «Витяжий устав» сокращает и срок, и цену — см. `wound_seconds`/`ransom_fast`.
 WOUND_SECONDS = 8 * 3600
 RANSOM_FAST = 12
 RANSOM_SLOW = 5
+
+
+def wound_seconds(learned=None) -> int:
+    """Сколько витязь лежит раненым. «Витяжий устав» сокращает срок."""
+    from game.sciences import wound_multiplier
+    return int(round(WOUND_SECONDS * wound_multiplier(set(learned or ()))))
+
+
+def ransom_fast(learned=None) -> int:
+    """Цена мгновенного выкупа павшего витязя."""
+    from game.sciences import ransom_multiplier
+    return max(1, int(round(RANSOM_FAST * ransom_multiplier(set(learned or ())))))
+
+
+def ransom_slow(learned=None) -> int:
+    """Цена долгого выкупа — с тем же уставом она тоже ниже."""
+    from game.sciences import ransom_multiplier
+    return max(1, int(round(RANSOM_SLOW * ransom_multiplier(set(learned or ())))))
 
 HEROES = [
     {

@@ -154,6 +154,10 @@ async def send_bonuses_menu(message, player):
         war_parts.append("🛡 Оборона {}".format(_pct(dm)))
     if health_multiplier(learned) != 1.0:
         war_parts.append("❤ Здоровье +10%")
+    if "taran" in learned:
+        war_parts.append("🗡 Таран бьёт на четверть сильнее")
+    if "vityazhiy" in learned:
+        war_parts.append("🎖 Ранение витязя короче на четверть, выкуп дешевле на четверть")
     if war_parts:
         lines.append(_block("  🛡 Бой:", war_parts))
     misc_parts = []
@@ -171,6 +175,14 @@ async def send_bonuses_menu(message, player):
         misc_parts.append("💰 Продажа +20%")
     if "osadnoe" in learned:
         misc_parts.append("🧂 Грабёж +10%")
+    if "oboznoe" in learned:
+        misc_parts.append("📦 Грузоподъёмность рати +25%")
+    if "urochnoe" in learned:
+        misc_parts.append("💰 Жалование −15%")
+    if "gostiny" in learned:
+        misc_parts.append("🛒 На бросовой продаже теряешь вдвое меньше золота")
+    if "myto" in learned:
+        misc_parts.append("🛃 Пошлина с чужой добычи, что прошла мимо твоих земель")
     if misc_parts:
         lines.append(_block("  📦 Прочее:", misc_parts))
     spy_parts = []
@@ -180,6 +192,12 @@ async def send_bonuses_menu(message, player):
         spy_parts.append("🕵 свои лазутчики попадаются реже на 25%")
     if "yasnoglazie" in learned:
         spy_parts.append("🔍 доклады о чужом войске вдвое точнее")
+    if "nabat" in learned:
+        spy_parts.append("🔭 Дозор видит чужую рать в полтора раза дальше")
+    if "lozhny_sled" in learned:
+        spy_parts.append("🎭 Чужие доклады о твоём городе на треть неточнее")
+    if "dvoynoy_agent" in learned:
+        spy_parts.append("👁 Узнаёшь, чьи лазутчики ходили к тебе")
     if spy_parts:
         lines.append(_block("  🕵 Разведка и тайная служба:", spy_parts))
     if not (prod_parts or war_parts or misc_parts or spy_parts):

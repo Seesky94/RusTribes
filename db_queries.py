@@ -12,7 +12,7 @@ from game.nations import START_RESOURCES
 from game.buildings import BUILDINGS
 # Срок ранения витязя — одна константа на всю игру (раньше в этой функции
 # стоял тот же срок числом, а `heroes.WOUND_SECONDS` никто не читал).
-from game.heroes import WOUND_SECONDS
+from game.heroes import wound_seconds
 
 
 def _path() -> str:
@@ -895,6 +895,17 @@ async def buy_market_order(buyer_vk_id: int, order_id: int, amount: int) -> tupl
         await db.execute("UPDATE players SET market_trades = market_trades + 1 WHERE vk_id = ?", (buyer_vk_id,))
         await db.commit()
         return True, total, seller_id
+
+
+async def get_science_owners(code: str) -> list:
+    """Кто в мире изучил науку с таким кодом — vk_id списком.
+
+    Нужно там, где наука одного игрока касается чужих дел (например «Мыто»
+    смотрит на владельцев земли вдоль дороги, а не на всех игроков).
+    """
+    async with aiosqlite.connect(_path()) as db:
+        cur = await db.execute("SELECT vk_id FROM sciences WHERE code = ?", (code,))
+        return [int(r[0]) for r in await cur.fetchall()]
 
 
 async def get_estates(vk_id: int) -> list:
@@ -2816,10 +2827,13 @@ async def wound_heroes(vk_id: int, codes: list) -> list:
     """Ранит витязей на 8 часов; раненого повторно — насмерть.
 
     Возвращает коды павших (для уведомления). Возврат None не используется.
+    Срок ранения сокращает «Витяжий устав» — тот же помощник, что читает
+    карточка витязя и выкуп.
     """
     if not codes:
         return []
     now = int(time.time())
+    wound_for = wound_seconds(await get_sciences(vk_id))
     dead = []
     async with aiosqlite.connect(_path()) as db:
         for code in codes:
@@ -2843,7 +2857,7 @@ async def wound_heroes(vk_id: int, codes: list) -> list:
             else:
                 await db.execute(
                     "UPDATE heroes SET wounded_until = ? WHERE vk_id = ? AND code = ?",
-                    (now + WOUND_SECONDS, vk_id, code),
+                    (now + wound_for, vk_id, code),
                 )
         await db.commit()
     return dead

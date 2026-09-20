@@ -41,6 +41,15 @@ SCIENCES = [
             70, {}, 10800, "hozyaystvo"),
     Science("skotovodstvo", "Скотоводство", "+50% к восстановлению населения",
             75, {}, 10800, "hozyaystvo"),
+    Science("urochnoe", "Урочное дело", "жалование −15%",
+            140, {}, 14400, "hozyaystvo"),
+    # Описания читает список раздела («Название — описание (цена)»), поэтому
+    # в самих описаниях нет длинного тире: оно рвало строку на три части
+    # и читалось как три разных обещания (20.09).
+    Science("myto", "Мыто", "пошлина с чужой добычи, что прошла мимо твоих земель",
+            120, {}, 12600, "hozyaystvo"),
+    Science("gostiny", "Гостиный двор", "на бросовой продаже теряешь вдвое меньше золота",
+            110, {}, 12600, "hozyaystvo"),
     # --- 📜 Знания ---
     # Ступени ветки: каждая следующая дороже и заметно сильнее предыдущей.
     # (Суммарный эффект всех трёх — +110% — не изменился.)
@@ -59,6 +68,12 @@ SCIENCES = [
             100, {}, 13200, "ratnoe"),
     Science("konnoe", "Коневодство", "+15% атака конницы",
             95, {}, 12600, "ratnoe"),
+    Science("taran", "Таранное дело", "бьёшь тараном на четверть сильнее",
+            130, {}, 14400, "ratnoe"),
+    Science("oboznoe", "Обозное дело", "+25% к грузоподъёмности рати",
+            110, {}, 12600, "ratnoe"),
+    Science("vityazhiy", "Витяжий устав", "ранение витязя короче на четверть, выкуп дешевле на четверть",
+            120, {}, 13200, "ratnoe"),
     # --- 🛡 Оборона ---
     Science("krepostnoe", "Крепостное дело", "+25% к прочности Стены",
             85, {}, 12000, "oborona"),
@@ -66,10 +81,14 @@ SCIENCES = [
             115, {}, 15000, "oborona"),
     Science("taynaya_strazha", "Тайная стража", "+30% к силе Тайной службы",
             90, {}, 13200, "oborona"),
+    Science("nabat", "Набат", "дозор видит чужую рать в полтора раза дальше",
+            140, {}, 14400, "oborona"),
     # --- 🏹 Походы и разведка ---
     Science("dorozhnoe", "Дорожное дело", "Марши и разведка на 20% быстрее",
             75, {}, 10800, "pokhody"),
-    Science("osadnoe", "Осадное дело", "+10% к доле грабежа",
+    # Имя говорило про осаду, которой в игре нет, а даёт эта наука долю грабежа.
+    # Код (`osadnoe`) не тронут: уже изучённое остаётся у игрока, меняется надпись.
+    Science("osadnoe", "Мародерство", "+10% к доле грабежа",
             100, {}, 14400, "pokhody"),
     Science("putevoe", "Путевое знание", "Марши на 30% быстрее",
             130, {}, 16800, "pokhody"),
@@ -77,6 +96,10 @@ SCIENCES = [
             90, {}, 12600, "pokhody"),
     Science("sledopyt", "Следопытство", "Лазутчики на 25% реже попадаются",
             80, {}, 12000, "pokhody"),
+    Science("lozhny_sled", "Ложный след", "чужие доклады о твоём городе на треть неточнее",
+            160, {}, 16200, "pokhody"),
+    Science("dvoynoy_agent", "Двойной агент", "узнаёшь, чьи лазутчики ходили к тебе",
+            150, {}, 16200, "pokhody"),
     # --- 💰 Торговля ---
     Science("pribyl", "Торговая прибыль", "+20% золота от бросовой продажи ресурсов",
             75, {}, 10800, "torgovlya"),
@@ -182,5 +205,55 @@ def spy_resistance(learned: set) -> float:
 
 def sell_gain_multiplier(learned: set) -> float:
     return 1.20 if "pribyl" in learned else 1.0
+
+
+# ── Науки в дыры (20.09): числа — в game/balance ──
+
+def carry_multiplier(learned: set) -> float:
+    """«Обозное дело»: грузоподъёмность рати и отряда."""
+    from game.balance import CARRY_SCIENCE_MULT
+    return CARRY_SCIENCE_MULT if "oboznoe" in learned else 1.0
+
+
+def upkeep_multiplier(learned: set) -> float:
+    """«Урочное дело»: жалование войску — доля от общего."""
+    from game.balance import UPKEEP_SCIENCE_MULT
+    return UPKEEP_SCIENCE_MULT if "urochnoe" in learned else 1.0
+
+
+def ram_skill_multiplier(learned: set) -> float:
+    """«Таранное дело»: работа тарана, когда он вообще есть у рати."""
+    from game.balance import RAM_SCIENCE_MULT
+    return RAM_SCIENCE_MULT if "taran" in set(learned or ()) else 1.0
+
+
+def recon_multiplier(learned: set) -> float:
+    """«Набат»: во сколько раз дальше бьёт дозор города."""
+    from game.balance import RECON_SCIENCE_MULT
+    return RECON_SCIENCE_MULT if "nabat" in learned else 1.0
+
+
+def deception_multiplier(learned: set) -> float:
+    """«Ложный след»: насколько грубее чужие доклады о тебе."""
+    from game.balance import DECEPTION_SCIENCE_MULT
+    return DECEPTION_SCIENCE_MULT if "lozhny_sled" in learned else 1.0
+
+
+def wound_multiplier(learned: set) -> float:
+    """«Витяжий устав»: какой срок ранения остаётся витязю."""
+    from game.balance import WOUND_SCIENCE_MULT
+    return WOUND_SCIENCE_MULT if "vityazhiy" in learned else 1.0
+
+
+def ransom_multiplier(learned: set) -> float:
+    """«Витяжий устав»: цена выкупа павшего витязя."""
+    from game.balance import RANSOM_SCIENCE_MULT
+    return RANSOM_SCIENCE_MULT if "vityazhiy" in learned else 1.0
+
+
+def sell_loss_refund(learned: set) -> float:
+    """«Гостиный двор»: какую часть потери бросового сбыта игрок забирает назад."""
+    from game.balance import SELL_LOSS_REFUND
+    return SELL_LOSS_REFUND if "gostiny" in learned else 0.0
 
 
