@@ -375,7 +375,7 @@ async def send_estates_menu(message, player, page=1):
     lines.extend("  {} +{}/ч".format(RES_TITLES.get(r, r), v) for r, v in income.items())
     if salt:
         from game.estates import SILVER_ESTATE_CAP
-        lines.append("🧂 Соляные промыслы: {} из {} в мире — за них и дерутся.".format(
+        lines.append("🧂 Соляные промыслы: {} из {}".format(
             len(salt), SILVER_ESTATE_CAP))
     now = int(time.time())
     for i, e in enumerate(estates[start:start + ESTATES_PER_PAGE], start + 1):

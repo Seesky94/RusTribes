@@ -86,9 +86,9 @@ async def send_profile(message, player):
         lines.append("⚠ " + "\n⚠ ".join(warnings))
     lines.append("──────────────────────")
     defense_note = " (с подмогой)" if city["help_warriors"] else ""
-    lines.append("⚔ Сила атаки: {} | 🛡 Оборона: {}{} | 👥 Войско: {} | 🏞 Владений: {}".format(
+    lines.append("⚔ Сила атаки: {}\n🛡 Оборона: {}{}\n👥 Войско: {}\n🏞 Владений: {}".format(
         attack, defense, defense_note, sum(army.values()), len(estates)))
-    lines.append("👥 Население: {}/{} | 🌾 Амбары: {}".format(pop, tick.population_capacity(levels), capacity))
+    lines.append("👥 Население: {}/{}\n🌾 Амбары: {}".format(pop, tick.population_capacity(levels), capacity))
     lines.append("📖 Знаний: {}/{}".format(len(learned), len(SCIENCES)))
     research = await db.get_research(player["vk_id"])
     if research:
@@ -98,15 +98,16 @@ async def send_profile(message, player):
         _left = max(0, int(research["ready_at"]) - int(__import__("time").time()))
         lines.append("📜 Изучается: {} — осталось {}".format(
             _sci.title if _sci else research["code"], fmt_duration(_left)))
-    # Артефакты свёрнуты в одну строку — подробности и эффекты под
-    # инлайн-кнопкой «🧿 Артефакты» (отправляется сразу после профиля).
+    # Артефакты свёрнуты в одну строку: подробности и эффекты — в разделе
+    # «⚡ Бонусы» (и по команде «артефакты»). Подсказки про кнопку здесь нет:
+    # кнопки артефактов под профилем не было, и обещание вело в пустоту.
     artefact_total = sum(artefacts.values()) if artefacts else 0
-    lines.append("🧿 Артефакты: {}".format("{} шт.".format(artefact_total) if artefact_total else "нет · кнопка ниже"))
+    lines.append("🧿 Артефакты: {}".format("{} шт.".format(artefact_total) if artefact_total else "нет"))
     # Именные витязи: строка в профиле.
     heroes = await db.get_heroes(player["vk_id"])
     if heroes:
         from game.heroes import HEROES as _HERO_LIST
-        lines.append("⚔ Дружина: {}/{} витязей · «витязи»".format(len(heroes), len(_HERO_LIST)))
+        lines.append("⚔ Дружина: {}/{} витязей".format(len(heroes), len(_HERO_LIST)))
     lines.append("⭐ Рейтинг: {} ({})".format(rating, progress_line(rating)))
     lines.append("🏛 Городище: ур. {}".format(city_level))
     from game.scrolls import SCROLL_BY_CODE as _SBC, time_left as _scroll_time
