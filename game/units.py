@@ -2,8 +2,32 @@ from dataclasses import dataclass
 
 from game.balance import (
     CARRY_PER_CARRIER, CARRY_PER_CAVALRY, CARRY_PER_FLYING, CARRY_PER_MELEE,
-    CARRY_PER_RANGED, DURABILITY_ATTACK_WEIGHT,
+    CARRY_PER_RANGED, COMBAT_SLOTS, DURABILITY_ATTACK_WEIGHT,
 )
+
+
+def combat_count(army: dict) -> int:
+    """Только боевые рода: обоз, лекари и жрецы не держат строй сами по себе.
+
+    Считается и в бою (кто ещё в строю), и в летописи (сколько уцелело),
+    поэтому живёт рядом с родами войск, а не в одном из этих двух модулей.
+    """
+    return sum(n for c, n in army.items() if c in COMBAT_SLOTS and n > 0)
+
+
+def deployment(army: dict) -> dict:
+    """Автоматически распределяет каждого ратника ровно в один сектор."""
+    cavalry = army.get("cavalry", 0)
+    flying = army.get("flying", 0)
+    return {
+        "левое крыло": {"cavalry": (cavalry + 1) // 2, "flying": (flying + 1) // 2},
+        "центр": {"melee": army.get("melee", 0)},
+        "правое крыло": {"cavalry": cavalry // 2, "flying": flying // 2},
+        "второй эшелон": {"ranged": army.get("ranged", 0)},
+        "тыл": {"caster": army.get("caster", 0), "healer": army.get("healer", 0)},
+        "глубокий тыл": {"carrier": army.get("carrier", 0)},
+        "передовая ударная линия": {"mercenary": army.get("mercenary", 0)},
+    }
 
 NATION_UNIT_DISCOUNT = {
     "pechenegs": {"cavalry": 0.75},
