@@ -60,7 +60,6 @@ async def main():
         await c.execute("UPDATE buildings SET level=5 WHERE vk_id=? AND code='gorodishe'", (vk,))
         await c.execute("UPDATE buildings SET level=3 WHERE vk_id=? AND code='kapishche'", (vk,))
         await c.commit()
-    from game import sciences as sci_mod
     p = await db.get_player(vk)
     await tick.collect(p)
     p2 = await db.get_player(vk)

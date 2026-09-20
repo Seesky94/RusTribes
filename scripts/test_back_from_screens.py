@@ -51,11 +51,6 @@ async def _press_city(vk):
     return out, await menu_of(vk)
 
 
-async def _press_city(vk):
-    out = await press(vk, "🏰 Город")
-    return out, await menu_of(vk)
-
-
 async def reset(vk):
     async with aiosqlite.connect(db.DB_PATH) as d:
         for t in ("players", "buildings", "armies", "sciences", "discoveries",

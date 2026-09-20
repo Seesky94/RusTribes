@@ -146,15 +146,6 @@ def compute_city_attack_power(arch_power: int, escalation: float) -> int:
     return int(arch_power * 0.05) * escalation
 
 
-def army_attack_power(army: Dict[str, int]) -> int:
-    """Считает общую атакующую мощь армии."""
-    power = 0
-    for code, cnt in army.items():
-        # Берем среднюю атаку из определения юнита (заглушка - используйте ARCH_UNITS)
-        power += cnt  # упрощенно: каждый солдат = 1 атака
-    return power
-
-
 def random_reward_artefact() -> str:
     """Случайный артефакт для награды за урон орде (всегда что-то выпадает)."""
     pool = ["obereg_rod"] * 3 + ["obereg_okhoty"] * 2 + ["mech_askolda"] * 2 + ["kolchuga_ratibora"] * 2

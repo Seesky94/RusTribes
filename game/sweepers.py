@@ -1169,7 +1169,7 @@ async def _arch_kurgan_tick():
     """Ежечасовой тик Архикургана: спавн, эскалация, grace week, атаки 2×/день."""
     import time as _time
     from game.archkurgan import (
-        ArchkurganState, army_attack_power, generate_army_from_proportions,
+        ArchkurganState, generate_army_from_proportions,
         horde_size_for_power, tick_archkurgan,
     )
     now = _time.time()
