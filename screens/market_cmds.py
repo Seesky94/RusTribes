@@ -33,7 +33,7 @@ async def handle_market_sell(message, player, args):
         return
     order_id = await db.create_market_order(player["vk_id"], resource, amount, price)
     if order_id == -1:
-        await message.answer("У тебя уже выставлено максимум лотов ({}) — сними старые: «рынок снять <номер>».".format(config.MARKET_MAX_LOTS))
+        await message.answer("У тебя уже выставлено максимум лотов ({}). Снять лот: «рынок снять <номер>».".format(config.MARKET_MAX_LOTS))
         return
     if not order_id:
         await message.answer("Недостаточно ресурса для выставления лота.")
@@ -63,7 +63,7 @@ async def handle_market_buy(message, player, args):
     free_carriers = int(free.get("carrier", 0))
     if free_carriers < carriers_needed:
         await message.answer(
-            "Для доставки {} ед. нужно {} обозников (вместимость 50). Сейчас свободно {} — найми ещё.".format(
+            "Для доставки {} ед. нужно {} обозников (вместимость 50). Сейчас свободно {}.".format(
                 amount, carriers_needed, free_carriers))
         return
     escort = {}
@@ -77,14 +77,19 @@ async def handle_market_buy(message, player, args):
     if not seller:
         await message.answer("Продавец исчез из этого мира.")
         return
-    ok, total, seller_id = await db.buy_market_order(player["vk_id"], order_id, amount)
-    if not ok:
-        await message.answer("Лот недоступен, это твой лот или не хватает золота.")
-        return
     sent = {"carrier": carriers_needed}
     sent.update(escort)
-    for slot, cnt in sent.items():
-        await db.add_army(player["vk_id"], slot, -cnt)
+    # Заявка на обоз и охрану ДО покупки: два нажатия подряд не выведут один
+    # и тот же обоз дважды (во второй раз в городе уже нет ни обозников, ни
+    # охраны). Покупка не удалась — войско возвращается домой.
+    if not await db.take_army(player["vk_id"], sent):
+        await message.answer("Обоз с охраной уже в пути — дождись доставки.")
+        return
+    ok, total, seller_id = await db.buy_market_order(player["vk_id"], order_id, amount)
+    if not ok:
+        await db.add_army_multi(player["vk_id"], sent)
+        await message.answer("Лот недоступен, это твой лот или не хватает золота.")
+        return
     from game import worldmap
     seller_x = seller["map_x"] if seller["map_x"] is not None else 100
     seller_y = seller["map_y"] if seller["map_y"] is not None else 100

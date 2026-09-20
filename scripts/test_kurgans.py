@@ -57,7 +57,9 @@ async def main():
     print("4. экспедиция завершена")
 
     random.seed(42)
-    reports = [resolve_expedition(t1, army, 0) for _ in range(200)]
+    # Серебро в курганах — редкость (2%, и то одна монета): раскопок нужно
+    # много, чтобы оно вообще попалось. Раньше хватало двухсот.
+    reports = [resolve_expedition(t1, army, 0) for _ in range(2000)]
     silvers = {r["silver"] for r in reports}
     assert silvers <= {0, 1}, silvers
     loots = [sum(r["resources"].values()) for r in reports if r["resources"]]
@@ -65,7 +67,10 @@ async def main():
     # которое движок добавляет поверх обоза (только если его не выпало в комнате).
     assert all(v <= cap + 1 for v in loots), max(loots)
     artefact_rate = sum(1 for r in reports if r["artefact"]) / len(reports)
-    print(f"5. 200 раскопок: серебро {sorted(silvers)}, макс добыча {max(loots)}, артефакты {artefact_rate:.0%}")
+    silver_rate = sum(1 for r in reports if r["silver"]) / len(reports)
+    assert silver_rate < 0.05, silver_rate
+    print(f"5. 2000 раскопок: серебро {sorted(silvers)} в {silver_rate:.1%} находок, "
+          f"макс добыча {max(loots)}, артефакты {artefact_rate:.0%}")
 
     big = TIERS[2]
     small_army = {"melee": 1}

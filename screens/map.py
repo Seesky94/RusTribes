@@ -28,7 +28,14 @@ async def send_map(message, player, cx=None, cy=None):
     my_y = py if py is not None else 100
     cities = {(c['map_x'], c['map_y']): True for c in foreign}
     kurgans = {(d['x'], d['y']): True for d in discoveries if bx0 <= d['x'] <= bx1 and by0 <= d['y'] <= by1}
-    estate_marks = {(e['x'], e['y']): True for e in estates if bx0 <= e['x'] <= bx1 and by0 <= e['y'] <= by1}
+    # Соляной промысел помечен на карте особо: его видно всем, и за него дерутся.
+    from game.estates import TYPE_BY_CODE as _ETYPES
+    estate_marks = {}
+    for e in estates:
+        if not (bx0 <= e['x'] <= bx1 and by0 <= e['y'] <= by1):
+            continue
+        _typ = _ETYPES.get(e.get('type'))
+        estate_marks[(e['x'], e['y'])] = '🧂' if (_typ and _typ.resource == 'silver') else True
     camp_marks = {(c['x'], c['y']): True for c in camps}
     arch_xy = (ARCHKURGAN_X, ARCHKURGAN_Y) if bx0 <= ARCHKURGAN_X <= bx1 and by0 <= ARCHKURGAN_Y <= by1 else None
     viewport = render_viewport(bx0 + 5, by0 + 5, cities, home_xy=(my_x, my_y), kurgans=kurgans, estates=estate_marks, camps=camp_marks, archkurgan_xy=arch_xy)
@@ -85,7 +92,7 @@ async def show_kurgan_card(message, player, x, y, back="map"):
     text = ["⛏ {} ({},{})".format(tier.title, x, y), tier.desc, "🛡 Охрана: у холма сидят дикие люди — чужаков не любят", "Минимум воинов: {}".format(tier.min_army), "Рекомендуемый отряд: {}".format(rec_txt), "Грузоподъёмность: {}".format(carry)]
     if rec and not rec.get("carrier"):
         # Честное предупреждение: без обозников груз несут только бойцы, а это немного.
-        text.append("⚠ Обозников нет: больше {} добычи отряд не унесёт. Нанимай обозников или отправляй меньше воинов.".format(carry))
+        text.append("⚠ Обозников нет: больше {} добычи отряд не унесёт.".format(carry))
     keyboard = Keyboard().row().add(Text("🚩 Отправить отряд {} {}".format(x, y))).add(Text("⚔ Всей армией {} {}".format(x, y))).row().add(Text("Назад"))
     await message.answer("\n".join(text), keyboard=keyboard.get_json())
     # Источник открытия карточки: список курганов или карта.

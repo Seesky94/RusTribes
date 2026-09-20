@@ -49,7 +49,8 @@ async def main():
         await db.create_player(vk, name, "polyane")
         await db.set_coords(vk, 20 + vk % 10, 30)
     async with aiosqlite.connect(db.DB_PATH) as d:
-        await d.execute("UPDATE players SET silver = 20 WHERE vk_id=?", (va,))
+        # Серебра с запасом: свиток урожая стоит 15 (цены подняты 18.09).
+        await d.execute("UPDATE players SET silver = 50 WHERE vk_id=?", (va,))
         await d.commit()
     await send(va, "братчина создать Дружина")
     await send(va, f"братчина пригласить {vb}")
@@ -63,10 +64,10 @@ async def main():
     # 1. Взносы: золото, дерево и серебро попадают в казну.
     await send(va, "братчина взнос золото 100")
     await send(va, "братчина взнос дерево 100")
-    await send(va, "братчина взнос серебро 10")
+    await send(va, "братчина взнос серебро 30")
     treas = await db.get_clan(clan["id"])
-    assert treas["gold"] == 100 and treas["wood"] == 100 and treas["silver"] == 10, dict(treas)
-    print(f"1. взносы (золото 100, дерево 100, серебро 10) в казне: OK")
+    assert treas["gold"] == 100 and treas["wood"] == 100 and treas["silver"] == 30, dict(treas)
+    print(f"1. взносы (золото 100, дерево 100, серебро 30) в казне: OK")
 
     # 2. Выдача участнику старшиной.
     out = await send(vb, f"братчина выдать {vc} дерево 50")
@@ -90,20 +91,22 @@ async def main():
     print("4. выдача чужому и сверх казны отклонена: OK")
 
     # 5. Свиток для всех за серебро казны.
-    out = await send(vb, "братчина свиток 1")  # Свиток урожая, 3 серебра
+    from game.scrolls import SCROLLS as _SCROLLS
+    _harvest = next(s for s in _SCROLLS if s.code == "harvest")
+    out = await send(vb, "братчина свиток 1")  # Свиток урожая, цена из game/scrolls
     assert "активирован" in out and "3 участников" in out, out
     treas = await db.get_clan(clan["id"])
-    assert treas["silver"] == 7, dict(treas)  # 10 − 3
+    assert treas["silver"] == 30 - _harvest.cost, dict(treas)
     now = int(time.time())
     for vk in (va, vb, vc):
         assert (await db.get_buff_until(vk, "harvest") or 0) > now, vk
-    print("5. свиток урожая куплен казной для всех (серебро 10 → 7): OK")
+    print(f"5. свиток урожая куплен казной для всех (серебро 30 → {30 - _harvest.cost}): OK")
 
     # 6. Повторная покупка: у всех уже действует, серебро не тратится.
     out = await send(vb, "братчина свиток 1")
     assert "уже действует" in out, out
     treas = await db.get_clan(clan["id"])
-    assert treas["silver"] == 7, dict(treas)
+    assert treas["silver"] == 30 - _harvest.cost, dict(treas)
     print("6. повторная покупка не тратит серебро: OK")
 
     # 7. Десятина с грабежа: 10% уходит в казну братчины, остальное игроку.

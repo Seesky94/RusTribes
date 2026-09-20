@@ -1,5 +1,6 @@
 """Экраны внешних владений: карточка, захват, гарнизон."""
 
+import re
 import time
 
 from vkbottle import Keyboard, Text
@@ -30,6 +31,18 @@ async def handle_estate_card(message, player, x, y):
     guard_txt = "🛡 Охрана: дикая ватага ({} воинов)".format(total_g) if not owner else "🛡 Гарнизон: {} воинов".format(total_g)
     # Уровень владения игроку не показываем — владения различают по добыче.
     lines = ["🏞 {}".format(typ.title), "📍 Координаты: ({}; {})".format(x, y), typ.desc, "💰 Доход: {} +{}/ч".format(RES_TITLES.get(typ.resource, typ.resource), estate_tier_income(typ, estate.get("tier", 1))), guard_txt]
+    if typ.resource == "silver":
+        # Серебряный промысел без гарнизона даёт половину — добычу надо стеречь.
+        own_here = sum(sum(g.get("army", {}).values()) for g in garrisons
+                       if int(g.get("owner_vk_id") or 0) == int(player["vk_id"]))
+        if not own_here:
+            lines.append("🛡 Без твоего гарнизона промысел даёт половину дохода.")
+    elif owner and int(owner) == int(player["vk_id"]):
+        # Промысел продлить нельзя: за серебро держатся силой, а срок ему
+        # отмерен без хозяйской руки — иначе редкая добыча осела бы навсегда.
+        from game.estates import HOLD_EXTEND_COST, HOLD_EXTEND_SEC
+        lines.append("⏳ Продлить на {} дней — {} серебра.".format(
+            HOLD_EXTEND_SEC // 86400, HOLD_EXTEND_COST))
     if owner:
         lines.append("👑 Владелец: {}".format("ты" if int(owner) == int(player["vk_id"]) else "другой игрок"))
     else:
@@ -43,6 +56,10 @@ async def handle_estate_card(message, player, x, y):
         if own_g:
             kb.add(Text("🏠 Вернуть гарнизон {} {}".format(x, y)))
         kb.row().add(Text("🛡 Гарнизон всей армией {} {}".format(x, y)))
+        # Продление срока — сток серебра, но только для обычных владений:
+        # промысел живёт своим сроком.
+        if typ.resource != "silver":
+            kb.row().add(Text("⏳ Продлить владение {} {}".format(x, y)))
     else:
         kb.row().add(Text("⚔ Атаковать владение {} {}".format(x, y)))
     kb.row().add(Text("Назад"))
@@ -154,8 +171,10 @@ async def handle_estate_capture(message, player, x, y, full=False, selected=None
         else:
             await message.answer("В городе нет свободных боевых воинов для захвата — свободны только обозники.")
         return
-    for slot, count in sent.items():
-        await db.add_army(player["vk_id"], slot, -count)
+    # Заявка на войско: два нажатия подряд не должны вывести одну рать дважды.
+    if not await db.take_army(player["vk_id"], sent):
+        await message.answer("Войско уже ушло — попробуй ещё раз.")
+        return
     from game.worldmap import distance, travel_seconds
     from game import scrolls as sc_mod
     dist = distance(player["map_x"], player["map_y"], x, y)
@@ -185,7 +204,7 @@ async def handle_estate_capture(message, player, x, y, full=False, selected=None
         head = "Выбранные роды в походе — захват идёт свободным войском:"
     else:
         head = "Состав:"
-    await message.answer("⚔ Отряд выступил на захват владения «{}» ({}, {}).\n{} {}.\n🏠 В городе осталось: {}.\nВ пути {}. Владение захвачено после прибытия и боя.".format(_title, x, y, head, sent_txt, remain_txt, fmt_duration(dur)))
+    await message.answer("⚔ Отряд выступил на захват владения «{}» ({}, {}).\n{} {}.\n🏠 В городе осталось: {}.\n⏳ В пути {}.".format(_title, x, y, head, sent_txt, remain_txt, fmt_duration(dur)))
 
 
 async def handle_estate_garrison(message, player, x, y, full=False, selected=None):
@@ -236,8 +255,10 @@ async def handle_estate_garrison(message, player, x, y, full=False, selected=Non
     if not sent:
         await message.answer("Нет свободного войска для гарнизона — всё уже в походе.")
         return
-    for slot, count in sent.items():
-        await db.add_army(player["vk_id"], slot, -count)
+    # Заявка на войско: два нажатия подряд не должны вывести одну рать дважды.
+    if not await db.take_army(player["vk_id"], sent):
+        await message.answer("Войско уже ушло — попробуй ещё раз.")
+        return
     from game.worldmap import distance, travel_seconds
     from game import scrolls as sc_mod
     dist = distance(player["map_x"], player["map_y"], x, y)
@@ -280,14 +301,84 @@ async def handle_estate_garrison_return(message, player, x=None, y=None):
         await message.answer("🏠 Гарнизоны возвращены: {} воинов.".format(total))
 
 
-async def send_estates_menu(message, player):
+async def handle_estate_extend(message, player, x, y):
+    """Продление своего владения за серебро — сток для обычных дач. Промыслы
+
+    не продлевают: серебро — редкая добыча, и держат её силой, а не выкупом.
+    """
+    from game.estates import HOLD_EXTEND_COST, HOLD_EXTEND_SEC, TYPE_BY_CODE
+    estate = await db.get_estate_at(int(x), int(y))
+    if not estate or int(estate.get("vk_id") or 0) != int(player["vk_id"]):
+        await message.answer("Это не твоё владение — продлевать нечего.")
+        return
+    typ = TYPE_BY_CODE.get(estate.get("type"))
+    if typ is not None and typ.resource == "silver":
+        await message.answer("Это владение продлить нельзя.")
+        return
+    if int(player.get("silver") or 0) < HOLD_EXTEND_COST:
+        await message.answer("Нужно {} серебра.".format(HOLD_EXTEND_COST))
+        return
+    if not await db.spend_resources(player["vk_id"], {"silver": HOLD_EXTEND_COST}):
+        await message.answer("Не удалось списать серебро.")
+        return
+    await db.extend_estate(estate["id"], HOLD_EXTEND_SEC)
+    fresh = await db.get_estate_at(int(x), int(y))
+    left = max(0, int((fresh.get("expires_at") or 0) - time.time()))
+    await message.answer("⏳ Владение ({}, {}) продлено: в запасе {}.".format(
+        x, y, fmt_duration(left)))
+
+
+# Сколько владений влезает на одну страницу экрана «🏞 Владения». Список растёт
+# вместе с делами игрока (у владельца 44 дачи — 3843 знака), поэтому он листается
+# страницами, а не уезжает несколькими сообщениями подряд.
+ESTATES_PER_PAGE = 8
+
+# Подпись кнопки листания несёт номер страницы в себе («◀ Владения 2/6»): старая
+# кнопка из истории всё равно открывает ту страницу, что на ней написана.
+_PAGE_RE = re.compile(r"[◀▶]?\s*владения\s+(\d+)\s*/\s*(\d+)\s*[◀▶]?")
+
+
+def resolve_estates_page(command):
+    """Номер страницы из подписи кнопки листания; None — это не листание."""
+    m = _PAGE_RE.fullmatch((command or "").strip())
+    return int(m.group(1)) if m else None
+
+
+def _estates_pager(page, pages):
+    kb = Keyboard(inline=True).row()
+    if page > 1:
+        kb.add(Text("◀ Владения {}/{}".format(page - 1, pages)))
+    if page < pages:
+        kb.add(Text("Владения {}/{} ▶".format(page + 1, pages)))
+    return kb.get_json()
+
+
+async def send_estates_menu(message, player, page=1):
     from game.estates import TYPE_BY_CODE, estate_income, estate_tier_income
     estates = await db.get_estates(player["vk_id"])
-    income = estate_income(estates)
-    lines = ["🏞 Внешние владения — {}".format(city_of(player)), "Доход владений:"]
+    # Гарнизонные клетки — тот же расчёт, что в тике: варница без своего
+    # гарнизона даёт половину, и на экране должно стоять то же число.
+    own_cells = {(g.get("x"), g.get("y")) for g in await db.get_own_garrisons(player["vk_id"])}
+    income = estate_income(estates, garrison_cells=own_cells)
+    salt = []
+    for e in estates:
+        _t = TYPE_BY_CODE.get(e.get("type"))
+        if _t is not None and _t.resource == "silver":
+            salt.append(e)
+    pages = max(1, (len(estates) + ESTATES_PER_PAGE - 1) // ESTATES_PER_PAGE)
+    page = min(max(1, int(page or 1)), pages)
+    start = (page - 1) * ESTATES_PER_PAGE
+    lines = ["🏞 Внешние владения — {}".format(city_of(player))]
+    if pages > 1:
+        lines.append("📄 Страница {} из {} · владений: {}".format(page, pages, len(estates)))
+    lines.append("Доход владений:")
     lines.extend("  {} +{}/ч".format(RES_TITLES.get(r, r), v) for r, v in income.items())
+    if salt:
+        from game.estates import SILVER_ESTATE_CAP
+        lines.append("🧂 Соляные промыслы: {} из {} в мире — за них и дерутся.".format(
+            len(salt), SILVER_ESTATE_CAP))
     now = int(time.time())
-    for i, e in enumerate(estates, 1):
+    for i, e in enumerate(estates[start:start + ESTATES_PER_PAGE], start + 1):
         typ = TYPE_BY_CODE.get(e.get("type"))
         left = max(0, int((e.get("expires_at") or now) - now))
         garrison = sum(sum(g["army"].values()) for g in await db.get_garrisons_at(e["x"], e["y"]) if g["owner_vk_id"] == player["vk_id"])
@@ -296,6 +387,8 @@ async def send_estates_menu(message, player):
         lines.append("   💰 {} +{}/ч · 🛡 Гарнизон: {}".format(RES_TITLES.get(typ.resource, typ.resource) if typ else "ресурс", estate_tier_income(typ, e.get("tier", 1)) if typ else 0, garrison))
     if not estates:
         lines.append("Пока никаких внешних владений нет.")
-    lines.append("\nОткрой владение на карте, чтобы отправить или вернуть гарнизон.")
-    await message.answer("\n".join(lines), keyboard=kb_main())
+    else:
+        lines.append("\nОткрой владение на карте, чтобы отправить или вернуть гарнизон.")
+    await message.answer("\n".join(lines),
+                         keyboard=_estates_pager(page, pages) if pages > 1 else kb_main())
     await db.set_menu(player["vk_id"], "estates")

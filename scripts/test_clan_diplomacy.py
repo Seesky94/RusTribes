@@ -99,7 +99,9 @@ async def main():
     print("3-подм. подмога союзнику разрешена: OK")
 
     # 3-своя. Атака на город своей братчины — тоже блокирована.
-    await db.join_clan(va, clan_b["id"])  # временно: тот же клан
+    # Членство одно на игрока: чтобы оказаться в чужой братчине, сначала выходим.
+    await db.leave_clan(va)
+    await db.join_clan(va, clan_b["id"])
     m = Msg(va, "")
     await game_main.try_attack(m, game_main._as_dict(await db.get_player(va)), 22, 22, march_kind="attack", full=True)
     text = " ".join(m.answers)

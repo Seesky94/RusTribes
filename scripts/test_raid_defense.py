@@ -81,12 +81,11 @@ async def _apply_check():
         assert "  • {} −{}".format(ru_name(slot), lost) in text, (slot, lost, text)
     assert "Наша оборона:" in text, text
     # В личку идёт короткая весть (исход, потери и разграбленное), а полная
-    # (лекари и совет) — в «Вести»: как у боёв.
+    # (лекари) — в «Вести»: как у боёв.
     short = raid_mod.format_raid(report, "Тестград", brief=True)
     assert short.splitlines()[0] == text.splitlines()[0], (short, text)
     assert "⚔ Потери:" in short and "📦 Разграблено:" in short, short
     assert "💚" not in short and "💚" in text, (short, text)
-    assert "Строй Стену" not in short and "Строй Стену" in text, (short, text)
     print("apply_raid_result: реальные потери по родам + лекари + добыча: OK")
     return report, army_before
 
@@ -131,11 +130,9 @@ async def _lose_check():
     assert hist and "🔥" in hist[0]["icon"], hist
     assert "разграблен" in hist[0]["title"], hist[0]["title"]
     assert "потери" in hist[0]["result"], hist[0]["result"]
-    # В личку — короткая весть, а в «Вести» лежит полная: в ней лекари
-    # и совет, которых в уведомлении нет.
+    # В личку — короткая весть, а в «Вести» лежит полный отчёт о том же набеге.
     note = (await db.get_notifications(3))[0]["text"]
-    assert "Строй Стену" not in note, note
-    assert hist[0].get("full_text") and "Строй Стену" in hist[0]["full_text"], hist[0]
+    assert hist[0].get("full_text"), "в летописи должен лежать полный отчёт"
     assert note.splitlines()[0] == hist[0]["full_text"].splitlines()[0], (note, hist[0])
     print("разгром e2e: казна и войско реально списаны, летопись ведётся: OK")
 

@@ -65,11 +65,17 @@ async def main():
     assert max_estates(2) == 1
     print("4. лимит владений от городища: ур.2 -> 1")
 
-    await db.add_estate(vk, "solyanaya_varnitsa", 1)
+    await db.add_estate(vk, "solyanaya_varnitsa", 1, 60, 60)
     estates = await db.get_estates(vk)
     income = estate_income(estates)
     print(f"5. доход с варницы: {income}")
     assert income.get("silver") == 0.8
+    # Серебряный промысел без своего гарнизона даёт половину: добычу стерегут.
+    assert estate_income(estates, garrison_cells=set()).get("silver") == 0.4
+    await db.add_garrison(vk, 60, 60, {"melee": 5})
+    own = {(g.get("x"), g.get("y")) for g in await db.get_own_garrisons(vk)}
+    assert estate_income(estates, garrison_cells=own).get("silver") == 0.8
+    print("5b. варница без гарнизона 0.4/ч, со своим гарнизоном 0.8/ч: OK")
 
     past = int(time.time()) - 7200
     async with aiosqlite.connect(db.DB_PATH) as d:
@@ -103,7 +109,6 @@ async def main():
         "won": False,
         "loot_share": 0.15,
         "troop_share": 0.15,
-        "silver_trophy": False,
     }
     before_gold = (await db.get_player(vk))["gold"]
     fresh = await db.apply_raid_result(vk, report)

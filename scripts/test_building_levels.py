@@ -94,16 +94,15 @@ async def behavioral():
     # Лимитов постройки больше нет: третий уровень строится без Городища 2.
     out = await send(vk, "строить dvor_drovoseka")
     assert "строится до ур. 1" in out, out
-    await db.start_construction(vk, "dvor_drovoseka", 1, int(__import__("time").time()) - 1)
-    await db.finish_constructions(vk, int(__import__("time").time()))
+    # Доводим стройку до конца тем же путём, что и игра (задачник):
+    # заявка уже взята экраном, второй раз её не перебить.
+    await db.finish_constructions(vk, int(__import__("time").time()) + 10 ** 9)
     out = await send(vk, "строить dvor_drovoseka")
     assert "строится до ур. 2" in out, out
-    await db.start_construction(vk, "dvor_drovoseka", 2, int(__import__("time").time()) - 1)
-    await db.finish_constructions(vk, int(__import__("time").time()))
+    await db.finish_constructions(vk, int(__import__("time").time()) + 10 ** 9)
     out = await send(vk, "строить dvor_drovoseka")
     assert "строится до ур. 3" in out, out
-    await db.start_construction(vk, "dvor_drovoseka", 3, int(__import__("time").time()) - 1)
-    await db.finish_constructions(vk, int(__import__("time").time()))
+    await db.finish_constructions(vk, int(__import__("time").time()) + 10 ** 9)
     # Городище не мешает дальнейшему росту — сразу 4-й уровень.
     out = await send(vk, "строить dvor_drovoseka")
     assert "строится до ур. 4" in out, out

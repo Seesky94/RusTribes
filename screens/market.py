@@ -22,7 +22,7 @@ async def send_market_menu(message, player):
         "Лоты в продаже:",
     ]
     if not orders:
-        lines.append("  Пока пусто — выставь первый лот!")
+        lines.append("  Пока пусто.")
     for row in orders[:20]:
         own = " (твой, снять: рынок снять {})".format(row["id"]) if int(row.get("seller_vk_id", -1)) == int(player["vk_id"]) else ""
         lines.append("  #{} {}: {} шт. — {} зол./шт.{}".format(

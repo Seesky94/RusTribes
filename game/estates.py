@@ -20,7 +20,9 @@ ESTATE_TYPES = [
     EstateType("pastbische", "Пастбище", "grain", 48.0, "Стада снабжают город едой."),
     EstateType("kamenolomnya", "Каменоломня", "stone", 38.0, "Каменистый склон даёт камень."),
     EstateType("shtolnya", "Штольня", "iron", 30.0, "Рудная жила даёт железо."),
-    EstateType("varnitsa", "Варница", "silver", 2.2, "Редкая варница добывает серебро."),
+    EstateType("varnitsa", "Варница", "silver", 0.8, "Редкая варница добывает серебро."),
+    # «Соляная варница» — старое имя того же промысла: доход тот же, разнятся
+    # только текст и код в базе (переименовывать живые владения незачем).
     EstateType("solyanaya_varnitsa", "Соляная варница", "silver", 0.8, "Старое название редкого серебряного промысла."),
 ]
 
@@ -30,6 +32,19 @@ TYPE_BY_CODE = {e.code: e for e in ESTATE_TYPES}
 # ради которого стоит драться с сильной охраной и соседями.
 TIER_MULT = {1: 1.0, 2: 2.3, 3: 3.9}
 
+# Серебряного промысла в мире всего горсть (`SILVER_ESTATE_CAP`), и тир у него
+# значит не достаток, а крепость охраны (`CAPTURE_TIERS`): третий тир берут
+# вдвое большим войском. Поэтому доход варниц тиром не умножается — иначе
+# четыре варницы одного игрока закрывали бы всю добычу серебра в мире.
+SILVER_TIER_FLAT = True
+
+# Владение можно продлить за серебро — один из немногих его стоков.
+HOLD_EXTEND_SEC = 7 * 86400
+HOLD_EXTEND_COST = 4
+
+# Сколько серебряных владений бывает в мире — считая и занятые, и ничейные.
+SILVER_ESTATE_CAP = 5
+
 
 def estate_tier_income(typ: EstateType | str | None, tier: int) -> float:
     """Часовой доход владения с учётом уровня. Единая точка расчёта."""
@@ -37,6 +52,8 @@ def estate_tier_income(typ: EstateType | str | None, tier: int) -> float:
         typ = TYPE_BY_CODE.get(typ)
     if typ is None:
         return 0.0
+    if typ.resource == "silver" and SILVER_TIER_FLAT:
+        return round(typ.prod_per_tier, 2)
     tier = max(1, min(3, int(tier or 1)))
     return round(typ.prod_per_tier * TIER_MULT.get(tier, float(tier)), 2)
 
@@ -204,7 +221,14 @@ def format_capture(report: dict, estate_title: str | None, is_wild: bool = True)
     return "\n".join(lines)
 
 
-def estate_income(estates: list) -> dict:
+def estate_income(estates: list, garrison_cells: set | None = None) -> dict:
+    """Часовой доход владений.
+
+    ``garrison_cells`` — клетки, где стоит свой гарнизон. Варница без гарнизона
+    даёт половину: серебро — добыча, которую надо стеречь, а не подарок за
+    захват клетки. Без аргумента (там, где гарнизон неведом) считается полный
+    доход — как и раньше.
+    """
     out = {}
     for estate in estates:
         e = TYPE_BY_CODE.get(estate["type"])
@@ -212,5 +236,8 @@ def estate_income(estates: list) -> dict:
             # Легаси/битый тип владения не должен ломать тик и экран.
             continue
         per_hour = estate_tier_income(e, estate["tier"])
+        if (e.resource == "silver" and garrison_cells is not None
+                and (estate.get("x"), estate.get("y")) not in garrison_cells):
+            per_hour = round(per_hour / 2, 2)
         out[e.resource] = round(out.get(e.resource, 0) + per_hour, 2)
     return out

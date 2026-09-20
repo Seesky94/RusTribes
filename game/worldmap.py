@@ -154,7 +154,10 @@ def render_viewport(
             elif kurgans and kurgans.get((i, j)):
                 ch = KURGAN_MARK
             elif estates and estates.get((i, j)):
-                ch = "🏞"
+                # Значение — либо метка ("🧂" у соляного промысла, за который
+                # дерутся), либо просто True: тогда обычный знак владения.
+                mark = estates[(i, j)]
+                ch = mark if isinstance(mark, str) else "🏞"
             elif camps and camps.get((i, j)):
                 ch = "🔥"
             else:

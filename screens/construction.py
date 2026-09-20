@@ -84,12 +84,50 @@ async def send_building_detail(message, player, code, cat=None):
         text.append("\n📈 Улучшение: {} → {}".format(lvl, target))
         text.append("Стоимость: {}".format(fmt_cost(cost_for(b, target))))
         text.append("Время: {}".format(fmt_duration(build_time_sec(b, target))))
+    # Стройка уже идёт — её можно докинуть за серебро: час работы за знак.
+    ready_at = (levels.get(code) or {}).get("ready_at")
+    speed_cost = 0
+    if ready_at:
+        from game.scrolls import speedup_cost
+        speed_cost = speedup_cost(int(ready_at) - int(time.time()))
+        text.append("⚡ Досрочно: {} серебра — работа встанет сейчас.".format(speed_cost))
     keyboard = Keyboard().row()
     if target > lvl:
         keyboard.add(Text("🏗 Улучшить {}".format(b.title)))
+    if speed_cost:
+        keyboard.row().add(Text("⚡ Достроить {}".format(b.title)))
     keyboard.row().add(Text("Назад"))
     await message.answer("\n".join(text), keyboard=keyboard.get_json())
     await db.set_menu(player["vk_id"], "building:{}:cat={}".format(code, cat) if cat else "building:{}".format(code))
+
+
+async def handle_speedup_building(message, player, b):
+    """Досрочная достройка за серебро: час работы — один знак.
+
+    Принимает и здание, и его код: роутер разбирает кнопку по названию
+    (`BUILDING_BY_TITLE` отдаёт здание), а команда «достроить <здание>» — тем же путём.
+    """
+    from game.scrolls import speedup_cost
+    b = BUILDING_BY_CODE.get(b) if isinstance(b, str) else b
+    if not b:
+        await message.answer("Нет такого здания.")
+        return
+    code = b.code
+    levels = await db.get_levels(player["vk_id"])
+    ready_at = (levels.get(code) or {}).get("ready_at")
+    if not ready_at:
+        await message.answer("Эта стройка уже не идёт.")
+        return
+    cost = speedup_cost(int(ready_at) - int(time.time()))
+    if int(_as_dict(player).get("silver") or 0) < cost:
+        await message.answer("Нужно {} серебра.".format(cost))
+        return
+    if not await db.spend_resources(player["vk_id"], {"silver": cost}):
+        await message.answer("Не удалось списать серебро.")
+        return
+    await db.speed_up_construction(player["vk_id"], b.code)
+    await db.finish_constructions(player["vk_id"], int(time.time()))
+    await message.answer("⚡ {} построено досрочно — {} серебра.".format(b.title, cost), keyboard=kb_main())
 
 
 def building_parts(b, level, nation, levels=None, learned=None, population=0):
@@ -189,10 +227,15 @@ async def try_build(message, player, b):
     if current:
         await message.answer("⏳ {} уже строится до ур. {}.".format(b.title, current))
         return
+    ready_at = int(time.time()) + build_time_sec(b, target)
+    # Стройка берётся заявкой ДО списания: второе нажатие не оплатит её дважды
+    # и не сдвинет срок первой.
+    if not await db.start_construction(player["vk_id"], b.code, target, ready_at):
+        await message.answer("⏳ {} уже строится — второе нажатие ничего не меняет.".format(b.title))
+        return
     costs = cost_for(b, target)
     if not await db.spend_resources(player["vk_id"], costs):
+        await db.release_construction(player["vk_id"], b.code)
         await message.answer("Не хватает ресурсов: {}.".format(fmt_cost(_deficit(player, costs))))
         return
-    ready_at = int(time.time()) + build_time_sec(b, target)
-    await db.start_construction(player["vk_id"], b.code, target, ready_at)
     await message.answer("🏗 {} строится до ур. {}. Готово через {}.".format(b.title, target, fmt_duration(build_time_sec(b, target))))
