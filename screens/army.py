@@ -64,7 +64,7 @@ async def garrison_place(player, x, y) -> str:
         if int(estate["vk_id"]) == int(player["vk_id"]):
             return "твоё владение — {}".format(title)
         return "владение другого игрока — {}".format(title)
-    return "покинутое место (там уже нет ни города, ни владения)"
+    return "покинутое место"
 
 
 def home_units(army: dict, combat: bool = True) -> list:
@@ -179,7 +179,7 @@ async def send_army_menu(message, player):
         lines.append(headed("⏳ Найм:", training_lines(trainings)))
     # И чужая подмога — она тоже держит оборону, но в своём войске не числится.
     lines.extend(await help_lines(player))
-    # Что уже вне города — походы, экспедиции, гарнизоны, осады, караваны.
+    # Что уже вне города — походы, экспедиции, гарнизоны, караваны.
     # Иначе игрок видит цифры дома и не понимает, почему часть войска
     # «пропала» (например, рать, оставленная гарнизоном).
     busy = await db.get_army_busy(player["vk_id"])
@@ -218,6 +218,7 @@ async def send_hire_menu(message, player):
         len(trainings), limit))
     lines.append("💸 Распустить можно командой: «распустить <род> <число>» — вернёт 20% затрат; "
                  "весь род разом — «распустить все <род>».")
+    # Найм ждут своим ходом: серебра в ускорении нет, оно уходит в походы и владения.
     await message.answer("\n".join(lines), keyboard=kb_hire_menu())
     await db.set_menu(player["vk_id"], "hire")
 
@@ -301,7 +302,7 @@ async def try_hire(message, player, u, count):
     limit = await training_queue_limit(player["vk_id"])
     active = await db.count_active_trainings(player["vk_id"])
     if active >= limit:
-        await message.answer("Все очереди найма заняты ({} из {}). Изучи «Войсковую выучку», чтобы открыть ещё.".format(active, limit))
+        await message.answer("Все очереди найма заняты ({} из {}). Больше откроет «Войсковая выучка».".format(active, limit))
         return
     # Ограничение найма — только казной: можно нанять столько, на сколько хватит
     # ресурсов. Верхний предохранитель лишь от опечаток вроде «нанять 999999999».
@@ -314,7 +315,11 @@ async def try_hire(message, player, u, count):
         return
     speed = train_bonus(levels, u.code)
     ready_at = int(time.time()) + max(1, int(u.train_sec * count * speed))
-    await db.start_training(player["vk_id"], u.code, count, ready_at)
+    if not await db.start_training(player["vk_id"], u.code, count, ready_at, limit=limit):
+        # Очередь заняли под нами (двойное нажатие): казна возвращается, найм не начат.
+        await db.save_resources(player["vk_id"], costs)
+        await message.answer("Все очереди найма заняты — найм не начат, казна возвращена.")
+        return
     await message.answer("⚔ Найм начат: {} ×{}. Готово через {}.".format(u.title, count, fmt_duration(max(1, ready_at - int(time.time())))))
     from screens.quests import _check_quests
     await _check_quests(message, player)
@@ -332,8 +337,21 @@ async def try_dismiss(message, player, code, count):
         await message.answer("У тебя нет «{}» — распускать нечего.".format(u.title), keyboard=kb_hire_menu())
         await db.set_menu(player["vk_id"], "hire")
         return
-    count = max(1, min(have, int(count)))
-    await db.add_army(player["vk_id"], code, -count)
+    want = max(1, int(count))
+    if want >= 10 ** 9:
+        want = have  # «распустить все <род>»: отпускаем всех, сколько есть
+    elif want > have:
+        # Просили больше, чем стоит в городе: отказываем, а не добираем
+        # остаток. Иначе второе «распустить пехота 100» тихо снимало ещё 50.
+        await message.answer("В городе только {} «{}» — столько не распустить.".format(
+            have, u.title))
+        return
+    # Заявка на войско: два «распустить» подряд не отпустят одних и тех же
+    # воинов дважды и не уведут счёт в минус.
+    if not await db.take_army(player["vk_id"], {code: want}):
+        await message.answer("Этих воинов уже распустили — взгляни в казарму.")
+        return
+    count = want
     refund = {r: int(v * count * 0.2) for r, v in unit_cost(u, player["nation"]).items()}
     refund = {r: v for r, v in refund.items() if v > 0}
     if refund:

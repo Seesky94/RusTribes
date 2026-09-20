@@ -29,7 +29,12 @@ def _default_levels() -> dict:
 
 
 async def degrade_random_building(vk_id: int) -> tuple | None:
-    """Сносит 1 уровень случайного здания (кроме Городища). Возвращает (код, новый уровень)."""
+    """Сносит 1 уровень случайного здания (кроме Городища). Возвращает (код, новый уровень).
+
+    Строка берётся заявкой (`WHERE level >= 1`): раньше уровень читался
+    отдельно, а снимался без проверки, поэтому два события разом могли снести
+    одно здание дважды и увести уровень в минус.
+    """
     levels = await get_levels(vk_id)
     candidates = [
         code for code, d in levels.items()
@@ -37,15 +42,23 @@ async def degrade_random_building(vk_id: int) -> tuple | None:
     ]
     if not candidates:
         return None
-    code = random.choice(candidates)
+    random.shuffle(candidates)
     async with aiosqlite.connect(_path()) as db:
-        await db.execute(
-            "UPDATE buildings SET level = level - 1 WHERE vk_id = ? AND code = ?",
-            (vk_id, code),
-        )
-        await db.commit()
-    new_levels = await get_levels(vk_id)
-    return code, new_levels[code]["level"]
+        for code in candidates:
+            cur = await db.execute(
+                "UPDATE buildings SET level = level - 1"
+                " WHERE vk_id = ? AND code = ? AND level >= 1 AND ready_at IS NULL"
+                " RETURNING level",
+                (vk_id, code),
+            )
+            row = await cur.fetchone()
+            if row is None:
+                # Эту уже сняли под нами — берём следующую, а не долбим ту же.
+                continue
+            await db.commit()
+            return code, int(row[0])
+        await db.rollback()
+    return None
 
 
 async def add_notification(vk_id: int, text: str) -> int:
@@ -209,36 +222,65 @@ async def get_levels(vk_id: int) -> dict:
     return rows
 
 
-async def start_construction(vk_id: int, code: str, target_level: int, ready_at: int) -> None:
-    """UPSERT: раньше UPDATE молча терял стройку, если строки здания не было."""
+async def start_construction(vk_id: int, code: str, target_level: int, ready_at: int) -> bool:
+    """Ставит стройку заявкой. False — здание уже строится (или строилось).
+
+    UPSERT с условием: строка берётся только если у неё нет ни стройки, ни
+    цели. Игрока ведут два пути — кнопка «Улучшить» и короткая команда, —
+    и раньше второе нажатие оплачивало стройку ещё раз, а срок первой молча
+    затирало. Теперь заявки две, а стройка одна: проигравший получает отказ.
+    """
     async with aiosqlite.connect(_path()) as db:
-        await db.execute(
+        cur = await db.execute(
             "INSERT INTO buildings (vk_id, code, level, target_level, ready_at)"
             " VALUES (?, ?, 0, ?, ?)"
-            " ON CONFLICT(vk_id, code) DO UPDATE SET target_level = ?, ready_at = ?",
+            " ON CONFLICT(vk_id, code) DO UPDATE SET target_level = ?, ready_at = ?"
+            " WHERE buildings.target_level IS NULL AND buildings.ready_at IS NULL",
             (vk_id, code, target_level, ready_at, target_level, ready_at),
+        )
+        await db.commit()
+        return cur.rowcount > 0
+
+
+async def release_construction(vk_id: int, code: str) -> None:
+    """Отпускает заявку на стройку, если ресурсы за неё не дошли.
+
+    Стройка ставится заявкой ДО списания: не хватило казны — заявку снимаем,
+    иначе здание осталось бы «в стройке», за которую никто не платил.
+    Строка без уровня и цели просто уходит, чтобы не оставлять пустышку.
+    """
+    async with aiosqlite.connect(_path()) as db:
+        await db.execute(
+            "UPDATE buildings SET target_level = NULL, ready_at = NULL"
+            " WHERE vk_id = ? AND code = ?",
+            (vk_id, code),
+        )
+        await db.execute(
+            "DELETE FROM buildings WHERE vk_id = ? AND code = ? AND level = 0",
+            (vk_id, code),
         )
         await db.commit()
 
 
 async def finish_constructions(vk_id: int, now: int) -> list:
-    """Завершает все постройки со истёкшим сроком. Возвращает список кодов."""
+    """Завершает все постройки со истёкшим сроком. Возвращает список кодов.
+
+    Строка берётся заявкой (`UPDATE … RETURNING`): игрока ведут два пути —
+    ленивый тик на каждое сообщение (`game/tick`) и сам экран стройки
+    (`screens/construction`), — и раньше оба успевали прочитать одну постройку,
+    а потом доложить о ней дважды.
+    """
     async with aiosqlite.connect(_path()) as db:
         db.row_factory = aiosqlite.Row
         cur = await db.execute(
-            "SELECT code, target_level FROM buildings"
-            " WHERE vk_id = ? AND ready_at IS NOT NULL AND ready_at <= ?",
+            "UPDATE buildings SET level = target_level, target_level = NULL, ready_at = NULL"
+            " WHERE vk_id = ? AND ready_at IS NOT NULL AND ready_at <= ?"
+            " RETURNING code",
             (vk_id, now),
         )
-        done = [(r["code"], r["target_level"]) for r in await cur.fetchall()]
-        for code, target in done:
-            await db.execute(
-                "UPDATE buildings SET level = ?, target_level = NULL, ready_at = NULL"
-                " WHERE vk_id = ? AND code = ?",
-                (target, vk_id, code),
-            )
+        done = [r["code"] for r in await cur.fetchall()]
         await db.commit()
-    return [code for code, _ in done]
+    return done
 
 
 async def spend_resources(vk_id: int, costs: dict) -> bool:
@@ -261,6 +303,13 @@ async def save_resources(vk_id: int, res: dict, frac: dict | None = None) -> Non
     keys = list(res.keys())
     sets = ", ".join(f"{k} = ?" for k in keys)
     values = list(res.values())
+    if "silver" in res:
+        # Счётчик добытого серебра растёт на прирост остатка: сюда пишет тик
+        # владений, а приход из боёв и событий идёт через apply_loot.
+        # SQLite считает выражение по СТАРОМУ значению строки, поэтому
+        # разница берётся до обновления, а трата счётчик не трогает.
+        sets += ", silver_earned = silver_earned + max(0, ? - silver)"
+        values.append(res["silver"])
     # Фракционный остаток (res_frac) хранится JSON-строкой, чтобы добыча
     # меньше 1 единицы за тик не терялась на int().
     if frac is not None:
@@ -361,52 +410,83 @@ async def count_active_trainings(vk_id: int) -> int:
         return int(row[0])
 
 
-async def start_training(vk_id: int, slot: str, count: int, ready_at: int) -> None:
-    async with aiosqlite.connect(_path()) as db:
-        await db.execute(
-            "INSERT INTO trainings (vk_id, slot, count, ready_at) VALUES (?, ?, ?, ?)",
-            (vk_id, slot, count, ready_at),
-        )
-        await db.commit()
+async def start_training(vk_id: int, slot: str, count: int, ready_at: int,
+                         limit: int | None = None) -> bool:
+    """Начинает найм. При заданном `limit` очередь берётся заявкой.
+
+    Число занятых очередей и вставка — под одним замком (`BEGIN IMMEDIATE`):
+    раньше лимит читался отдельным запросом, а очередь вставлялась после
+    списания ресурсов, поэтому два нажатия разом открывали очередей больше,
+    чем даёт «Войсковая выучка». Без `limit` — прежнее поведение (служебные
+    пути и проверки).
+    """
+    if limit is None:
+        async with aiosqlite.connect(_path()) as db:
+            await db.execute(
+                "INSERT INTO trainings (vk_id, slot, count, ready_at) VALUES (?, ?, ?, ?)",
+                (vk_id, slot, count, ready_at),
+            )
+            await db.commit()
+        return True
+    async with aiosqlite.connect(_path(), isolation_level=None) as db:
+        await db.execute("BEGIN IMMEDIATE")
+        try:
+            cur = await db.execute(
+                "SELECT COUNT(*) FROM trainings WHERE vk_id = ?", (vk_id,))
+            if (await cur.fetchone())[0] >= limit:
+                await db.execute("ROLLBACK")
+                return False
+            await db.execute(
+                "INSERT INTO trainings (vk_id, slot, count, ready_at) VALUES (?, ?, ?, ?)",
+                (vk_id, slot, count, ready_at),
+            )
+            await db.execute("COMMIT")
+        except Exception:
+            await db.execute("ROLLBACK")
+            raise
+    return True
 
 
 async def finish_trainings_due(now: int) -> list:
-    """Завершает все созревшие наймы. Возвращает [(vk_id, slot, count)]."""
-    out = []
+    """Завершает все созревшие наймы. Возвращает [(vk_id, slot, count)].
+
+    Найм забирается заявкой (`DELETE … RETURNING`), и войско начисляется
+    только по забранной строке: два прохода задачника (или второй экземпляр
+    бота) не выдадут один найм дважды.
+    """
     async with aiosqlite.connect(_path()) as db:
         db.row_factory = aiosqlite.Row
-        cur = await db.execute("SELECT * FROM trainings WHERE ready_at <= ?", (now,))
-        rows = await cur.fetchall()
+        cur = await db.execute(
+            "DELETE FROM trainings WHERE ready_at <= ?"
+            " RETURNING vk_id, slot, count", (now,))
+        rows = [dict(r) for r in await cur.fetchall()]
         for r in rows:
             await db.execute(
                 "INSERT INTO armies (vk_id, slot, count) VALUES (?, ?, ?)"
                 " ON CONFLICT(vk_id, slot) DO UPDATE SET count = count + ?",
                 (r["vk_id"], r["slot"], r["count"], r["count"]),
             )
-            await db.execute("DELETE FROM trainings WHERE id = ?", (r["id"],))
-            out.append((r["vk_id"], r["slot"], r["count"]))
         await db.commit()
-    return out
+    return [(r["vk_id"], r["slot"], r["count"]) for r in rows]
 
 
 async def finish_buildings_due(now: int) -> dict:
-    """Глобальное завершение строек. Возвращает {vk_id: [codes]}."""
+    """Глобальное завершение строек. Возвращает {vk_id: [codes]}.
+
+    Заявка одна на строку (`UPDATE … RETURNING`): второй проход задачника
+    вернёт пусто и не доложит об одной постройке дважды.
+    """
     async with aiosqlite.connect(_path()) as db:
         db.row_factory = aiosqlite.Row
         cur = await db.execute(
-            "SELECT vk_id, code, target_level FROM buildings"
-            " WHERE ready_at IS NOT NULL AND ready_at <= ?",
+            "UPDATE buildings SET level = target_level, target_level = NULL, ready_at = NULL"
+            " WHERE ready_at IS NOT NULL AND ready_at <= ?"
+            " RETURNING vk_id, code",
             (now,),
         )
-        rows = await cur.fetchall()
         result = {}
-        for r in rows:
+        for r in await cur.fetchall():
             result.setdefault(r["vk_id"], []).append(r["code"])
-            await db.execute(
-                "UPDATE buildings SET level = ?, target_level = NULL, ready_at = NULL"
-                " WHERE vk_id = ? AND code = ?",
-                (r["target_level"], r["vk_id"], r["code"]),
-            )
         await db.commit()
     return result
 
@@ -475,17 +555,24 @@ async def start_research(vk_id: int, code: str, ready_at: int) -> None:
 
 
 async def finish_researches_due(now: int, vk_id: int | None = None) -> list:
-    """Завершает созревшие исследования. Возвращает [(vk_id, code)]."""
+    """Завершает созревшие исследования. Возвращает [(vk_id, code)].
+
+    Исследование забирается заявкой (`DELETE … RETURNING`): его закрывают двое —
+    задачник и ленивый тик игрока, — а награда выдаётся по возвращённому списку,
+    так что дважды она не достанется.
+    """
     out = []
     async with aiosqlite.connect(_path()) as db:
         db.row_factory = aiosqlite.Row
         if vk_id is not None:
             cur = await db.execute(
-                "SELECT * FROM researches WHERE ready_at <= ? AND vk_id = ?", (now, vk_id)
-            )
+                "DELETE FROM researches WHERE ready_at <= ? AND vk_id = ?"
+                " RETURNING vk_id, code", (now, vk_id))
         else:
-            cur = await db.execute("SELECT * FROM researches WHERE ready_at <= ?", (now,))
-        rows = await cur.fetchall()
+            cur = await db.execute(
+                "DELETE FROM researches WHERE ready_at <= ? RETURNING vk_id, code",
+                (now,))
+        rows = [dict(r) for r in await cur.fetchall()]
         for r in rows:
             # Науку пишем тем же соединением. Отдельный вызов learn_science
             # открывал второе соединение и упирался в блокировку записи,
@@ -495,7 +582,6 @@ async def finish_researches_due(now: int, vk_id: int | None = None) -> list:
                 "INSERT OR IGNORE INTO sciences (vk_id, code) VALUES (?, ?)",
                 (r["vk_id"], r["code"]),
             )
-            await db.execute("DELETE FROM researches WHERE vk_id = ?", (r["vk_id"],))
             out.append((r["vk_id"], r["code"]))
         await db.commit()
     return out
@@ -518,32 +604,34 @@ async def start_expedition(vk_id: int, tier: int, ready_at: int, army: dict | No
     (чужая или своя вторая).
 
     Курганы общие для всех игроков: холм достаётся тому, кто первым отправил
-    отряд. Проверка чужой экспедиции и вставка — в одной транзакции, поэтому
-    два одновременных клика не пройдут оба: SQLite сериализует запись.
-    Свою повторную атаку на тот же холм тоже запрещаем: сотня отрядов на одну
-    насыпь ломает общий пулл.
+    отряд. Свою повторную атаку на тот же холм тоже запрещаем: сотня отрядов
+    на одну насыпь ломает общий пулл.
+
+    Заявка берётся одним `BEGIN IMMEDIATE` — проверкой и вставкой под замком
+    записи. «Сначала SELECT, потом INSERT» двух нажатий не разводит: у каждого
+    вызова своё соединение, и оба успевают прочитать пусто (на живом сервере
+    так и уходили два отряда на одну насыпь). Под замком второй вызов
+    дожидается первого и видит готовую строку.
     """
     army_json = json.dumps(army or {})
-    async with aiosqlite.connect(_path()) as db:
-        if x is not None and y is not None:
-            cur = await db.execute(
-                "SELECT 1 FROM expeditions WHERE x = ? AND y = ? AND vk_id != ? LIMIT 1",
-                (x, y, vk_id),
+    async with aiosqlite.connect(_path(), isolation_level=None) as db:
+        await db.execute("BEGIN IMMEDIATE")
+        try:
+            if x is not None and y is not None:
+                cur = await db.execute(
+                    "SELECT 1 FROM expeditions WHERE x = ? AND y = ? LIMIT 1", (x, y))
+                if await cur.fetchone():
+                    await db.execute("ROLLBACK")
+                    return False
+            await db.execute(
+                "INSERT INTO expeditions (vk_id, tier, ready_at, army_json, x, y)"
+                " VALUES (?, ?, ?, ?, ?, ?)",
+                (vk_id, tier, ready_at, army_json, x, y),
             )
-            if await cur.fetchone():
-                return False
-            # Своя экспедиция на этот курган уже в пути: второй раз не идём.
-            cur = await db.execute(
-                "SELECT 1 FROM expeditions WHERE x = ? AND y = ? AND vk_id = ? LIMIT 1",
-                (x, y, vk_id),
-            )
-            if await cur.fetchone():
-                return False
-        await db.execute(
-            "INSERT INTO expeditions (vk_id, tier, ready_at, army_json, x, y) VALUES (?, ?, ?, ?, ?, ?)",
-            (vk_id, tier, ready_at, army_json, x, y),
-        )
-        await db.commit()
+            await db.execute("COMMIT")
+        except Exception:
+            await db.execute("ROLLBACK")
+            raise
     return True
 
 
@@ -657,20 +745,32 @@ async def get_market_orders(resource: str | None = None) -> list:
 
 
 async def create_market_order(vk_id: int, resource: str, amount: int, price: int) -> int:
+    """Выставить лот: лимит лотов и списание товара — одной заявкой.
+
+    Под замком (`BEGIN IMMEDIATE`) сверяется число лотов: два одновременных
+    выставления не перешагнут `MARKET_MAX_LOTS`, и товар спишется ровно один раз.
+    """
     import config as _cfg
-    async with aiosqlite.connect(_path()) as db:
-        cur = await db.execute("SELECT COUNT(*) FROM market_orders WHERE seller_vk_id = ? AND remaining > 0", (vk_id,))
-        row = await cur.fetchone()
-        if (row[0] or 0) >= _cfg.MARKET_MAX_LOTS:
-            return -1
-        cur = await db.execute(f"UPDATE players SET {resource} = {resource} - ? WHERE vk_id = ? AND {resource} >= ?", (amount, vk_id, amount))
-        if cur.rowcount == 0:
-            await db.rollback()
-            return 0
-        cur = await db.execute("INSERT INTO market_orders (seller_vk_id, resource, amount, remaining, price, created_at) VALUES (?, ?, ?, ?, ?, ?)", (vk_id, resource, amount, amount, price, int(time.time())))
-        await db.execute("UPDATE players SET market_trades = market_trades + 1 WHERE vk_id = ?", (vk_id,))
-        await db.commit()
-        return cur.lastrowid
+    async with aiosqlite.connect(_path(), isolation_level=None) as db:
+        await db.execute("BEGIN IMMEDIATE")
+        try:
+            cur = await db.execute("SELECT COUNT(*) FROM market_orders WHERE seller_vk_id = ? AND remaining > 0", (vk_id,))
+            row = await cur.fetchone()
+            if (row[0] or 0) >= _cfg.MARKET_MAX_LOTS:
+                await db.execute("ROLLBACK")
+                return -1
+            cur = await db.execute(f"UPDATE players SET {resource} = {resource} - ? WHERE vk_id = ? AND {resource} >= ?", (amount, vk_id, amount))
+            if cur.rowcount == 0:
+                await db.execute("ROLLBACK")
+                return 0
+            cur = await db.execute("INSERT INTO market_orders (seller_vk_id, resource, amount, remaining, price, created_at) VALUES (?, ?, ?, ?, ?, ?)", (vk_id, resource, amount, amount, price, int(time.time())))
+            oid = cur.lastrowid
+            await db.execute("UPDATE players SET market_trades = market_trades + 1 WHERE vk_id = ?", (vk_id,))
+            await db.execute("COMMIT")
+        except Exception:
+            await db.execute("ROLLBACK")
+            raise
+    return oid
 
 
 async def get_market_order(order_id: int):
@@ -683,22 +783,32 @@ async def get_market_order(order_id: int):
 
 
 async def cancel_market_order(seller_vk_id: int, order_id: int) -> None:
-    """Продавец снимает свой лот с продажи: остаток возвращается в казну."""
+    """Продавец снимает свой лот с продажи: остаток возвращается в казну.
+
+    Лот берётся заявкой (`UPDATE … WHERE remaining = ?`): сверка идёт по тому же
+    числу, что прочитано, — два нажатия «снять» вернут остаток один раз, а не
+    дважды, и уже разобранный лот не вернёт чужие покупки назад.
+    """
     async with aiosqlite.connect(_path()) as db:
         db.row_factory = aiosqlite.Row
         cur = await db.execute(
-            "SELECT * FROM market_orders WHERE id = ? AND seller_vk_id = ?", (order_id, seller_vk_id)
+            "SELECT resource, remaining FROM market_orders WHERE id = ? AND seller_vk_id = ?",
+            (order_id, seller_vk_id),
         )
         order = await cur.fetchone()
-        if order is None:
+        if order is None or order["remaining"] <= 0:
             return
-        rest = order["remaining"]
-        if rest > 0:
-            await db.execute(
-                "UPDATE players SET {} = {} + ? WHERE vk_id = ?".format(order["resource"], order["resource"]),
-                (rest, seller_vk_id),
-            )
-        await db.execute("UPDATE market_orders SET remaining = 0 WHERE id = ?", (order_id,))
+        claim = await db.execute(
+            "UPDATE market_orders SET remaining = 0 WHERE id = ? AND remaining = ?",
+            (order_id, order["remaining"]),
+        )
+        if claim.rowcount == 0:
+            await db.rollback()      # лот уже снят или разобран
+            return
+        await db.execute(
+            "UPDATE players SET {} = {} + ? WHERE vk_id = ?".format(order["resource"], order["resource"]),
+            (order["remaining"], seller_vk_id),
+        )
         await db.commit()
 
 
@@ -711,17 +821,26 @@ async def expire_market_orders(now: int | None = None) -> int:
     async with aiosqlite.connect(_path()) as db:
         db.row_factory = aiosqlite.Row
         cur = await db.execute(
-            "SELECT * FROM market_orders WHERE remaining > 0 AND created_at < ?", (now - MARKET_ORDER_TTL_SEC,)
+            "SELECT id, seller_vk_id, resource, remaining FROM market_orders"
+            " WHERE remaining > 0 AND created_at < ?", (now - MARKET_ORDER_TTL_SEC,)
         )
-        expired = [dict(r) for r in await cur.fetchall()]
-        for order in expired:
+        rows = [dict(r) for r in await cur.fetchall()]
+        expired = 0
+        for order in rows:
+            # Лот берётся заявкой: два прохода задачника вернут остаток один раз.
+            claim = await db.execute(
+                "UPDATE market_orders SET remaining = 0 WHERE id = ? AND remaining = ?",
+                (order["id"], order["remaining"]),
+            )
+            if claim.rowcount == 0:
+                continue
             await db.execute(
                 "UPDATE players SET {} = {} + ? WHERE vk_id = ?".format(order["resource"], order["resource"]),
                 (order["remaining"], order["seller_vk_id"]),
             )
-            await db.execute("UPDATE market_orders SET remaining = 0 WHERE id = ?", (order["id"],))
+            expired += 1
         await db.commit()
-        return len(expired)
+        return expired
 
 
 async def buy_market_order(buyer_vk_id: int, order_id: int, amount: int) -> tuple[bool, int, int]:
@@ -734,13 +853,20 @@ async def buy_market_order(buyer_vk_id: int, order_id: int, amount: int) -> tupl
         seller_id = order["seller_vk_id"]
         amount = min(amount, order["remaining"])
         total = amount * order["price"]
+        # Товар забираем заявкой ДО золота: два покупателя, нажавшие «купить»
+        # разом, получат остаток лота по очереди, а не один и тот же товар дважды.
+        claim = await db.execute(
+            "UPDATE market_orders SET remaining = remaining - ? WHERE id = ? AND remaining >= ?",
+            (amount, order_id, amount))
+        if claim.rowcount == 0:
+            await db.rollback()
+            return False, 0, seller_id
         cur = await db.execute("UPDATE players SET gold = gold - ? WHERE vk_id = ? AND gold >= ?", (total, buyer_vk_id, total))
         if cur.rowcount == 0:
             await db.rollback()
             return False, 0, seller_id
         await db.execute("UPDATE players SET gold = gold + ? WHERE vk_id = ?", (total, seller_id))
         await db.execute(f"UPDATE players SET {order['resource']} = {order['resource']} + ? WHERE vk_id = ?", (amount, buyer_vk_id))
-        await db.execute("UPDATE market_orders SET remaining = remaining - ? WHERE id = ? AND remaining >= ?", (amount, order_id, amount))
         await db.execute("UPDATE players SET market_trades = market_trades + 1 WHERE vk_id = ?", (buyer_vk_id,))
         await db.commit()
         return True, total, seller_id
@@ -787,22 +913,36 @@ async def get_estate_at(x: int, y: int):
 
 
 async def create_wild_estate(x: int, y: int, estate_type: str, tier: int, expires_at: int) -> int | None:
-    async with aiosqlite.connect(_path()) as db:
-        cur = await db.execute("SELECT id FROM estates WHERE x = ? AND y = ? AND (expires_at IS NULL OR expires_at > ?)", (x, y, int(time.time())))
-        if await cur.fetchone():
-            return None
-        # Локация — фиксированный квадрат 10×10. Лимит применяется
-        # ко всем записям, включая захваченные владения.
-        lx, ly = (x // 10) * 10, (y // 10) * 10
-        cur = await db.execute(
-            "SELECT COUNT(*) FROM estates WHERE x >= ? AND x < ? AND y >= ? AND y < ?",
-            (lx, lx + 10, ly, ly + 10),
-        )
-        if (await cur.fetchone())[0] >= 3:
-            return None
-        cur = await db.execute("INSERT INTO estates (vk_id, type, tier, x, y, expires_at) VALUES (?, ?, ?, ?, ?, ?)", (0, estate_type, tier, x, y, expires_at))
-        await db.commit()
-        return cur.lastrowid
+    """Дикое владение на клетке — одно, и не больше трёх на локацию.
+
+    Проверки идут под замком (`BEGIN IMMEDIATE`): «сначала SELECT, потом INSERT»
+    двух проходов задачника успевало прочитать пусто обоим, и на одной клетке
+    вставало два владения (тот же класс, что у кургана).
+    """
+    async with aiosqlite.connect(_path(), isolation_level=None) as db:
+        await db.execute("BEGIN IMMEDIATE")
+        try:
+            cur = await db.execute("SELECT id FROM estates WHERE x = ? AND y = ? AND (expires_at IS NULL OR expires_at > ?)", (x, y, int(time.time())))
+            if await cur.fetchone():
+                await db.execute("ROLLBACK")
+                return None
+            # Локация — фиксированный квадрат 10×10. Лимит применяется
+            # ко всем записям, включая захваченные владения.
+            lx, ly = (x // 10) * 10, (y // 10) * 10
+            cur = await db.execute(
+                "SELECT COUNT(*) FROM estates WHERE x >= ? AND x < ? AND y >= ? AND y < ?",
+                (lx, lx + 10, ly, ly + 10),
+            )
+            if (await cur.fetchone())[0] >= 3:
+                await db.execute("ROLLBACK")
+                return None
+            cur = await db.execute("INSERT INTO estates (vk_id, type, tier, x, y, expires_at) VALUES (?, ?, ?, ?, ?, ?)", (0, estate_type, tier, x, y, expires_at))
+            eid = cur.lastrowid
+            await db.execute("COMMIT")
+        except Exception:
+            await db.execute("ROLLBACK")
+            raise
+    return eid
 
 
 async def count_wild_estates(now: int) -> int:
@@ -816,7 +956,7 @@ async def count_wild_estates(now: int) -> int:
 
 
 async def count_wild_silver_estates(now: int) -> int:
-    """Сколько на карте диких серебряных владений (варниц) — их лимит отдельный."""
+    """Сколько на карте диких (ничейных) серебряных владений (варниц)."""
     async with aiosqlite.connect(_path()) as db:
         cur = await db.execute(
             "SELECT COUNT(*) FROM estates WHERE vk_id = 0 AND (expires_at IS NULL OR expires_at > ?) "
@@ -824,6 +964,45 @@ async def count_wild_silver_estates(now: int) -> int:
             (now,),
         )
         return (await cur.fetchone())[0]
+
+
+async def count_silver_estates(now: int) -> int:
+    """Сколько серебряных владений в мире — и диких, и уже занятых.
+
+    Лимит варниц — на весь мир, а не на ничейные: раньше считались только
+    дикие, и после каждого разбора пяти рождались следующие пять — серебра
+    в мире становилось всё больше, а драться за промыслы было незачем.
+    """
+    async with aiosqlite.connect(_path()) as db:
+        cur = await db.execute(
+            "SELECT COUNT(*) FROM estates WHERE (expires_at IS NULL OR expires_at > ?) "
+            "AND type IN ('varnitsa', 'solyanaya_varnitsa')",
+            (now,),
+        )
+        return (await cur.fetchone())[0]
+
+
+async def extend_estate(estate_id: int, sec: int) -> None:
+    """Продляет срок владения — от текущего срока, а не от сегодняшнего дня."""
+    now = int(time.time())
+    async with aiosqlite.connect(_path()) as db:
+        await db.execute(
+            "UPDATE estates SET expires_at = max(coalesce(expires_at, ?), ?) + ? WHERE id = ?",
+            (now, now, sec, estate_id),
+        )
+        await db.commit()
+
+
+async def speed_up_construction(vk_id: int, code: str) -> bool:
+    """Срок стройки — на сейчас. Возвращает False, если стройки нет."""
+    async with aiosqlite.connect(_path()) as db:
+        cur = await db.execute(
+            "UPDATE buildings SET ready_at = ?"
+            " WHERE vk_id = ? AND code = ? AND ready_at IS NOT NULL",
+            (int(time.time()), vk_id, code),
+        )
+        await db.commit()
+        return cur.rowcount > 0
 
 
 async def claim_estate(estate_id: int, vk_id: int) -> bool:
@@ -968,8 +1147,8 @@ async def get_players_with_pending(now: int) -> list:
     """vk_id игроков, у которых есть что завершиться в фоне.
 
     Только такие нуждаются в фоновом тике: созрела стройка/найм/исследование,
-    вернулась экспедиция/разведка/патруль/шпион/поход/караван, идёт осада или
-    не пройдена цепочка поручений. Игроки без активных таймеров и с пройденными
+    вернулась экспедиция/разведка/патруль/шпион/поход/караван или не пройдена
+    цепочка поручений. Игроки без активных таймеров и с пройденными
     поручениями тикаются лениво — при следующем сообщении.
     """
     rows = None
@@ -985,14 +1164,12 @@ async def get_players_with_pending(now: int) -> list:
                 "  UNION SELECT vk_id FROM patrols WHERE ready_at <= ?"
                 "  UNION SELECT vk_id FROM spies WHERE ready_at <= ?"
                 "  UNION SELECT vk_id FROM marches WHERE ready_at <= ?"
-                "  UNION SELECT attacker_vk_id AS vk_id FROM sieges WHERE status = 'active'"
-                "  UNION SELECT target_vk_id AS vk_id FROM sieges WHERE status = 'active'"
                 "  UNION SELECT vk_from AS vk_id FROM transfers WHERE ready_at <= ?"
                 "  UNION SELECT vk_id FROM players WHERE quest_step < 10"
                 ")",
                 # quest_step < 10 — порог «поручения ещё не все пройдены»
                 # (совпадает с len(QUESTS) в game/quests.py).
-                (now, now, now, now, now, now, now, now, now),
+                (now, now, now, now, now, now, now, now),
             )
             rows = [r[0] for r in await cur.fetchall()]
         except Exception:
@@ -1135,13 +1312,14 @@ async def apply_raid_result(vk_id: int, report: dict) -> dict:
     else:
         res = {k: player[k] for k in ("gold", "wood", "grain", "stone", "iron")}
     report["loot"] = loot
-    new_silver = player["silver"] + (1 if report.get("silver_trophy") else 0)
     keys = list(res.keys())
     sets = ", ".join(f"{k} = ?" for k in keys)
     async with aiosqlite.connect(_path()) as db:
+        # Серебра в набеге нет (трофей убран с 18.09), поэтому казна трогает
+        # только обычные ресурсы, а счётчик добытого серебра — не трогает.
         await db.execute(
-            f"UPDATE players SET {sets}, silver = ? WHERE vk_id = ?",
-            [*res.values(), new_silver, vk_id],
+            f"UPDATE players SET {sets} WHERE vk_id = ?",
+            [*res.values(), vk_id],
         )
         await db.commit()
     army = await get_army(vk_id)
@@ -1161,10 +1339,11 @@ async def apply_raid_result(vk_id: int, report: dict) -> dict:
         # Лекари в городе вытаскивают раненых из сечи — как в обычном бою.
         from game.battle import apply_wounds
         losses, saved = apply_wounds(losses, army)
-    for slot, lost in losses.items():
-        if lost > 0:
-            await add_army(vk_id, slot, -min(lost, army.get(slot, 0)))
-    report["losses"] = losses
+    # Списание — общим помощником исхода боя (game/outcome): он же возвращает
+    # опись, поэтому в отчёте стоит то, что действительно списано с рати.
+    from game.outcome import apply_battle_outcome
+    ledger = await apply_battle_outcome(losses, city=vk_id)
+    report["losses"] = ledger.get("vk:{}".format(vk_id), {})
     report["saved"] = saved
     estates_hit = await remove_random_estate(vk_id) if not report["won"] and random.random() < 0.25 else None
     fresh = await get_player(vk_id)
@@ -1307,94 +1486,40 @@ async def schedule_return(vk_id: int, x: int, y: int, army: dict, ready_at: int,
         await db.commit()
 
 
-async def create_siege(attacker_vk_id: int, target_vk_id: int, x: int, y: int, army: dict, started_at: int, ends_at: int, supplies: int = 100) -> int:
-    async with aiosqlite.connect(_path()) as db:
-        cur = await db.execute(
-            "INSERT INTO sieges (attacker_vk_id, target_vk_id, x, y, army_json, started_at, ends_at, supplies) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (attacker_vk_id, target_vk_id, x, y, json.dumps(army), started_at, ends_at, supplies),
-        )
-        await db.commit()
-        return cur.lastrowid
+async def take_army(vk_id: int, wanted: dict) -> bool:
+    """Забрать войско из города ОДНОЙ транзакцией — или не забирать вовсе.
 
+    Зачем. Между чтением войска и его списанием проходит десяток `await`, а
+    сообщения ВК приходят каждое своей задачей (`asyncio.create_task` в
+    `vkbottle.framework.base`): два нажатия «всей армией» подряд выводили одну
+    рать дважды, а из города она уходила один раз — `count` гасился в ноль.
+    Здесь списание идёт под заявкой `count >= ?`, поэтому вторая команда
+    получает отказ, а не второй отряд.
 
-async def get_siege_for_target(target_vk_id: int):
-    async with aiosqlite.connect(_path()) as db:
-        db.row_factory = aiosqlite.Row
-        cur = await db.execute("SELECT * FROM sieges WHERE target_vk_id = ? AND status = 'active' ORDER BY id LIMIT 1", (target_vk_id,))
-        row = await cur.fetchone()
-        if not row:
-            return None
-        result = dict(row)
-        result["army"] = json.loads(result.pop("army_json"))
-        return result
-
-
-async def get_sieges_for_player(vk_id: int) -> list:
-    async with aiosqlite.connect(_path()) as db:
-        db.row_factory = aiosqlite.Row
-        cur = await db.execute("SELECT * FROM sieges WHERE (attacker_vk_id = ? OR target_vk_id = ?) AND status = 'active' ORDER BY id", (vk_id, vk_id))
-        result = []
-        for row in await cur.fetchall():
-            item = dict(row)
-            item["army"] = json.loads(item.pop("army_json"))
-            result.append(item)
-        return result
-
-
-async def update_siege(siege_id: int, *, supplies: int | None = None, status: str | None = None, army: dict | None = None) -> None:
-
-    fields, values = [], []
-    if supplies is not None:
-        fields.append("supplies = ?"); values.append(max(0, int(supplies)))
-    if status is not None:
-        fields.append("status = ?"); values.append(status)
-    if army is not None:
-        fields.append("army_json = ?"); values.append(json.dumps(army))
-    if not fields:
-        return
-    values.append(siege_id)
-    async with aiosqlite.connect(_path()) as db:
-        await db.execute("UPDATE sieges SET " + ", ".join(fields) + " WHERE id = ?", values)
-        await db.commit()
-
-
-async def get_active_sieges() -> list:
-    async with aiosqlite.connect(_path()) as db:
-        db.row_factory = aiosqlite.Row
-        cur = await db.execute("SELECT * FROM sieges WHERE status = 'active' ORDER BY id")
-        result = []
-        for row in await cur.fetchall():
-            item = dict(row)
-            item["army"] = json.loads(item.pop("army_json"))
-            result.append(item)
-        return result
-
-
-async def finish_siege_return_army(siege_id: int, attacker_vk_id: int, army: dict) -> bool:
-    """Завершает осаду и возвращает рать домой ОДНОЙ транзакцией.
-
-    Раньше статус менялся, а потом войско добавлялось отдельным вызовом:
-    краш между ними терял рать навсегда (строка уже не «active»), а
-    повторный вызов удваивал её. UPDATE…AND status='active' делает
-    операцию идемпотентной: второй вызов ничего не меняет.
+    False — войско не тронуто целиком (ни один род не списан).
     """
-    async with aiosqlite.connect(_path()) as db:
-        cur = await db.execute(
-            "UPDATE sieges SET status = 'ended' WHERE id = ? AND status = 'active'",
-            (siege_id,),
-        )
-        if cur.rowcount == 0:
-            await db.commit()
-            return False
-        for slot, count in army.items():
-            if count:
-                await db.execute(
-                    "INSERT INTO armies (vk_id, slot, count) VALUES (?, ?, ?) "
-                    "ON CONFLICT(vk_id, slot) DO UPDATE SET count = count + excluded.count",
-                    (attacker_vk_id, slot, count),
+    from game.units import UNIT_BY_CODE
+    clean = {s: int(c) for s, c in (wanted or {}).items()
+             if s in UNIT_BY_CODE and int(c) > 0}
+    if not clean:
+        return False
+    async with aiosqlite.connect(_path(), isolation_level=None) as db:
+        await db.execute("BEGIN IMMEDIATE")
+        try:
+            for slot, count in clean.items():
+                cur = await db.execute(
+                    "UPDATE armies SET count = count - ?"
+                    " WHERE vk_id = ? AND slot = ? AND count >= ?",
+                    (count, vk_id, slot, count),
                 )
-        await db.commit()
-        return True
+                if cur.rowcount == 0:
+                    await db.execute("ROLLBACK")
+                    return False
+            await db.execute("COMMIT")
+        except Exception:
+            await db.execute("ROLLBACK")
+            raise
+    return True
 
 
 async def get_march(vk_id: int):
@@ -1450,7 +1575,7 @@ async def get_army_in_marches(vk_id: int) -> dict:
 
 
 async def get_army_busy(vk_id: int) -> dict:
-    """Войско вне города: походы, экспедиции, гарнизоны, осады, караваны.
+    """Войско вне города: походы, экспедиции, гарнизоны, караваны.
 
     Нужно для экрана «Армия» и диагностики — чтобы игрок видел всех своих
     воинов, а не только тех, кто дома. Не участвует в подсчёте свободного
@@ -1469,16 +1594,6 @@ async def get_army_busy(vk_id: int) -> dict:
     for g in await get_own_garrisons(vk_id):
         for slot, count in (g.get("army") or {}).items():
             total[slot] = total.get(slot, 0) + count
-    # Рать, ведущая осаду чужого города.
-    async with aiosqlite.connect(_path()) as db:
-        db.row_factory = aiosqlite.Row
-        cur = await db.execute(
-            "SELECT army_json FROM sieges WHERE attacker_vk_id = ? AND status = 'active'", (vk_id,)
-        )
-        for r in await cur.fetchall():
-            army = json.loads(r["army_json"])
-            for slot, count in (army or {}).items():
-                total[slot] = total.get(slot, 0) + count
     # Караваны (покупка с рынка, дань) — обоз и охрана в пути.
     async with aiosqlite.connect(_path()) as db:
         db.row_factory = aiosqlite.Row
@@ -1501,7 +1616,9 @@ async def finish_marches_due(now: int) -> list:
     async with aiosqlite.connect(_path()) as db:
         db.row_factory = aiosqlite.Row
         cur = await db.execute(
-            "DELETE FROM marches WHERE ready_at <= ? RETURNING id, vk_id, x, y, army_json, kind, created_at, target_kind, target_id, loot_json", (now,)
+            "DELETE FROM marches WHERE ready_at <= ? AND held_until <= ?"
+            " RETURNING id, vk_id, x, y, army_json, kind, created_at, target_kind, target_id, loot_json",
+            (now, now),
         )
         for r in await cur.fetchall():
             loot_raw = r["loot_json"] if "loot_json" in r.keys() else "{}"
@@ -1591,7 +1708,8 @@ async def finish_transfers_due(now: int) -> list:
     async with aiosqlite.connect(_path()) as db:
         db.row_factory = aiosqlite.Row
         cur = await db.execute(
-            "DELETE FROM transfers WHERE ready_at <= ? RETURNING vk_from, x, y, res_json, kind, army_json", (now,)
+            "DELETE FROM transfers WHERE ready_at <= ? AND held_until <= ?"
+            " RETURNING vk_from, x, y, res_json, kind, army_json", (now, now),
         )
         rows = await cur.fetchall()
         out = [{
@@ -1694,9 +1812,86 @@ async def get_march_by_id(mid: int):
 
 
 async def delete_march_by_id(mid: int) -> bool:
-    """Отменяет марш (вражеская рать разбита в поле)."""
+    """Снимает поход (вражеская рать разбита в поле).
+
+    False — строки уже нет: поход разрешил кто-то другой, и остатки этой рати
+    домой отправлять нельзя, иначе войско придёт вторым рейсом.
+    """
     async with aiosqlite.connect(_path()) as db:
         cur = await db.execute("DELETE FROM marches WHERE id = ?", (mid,))
+        await db.commit()
+        return cur.rowcount > 0
+
+
+# Строки, которые едут по карте и потому могут быть заняты чужим боем.
+# Имя таблицы берётся только отсюда — в SQL не попадает ничего извне.
+_TRAVEL_ROWS = {"march": "marches", "transfer": "transfers"}
+
+
+def _travel_table(kind: str) -> str:
+    table = _TRAVEL_ROWS.get(kind)
+    if not table:
+        raise ValueError("неизвестная строка в пути: {!r}".format(kind))
+    return table
+
+
+async def hold_row(kind: str, row_id: int, until: int, now: int = 0) -> bool:
+    """Заявка на чужую строку в пути (поход или караван): право на исход боя.
+
+    Бой идёт десятки `await`, и за это время строка могла созреть — тогда её
+    уже забрал задачник (`finish_marches_due`/`finish_transfers_due`: там
+    `DELETE … RETURNING`), и рать или обоз уехали своим ходом. Заявка ставит
+    столбик `held_until` и отодвигает срок строки: и задачник, и всякий другой
+    дележник чужих строк видят, что она занята.
+
+    Одним UPDATE, без SELECT и без окна между ними: право достаётся ровно
+    одному вызову — свободна та строка, чей `held_until` уже прошёл. Ноль строк
+    и False значит, что строку держит кто-то другой или её уже нет в базе.
+    """
+    now = int(now or time.time())
+    table = _travel_table(kind)          # белый список — до соединения, не под ним
+    async with aiosqlite.connect(_path()) as db:
+        cur = await db.execute(
+            "UPDATE {} SET held_until = ?, ready_at = MAX(ready_at, ?)"
+            " WHERE id = ? AND held_until <= ?".format(table),
+            (int(until), int(until), int(row_id), now),
+        )
+        await db.commit()
+        return cur.rowcount > 0
+
+
+async def release_row(kind: str, row_id: int, until: int, ready_at: int) -> bool:
+    """Отпускает заявку: строке возвращается прежний срок (бой не состоялся).
+
+    Сверяется срок заявки: если исход уже записан
+    (`delete_march_by_id`/`update_march_army`/`remove_transfer`), права с таким
+    сроком на строке нет и отпускать нечего — False.
+    """
+    table = _travel_table(kind)          # белый список — до соединения, не под ним
+    async with aiosqlite.connect(_path()) as db:
+        cur = await db.execute(
+            "UPDATE {} SET held_until = 0, ready_at = ?"
+            " WHERE id = ? AND held_until = ?".format(table),
+            (int(ready_at), int(row_id), int(until)),
+        )
+        await db.commit()
+        return cur.rowcount > 0
+
+
+async def update_march_army(march_id: int, army: dict, ready_at: int) -> bool:
+    """Кладёт уцелевшую рать в поход (после заявки `hold_row`).
+
+    Заявка этим же действием снимается (`held_until` = 0): исход записан, и
+    поход идёт дальше своим ходом. False — строки уже нет: поход разрешил
+    кто-то другой, и остатки этой рати домой отправлять нельзя, иначе войско
+    придёт вторым рейсом.
+    """
+    clean = {s: int(c) for s, c in (army or {}).items() if c}
+    async with aiosqlite.connect(_path()) as db:
+        cur = await db.execute(
+            "UPDATE marches SET army_json = ?, ready_at = ?, held_until = 0 WHERE id = ?",
+            (json.dumps(clean), int(ready_at), int(march_id)),
+        )
         await db.commit()
         return cur.rowcount > 0
 
@@ -1750,27 +1945,41 @@ async def count_recent_intercepts(vk_id: int, window_sec: int = 24 * 3600) -> in
 
 
 async def create_clan(leader_vk_id: int, name: str) -> int:
-    async with aiosqlite.connect(_path()) as db:
-        # Сначала чистим осиротевшие членства лидера (ряд в clan_members, клан уже удалён)
-        # — иначе UNIQUE по vk_id блокирует создание новой братчины.
-        await db.execute("DELETE FROM clan_members WHERE vk_id = ?", (leader_vk_id,))
-        cur = await db.execute(
-            "INSERT INTO clans (name, leader_vk_id) VALUES (?, ?)",
-            (name, leader_vk_id),
-        )
-        await db.execute(
-            "INSERT INTO clan_members (vk_id, clan_id, role) VALUES (?, ?, 'leader')",
-            (leader_vk_id, cur.lastrowid),
-        )
-        await db.commit()
-        return cur.lastrowid
+    """Заводит братчину и записывает главу — одним замком (`BEGIN IMMEDIATE`).
 
-
-async def get_clan_by_name(name: str):
-    async with aiosqlite.connect(_path()) as db:
-        db.row_factory = aiosqlite.Row
-        cur = await db.execute("SELECT * FROM clans WHERE name = ?", (name,))
-        return await cur.fetchone()
+    Проверки идут по тому же состоянию, которое потом меняется: раньше
+    «свободен ли глава» и «свободно ли имя» читались отдельными запросами, а
+    писались после, поэтому два одновременных «братчина создать» от одного
+    игрока могли завести два клана, из которых один тут же оставался без
+    единого участника. Осиротевшие членства (ссылки на удалённый клан)
+    по-прежнему вычищаются — из-за них создание и падало.
+    Повтор имени по-прежнему роняет `IntegrityError` (проверка уникальности — в схеме).
+    """
+    async with aiosqlite.connect(_path(), isolation_level=None) as db:
+        await db.execute("BEGIN IMMEDIATE")
+        try:
+            cur = await db.execute(
+                "SELECT m.clan_id FROM clan_members m JOIN clans c ON c.id = m.clan_id"
+                " WHERE m.vk_id = ?", (leader_vk_id,))
+            if await cur.fetchone() is not None:
+                await db.execute("ROLLBACK")
+                return None
+            # Строка на удалённый клан блокировала создание — снимаем её.
+            await db.execute("DELETE FROM clan_members WHERE vk_id = ?", (leader_vk_id,))
+            cur = await db.execute(
+                "INSERT INTO clans (name, leader_vk_id) VALUES (?, ?)",
+                (name, leader_vk_id),
+            )
+            clan_id = cur.lastrowid
+            await db.execute(
+                "INSERT INTO clan_members (vk_id, clan_id, role) VALUES (?, ?, 'leader')",
+                (leader_vk_id, clan_id),
+            )
+            await db.execute("COMMIT")
+        except Exception:
+            await db.execute("ROLLBACK")
+            raise
+    return clan_id
 
 
 async def rename_clan(clan_id: int, name: str) -> None:
@@ -1855,27 +2064,57 @@ async def add_population_debt(vk_id: int, delta: int) -> None:
         await db.commit()
 
 
-async def join_clan(vk_id: int, clan_id: int) -> None:
-    async with aiosqlite.connect(_path()) as db:
-        await db.execute(
-            "INSERT OR REPLACE INTO clan_members (vk_id, clan_id) VALUES (?, ?)",
-            (vk_id, clan_id),
-        )
-        await db.commit()
+async def join_clan(vk_id: int, clan_id: int) -> bool:
+    """Вступление в братчину заявкой. False — игрок уже в другой братчине.
+
+    Членство одно на игрока (первичный ключ по `vk_id`), но раньше оно
+    перезаписывалось вслепую (`INSERT OR REPLACE`): пришедшее в тот же момент
+    второе приглашение уводило игрока из первой братчины вместе с его ролью,
+    а глава мог оказаться участником чужого клана. Теперь повтор в ту же
+    братчину — «уже здесь» (роль цела), в чужую — отказ.
+    """
+    async with aiosqlite.connect(_path(), isolation_level=None) as db:
+        await db.execute("BEGIN IMMEDIATE")
+        try:
+            cur = await db.execute(
+                "SELECT 1 FROM clans WHERE id = ?", (clan_id,))
+            if await cur.fetchone() is None:
+                await db.execute("ROLLBACK")
+                return False
+            cur = await db.execute(
+                "SELECT clan_id, role FROM clan_members WHERE vk_id = ?", (vk_id,))
+            row = await cur.fetchone()
+            if row is None:
+                await db.execute(
+                    "INSERT INTO clan_members (vk_id, clan_id, role) VALUES (?, ?, 'member')",
+                    (vk_id, clan_id),
+                )
+                await db.execute("COMMIT")
+                return True
+            if int(row[0]) == int(clan_id):
+                # Уже здесь: роль и участие не трогаем.
+                await db.execute("ROLLBACK")
+                return True
+            await db.execute("ROLLBACK")
+            return False
+        except Exception:
+            await db.execute("ROLLBACK")
+            raise
 
 
 async def leave_clan(vk_id: int) -> int | None:
-    """Выход из клана. Возвращает clan_id или None."""
+    """Выход из клана. Возвращает clan_id или None.
+
+    Строка берётся заявкой (`DELETE … RETURNING`): два одновременных выхода
+    (своим ходом и исключением главы) вернут clan_id один раз, а не доложат
+    о выходе дважды.
+    """
     async with aiosqlite.connect(_path()) as db:
         cur = await db.execute(
-            "SELECT clan_id FROM clan_members WHERE vk_id = ?", (vk_id,)
-        )
+            "DELETE FROM clan_members WHERE vk_id = ? RETURNING clan_id", (vk_id,))
         row = await cur.fetchone()
-        if row is None:
-            return None
-        await db.execute("DELETE FROM clan_members WHERE vk_id = ?", (vk_id,))
         await db.commit()
-        return row[0]
+        return row[0] if row else None
 
 
 # --- Приглашения и заявки в братчину (clan_pending) ---
@@ -1883,17 +2122,20 @@ async def leave_clan(vk_id: int) -> int | None:
 
 
 async def add_clan_pending(clan_id: int, vk_id: int, kind: str) -> bool:
-    """Создать приглашение/заявку. False, если такая уже есть."""
+    """Создать приглашение/заявку. False, если такая уже есть.
+
+    Заявку держит уникальность `(clan_id, vk_id, kind)`: вставка идёт
+    `INSERT OR IGNORE`, а ответ считается по числу вставленных строк — тот же
+    результат, что и раньше, но без глотания настоящих ошибок БД.
+    """
     async with aiosqlite.connect(_path()) as db:
-        try:
-            await db.execute(
-                "INSERT INTO clan_pending (clan_id, vk_id, kind, created_at) VALUES (?, ?, ?, ?)",
-                (clan_id, vk_id, kind, int(time.time())),
-            )
-            await db.commit()
-            return True
-        except Exception:
-            return False
+        cur = await db.execute(
+            "INSERT OR IGNORE INTO clan_pending (clan_id, vk_id, kind, created_at)"
+            " VALUES (?, ?, ?, ?)",
+            (clan_id, vk_id, kind, int(time.time())),
+        )
+        await db.commit()
+        return cur.rowcount > 0
 
 
 async def get_clan_pending(clan_id: int, kind: str) -> list:
@@ -1991,39 +2233,6 @@ async def cleanup_expired_caravans(now: int) -> int:
     """Караваны, не разграбленные в срок, уходят мимо."""
     async with aiosqlite.connect(_path()) as db:
         cur = await db.execute("DELETE FROM caravan_raids WHERE expires_at < ?", (now,))
-        await db.commit()
-        return cur.rowcount or 0
-
-
-# --- События с выбором игрока ---
-
-
-async def set_pending_event(vk_id: int, kind: str, expires_at: int, data: dict) -> None:
-    async with aiosqlite.connect(_path()) as db:
-        await db.execute(
-            "INSERT OR REPLACE INTO event_pending (vk_id, kind, expires_at, data_json)"
-            " VALUES (?, ?, ?, ?)",
-            (vk_id, kind, expires_at, json.dumps(data, ensure_ascii=False)),
-        )
-        await db.commit()
-
-
-async def get_pending_event(vk_id: int):
-    async with aiosqlite.connect(_path()) as db:
-        db.row_factory = aiosqlite.Row
-        cur = await db.execute("SELECT * FROM event_pending WHERE vk_id = ?", (vk_id,))
-        return await cur.fetchone()
-
-
-async def remove_pending_event(vk_id: int) -> None:
-    async with aiosqlite.connect(_path()) as db:
-        await db.execute("DELETE FROM event_pending WHERE vk_id = ?", (vk_id,))
-        await db.commit()
-
-
-async def cleanup_expired_pending_events(now: int) -> int:
-    async with aiosqlite.connect(_path()) as db:
-        cur = await db.execute("DELETE FROM event_pending WHERE expires_at < ?", (now,))
         await db.commit()
         return cur.rowcount or 0
 
@@ -2143,27 +2352,50 @@ async def donate_to_clan(vk_id: int, clan_id: int, res: dict) -> bool:
 
 
 async def clan_payout(clan_id: int, vk_id: int, res: dict) -> bool:
-    """Выдаёт ресурсы из казны участнику. Возвращает False, если не хватает."""
-    clan = await get_clan(clan_id)
-    if not clan or not all((clan[r] or 0) >= v for r, v in res.items()):
+    """Выдаёт ресурсы из казны участнику. Возвращает False, если не хватает.
+
+    Списание — заявка под замком (`BEGIN IMMEDIATE`) с условием `>= ?`: раньше
+    остаток читался отдельно, а писался без проверки, и два распоряжения разом
+    могли выдать одну и ту же казну дважды и увести её в минус.
+    """
+    from game.market import RESOURCE_NAMES
+    res = {r: int(v) for r, v in (res or {}).items()
+           if r in RESOURCE_NAMES and int(v) > 0}
+    if not res:
         return False
-    sets = ", ".join(f"{r} = {r} - ?" for r in res)
-    async with aiosqlite.connect(_path()) as db:
-        await db.execute(f"UPDATE clans SET {sets} WHERE id = ?", [*res.values(), clan_id])
-        await db.commit()
-    await apply_loot(vk_id, res)
+    async with aiosqlite.connect(_path(), isolation_level=None) as db:
+        await db.execute("BEGIN IMMEDIATE")
+        try:
+            for r, v in res.items():
+                cur = await db.execute(
+                    "UPDATE clans SET {} = {} - ? WHERE id = ? AND {} >= ?".format(r, r, r),
+                    (v, clan_id, v),
+                )
+                if cur.rowcount == 0:
+                    await db.execute("ROLLBACK")
+                    return False
+            await db.execute("COMMIT")
+        except Exception:
+            await db.execute("ROLLBACK")
+            raise
+    # Из казны возвращается уже добытое серебро — славы за него второй раз нет.
+    await apply_loot(vk_id, res, silver_is_earned=False)
     return True
 
 
 async def clan_spend_silver(clan_id: int, amount: int) -> bool:
-    """Списывает серебро из казны (свитки для всей братчины)."""
-    clan = await get_clan(clan_id)
-    if not clan or (clan["silver"] or 0) < amount:
-        return False
+    """Списывает серебро из казны (свитки для всей братчины).
+
+    Заявка одним `UPDATE … WHERE silver >= ?`: два свитка разом не уйдут
+    в минус — второй получит отказ.
+    """
     async with aiosqlite.connect(_path()) as db:
-        await db.execute("UPDATE clans SET silver = silver - ? WHERE id = ?", (amount, clan_id))
+        cur = await db.execute(
+            "UPDATE clans SET silver = silver - ? WHERE id = ? AND silver >= ?",
+            (int(amount), clan_id, int(amount)),
+        )
         await db.commit()
-    return True
+        return cur.rowcount > 0
 
 
 async def log_treasury(clan_id: int, kind: str, vk_id: int | None = None,
@@ -2303,6 +2535,43 @@ async def set_buff(vk_id: int, code: str, until: int) -> None:
         await db.commit()
 
 
+async def buy_buff(vk_id: int, code: str, cost: int, hours: int, now: int) -> str:
+    """Покупка свитка: «уже действует», «не хватило» или «ok».
+
+    Проверка «действует ли», списание серебра и выдача усиления — под одним
+    замком (`BEGIN IMMEDIATE`). Раньше действующий свиток читался отдельным
+    запросом, а серебро списывалось после: два нажатия разом оплачивали
+    свиток дважды за один срок, а для серебра это будущая донатная валюта.
+    """
+    async with aiosqlite.connect(_path(), isolation_level=None) as db:
+        await db.execute("BEGIN IMMEDIATE")
+        try:
+            cur = await db.execute(
+                "SELECT until FROM buffs WHERE vk_id = ? AND code = ?", (vk_id, code))
+            row = await cur.fetchone()
+            if row is not None and int(row[0]) > int(now):
+                await db.execute("ROLLBACK")
+                return "active"
+            cur = await db.execute(
+                "UPDATE players SET silver = silver - ? WHERE vk_id = ? AND silver >= ?",
+                (int(cost), vk_id, int(cost)),
+            )
+            if cur.rowcount == 0:
+                await db.execute("ROLLBACK")
+                return "poor"
+            until = int(now) + max(1, int(hours)) * 3600
+            await db.execute(
+                "INSERT INTO buffs (vk_id, code, until) VALUES (?, ?, ?)"
+                " ON CONFLICT(vk_id, code) DO UPDATE SET until = ?",
+                (vk_id, code, until, until),
+            )
+            await db.execute("COMMIT")
+        except Exception:
+            await db.execute("ROLLBACK")
+            raise
+    return "ok"
+
+
 async def get_active_buffs(vk_id: int) -> dict:
     async with aiosqlite.connect(_path()) as db:
         cur = await db.execute(
@@ -2365,22 +2634,31 @@ async def unlock_hero(vk_id: int, code: str) -> bool:
 
 
 async def add_win_battles(vk_id: int, slots: list) -> None:
-    """Начисляет победы по родам: {"melee": 3, "carrier": 1, ...}."""
+    """Начисляет победы по родам: {"melee": 3, "carrier": 1, ...}.
+
+    Счётчики — JSON в строке игрока: два боя разом (игрок и бьёт, и обороняется)
+    читали его вместе и теряли чужую запись. Теперь чтение и запись — под замком.
+    """
     if not slots:
         return
-    async with aiosqlite.connect(_path()) as db:
-        cur = await db.execute(
-            "SELECT win_battles_json FROM players WHERE vk_id = ?", (vk_id,)
-        )
-        row = await cur.fetchone()
-        data = json.loads(row[0]) if row and row[0] else {}
-        for s in slots:
-            data[s] = data.get(s, 0) + 1
-        await db.execute(
-            "UPDATE players SET win_battles_json = ? WHERE vk_id = ?",
-            (json.dumps(data), vk_id),
-        )
-        await db.commit()
+    async with aiosqlite.connect(_path(), isolation_level=None) as db:
+        await db.execute("BEGIN IMMEDIATE")
+        try:
+            cur = await db.execute(
+                "SELECT win_battles_json FROM players WHERE vk_id = ?", (vk_id,)
+            )
+            row = await cur.fetchone()
+            data = json.loads(row[0]) if row and row[0] else {}
+            for s in slots:
+                data[s] = data.get(s, 0) + 1
+            await db.execute(
+                "UPDATE players SET win_battles_json = ? WHERE vk_id = ?",
+                (json.dumps(data), vk_id),
+            )
+            await db.execute("COMMIT")
+        except Exception:
+            await db.execute("ROLLBACK")
+            raise
 
 
 async def get_win_battles(vk_id: int) -> dict:
@@ -2400,19 +2678,24 @@ async def add_hero_deeds(vk_id: int, keys: list) -> None:
     """
     if not keys:
         return
-    async with aiosqlite.connect(_path()) as db:
-        cur = await db.execute(
-            "SELECT hero_deeds_json FROM players WHERE vk_id = ?", (vk_id,)
-        )
-        row = await cur.fetchone()
-        data = json.loads(row[0]) if row and row[0] else {}
-        for k in keys:
-            data[k] = data.get(k, 0) + 1
-        await db.execute(
-            "UPDATE players SET hero_deeds_json = ? WHERE vk_id = ?",
-            (json.dumps(data), vk_id),
-        )
-        await db.commit()
+    async with aiosqlite.connect(_path(), isolation_level=None) as db:
+        await db.execute("BEGIN IMMEDIATE")
+        try:
+            cur = await db.execute(
+                "SELECT hero_deeds_json FROM players WHERE vk_id = ?", (vk_id,)
+            )
+            row = await cur.fetchone()
+            data = json.loads(row[0]) if row and row[0] else {}
+            for k in keys:
+                data[k] = data.get(k, 0) + 1
+            await db.execute(
+                "UPDATE players SET hero_deeds_json = ? WHERE vk_id = ?",
+                (json.dumps(data), vk_id),
+            )
+            await db.execute("COMMIT")
+        except Exception:
+            await db.execute("ROLLBACK")
+            raise
 
 
 async def get_hero_deeds(vk_id: int) -> dict:
@@ -2566,17 +2849,19 @@ async def heal_heroes_by_win(vk_id: int, codes: list) -> list:
 
 
 async def ransom_hero(vk_id: int, code: str, cost: int) -> bool:
-    """Выкуп павшего витязя: серебро → 0, dead → 0, домой здоровым."""
+    """Выкуп павшего витязя: серебро → 0, dead → 0, домой здоровым.
+
+    Серебро списывается заявкой (`WHERE silver >= ?`): два выкупа разом не
+    уйдут в минус и не выкупят витязя за половину цены.
+    """
     async with aiosqlite.connect(_path()) as db:
         cur = await db.execute(
-            "SELECT silver FROM players WHERE vk_id = ?", (vk_id,)
+            "UPDATE players SET silver = silver - ? WHERE vk_id = ? AND silver >= ?",
+            (cost, vk_id, cost),
         )
-        row = await cur.fetchone()
-        if not row or row[0] < cost:
+        if cur.rowcount == 0:
+            await db.rollback()
             return False
-        await db.execute(
-            "UPDATE players SET silver = silver - ? WHERE vk_id = ?", (cost, vk_id)
-        )
         await db.execute(
             "UPDATE heroes SET dead = 0, wounded_until = NULL, state = 'home', busy_ref = NULL "
             "WHERE vk_id = ? AND code = ?",
@@ -2598,26 +2883,47 @@ DAILY_REWARDS = [
 
 
 async def claim_daily(vk_id: int) -> tuple | None:
-    """Ежедневная награда. Возвращает (streak, reward) или None, если уже получено."""
+    """Ежедневная награда. Возвращает (streak, reward) или None, если уже получено.
+
+    День берётся заявкой одним `UPDATE … RETURNING`: сверка идёт по самому
+    полю `last_daily`, поэтому два нажатия разом не выдадут награду дважды.
+    Раньше день читался отдельным запросом, а писался после выдачи награды —
+    в этом окне оба вызова видели «ещё не получено».
+    """
     from datetime import date, timedelta
 
-    player = await get_player(vk_id)
-    if player is None:
-        return None
     today = date.today().isoformat()
-    if player["last_daily"] == today:
-        return None
     yesterday = (date.today() - timedelta(days=1)).isoformat()
-    streak = (player["daily_streak"] or 0) + 1 if player["last_daily"] == yesterday else 1
+    async with aiosqlite.connect(_path()) as db:
+        cur = await db.execute(
+            "UPDATE players SET daily_streak ="
+            " CASE WHEN last_daily = ? THEN daily_streak + 1 ELSE 1 END,"
+            " last_daily = ?"
+            " WHERE vk_id = ? AND (last_daily IS NULL OR last_daily != ?)"
+            " RETURNING daily_streak",
+            (yesterday, today, vk_id, today),
+        )
+        row = await cur.fetchone()
+        if row is None:
+            await db.rollback()
+            return None
+        streak = int(row[0])
+        await db.commit()
     reward = DAILY_REWARDS[(streak - 1) % len(DAILY_REWARDS)]
     await apply_loot(vk_id, reward)
-    async with aiosqlite.connect(_path()) as db:
-        await db.execute(
-            "UPDATE players SET last_daily = ?, daily_streak = ? WHERE vk_id = ?",
-            (today, streak, vk_id),
-        )
-        await db.commit()
     return streak, reward
+
+
+async def notify_all(text: str) -> int:
+    """Вести всем игрокам — для событий, о которых узнаёт весь мир.
+
+    Пишется в те же уведомления, что и личные: у них есть экран «Вести»,
+    счётчик непрочитанного и обрезка до сотни записей на игрока.
+    """
+    ids = await get_players_ids()
+    for vk in ids:
+        await add_notification(vk, text)
+    return len(ids)
 
 
 async def grant_achievement(vk_id: int, code: str) -> bool:
@@ -2776,14 +3082,16 @@ async def delete_garrison(garrison_id: int) -> None:
 async def return_garrisons_home(vk_id: int) -> int:
     """Возвращает все гарнизоны игрока домой ОДНОЙ транзакцией.
 
-    Раньше войско добавлялось, а строка удалялась отдельными вызовами:
-    краш между ними — и повторное нажатие «Вернуть гарнизон» удваивало рать.
+    Гарнизон забирается заявкой (`DELETE … RETURNING`): рать начисляется
+    только по забранной строке, поэтому ни краш, ни второе нажатие
+    «Вернуть гарнизон», ни два бота не вернут её дважды.
     Витязи, уехавшие с гарнизонами, освобождаются вместе с ратью.
     """
     total = 0
     async with aiosqlite.connect(_path()) as db:
         db.row_factory = aiosqlite.Row
-        cur = await db.execute("SELECT * FROM garrisons WHERE owner_vk_id = ?", (vk_id,))
+        cur = await db.execute(
+            "DELETE FROM garrisons WHERE owner_vk_id = ? RETURNING id, army_json", (vk_id,))
         for g in await cur.fetchall():
             army = json.loads(g["army_json"])
             for slot, count in army.items():
@@ -2794,7 +3102,6 @@ async def return_garrisons_home(vk_id: int) -> int:
                         (vk_id, slot, count),
                     )
                 total += count
-            await db.execute("DELETE FROM garrisons WHERE id = ?", (g["id"],))
             await db.execute(
                 "UPDATE heroes SET state = 'home', busy_ref = NULL WHERE busy_ref = ?",
                 ("garrison:{}".format(g["id"]),),
@@ -2813,8 +3120,10 @@ async def return_garrison_at(vk_id: int, x: int, y: int) -> int:
     total = 0
     async with aiosqlite.connect(_path()) as db:
         db.row_factory = aiosqlite.Row
+        # Гарнизон берётся заявкой: второе нажатие кнопки не вернёт ту же рать.
         cur = await db.execute(
-            "SELECT * FROM garrisons WHERE owner_vk_id = ? AND x = ? AND y = ?",
+            "DELETE FROM garrisons WHERE owner_vk_id = ? AND x = ? AND y = ?"
+            " RETURNING id, army_json",
             (vk_id, x, y),
         )
         for g in await cur.fetchall():
@@ -2827,7 +3136,6 @@ async def return_garrison_at(vk_id: int, x: int, y: int) -> int:
                         (vk_id, slot, count),
                     )
                 total += count
-            await db.execute("DELETE FROM garrisons WHERE id = ?", (g["id"],))
             await db.execute(
                 "UPDATE heroes SET state = 'home', busy_ref = NULL WHERE busy_ref = ?",
                 ("garrison:{}".format(g["id"]),),
@@ -2855,7 +3163,11 @@ async def expire_estates(now: int) -> list:
     expired = []
     async with aiosqlite.connect(_path()) as conn:
         conn.row_factory = aiosqlite.Row
-        cur = await conn.execute("SELECT * FROM estates WHERE expires_at IS NOT NULL AND expires_at <= ?", (now,))
+        # Владение берётся заявкой (`DELETE … RETURNING`): второй проход
+        # задачника не вернёт тот же гарнизон вторым рейсом.
+        cur = await conn.execute(
+            "DELETE FROM estates WHERE expires_at IS NOT NULL AND expires_at <= ?"
+            " RETURNING id, x, y", (now,))
         rows = await cur.fetchall()
         for row in rows:
             gcur = await conn.execute("SELECT * FROM garrisons WHERE x = ? AND y = ?", (row["x"], row["y"]))
@@ -2876,7 +3188,6 @@ async def expire_estates(now: int) -> list:
                     "UPDATE heroes SET state = 'home', busy_ref = NULL WHERE busy_ref = ?",
                     ("garrison:{}".format(g["id"]),),
                 )
-            await conn.execute("DELETE FROM estates WHERE id = ?", (row["id"],))
         await conn.commit()
     return expired
 
@@ -2900,13 +3211,13 @@ async def get_spy_mission(vk_id: int):
 
 
 async def finish_spy_missions_due(now: int) -> list:
+    """Созревшие лазутчики — каждый ровно одному вызову (`DELETE … RETURNING`)."""
     out = []
     async with aiosqlite.connect(_path()) as db:
         db.row_factory = aiosqlite.Row
-        cur = await db.execute("SELECT * FROM spies WHERE ready_at <= ?", (now,))
-        rows = await cur.fetchall()
-        for r in rows:
-            await db.execute("DELETE FROM spies WHERE vk_id = ?", (r["vk_id"],))
+        cur = await db.execute(
+            "DELETE FROM spies WHERE ready_at <= ? RETURNING vk_id, x, y", (now,))
+        for r in await cur.fetchall():
             out.append((r["vk_id"], r["x"], r["y"]))
         await db.commit()
     return out
@@ -2931,24 +3242,37 @@ async def create_rally(clan_id: int, initiator_vk_id: int, x: int, y: int,
 
 
 async def join_rally(clan_id: int, vk_id: int, army: dict) -> bool:
-    async with aiosqlite.connect(_path()) as db:
-        cur = await db.execute(
-            "SELECT contributions_json FROM rallies WHERE clan_id = ?", (clan_id,)
-        )
-        row = await cur.fetchone()
-        if row is None:
-            return False
-        contribs = json.loads(row[0])
-        for c in contribs:
-            if c["vk"] == vk_id:
+    """Вклад рати в ратный сбор — ровно один на игрока.
+
+    Список вкладов — JSON в строке сбора, а его читают и пишут два пути
+    (`join_rally` от прибывшей рати и объявление сбора), поэтому запись идёт
+    под замком (`BEGIN IMMEDIATE`): два вклада разом не легли бы в список
+    двумя записями, и сбор не получил бы одну и ту же рать дважды.
+    """
+    async with aiosqlite.connect(_path(), isolation_level=None) as db:
+        await db.execute("BEGIN IMMEDIATE")
+        try:
+            cur = await db.execute(
+                "SELECT contributions_json FROM rallies WHERE clan_id = ?", (clan_id,))
+            row = await cur.fetchone()
+            if row is None:
+                await db.execute("ROLLBACK")
                 return False
-        contribs.append({"vk": vk_id, "army": army})
-        await db.execute(
-            "UPDATE rallies SET contributions_json = ? WHERE clan_id = ?",
-            (json.dumps(contribs), clan_id),
-        )
-        await db.commit()
-        return True
+            contribs = json.loads(row[0])
+            for c in contribs:
+                if c["vk"] == vk_id:
+                    await db.execute("ROLLBACK")
+                    return False
+            contribs.append({"vk": vk_id, "army": army})
+            await db.execute(
+                "UPDATE rallies SET contributions_json = ? WHERE clan_id = ?",
+                (json.dumps(contribs), clan_id),
+            )
+            await db.execute("COMMIT")
+        except Exception:
+            await db.execute("ROLLBACK")
+            raise
+    return True
 
 
 async def get_rally(clan_id: int):
@@ -3028,17 +3352,34 @@ async def set_arch_rally_arrive_at(clan_id: int, when: int, only_extend: bool = 
 
 
 async def take_rally_marches(clan_id: int, target_kind: str = "rally") -> list:
-    """Снимает марши сбора с очереди и отдаёт их рати (для возврата домой)."""
+    """Снимает марши сбора с очереди и отдаёт их рати (для возврата домой).
+
+    Строка берётся по прочитанному сроку: чужая заявка (`game.claim.take`)
+    отодвигает `ready_at`, и рать под боем отмена сбора не тронет — её судьбу
+    дорешит бой, а сама она дойдёт до точки и повернёт домой (сбора уже нет).
+    Тем же порядком отмена снимается ровно один раз: два отзыва подряд возьмут
+    одну и ту же строку не дважды, а единожды.
+    """
     out = []
     async with aiosqlite.connect(_path()) as db:
         db.row_factory = aiosqlite.Row
+        now = int(time.time())
         cur = await db.execute(
-            "DELETE FROM marches WHERE kind = 'rally' AND target_kind = ? AND target_id = ?"
-            " RETURNING id, vk_id, army_json",
+            "SELECT id, vk_id, army_json, ready_at, held_until FROM marches"
+            " WHERE kind = 'rally' AND target_kind = ? AND target_id = ?",
             (target_kind, int(clan_id)),
         )
-        for r in await cur.fetchall():
-            out.append({"id": r["id"], "vk_id": r["vk_id"], "army": json.loads(r["army_json"])})
+        rows = [dict(r) for r in await cur.fetchall()]
+        for r in rows:
+            if int(r["held_until"]) > now:
+                continue      # рать под чужим боем: её судьбу дорешит он
+            cur = await db.execute(
+                "DELETE FROM marches WHERE id = ? AND ready_at = ? AND held_until = ?",
+                (int(r["id"]), int(r["ready_at"]), int(r["held_until"])),
+            )
+            if cur.rowcount:
+                out.append({"id": r["id"], "vk_id": r["vk_id"],
+                            "army": json.loads(r["army_json"])})
         await db.commit()
     return out
 
@@ -3095,24 +3436,31 @@ async def create_arch_rally(clan_id: int, initiator_vk_id: int, arrive_at: int,
 
 
 async def join_arch_rally(clan_id: int, vk_id: int, army: dict) -> bool:
-    async with aiosqlite.connect(_path()) as db:
-        cur = await db.execute(
-            "SELECT contributions_json FROM arch_rallies WHERE clan_id = ?", (clan_id,)
-        )
-        row = await cur.fetchone()
-        if row is None:
-            return False
-        contribs = json.loads(row[0])
-        for c in contribs:
-            if c["vk"] == vk_id:
+    """Вклад рати в сбор на Архикурган — тот же замок, что у ратного сбора."""
+    async with aiosqlite.connect(_path(), isolation_level=None) as db:
+        await db.execute("BEGIN IMMEDIATE")
+        try:
+            cur = await db.execute(
+                "SELECT contributions_json FROM arch_rallies WHERE clan_id = ?", (clan_id,))
+            row = await cur.fetchone()
+            if row is None:
+                await db.execute("ROLLBACK")
                 return False
-        contribs.append({"vk": vk_id, "army": army})
-        await db.execute(
-            "UPDATE arch_rallies SET contributions_json = ? WHERE clan_id = ?",
-            (json.dumps(contribs), clan_id),
-        )
-        await db.commit()
-        return True
+            contribs = json.loads(row[0])
+            for c in contribs:
+                if c["vk"] == vk_id:
+                    await db.execute("ROLLBACK")
+                    return False
+            contribs.append({"vk": vk_id, "army": army})
+            await db.execute(
+                "UPDATE arch_rallies SET contributions_json = ? WHERE clan_id = ?",
+                (json.dumps(contribs), clan_id),
+            )
+            await db.execute("COMMIT")
+        except Exception:
+            await db.execute("ROLLBACK")
+            raise
+    return True
 
 
 async def get_arch_rally(clan_id: int):
@@ -3178,13 +3526,17 @@ async def get_patrol(vk_id: int):
 
 
 async def finish_patrols_due(now: int) -> list:
+    """Созревшие патрули, каждый ровно одному вызову (`DELETE … RETURNING`).
+
+    Дозорный проход один, но патруль — тот же класс, что найм и стройка:
+    без заявки второй проход выдал бы награду за один и тот же обход дважды.
+    """
     out = []
     async with aiosqlite.connect(_path()) as db:
         db.row_factory = aiosqlite.Row
-        cur = await db.execute("SELECT * FROM patrols WHERE ready_at <= ?", (now,))
-        rows = await cur.fetchall()
-        for r in rows:
-            await db.execute("DELETE FROM patrols WHERE vk_id = ?", (r["vk_id"],))
+        cur = await db.execute(
+            "DELETE FROM patrols WHERE ready_at <= ? RETURNING vk_id, x, y", (now,))
+        for r in await cur.fetchall():
             # Патруль — это тоже разведка: засчитываем её в поручение
             # «Проведи первую разведку» (как и полноценные разведки).
             await db.execute(
@@ -3281,8 +3633,13 @@ async def spend_science_points(vk_id: int, amount: int) -> bool:
         return cur.rowcount > 0
 
 
-async def apply_loot(vk_id: int, loot: dict) -> None:
-    """Добавляет добычу с учётом вместимости амбаров (серебро — без лимита)."""
+async def apply_loot(vk_id: int, loot: dict, silver_is_earned: bool = True) -> None:
+    """Добавляет добычу с учётом вместимости амбаров (серебро — без лимита).
+
+    ``silver_is_earned=False`` — для серебра, которое игрок получает обратно,
+    а не добывает (выдача из казны братчины): иначе его можно было бы гонять
+    по кругу «взнос в казну → выдача» и накручивать славу за добытое серебро.
+    """
     from game.buildings import storage_cap
 
     player = await get_player(vk_id)
@@ -3294,6 +3651,9 @@ async def apply_loot(vk_id: int, loot: dict) -> None:
         if res_name == "silver":
             sets.append("silver = silver + ?")
             params.append(amount)
+            if silver_is_earned:
+                sets.append("silver_earned = silver_earned + ?")
+                params.append(amount)
         else:
             sets.append(f"{res_name} = min({res_name} + ?, ?)")
             params.extend([amount, cap])

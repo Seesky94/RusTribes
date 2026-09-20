@@ -69,7 +69,7 @@ async def send_clan_menu(message, player, clan=None):
         lines.append("💰 В казне: {}".format(", ".join(
             "{} {}".format(EMOJI.get(r, "•"), v) for r, v in treas[:4])))
     else:
-        lines.append("💰 Казна пуста — загляни в неё и сделай взнос.")
+        lines.append("💰 Казна пуста.")
     kb = kb_clan_main(role)
     await message.answer("\n".join(lines), keyboard=kb.get_json())
     await db.set_menu(player["vk_id"], "clan:main")
@@ -415,14 +415,14 @@ async def handle_clan_invite(message, player, clan, sub):
         kb.row().add(Text("Назад"))
         await message.answer(
             "✉️ Приглашение\nНапиши: «братчина пригласить <ID игрока>» — "
-            "игрок получит приглашение и сам решит, вступать ли.\n\n"
+            "игрок получит приглашение.\n\n"
             "Свой ID можно узнать в «Настройки → Техническое».",
             keyboard=kb.get_json())
         await db.set_menu(player["vk_id"], "clan:invite")
         return
     invitee = int(args[1])
     if invitee == int(player["vk_id"]):
-        await message.answer("Себя приглашать не нужно — ты уже здесь.")
+        await message.answer("Себя приглашать некуда.")
         return
     if await db.get_member_clan(invitee):
         await message.answer("Этот игрок уже в братчине.")
@@ -459,7 +459,10 @@ async def handle_clan_invite_response(message, player, accept: bool):
     if await db.get_member_clan(player["vk_id"]):
         await message.answer("Ты уже состоишь в братчине.")
         return
-    await db.join_clan(player["vk_id"], clan["id"])
+    if not await db.join_clan(player["vk_id"], clan["id"]):
+        # Членство появилось между проверкой и вступлением: рать не двигаем.
+        await message.answer("Ты уже состоишь в другой братчине.")
+        return
     await notify_clan_members(clan["id"], "🤝 В братчину «{}» вступил новый участник.".format(clan["name"]))
     await message.answer("🤝 Ты вступил в братчину «{}»! Напиши «братчина», чтобы открыть её.".format(clan["name"]))
     await send_clan_menu(message, player, await db.get_member_clan(player["vk_id"]))
@@ -524,7 +527,10 @@ async def handle_clan_request_action(message, player, clan, sub, accept: bool):
     r = requests[idx]
     await db.remove_clan_pending(r["id"])
     if accept:
-        await db.join_clan(r["vk_id"], clan["id"])
+        if not await db.join_clan(r["vk_id"], clan["id"]):
+            await notify(r["vk_id"], "Заявка в «{}» принята, но вступить не вышло.".format(clan["name"]))
+            await send_clan_requests(message, player, clan)
+            return
         await notify(r["vk_id"], "🤝 Твоя заявка в «{}» принята! Напиши «братчина».".format(clan["name"]))
         await notify_clan_members(clan["id"], "🤝 В братчину вступил новый участник.")
     else:
@@ -548,7 +554,7 @@ async def handle_clan_promote(message, player, clan, sub):
         await message.answer("Роль: «старшина» или «дружинник».")
         return
     if target == int(player["vk_id"]):
-        await message.answer("Себе роль менять не нужно.")
+        await message.answer("Себе роль не меняют.")
         return
     members = await db.clan_members_info(clan["id"])
     target_info = next((m for m in members if m["vk_id"] == target), None)
@@ -580,7 +586,9 @@ async def handle_clan_kick(message, player, clan, sub):
     if not target_info or target_info["role"] == "leader":
         await message.answer("Такого участника нельзя исключить.")
         return
-    await db.leave_clan(target)
+    if await db.leave_clan(target) is None:
+        await message.answer("Этот участник уже не в братчине.")
+        return
     await notify(target, "🚫 Тебя исключили из братчины «{}».".format(clan["name"]))
     await notify_clan_members(clan["id"], "🚫 Из братчины исключили {}".format(target_info["name"]))
     await send_clan_menu(message, player, clan)
@@ -590,7 +598,9 @@ async def handle_clan_leave(message, player, clan):
     if _clan_role(clan) == "leader":
         await message.answer("Глава не может выйти: передай власть или распусти братчину.")
         return
-    await db.leave_clan(player["vk_id"])
+    if await db.leave_clan(player["vk_id"]) is None:
+        await message.answer("Ты уже не в братчине.")
+        return
     await notify_clan_members(clan["id"], "🚪 Из братчины вышел {}".format(player.get("name", "участник")))
     await send_clan_menu(message, player)
 
@@ -613,7 +623,8 @@ async def handle_clan_disband(message, player, clan, sub):
 
 
 async def handle_clan_rename(message, player, clan, name):
-    """Переименование братчины (бесплатно, только глава)."""
+    """Переименование братчины: глава и серебро из казны (косметика — сток валюты)."""
+    from game.balance import CLAN_RENAME_SILVER
     if _clan_role(clan) != "leader":
         await message.answer("Переименовать братчину может только глава.")
         return
@@ -628,8 +639,14 @@ async def handle_clan_rename(message, player, clan, name):
     if existing and int(existing["id"]) != int(clan["id"]):
         await message.answer("Братчина с таким названием уже существует.")
         return
+    if not await db.clan_spend_silver(clan["id"], CLAN_RENAME_SILVER):
+        await message.answer("Переименование стоит {} серебра из казны братчины.".format(
+            CLAN_RENAME_SILVER))
+        return
     old_name = clan["name"]
     await db.rename_clan(clan["id"], name)
+    await db.log_treasury(clan["id"], "rename", player["vk_id"],
+                          resource="silver", amount=CLAN_RENAME_SILVER)
     await notify_clan_members(clan["id"], "✏️ Братчина «{}» переименована в «{}».".format(old_name, name))
     await send_clan_menu(message, player, await db.get_clan(clan["id"]))
 
@@ -642,15 +659,19 @@ async def _try_create_clan(message, player, name):
         await message.answer("📝 Название должно быть 1–40 символов.", keyboard=kb.get_json())
         await db.set_menu(player["vk_id"], "clan:create")
         return
-    if await db.get_clan_by_name(name):
-        await message.answer("Такая братчина уже существует.")
-        return
     try:
-        await db.create_clan(player["vk_id"], name)
+        # Заявка одна: второе одновременное «создать» не заведёт второй клан.
+        if await db.create_clan(player["vk_id"], name) is None:
+            if await db.get_member_clan(player["vk_id"]):
+                await message.answer("Ты уже состоишь в братчине.")
+            else:
+                await message.answer("Такая братчина уже существует.")
+            await send_clan_menu(message, player)
+            return
         await send_clan_menu(message, player)
     except Exception:
         log.exception("clan create failed")
-        await message.answer("Не удалось создать братчину.")
+        await message.answer("Такая братчина уже существует.")
 
 
 async def begin_input(message, player, kind, prompt, keyboard=None):

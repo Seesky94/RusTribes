@@ -13,10 +13,10 @@ _notification_last_sent = {}
 
 async def notify(vk_id, text, kind="general", keyboard=None):
     global _notification_last_sent
-    # Запись всегда попадает в «Вести» — даже если VK-отправку придержит
+    # Запись всегда попадает в «Вести» ЦЕЛИКОМ — даже если VK-отправку придержит
     # частотный лимит. Так важные исходы (захват владения, бой) не теряются.
-    if len(text) > 4000:
-        text = text[:4000] + "\n… (полная версия в «Вестях»)"
+    # Резать нельзя: в «Вести» лежит ровно то же, что ушло в чат, — и раньше
+    # оговорка «полная версия в «Вестях»» отправляла игрока к обрезанному тексту.
     await db.add_notification(vk_id, text)
     now = time.monotonic()
     key = (int(vk_id), kind)
@@ -30,9 +30,15 @@ async def notify(vk_id, text, kind="general", keyboard=None):
         for k in [k for k, t in _notification_last_sent.items() if t < cutoff]:
             del _notification_last_sent[k]
     try:
-        await bot.api.messages.send(peer_id=int(vk_id), message=text,
-                                    keyboard=keyboard or "",
-                                    random_id=int(time.time() * 1000) % 2147483647)
+        # Одно сообщение ВК — не длиннее 4096 знаков, поэтому длинное донесение
+        # уезжает несколькими частями (клавиатура — с последней).
+        from game import textfmt
+        parts = textfmt.split_message(text)
+        for i, part in enumerate(parts):
+            await bot.api.messages.send(
+                peer_id=int(vk_id), message=part,
+                keyboard=(keyboard or "") if i == len(parts) - 1 else "",
+                random_id=int(time.time() * 1000) % 2147483647)
     except Exception as exc:
         log.warning("notify failed for %s: %s", vk_id, exc)
     return True

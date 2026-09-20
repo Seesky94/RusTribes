@@ -22,15 +22,17 @@ async def send_scrolls_menu(message, player):
 
 
 async def try_buy_scroll(message, player, s):
-    until = await db.get_buff_until(player["vk_id"], s.code)
-    if until and until > int(time.time()):
-        await message.answer("«{}» уже действует ({}).".format(s.title, __import__("game.scrolls", fromlist=["time_left"]).time_left(until)))
+    # Покупка — заявка: два нажатия разом не оплатят свиток дважды за один срок.
+    res = await db.buy_buff(player["vk_id"], s.code, s.cost, s.hours, int(time.time()))
+    if res == "active":
+        until = await db.get_buff_until(player["vk_id"], s.code)
+        await message.answer("«{}» уже действует ({}).".format(
+            s.title, __import__("game.scrolls", fromlist=["time_left"]).time_left(until)))
         return
-    if player.get("silver", 0) < s.cost:
+    if res == "poor":
         await message.answer("Нужно {} серебра.".format(s.cost))
         return
-    if not await db.spend_resources(player["vk_id"], {"silver": s.cost}):
+    if res != "ok":
         await message.answer("Не удалось списать серебро.")
         return
-    await db.set_buff(player["vk_id"], s.code, int(time.time()) + s.hours * 3600)
     await message.answer("📜 Активирован «{}»: {}".format(s.title, s.desc))

@@ -4,19 +4,22 @@
 Проверяет, что:
   * поход достаётся ровно одному разрешителю (атомарный DELETE…RETURNING);
   * сбой разрешения похода возвращает рать домой, а не теряет её;
-  * завершение осады и возврат рати — одна транзакция, повторный вызов
-    не удваивает войско;
+  * рать из старой таблицы осад возвращается домой ровно один раз, а сама
+    таблица сносится (осады из игры убраны);
   * истёкшее владение возвращает гарнизон в той же транзакции;
   * захват владения удаляет строки старого гарнизона (иначе «Вернуть
     гарнизон» вернул бы те же воины второй раз);
   * сбой доставки каравана возвращает груз и войско отправителю.
 """
 import asyncio
+import json
 import os
 import sys
 import tempfile
 import time
 from pathlib import Path
+
+import aiosqlite
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -81,25 +84,40 @@ async def _check_march_crash_returns_army():
     print("2. сбой разрешения похода возвращает рать домой: OK")
 
 
-async def _check_siege_finish_atomic_and_idempotent():
-    db.DB_PATH = os.path.join(tempfile.mkdtemp(), "t_siege.db")
+async def _check_old_siege_rows_come_home():
+    """Осад в игре нет: рать из старой таблицы возвращается базу один раз.
+
+    Проверяем миграцию: у живого игрока войско лежало только в строке осады,
+    и снос таблицы без возврата стёр бы ему армию.
+    """
+    db.DB_PATH = os.path.join(tempfile.mkdtemp(), "t_siege_gone.db")
     await db.init_db()
     atk, tgt = 555103, 555104
     await _mk_player(atk, "Осаждающий")
     await _mk_player(tgt, "Осаждённый", x=50, y=50)
-    await _start_army(atk, melee=30)
-    # Рать уходит из города при отправке похода — как в реальном потоке.
-    await db.add_army(atk, "melee", -30)
-    now = int(time.time())
-    sid = await db.create_siege(atk, tgt, 50, 50, {"melee": 30}, now - 1, now + 3600, 100)
-
-    ok1 = await db.finish_siege_return_army(sid, atk, {"melee": 30})
-    ok2 = await db.finish_siege_return_army(sid, atk, {"melee": 30})
-    assert ok1 and not ok2, (ok1, ok2)  # повторный вызов ничего не делает
+    await db.add_army(atk, "melee", -30)  # рать ушла из города в поход
+    async with aiosqlite.connect(db.DB_PATH) as conn:
+        await conn.execute(
+            "CREATE TABLE IF NOT EXISTS sieges (id INTEGER PRIMARY KEY AUTOINCREMENT, "
+            "attacker_vk_id INTEGER NOT NULL, target_vk_id INTEGER NOT NULL, x INTEGER NOT NULL, "
+            "y INTEGER NOT NULL, army_json TEXT NOT NULL, started_at INTEGER NOT NULL, "
+            "ends_at INTEGER NOT NULL, supplies INTEGER NOT NULL DEFAULT 100, "
+            "status TEXT NOT NULL DEFAULT 'active')")
+        await conn.execute(
+            "INSERT INTO sieges (attacker_vk_id, target_vk_id, x, y, army_json, "
+            "started_at, ends_at, supplies) VALUES (?, ?, 50, 50, ?, 0, 0, 100)",
+            (atk, tgt, json.dumps({"melee": 30})))
+        await conn.commit()
+    await db.init_db()  # второй проход и есть миграция
     army = await db.get_army(atk)
-    assert army.get("melee", 0) == 30, army  # не 60
-    assert not await db.get_active_sieges()
-    print("3. осада: возврат рати одной транзакцией, без удвоения: OK")
+    assert army.get("melee", 0) == 30, army  # рать дома, и ровно один раз
+    await db.init_db()
+    assert (await db.get_army(atk)).get("melee", 0) == 30, "повторный проход удвоил рать"
+    async with aiosqlite.connect(db.DB_PATH) as conn:
+        cur = await conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='sieges'")
+        assert not await cur.fetchone(), "таблица осад должна быть снесена"
+    print("3. старая рать из осады вернулась домой один раз, таблица снесена: OK")
 
 
 async def _check_estate_expiry_returns_garrison_in_txn():
@@ -186,7 +204,7 @@ async def _check_transfer_crash_returns_goods_and_army():
 async def _run_all():
     await _check_marches_claimed_atomically()
     await _check_march_crash_returns_army()
-    await _check_siege_finish_atomic_and_idempotent()
+    await _check_old_siege_rows_come_home()
     await _check_estate_expiry_returns_garrison_in_txn()
     await _check_capture_deletes_old_garrison_rows()
     await _check_transfer_crash_returns_goods_and_army()

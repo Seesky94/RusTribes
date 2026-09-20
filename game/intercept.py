@@ -12,6 +12,7 @@ import time
 
 import config
 import db
+from game import claim, outcome
 
 RES_TITLES_RU = {"gold": "золото", "wood": "дерево", "grain": "еда",
                  "stone": "камень", "iron": "железо", "silver": "серебро"}
@@ -84,6 +85,20 @@ async def resolve_intercept(march) -> None:
         await notify(vk_id, "🐎 Мимо: цель ушла из досягаемости. Конница возвращается домой.")
         return
 
+    # Заявка на цель: бой идёт десятки `await`, и за это время обоз мог доехать,
+    # а рать — дойти до места. Взятую строку задачник под боем не заберёт, а
+    # вторую заявку на ту же цель получит ровно один.
+    enemy = await claim.take("transfer" if target["type"] == "caravan" else "march",
+                             int(tid), int(target["item"].get("ready_at") or 0),
+                             vk_id=target["owner_vk"], now=now)
+    if enemy is None:
+        # Цель разрешилась своим ходом (задачник забрал строку раньше нас):
+        # бой против призрака не ведём, и добычи тут взять нечего.
+        await _schedule_returns([(vk_id, march["army"])], x, y)
+        await notify(vk_id, "🐎 Цель ушла из-под удара — добычи не будет.\n"
+                            "Конница возвращается домой.")
+        return
+
     _p = await db.get_player(vk_id)
     player = dict(_p) if _p else None
     combat, support = split_army(march["army"])
@@ -105,53 +120,64 @@ async def resolve_intercept(march) -> None:
         def_hero_kw = await _hero_kwargs(target["owner_vk"], "march:{}".format(tid),
                                          target["army"], "def")
 
-    report = resolve_pvp(
-        combat, support, target["army"], 0,
-        atk_learned=atk_learned,
-        def_learned=await db.get_sciences(_owner) if _owner else None,
-        def_art_defense=_d_art["defense"],
-        def_banner_mult=_d_banner["defense"],
-        atk_art_attack=_a_art["attack"], atk_art_carry=_a_art["carry"],
-        atk_banner_mult=_a_banner["attack"],
-        atk_buffs=await _volkhvy_buffs_for(vk_id),
-        def_buffs=await _volkhvy_buffs_for(_owner) if _owner else {},
-        march_kind="intercept",
-        # Перехват — бой в чистом поле: ни стен, ни ворот, поэтому равенство
-        # сил не должно оставлять поле за той или иной стороной по умолчанию.
-        field=True,
-        # Место стычки — где конница настигла цель.
-        place=(x, y),
-        **atk_hero_kw,
-        **def_hero_kw,
-    )
-    # Лекари перехвата уже вернули раненых внутри resolve_pvp.
-    for slot, loss in report["losses_a"].items():
-        march["army"][slot] = max(0, march["army"].get(slot, 0) - loss)
+    # Бой идёт под заявкой: сбой отпустит цель — она пойдёт своим путём.
+    async with claim.guard(enemy):
+        report = resolve_pvp(
+            combat, support, target["army"], 0,
+            atk_learned=atk_learned,
+            def_learned=await db.get_sciences(_owner) if _owner else None,
+            def_art_defense=_d_art["defense"],
+            def_banner_mult=_d_banner["defense"],
+            atk_art_attack=_a_art["attack"], atk_art_carry=_a_art["carry"],
+            atk_banner_mult=_a_banner["attack"],
+            atk_buffs=await _volkhvy_buffs_for(vk_id),
+            def_buffs=await _volkhvy_buffs_for(_owner) if _owner else {},
+            march_kind="intercept",
+            # Перехват — бой в чистом поле: ни стен, ни ворот, поэтому равенство
+            # сил не должно оставлять поле за той или иной стороной по умолчанию.
+            field=True,
+            # Место стычки — где конница настигла цель.
+            place=(x, y),
+            **atk_hero_kw,
+            **def_hero_kw,
+        )
+        # Лекари перехвата уже вернули раненых внутри resolve_pvp: помощник
+        # снимает с конницы ровно то, что посчитал движок.
+        await outcome.apply_battle_outcome(report["losses_a"], field=march["army"])
 
     owner_name = target["item"].get("owner_name", "Игрок")
+    # Исход записывает заявка, и только она даёт право на добычу и остатки:
+    # обоз разграблен или вражеская рать разбита — наша строка. Проигранный бой
+    # цель отпускает, и она идёт своим путём. False значит, что строку забрал
+    # кто-то другой: тогда ни добычи, ни остатков — иначе и то и другое выпало
+    # бы дважды.
+    if report.get("won"):
+        claimed = await claim.settle(enemy)
+    else:
+        claimed = False
+        await claim.release(enemy)
     # Разбор сечи — каждой стороне свой: перехват идёт в чистом поле, где нет ни
     # города, ни стен, поэтому вердикт у отчёта про поле, а не про городище.
     label = "поле у ({},{})".format(x, y)
     a_id, _a_full, a_card = await field_report(
         vk_id, report, label, True, "intercept",
         "Перехват у ({},{}): {}".format(x, y, "удача" if report.get("won") else "отбит"))
+    # Карточка жертве: бой был настоящий, и она о нём должна знать. Молчит она
+    # только в одном случае — бой мы выиграли, а строку у нас уже забрал кто-то
+    # другой: тогда весть была бы про бой, которого в базе нет.
     d_id, d_card = 0, ""
-    if target["type"] == "march":
+    if target["type"] == "march" and (claimed or not report.get("won")):
         d_id, _d_full, d_card = await field_report(
             target["owner_vk"], report, label, False, "intercept",
             "Набег на рать у ({},{}): {}".format(
                 x, y, "отбит" if report.get("won") else "удача"))
     if report.get("won"):
         # Добыча считается отдельно: только конница, 30%, потолок на всадника.
-        loot = await _loot_for(target["res"], cavalry)
-        if target["type"] == "caravan":
-            await db.remove_transfer(tid)
-        else:
-            await db.delete_march_by_id(tid)
+        loot = await _loot_for(target["res"], cavalry) if claimed else {}
+        if claimed and target["type"] == "march":
             # Остатки разбитой рати возвращаются владельцу домой.
             def_army = dict(target["army"])
-            for slot, loss in (report.get("losses_d") or {}).items():
-                def_army[slot] = max(0, def_army.get(slot, 0) - loss)
+            await outcome.apply_battle_outcome(report.get("losses_d"), field=def_army)
             await _schedule_returns([(target["owner_vk"], def_army)],
                                     target["item"].get("x", x), target["item"].get("y", y))
             await _heroes_outcome_after_battle(target["owner_vk"], "march:{}".format(tid),
@@ -161,27 +187,35 @@ async def resolve_intercept(march) -> None:
             await _heroes_outcome_after_battle(vk_id, march_ref, march["army"], True, release=True)
         if loot:
             await db.apply_loot(vk_id, loot)
-        gain_txt = ", ".join("{} +{}".format(RES_TITLES_RU.get(r, r), v)
-                             for r, v in loot.items()) or "обоз был пуст"
-        what = "караван «{}»".format(owner_name) if target["type"] == "caravan" \
-            else "рать «{}»".format(owner_name)
-        # Кто кого — одной строкой, а рядом карточка боя: потери и строй
-        # в ней, добыча — отдельно (её считает конница, а не движок).
-        await notify(vk_id, "🐎 Перехват удался: {} разбит у ({},{}).\n{}\n"
-                            "🐎 Добыча сдана на склад: {}!".format(what, x, y, a_card, gain_txt),
-                     kind="battle", keyboard=kb_battle_detail(a_id))
-        if target["type"] == "caravan":
-            res_txt = ", ".join("{} ×{}".format(RES_TITLES_RU.get(r, r), v)
-                                for r, v in (target["res"] or {}).items()) or "пустой обоз"
-            await notify(target["owner_vk"],
-                         "🐎 Караван разграблен в пути: потеряно {}. Разбойник: «{}».".format(
-                             res_txt, player.get("name", "Игрок") if player else "Игрок"))
+        if not claimed:
+            # Строку у нас забрал кто-то другой: ни добычи, ни остатков — иначе
+            # и то и другое выпало бы дважды, а жертва получила бы весть о бое,
+            # которого в базе нет.
+            await notify(vk_id, "🐎 Цель ушла из-под удара — добычи не будет.\n{}"
+                                .format(a_card),
+                         kind="battle", keyboard=kb_battle_detail(a_id))
         else:
-            await notify(target["owner_vk"],
-                         "⚔ Рать разбита в поле у ({},{}). Разбойник: «{}». "
-                         "Остатки возвращаются домой.\n{}".format(
-                             x, y, player.get("name", "Игрок") if player else "Игрок", d_card),
-                         kind="battle", keyboard=kb_battle_detail(d_id))
+            gain_txt = ", ".join("{} +{}".format(RES_TITLES_RU.get(r, r), v)
+                                 for r, v in loot.items()) or "обоз был пуст"
+            what = "караван «{}»".format(owner_name) if target["type"] == "caravan" \
+                else "рать «{}»".format(owner_name)
+            # Кто кого — одной строкой, а рядом карточка боя: потери и строй
+            # в ней, добыча — отдельно (её считает конница, а не движок).
+            await notify(vk_id, "🐎 Перехват удался: {} разбит у ({},{}).\n{}\n"
+                                "🐎 Добыча сдана на склад: {}!".format(what, x, y, a_card, gain_txt),
+                         kind="battle", keyboard=kb_battle_detail(a_id))
+            if target["type"] == "caravan":
+                res_txt = ", ".join("{} ×{}".format(RES_TITLES_RU.get(r, r), v)
+                                    for r, v in (target["res"] or {}).items()) or "пустой обоз"
+                await notify(target["owner_vk"],
+                             "🐎 Караван разграблен в пути: потеряно {}. Разбойник: «{}».".format(
+                                 res_txt, player.get("name", "Игрок") if player else "Игрок"))
+            else:
+                await notify(target["owner_vk"],
+                             "⚔ Рать разбита в поле у ({},{}). Разбойник: «{}». "
+                             "Остатки возвращаются домой.\n{}".format(
+                                 x, y, player.get("name", "Игрок") if player else "Игрок", d_card),
+                             kind="battle", keyboard=kb_battle_detail(d_id))
     else:
         if march_ref:
             await _heroes_outcome_after_battle(vk_id, march_ref, march["army"], False, release=True)

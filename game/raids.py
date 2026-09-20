@@ -12,7 +12,7 @@ from game.balance import (
     RAID_CHECK_INTERVAL_SEC, RAID_SPAWN_CHANCE_PER_CHECK, RAID_RADIUS,
     MIN_PLAYER_AGE_HOURS, TRAVEL_BASE, TRAVEL_PER_DIST,
     DEFEAT_LOOT_SHARE, DEFEAT_TROOP_SHARE, DEFEAT_TROOP_SHARE_CAP,
-    VICTORY_TROOP_SHARE, SILVER_TROPHY_CHANCE,
+    VICTORY_TROOP_SHARE,
     MAX_CAMPS, CAMP_RAID_CHANCE_PER_CHECK, CAMP_RAID_DENSITY_EXTRA,
     CAMP_RAID_CHANCE_CAP, CAMP_GUARD_DIV, CAMP_MIN_GUARDS, CAMP_LOOT_GOLD_MULT,
     CAMP_LOOT_MIN_GOLD, CAMP_MELEE_SHARE, CAMP_RANGED_SHARE,
@@ -242,7 +242,6 @@ def resolve_raid(raid_power: float, defense: float) -> dict:
         "won": won,
         "loot_share": 0 if won else DEFEAT_LOOT_SHARE,
         "troop_share": troop_share,
-        "silver_trophy": bool(won and random.random() < SILVER_TROPHY_CHANCE),
     }
 
 
@@ -290,8 +289,6 @@ def format_raid(report: dict, city_name: str, brief: bool = False) -> str:
             lines.append("🛡 Отбились без потерь — ватага разбита у стен.")
         if saved and not brief:
             lines += headed("💚 Лекари вернули в строй:", _unit_items(saved, "+")).splitlines()
-        if report["silver_trophy"]:
-            lines.append("💠 В догонку враги обронили серебро (+1).")
     else:
         lines = [f"🔥 «{city_name}» не устоял!", forces]
         if losses:
@@ -304,8 +301,6 @@ def format_raid(report: dict, city_name: str, brief: bool = False) -> str:
             lines += headed("📦 Разграблено:", _res_items(loot, "−")).splitlines()
         else:
             lines.append("📦 Разграблено: ~{}% казны.".format(int(report['loot_share'] * 100)))
-        if not brief:
-            lines.append("Строй Стену и держи больше войска дома.")
     return "\n".join(lines)
 
 

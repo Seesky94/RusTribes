@@ -56,7 +56,7 @@ async def build_scout_report(vk_id, x, y):
         guard_txt = ", ".join("{} ×{}".format(UNIT_BY_CODE[s].title if UNIT_BY_CODE.get(s) else s, n)
                               for s, n in army.items()) or "пусто"
         lines.append("🔥 Лагерь ватаги! Охрана — около {} воинов: {}".format(sum(army.values()), guard_txt))
-        lines.append("Уничтожь его: «разорить лагерь {} {}».".format(x, y))
+        lines.append("Разорить: «разорить лагерь {} {}».".format(x, y))
         return "\n".join(lines)
     city = await db.get_city_at(x, y)
     if city is None:
@@ -69,21 +69,13 @@ async def build_scout_report(vk_id, x, y):
     tlevels = await db.get_levels(city["vk_id"])
     town_level = tlevels.get("gorodishe", {}).get("level", 0)
     lines.append("🏛 Городище: ур. {}".format(town_level))
-    # Стена — первое, что решает штурм: разведка показывает её уровень,
-    # настоящую прочность (с «Крепостным делом» владельца) и то, что она даёт
-    # обороне. Раньше здесь стояло только «Стена ур. 3», и про пролом игрок
-    # узнавал уже под стеной.
-    from game.wall import defense_lines, wall_title
+    # Стена — одной строкой: уровень, название и живая оценка её прочности
+    # («🏰 Стена ур. 3 «Бойницы» — на вид невысокая»). Перки уровня дозор не
+    # пересказывает: пусть игрок учится читать город сам. Числа не называет
+    # никто — стену дозор видит издали и сказывает словом, как и чужую рать.
+    from game.wall import scout_line
     stockade = tlevels.get("chastokol", {}).get("level", 0)
-    wall_lines = defense_lines(stockade, await db.get_sciences(city["vk_id"]),
-                               head="🏰 {}".format(wall_title(stockade)))
-    if wall_lines:
-        # Стена и её усиления — столбиком: на верхних уровнях перков так много,
-        # что одной строкой они уезжали за край экрана и не читались.
-        lines += wall_lines
-        lines.append("   Пролом делают осадным обозом: «осада {} {} пехота … обозники …».".format(x, y))
-    else:
-        lines.append("🏰 Стены нет — пролом делать не придётся.")
+    lines.append(scout_line(stockade, await db.get_sciences(city["vk_id"])))
     army = await db.get_army(city["vk_id"])
     # Доклад всегда примерный — точных чисел не бывает ни у кого
     # (см. game/intel.py): точность даёт своя Гильдия разведчиков и
@@ -189,17 +181,24 @@ async def try_expedition(message, player, tier, dx=None, dy=None, discovery_id=N
     from game import scrolls as sc_mod
     speed = await sc_mod.speed_mult(player["vk_id"]) * await march_science_mult(player)
     dur = worldmap.travel_seconds(player["map_x"], player["map_y"], x, y, config.MARCH_BASE_EXPEDITION, config.MARCH_PER_DIST_EXPEDITION, speed, army=sent)
+    # Войско уходит заявкой (`take_army`), а не списанием по памяти: два
+    # нажатия подряд не выведут одну рать дважды. Не пустил курган — заявка
+    # возвращает войско домой.
+    if not await db.take_army(player["vk_id"], sent):
+        await message.answer("Войско уже вышло — проверь свои походы.")
+        return
     try:
         claimed = await db.start_expedition(player["vk_id"], tier_cfg.tier, int(time.time()) + dur,
                                             army=sent, x=x, y=y)
         if not claimed:
             # Курган общий для всех: туда уже вышла рать — чужая или своя вторая.
+            await db.add_army_multi(player["vk_id"], sent)
             if discovery_id:
                 try:
                     await db.delete_discovery(discovery_id)
                 except Exception as exc:
                     logging.getLogger("game").warning("discovery cleanup failed: %s", exc)
-            await message.answer("⛏ К этому кургану уже вышла рать — на всех одна насыпь. Ищи новый холм разведкой.")
+            await message.answer("⛏ К этому кургану уже вышла рать — на всех одна насыпь.")
             return
         # Свою карточку кургана прячем сразу: отправил отряд — насыпь для тебя
         # больше не цель, во второй раз на неё не выйти.
@@ -208,12 +207,11 @@ async def try_expedition(message, player, tier, dx=None, dy=None, discovery_id=N
                 await db.delete_discovery(discovery_id)
             except Exception as exc:
                 logging.getLogger("game").warning("discovery cleanup failed: %s", exc)
-        for slot, count in sent.items():
-            await db.add_army(player["vk_id"], slot, -count)
     except Exception as exc:
         import logging
         logging.getLogger("game").exception("expedition start failed: %s", exc)
-        await message.answer("Не удалось отправить экспедицию: войско сохранено. Попробуй ещё раз.")
+        await db.add_army_multi(player["vk_id"], sent)
+        await message.answer("Не удалось отправить экспедицию — войско осталось в городе.")
         return
     # Курган исчезает у всех игроков только после реального разграбления —
     # когда экспедиция дойдёт и будет разрешена (game/tick.py). До этого второй

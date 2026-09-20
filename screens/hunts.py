@@ -44,7 +44,6 @@ async def send_hunts_screen(message, player):
     targets = await visible_movements(vk_id, dict(player), now)
     if not targets:
         lines.append("Сейчас на трактах тихо: ни одного каравана или рати в зоне обзора.")
-        lines.append("Разведай округу патрулём или подними Гильдию разведчиков — и следи за дорогами.")
         await message.answer("\n".join(lines))
         return
 
@@ -107,7 +106,7 @@ async def send_hunts_screen(message, player):
             lines.append("   🤝 Это караван/рать братчины или союзника — не трогаем.")
     order = list(incoming.values())          # ближайшие по времени подхода — первыми
     if len(order) > MEET_BUTTONS_MAX:
-        lines.append("   … и ещё {} ратей на подходе — они видны в списке выше.".format(
+        lines.append("   … и ещё {} ратей на подходе.".format(
             len(order) - MEET_BUTTONS_MAX))
     kb = Keyboard(inline=True)
     for t in order[:MEET_BUTTONS_MAX]:
@@ -137,8 +136,7 @@ async def try_intercept(message, player, x, y, count=None, selected=None, full=F
     target = await find_target_in_radius(targets, x, y, config.INTERCEPT_RADIUS)
     if target is None:
         await message.answer(
-            "🐎 В этой точке нет целей, за которыми ты наблюдаешь.\n"
-            "Открой «🗺 Походы»: напасть можно только на то, что видит дозор.")
+            "🐎 В этой точке нет целей, за которыми ты наблюдаешь.")
         return
     army = await db.get_army(vk_id)
     if target["kind"] == "caravan":
@@ -165,7 +163,10 @@ async def try_intercept(message, player, x, y, count=None, selected=None, full=F
         if count and "cavalry" in sent:
             sent["cavalry"] = min(sent["cavalry"], count)
         speed_mult = await march_speed_mult(player)
-    await db.add_army_multi(vk_id, {s: -c for s, c in sent.items()})
+    # Заявка на войско: два нажатия подряд не должны вывести одну рать дважды.
+    if not await db.take_army(vk_id, sent):
+        await message.answer("Войско уже ушло — попробуй ещё раз.")
+        return
     dur = worldmap.travel_seconds(player["map_x"], player["map_y"], x, y,
                                   config.MARCH_BASE_ATTACK, config.MARCH_PER_DIST_ATTACK,
                                   speed_mult=speed_mult, army=sent)

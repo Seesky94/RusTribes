@@ -279,12 +279,13 @@ def split_rally_losses(contrib_armies: list, losses_a: Dict[str, int]) -> list:
 
 
 def archkurgan_loot(state: "ArchkurganState") -> Dict[str, int]:
-    """Добыча за победу над ордой: золото и серебро, растут с эскалацией."""
+    """Добыча за удар по орде: золото, растёт с эскалацией.
+
+    Серебра тут нет с 18.09: орда — это не варница, а серебро в мире идёт
+    только с промыслов. За падение Архикургана награда своя (`screens/map`).
+    """
     mult = max(1.0, state.escalation)
-    return {
-        "gold": max(100, int(state.arch_power * 0.03 * mult)),
-        "silver": max(1, int(state.arch_power * 0.004 * mult)),
-    }
+    return {"gold": max(100, int(state.arch_power * 0.03 * mult))}
 
 
 def siphon_to_pool(pool: Dict[str, int], player: dict,

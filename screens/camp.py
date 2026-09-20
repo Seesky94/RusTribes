@@ -55,7 +55,7 @@ async def show_camp_compose(message, player, x, y):
     if not army:
         await message.answer("Нет войска для похода.", keyboard=kb_map_nav())
         return
-    lines = ["⚔ Поход на лагерь ({},{}): выбери состав".format(x, y), "Укажи положительное количество бойцов и обозников:", "", "📦 Казну увозит рать: обозник несёт 120, конный 20, пеший 10 — без обоза унесёшь немного."]
+    lines = ["⚔ Поход на лагерь ({},{}): выбери состав".format(x, y), "Укажи положительное количество бойцов и обозников:", "", "📦 Казну увозит рать: обозник несёт 120, конный 20, пеший 10."]
     for slot, count in army.items():
         if count:
             lines.append("• {}: {}".format(UNIT_BY_CODE.get(slot).title if UNIT_BY_CODE.get(slot) else slot, count))
@@ -91,8 +91,10 @@ async def try_destroy_camp(message, player, x, y, selected=None, full=False):
     if not sent:
         await message.answer("Выбери хотя бы одного бойца положительным числом.")
         return
-    for slot, cnt in sent.items():
-        await db.add_army(player["vk_id"], slot, -cnt)
+    # Заявка на войско: два нажатия подряд не должны вывести одну рать дважды.
+    if not await db.take_army(player["vk_id"], sent):
+        await message.answer("Войско уже ушло — попробуй ещё раз.")
+        return
     dist = worldmap.distance(player["map_x"], player["map_y"], x, y)
     from game import scrolls as sc_mod
     dur = worldmap.travel_seconds(player["map_x"], player["map_y"], x, y,

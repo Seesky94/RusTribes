@@ -13,7 +13,6 @@ class KurganTier:
     desc: str
     sec: int
     min_army: int
-    silver: tuple
     loot_res: tuple
     loot_min: int
     loot_max: int
@@ -24,23 +23,25 @@ class KurganTier:
 TIERS = [
     KurganTier(
         1, "Мелкий курган", "Холм у дороги, что скрывает под дёрном — знает лишь земля да вороны.",
-        300, 3, (0, 1), ("wood", "grain", "stone", "gold"), 60, 160,
+        300, 3, ("wood", "grain", "stone", "gold"), 60, 160,
         0.18, 1,
     ),
     KurganTier(
         2, "Старое городище", "Старожилы сказывают: город здесь был, да люди ушли, а покидать нажитое не любят.",
-        600, 6, (1, 2), ("wood", "grain", "stone", "iron", "gold"), 120, 320,
+        600, 6, ("wood", "grain", "stone", "iron", "gold"), 120, 320,
         0.30, 2,
     ),
     KurganTier(
         3, "Царский курган", "Земля тут издревле золотом брезжит: иные говорят, князь там спит со своей казной — да не один.",
-        900, 10, (1, 3), ("wood", "grain", "stone", "iron", "gold"), 220, 550,
+        900, 10, ("wood", "grain", "stone", "iron", "gold"), 220, 550,
         0.42, 3,
     ),
 ]
 
-# Серебро в курганах падает редко (растёт с тиром).
-SILVER_SMALL_CHANCES = {1: 0.05, 2: 0.10, 3: 0.15}
+# Серебро — валюта варниц, а не курганов: в холме его почти нет (шанс 2%,
+# и то одна монета). Раньше с третьего тира падало до трёх и с шансом 15%,
+# и серебро лилось из всех PvE-дыр — за варницы тогда никто не дрался.
+SILVER_SMALL_CHANCE = 0.02
 
 # Вместимость обоза — та же, что у рати в PvP: сумма грузоподъёмности всех
 # воинов (`game.units.army_carry`). Отдельных «курганных» чисел больше нет.
@@ -80,8 +81,8 @@ def resolve_expedition(tier: KurganTier, army: dict, kleti_level: int,
         "carry": carry_capacity(army, carry_mult),
     }
 
-    if random.random() < SILVER_SMALL_CHANCES.get(tier.tier, 0.05):
-        report["silver"] = random.randint(*tier.silver)
+    if random.random() < SILVER_SMALL_CHANCE:
+        report["silver"] = random.randint(0, 1)
 
     # Потолок клада — амбары города со всей наукой («Житница»), а не голая
     # таблица Клетей: иначе добыча пропадала бы над 90 000, хотя амбары
@@ -163,8 +164,7 @@ def format_report(report: dict, ru_names: dict | None = None, brief: bool = Fals
     if not haul and not losses:
         # Добыча в холме есть всегда — её не принесли, только если нести было
         # некому: у отряда одни наёмники, а они несут ноль.
-        lines.append("  🧺 Клад в холме был, да нести его некому —"
-                     " ни обоза, ни пеших в отряде.")
+        lines.append("  🧺 Клад в холме был, да нести его некому.")
     return "\n".join(lines)
 
 

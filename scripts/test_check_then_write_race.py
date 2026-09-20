@@ -1,0 +1,241 @@
+# -*- coding: utf-8 -*-
+"""«Сначала проверил, потом записал» — везде заявка, и это под сторожем.
+
+Общий класс ошибок: код читает состояние отдельным запросом, решает по нему —
+и только потом пишет. Сообщения ВК приходят каждое своей задачей, между чтением
+и записью проходит десяток `await`, поэтому два нажатия разом (или два прохода
+задачника, или два экземпляра бота) успевают прочитать одно и то же и выдать
+одно и то же дважды: очередь найма, стройку, клан, членство, уровень здания.
+
+Каждая такая точка здесь гоняется в гонке (`asyncio.gather`) — обещание одно
+на всех: второй вызов ничего не дублирует. Свободные от гонок места (мягкие
+лимиты, повторная запись того же значения, где дубль ничего не даёт игроку)
+сюда не попали: сторож должен падать на настоящем обмане, а не на косметике.
+
+Сценарии разложены по функциям: так их по одному прогоняет и проверка «снятие
+правки» — `scripts/probe_old_guard.py` подменяет заявки старым кодом и
+убеждается, что сторож на них падает.
+"""
+import asyncio
+import os
+import sqlite3
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import db
+
+VK = 961001
+VK2 = 961002
+
+
+async def _fresh(name: str):
+    db.DB_PATH = os.path.join(tempfile.mkdtemp(), name)
+    await db.init_db()
+
+
+async def _mk(vk: int, name: str):
+    await db.create_player(vk, name, "polyane")
+
+
+async def _build(vk: int, code: str, level: int):
+    """Ставит здание нужного уровня, не трогая правила стройки."""
+    await db.start_construction(vk, code, level, int(time.time()) - 1)
+    await db.finish_constructions(vk, int(time.time()))
+
+
+async def race_hire():
+    """Лимит очередей найма: два нажатия разом не открывают лишнюю очередь."""
+    now = int(time.time())
+    await _fresh("race_hire.db")
+    await _mk(VK, "Наниматель")
+    hired = await asyncio.gather(
+        db.start_training(VK, "melee", 50, now + 60, limit=1),
+        db.start_training(VK, "melee", 50, now + 60, limit=1),
+    )
+    assert sum(1 for h in hired if h) == 1, ("лимит очередей перешагнули", hired)
+    queues = await db.get_trainings(VK)
+    assert len(queues) == 1 and sum(q["count"] for q in queues) == 50, queues
+    # Очередь свободна — второй найм берётся: отказ был не навсегда.
+    assert await db.start_training(VK, "melee", 50, now + 60, limit=2)
+    assert len(await db.get_trainings(VK)) == 2
+
+
+async def race_build():
+    """Стройка: второе нажатие не начинает ту же стройку и не сдвигает срок."""
+    now = int(time.time())
+    await _fresh("race_build.db")
+    await _mk(VK, "Строитель")
+    first = now + 300
+    built = await asyncio.gather(
+        db.start_construction(VK, "dvor_drovoseka", 1, first),
+        db.start_construction(VK, "dvor_drovoseka", 1, first),
+    )
+    assert sum(1 for b in built if b) == 1, ("стройку начали дважды", built)
+    row = (await db.get_levels(VK))["dvor_drovoseka"]
+    assert row["target_level"] == 1 and row["level"] == 0, row
+    # Занятую строку не перебивает и второй путь с другим сроком.
+    assert not await db.start_construction(VK, "dvor_drovoseka", 1, first + 9999)
+    row = (await db.get_levels(VK))["dvor_drovoseka"]
+    assert row["ready_at"] == first, ("срок стройки перезаписали", row)
+
+
+async def race_build_release():
+    """Отпущенная заявка на стройку снова свободна: здание не «висит»."""
+    now = int(time.time())
+    await _fresh("race_build_release.db")
+    await _mk(VK, "Бедняк")
+    assert await db.start_construction(VK, "dvor_drovoseka", 1, now + 300)
+    await db.release_construction(VK, "dvor_drovoseka")
+    row = (await db.get_levels(VK))["dvor_drovoseka"]
+    assert row["target_level"] is None and row["ready_at"] is None, row
+    assert await db.start_construction(VK, "dvor_drovoseka", 1, now + 300), (
+        "после отказа стройка не берётся снова")
+
+
+async def race_clan_create():
+    """Братчина: два одновременных «создать» от одного игрока — один клан."""
+    await _fresh("race_clan.db")
+    await _mk(VK, "Глава")
+    made = await asyncio.gather(
+        db.create_clan(VK, "Первая"),
+        db.create_clan(VK, "Вторая"),
+    )
+    ids = [c for c in made if c is not None]
+    assert len(ids) == 1, ("один игрок завёл два клана", made)
+    member = await db.get_member_clan(VK)
+    assert member and int(member["id"]) == int(ids[0]), member
+    with sqlite3.connect(db.DB_PATH) as c:
+        total = c.execute("SELECT COUNT(*) FROM clans").fetchone()[0]
+    assert total == 1, ("в базе остался клан без участников", total)
+
+
+async def race_clan_name_unique():
+    """Имя братчины по-прежнему уникально: заявка не отменила проверку схемы."""
+    await _fresh("race_clan_name.db")
+    await _mk(VK, "Первый")
+    await db.create_clan(VK, "Первая")
+    await _mk(VK2, "Второй")
+    dup = None
+    try:
+        await db.create_clan(VK2, "Первая")
+    except Exception as e:
+        dup = type(e).__name__
+    assert dup == "IntegrityError", dup
+    assert await db.get_member_clan(VK2) is None, "проигравший остался в клане"
+
+
+async def race_clan_join():
+    """Членство: повтор в ту же братчину — «уже здесь», в чужую — отказ."""
+    await _fresh("race_join.db")
+    await _mk(VK, "Глава")
+    clan_id = await db.create_clan(VK, "Дружина")
+    await _mk(VK2, "Рядовой")
+    assert await db.join_clan(VK2, clan_id)
+    assert await db.join_clan(VK2, clan_id), "повторный вход в ту же братчину сломан"
+    assert (await db.clan_member_ids(clan_id)).count(VK2) == 1, "членство задвоилось"
+    # Глава не «переезжает» в чужую братчину и не теряет роль.
+    other = await db.create_clan(970001, "Соседи")
+    assert not await db.join_clan(VK, other), "главу увели в чужой клан"
+    assert (await db.get_member_clan(VK))["id"] == clan_id, "глава потерял клан"
+    assert await db.get_clan_role(VK) == "leader", "глава потерял роль"
+
+
+async def race_clan_leave():
+    """Выход из братчины дважды: clan_id возвращается один раз."""
+    await _fresh("race_leave.db")
+    await _mk(VK, "Уходящий")
+    clan_id = await db.create_clan(VK, "Уходят все")
+    await _mk(VK2, "Гость")
+    await db.join_clan(VK2, clan_id)
+    gone = await asyncio.gather(
+        db.leave_clan(VK2), db.leave_clan(VK2), db.leave_clan(VK2))
+    assert sorted(gone, key=lambda g: (g is None)) == [clan_id, None, None], (
+        "о выходе доложили дважды", gone)
+    assert await db.clan_member_ids(clan_id) == [VK], "в братчине остался след"
+
+
+async def race_clan_pending():
+    """Заявка/приглашение: повтор не создаёт вторую."""
+    await _fresh("race_pending.db")
+    await _mk(VK, "Глава")
+    clan_id = await db.create_clan(VK, "Ждут заявки")
+    await _mk(VK2, "Просящийся")
+    made = await asyncio.gather(
+        db.add_clan_pending(clan_id, VK2, "apply"),
+        db.add_clan_pending(clan_id, VK2, "apply"),
+    )
+    assert sum(1 for m in made if m) == 1, ("заявка легла дважды", made)
+    assert len(await db.get_clan_pending(clan_id, "apply")) == 1
+
+
+async def race_degrade():
+    """Снос здания: запущенные разом события не уводят уровень в минус."""
+    await _fresh("race_degrade.db")
+    await _mk(VK, "Разорённый")
+    for code in ("dvor_drovoseka", "melnica", "kamenolomnya"):
+        await _build(VK, code, 1)
+    before = await db.get_levels(VK)
+    candidates = [c for c, d in before.items()
+                  if c != "gorodishe" and d["level"] >= 1]
+    assert len(candidates) >= 3, candidates
+    # Заявок больше, чем зданий: лишние обязаны выйти с отказом.
+    ruined = await asyncio.gather(
+        *[db.degrade_random_building(VK) for _ in range(len(candidates) + 1)])
+    taken = [r for r in ruined if r]
+    assert len(taken) == len(candidates), ("снесли не по разу на здание", taken, ruined)
+    assert len({c for c, _lvl in taken}) == len(taken), ("одно здание снесли дважды", taken)
+    levels = await db.get_levels(VK)
+    lowest = min(d["level"] for code, d in levels.items() if code != "gorodishe")
+    assert lowest == 0, ("уровень ушёл в минус",
+                         {c: d["level"] for c, d in levels.items()})
+    # Городище не трогают вовсе.
+    assert levels["gorodishe"]["level"] == before["gorodishe"]["level"], levels["gorodishe"]
+
+
+async def race_scroll_buy():
+    """Свиток: два нажатия разом не оплачивают один срок дважды."""
+    await _fresh("race_scroll.db")
+    await _mk(VK, "Набожный")
+    await db.execute_update("UPDATE players SET silver = 40 WHERE vk_id = ?", (VK,))
+    now = int(time.time())
+    res = await asyncio.gather(
+        db.buy_buff(VK, "harvest", 15, 24, now),
+        db.buy_buff(VK, "harvest", 15, 24, now),
+    )
+    assert sorted(res) == ["active", "ok"], ("свиток оплатили за один срок дважды", res)
+    silver = (await db.get_player(VK))["silver"]
+    assert silver == 25, ("серебро списали не один раз", silver)
+    assert await db.get_buff_until(VK, "harvest") == now + 24 * 3600
+    # Свиток кончился — берётся снова.
+    assert await db.buy_buff(VK, "harvest", 15, 24, now + 24 * 3600 + 1) == "ok"
+    # Серебра нет — отказ.
+    assert await db.buy_buff(VK, "harvest", 999, 24, now + 10 ** 9) == "poor"
+
+
+SCENARIOS = [
+    ("лимит очередей найма", race_hire),
+    ("покупка свитка дважды", race_scroll_buy),
+    ("стройка в гонке", race_build),
+    ("отпущенная заявка на стройку", race_build_release),
+    ("два «создать» разом", race_clan_create),
+    ("повтор имени братчины", race_clan_name_unique),
+    ("членство в братчине", race_clan_join),
+    ("выход из братчины дважды", race_clan_leave),
+    ("заявка в братчину дважды", race_clan_pending),
+    ("снос зданий в гонке", race_degrade),
+]
+
+
+async def main():
+    for title, fn in SCENARIOS:
+        await fn()
+        print("{}: OK".format(title))
+    print("\n«Проверил — записал»: везде заявка — OK")
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

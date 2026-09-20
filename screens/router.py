@@ -34,20 +34,21 @@ from screens.achievements import send_achievements_menu
 from screens.market import send_market_menu
 from screens.science import send_science_menu, send_science_group_menu
 from screens.caravan import handle_caravan_raid
-from screens.events_actions import handle_strannik, handle_dan
 from screens.tasks import send_tasks_menu
 from screens.scrolls import send_scrolls_menu, try_buy_scroll
 from screens.construction import (
     send_construction_categories, send_build_category, send_building_detail,
-    send_buildings_list, try_build,
+    send_buildings_list, try_build, handle_speedup_building,
 )
 from screens.army import (
     send_army_menu, send_hire_menu, send_garrisons_menu, send_unit_card,
     try_hire, try_dismiss,
 )
 from screens.estates import (
+    resolve_estates_page,
     handle_estate_card, show_estate_capture_planner, handle_estate_capture,
-    handle_estate_garrison, handle_estate_garrison_return, send_estates_menu,
+    handle_estate_extend, handle_estate_garrison, handle_estate_garrison_return,
+    send_estates_menu,
 )
 from screens.market_cmds import (
     handle_market_sell, handle_market_buy, handle_market_cancel,
@@ -55,8 +56,8 @@ from screens.market_cmds import (
 )
 from screens.camp import show_camp_card, show_camp_compose, try_destroy_camp
 from screens.attacks import (
-    try_attack, try_sortie, try_relief, show_city_card, show_attack_planner,
-    show_attack_compose, show_reinforce_compose, try_reinforce, try_spy, lift_siege,
+    try_attack, show_city_card, show_attack_planner,
+    show_attack_compose, show_reinforce_compose, try_reinforce, try_spy,
 )
 from screens.rally import handle_rally
 from screens.clan import (
@@ -371,7 +372,7 @@ async def handle_navigation_command(message, player, command):
             "Ваш ID: {}\n"
             "Версия: {}\n"
             "Аптайм бота: {}\n\n"
-            "ID нужен, чтобы глава братчины мог пригласить тебя:\n"
+            "Глава братчины приглашает тебя по этому ID:\n"
             "«братчина пригласить <ID>».".format(player["vk_id"], VERSION, uptime),
             keyboard=kb_settings())
         return True
@@ -560,6 +561,11 @@ async def route_message(message):
     if command in TOP_LEVEL_COMMANDS or command in MENU_ALIASES or command.startswith("⛏ ") or command in ("исследовать", "курганы"):
         if player and await handle_navigation_command(message, player, raw):
             return
+    # Листание списка владений: кнопка несёт номер страницы в своей подписи.
+    _page = resolve_estates_page(command)
+    if _page is not None:
+        await send_estates_menu(message, player, _page)
+        return
     # Витязи: список, детали, выкуп павших (кнопка в разделе «Армия»).
     if command in ("витязи", "⚔ витязи", "дружина", "⚔ дружина"):
         from screens.heroes import send_heroes_screen
@@ -652,15 +658,6 @@ async def route_message(message):
         if player:
             await handle_caravan_raid(message, player)
         return
-    # Интерактивные события: обмен со странником, дань ватаге.
-    if command in ("обмен принять", "обмен отказаться"):
-        if player:
-            await handle_strannik(message, player, command == "обмен принять")
-        return
-    if command in ("дать дань", "прогнать ватагу"):
-        if player:
-            await handle_dan(message, player, command == "дать дань")
-        return
     # Очистка известий («Вести»).
     if command == "очистить вести":
         if player:
@@ -725,7 +722,7 @@ async def route_message(message):
             await try_build(message, player, building)
         return
     if command.startswith("🧱 снести "):
-        await message.answer("🧱 Снос зданий убрали: постройка окончательна. Освободить место нельзя — вкладывайся вдумчиво.")
+        await message.answer("🧱 Снос зданий убрали: постройка окончательна.")
         return
     if command.isdigit():
         await menu_select(message, player, int(command))
@@ -759,36 +756,6 @@ async def route_message(message):
         else:
             # Карточка кургана по команде «курган X Y»: «Назад» — на карту.
             await show_kurgan_card(message, player, x, y, back="map")
-        return
-    if command.startswith("🏹 вылазка всей армией "):
-        try:
-            await try_sortie(message, player, int(parts[-2]), int(parts[-1]), full=True)
-        except (ValueError, IndexError):
-            await message.answer("Формат: «вылазка X Y всей армией».")
-        return
-    if command.startswith("🏹 вылазка "):
-        try:
-            await try_sortie(message, player, int(parts[-2]), int(parts[-1]))
-        except (ValueError, IndexError):
-            await message.answer("Формат: «вылазка X Y».")
-        return
-    if command.startswith("🕊 деблокада всей армией "):
-        try:
-            await try_relief(message, player, int(parts[-2]), int(parts[-1]), full=True)
-        except (ValueError, IndexError):
-            await message.answer("Формат: «деблокада X Y всей армией».")
-        return
-    if command.startswith("🕊 деблокада "):
-        try:
-            await try_relief(message, player, int(parts[-2]), int(parts[-1]))
-        except (ValueError, IndexError):
-            await message.answer("Формат: «деблокада X Y».")
-        return
-    if command.startswith("🏳 снять осаду "):
-        try:
-            await lift_siege(message, player, int(parts[-2]), int(parts[-1]))
-        except (ValueError, IndexError):
-            await message.answer("Формат: «снять осаду X Y».")
         return
     if command.startswith("⏳ текущие дела"):
         await send_tasks_menu(message, player)
@@ -937,6 +904,21 @@ async def route_message(message):
         except (ValueError, IndexError):
             await message.answer("Формат армии не распознан.")
         return
+    # Стоки серебра: продлить обычное владение, достроить здание. Найм не
+    # ускоряем — очередь найма идёт своим ходом.
+    if command.startswith("⏳ продлить владение ") or command.startswith("продлить владение "):
+        try:
+            await handle_estate_extend(message, player, int(parts[-2]), int(parts[-1]))
+        except (ValueError, IndexError):
+            await message.answer("Формат: «продлить владение X Y».")
+        return
+    if command.startswith("⚡ достроить ") or command.startswith("достроить "):
+        target = BUILDING_BY_TITLE.get(" ".join(parts[1:]))
+        if not target:
+            await message.answer("Нет такого здания. Формат: «достроить <название>».")
+            return
+        await handle_speedup_building(message, player, target)
+        return
     if command.startswith("🛡 отправить гарнизон "):
         try:
             await handle_estate_garrison(message, player, int(parts[-2]), int(parts[-1]))
@@ -1083,6 +1065,9 @@ async def route_message(message):
                     if unit and rest[i + 1].isdigit():
                         requested[unit.code] = int(rest[i + 1])
                 await try_reinforce(message, player, x, y, selected=requested)
+        else:
+            # Кривая команда не должна уходить в пустоту: игрок ждёт ответа.
+            await message.answer("Формат: «подмога X Y».")
         return
     # Встречный бой: «встреча» — всей свободной ратью навстречу врагу,
     # «встреча X Y» — к конкретной точке, «встреча N» (и кнопка с экрана
@@ -1192,8 +1177,8 @@ async def route_message(message):
         await db.set_coords(vk_id, x, y)
         await message.answer("📍 Место подобрано: ({}, {})".format(x, y), keyboard=kb_main())
         return
-    if parts and parts[0] in ("грабёж", "рабы", "налёт", "осада") and len(parts) >= 3 and parts[1].isdigit() and parts[2].isdigit():
-        kind = {"грабёж": "rob", "рабы": "slaves", "налёт": "raid", "осада": "siege"}[parts[0]]
+    if parts and parts[0] in ("грабёж", "рабы", "налёт") and len(parts) >= 3 and parts[1].isdigit() and parts[2].isdigit():
+        kind = {"грабёж": "rob", "рабы": "slaves", "налёт": "raid"}[parts[0]]
         x, y = int(parts[1]), int(parts[2])
         rest = parts[3:]
         if not rest:
@@ -1208,18 +1193,6 @@ async def route_message(message):
             if unit and rest[i + 1].isdigit():
                 requested[unit.code] = int(rest[i + 1])
         await try_attack(message, player, x, y, requested=requested, march_kind=kind)
-        return
-    if head in ("вылазка", "деблокада"):
-        # Без координат команда раньше падала с IndexError: игрок писал просто
-        # «вылазка» — и получал ошибку вместо подсказки формата.
-        if len(parts) < 3 or not parts[1].isdigit() or not parts[2].isdigit():
-            await message.answer("Формат: «вылазка X Y» — выйти навстречу осаждающим.")
-            return
-        x, y = int(parts[1]), int(parts[2])
-        if head == "вылазка":
-            await try_sortie(message, player, x, y, full=("всей" in parts))
-        else:
-            await try_relief(message, player, x, y)
         return
     if parts and parts[0] == "отряд" and len(parts) >= 5:
         try:
@@ -1300,13 +1273,44 @@ async def route_message(message):
     await message.answer("Не понял команду. Открой «Меню» или напиши «инфо».")
 
 
+class _SplitAnswers:
+    """Обёртка сообщения: длинный ответ уезжает несколькими сообщениями.
+
+    Зачем обёртка, а не правка экранов. ВК не принимает сообщение длиннее 4096
+    знаков — игрок не увидит НИЧЕГО вместо части, — а списки растут вместе с
+    делами игрока: у владельца 44 владений экран «🏞 Владения» весит 3843 знака,
+    то есть был в двух шагах от молчания, и дальше только длиннее. Резать
+    каждый экран по отдельности бессмысленно: экранов три десятка, а новый
+    забудут. Поэтому режем на входе: любой ответ длиннее лимита уходит частями
+    по строкам, клавиатура едет с последней частью.
+    """
+
+    def __init__(self, message):
+        self._message = message
+
+    def __getattr__(self, name):
+        return getattr(self._message, name)
+
+    async def answer(self, text="", **kwargs):
+        from game import textfmt
+        parts = textfmt.split_message(text or "")
+        for i, part in enumerate(parts):
+            last = i == len(parts) - 1
+            if last:
+                await self._message.answer(part, **kwargs)
+            else:
+                rest = {k: v for k, v in kwargs.items() if k != "keyboard"}
+                await self._message.answer(part, **rest)
+
+
 async def dispatcher(message):
+    wrapped = _SplitAnswers(message)
     try:
-        await route_message(message)
+        await route_message(wrapped)
     except Exception:
         log.exception("handler error from %s", getattr(message, "from_id", "unknown"))
         try:
-            await message.answer(config.NOTIFY_FAILED_TEXT)
+            await wrapped.answer(config.NOTIFY_FAILED_TEXT)
         except Exception:
             log.exception("failed to send error notice")
 
@@ -1331,8 +1335,9 @@ async def top_players(limit=10):
                 continue
             lv = await db.get_levels(vk_id)
             sc = await db.get_sciences(vk_id)
+            est = await db.get_estates(vk_id)
             p = _as_dict(p)
-            rating = compute_rating(p, lv, sc)
+            rating = compute_rating(p, lv, sc, est)
             rows.append((rating, p.get("city_name") or "Новое городище", p.get("name") or "Игрок"))
         rows.sort(reverse=True)
         await db.set_top_snapshot(now, rows)
