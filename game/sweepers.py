@@ -1056,7 +1056,10 @@ async def market_sweeper():
             expired = await db.expire_market_orders()
             if expired:
                 log.info("market_sweeper: %s лотов истекло и снято", expired)
-            await db.cleanup_old_pending(int(time.time()))
+            now = int(time.time())
+            await db.cleanup_old_pending(now)
+            # Молчание закрывшим сообщения — со сроком: истёкшее убираем здесь.
+            await db.purge_expired_notify_mutes(now)
         except asyncio.CancelledError:
             raise
         except Exception as exc:

@@ -15,6 +15,7 @@ from runtime import log
 from game import worldmap
 from game import tick
 from game import quests
+from game.messaging import clear_notify_mute
 from game.buildings import BUILDING_BY_CODE, BUILDING_BY_TITLE, CATEGORIES
 from game.sciences import SCIENCES, SCIENCE_GROUPS
 from game.units import UNIT_BY_CODE, UNITS
@@ -503,6 +504,9 @@ async def route_message(message):
     peer_id = int(getattr(message, "peer_id", 0) or 0)
     if peer_id >= 2000000000:
         return
+    # Игрок написал сам — если VK раньше отказывал ему в сообщениях, пробуем
+    # снова: закрытые сообщения часто открывают обратно, и молчать вечно нельзя.
+    await clear_notify_mute(vk_id)
     player = await db.get_player(vk_id)
     # Новый игрок: стартует по ЛЮБОМУ сообщению, даже стикеру без текста.
     # Координаты назначаем сразу, имя городища — следующим сообщением.

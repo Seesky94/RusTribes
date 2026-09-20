@@ -61,6 +61,41 @@ async def degrade_random_building(vk_id: int) -> tuple | None:
     return None
 
 
+async def get_notify_mute(vk_id: int) -> int:
+    """До какого времени VK не принимает сообщения этому игроку (0 — принимает)."""
+    async with aiosqlite.connect(_path()) as db:
+        cur = await db.execute("SELECT until FROM notify_mutes WHERE vk_id = ?", (vk_id,))
+        row = await cur.fetchone()
+    return int(row[0]) if row else 0
+
+
+async def set_notify_mute(vk_id: int, until: int, note: str = "") -> None:
+    """Запомнить отказ VK: пока срок не истёк, в чат этому игроку не пишем."""
+    async with aiosqlite.connect(_path()) as db:
+        await db.execute(
+            "INSERT INTO notify_mutes (vk_id, until, note) VALUES (?, ?, ?)"
+            " ON CONFLICT(vk_id) DO UPDATE SET until = excluded.until, note = excluded.note",
+            (vk_id, int(until), (note or "")[:200]),
+        )
+        await db.commit()
+
+
+async def clear_notify_mute(vk_id: int) -> bool:
+    """Игрок написал сам: снимаем молчание, чтобы бот попробовал снова."""
+    async with aiosqlite.connect(_path()) as db:
+        cur = await db.execute("DELETE FROM notify_mutes WHERE vk_id = ?", (vk_id,))
+        await db.commit()
+        return bool(cur.rowcount)
+
+
+async def purge_expired_notify_mutes(now: int) -> int:
+    """Убирает истёкшее молчание, чтобы таблица не росла без надобности."""
+    async with aiosqlite.connect(_path()) as db:
+        cur = await db.execute("DELETE FROM notify_mutes WHERE until <= ?", (int(now),))
+        await db.commit()
+        return cur.rowcount or 0
+
+
 async def add_notification(vk_id: int, text: str) -> int:
     async with aiosqlite.connect(_path()) as db:
         cur = await db.execute(
@@ -159,16 +194,6 @@ async def get_history_entry(entry_id: int, vk_id: int) -> dict | None:
         )
         row = await cur.fetchone()
         return dict(row) if row else None
-
-
-async def count_recent_wataga_raids(vk_id: int, within_sec: int) -> int:
-    """Набеги ватаг по игроку за окно (дневной лимит): записи kind='raid' в летописи."""
-    async with aiosqlite.connect(_path()) as db:
-        cur = await db.execute(
-            "SELECT COUNT(*) FROM battle_history WHERE vk_id = ? AND kind = 'raid' AND created_at >= ?",
-            (vk_id, int(time.time()) - within_sec),
-        )
-        return (await cur.fetchone())[0]
 
 
 async def get_player(vk_id: int):
@@ -2044,6 +2069,9 @@ async def count_recent_raids(vk_id: int, x: int, y: int, within_sec: int) -> int
         return (await cur.fetchone())[0]
 
 
+# Дневной лимит набегов ватаг считается по raid_log (target_vk_id = 0). Здесь
+# раньше стояла ещё одна такая же функция по battle_history — её молча закрывал
+# этот второй def с тем же именем, поэтому мёртвая копия убрана.
 async def count_recent_wataga_raids(vk_id: int, within_sec: int) -> int:
     """Набеги ватаг по игроку за окно (для дневного лимита): raid_log с target_vk_id = 0."""
     async with aiosqlite.connect(_path()) as db:

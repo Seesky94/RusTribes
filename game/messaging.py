@@ -10,6 +10,44 @@ from runtime import bot, log
 
 _notification_last_sent = {}
 
+# Игроки, закрывшие сообщения от бота: vk_id -> до какого времени молчать.
+# Кэш в памяти рядом с базой: свиперы рассылают пачками, и ходить в базу на
+# каждое донесение незачем. Таблица живёт, чтобы молчание переживало перезапуск.
+_notify_muted = {}
+
+
+async def _is_muted(vk_id: int) -> bool:
+    """Молчим ли мы этому игроку после отказа VK."""
+    until = _notify_muted.get(vk_id)
+    if until is None:
+        until = await db.get_notify_mute(vk_id)
+        _notify_muted[vk_id] = until
+    return until > int(time.time())
+
+
+def _refusal(exc) -> bool:
+    """Отказ «нельзя писать этому игроку» — не то же, что сбой сети.
+
+    VK отвечает на закрытые сообщения ошибкой 901 (или 902 — «пользователь
+    заблокирован») с текстом без кода. Сеть, таймаут и прочие беды сюда не
+    попадают: их бессмысленно запоминать надолго.
+    """
+    if getattr(exc, "code", None) in (901, 902):
+        return True
+    text = str(exc).lower()
+    return any(mark in text for mark in
+               ("without permission", "is blocked", "permission to write"))
+
+
+async def clear_notify_mute(vk_id: int) -> bool:
+    """Игрок написал сам — значит, написать ему снова можно."""
+    vk_id = int(vk_id)
+    _notify_muted.pop(vk_id, None)
+    if await db.clear_notify_mute(vk_id):
+        log.info("notify: молчание для %s снято", vk_id)
+        return True
+    return False
+
 
 async def notify(vk_id, text, kind="general", keyboard=None):
     global _notification_last_sent
@@ -18,6 +56,10 @@ async def notify(vk_id, text, kind="general", keyboard=None):
     # Резать нельзя: в «Вести» лежит ровно то же, что ушло в чат, — и раньше
     # оговорка «полная версия в «Вестях»» отправляла игрока к обрезанному тексту.
     await db.add_notification(vk_id, text)
+    # «Вести» игрок прочитает и без чата, а в чат мы не стучимся, пока VK
+    # отвечает отказом: иначе один игрок с закрытыми сообщениями забивает лог.
+    if await _is_muted(int(vk_id)):
+        return False
     now = time.monotonic()
     key = (int(vk_id), kind)
     last = _notification_last_sent.get(key, 0.0)
@@ -40,7 +82,14 @@ async def notify(vk_id, text, kind="general", keyboard=None):
                 keyboard=(keyboard or "") if i == len(parts) - 1 else "",
                 random_id=int(time.time() * 1000) % 2147483647)
     except Exception as exc:
-        log.warning("notify failed for %s: %s", vk_id, exc)
+        if _refusal(exc):
+            until = int(time.time()) + config.NOTIFY_MUTE_HOURS * 3600
+            _notify_muted[int(vk_id)] = until
+            await db.set_notify_mute(int(vk_id), until, str(exc))
+            log.warning("notify refused for %s: %s — не пишу до %s", vk_id, exc,
+                        time.strftime("%d.%m %H:%M", time.localtime(until)))
+        else:
+            log.warning("notify failed for %s: %s", vk_id, exc)
     return True
 
 

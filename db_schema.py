@@ -358,6 +358,16 @@ CREATE TABLE IF NOT EXISTS notifications (
 );
 """
 
+# Игроки, которым VK отказал в отправке («нельзя писать без разрешения»).
+# Строка живёт, пока срок не истёк: игрок может открыть сообщения обратно.
+_CREATE_NOTIFY_MUTES = """
+CREATE TABLE IF NOT EXISTS notify_mutes (
+    vk_id INTEGER PRIMARY KEY,
+    until INTEGER NOT NULL,
+    note TEXT DEFAULT ''
+);
+"""
+
 _CREATE_BATTLE_HISTORY = """
 CREATE TABLE IF NOT EXISTS battle_history (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -470,6 +480,7 @@ async def init_db() -> None:
         await db.execute(_CREATE_RAID_LOG)
         await db.execute(_CREATE_CAMPS)
         await db.execute(_CREATE_NOTIFICATIONS)
+        await db.execute(_CREATE_NOTIFY_MUTES)
         await db.execute(_CREATE_BATTLE_HISTORY)
         await db.execute(_CREATE_TOP_SNAPSHOT)
         await _migrate_sieges_away(db)

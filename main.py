@@ -94,7 +94,7 @@ from game.kurgans import recommend_expedition_army
 from game.raids import raid_candidates as _raid_candidates
 from game.messaging import (
     notify, notify_battle, notify_clan_members, _notification_last_sent,
-    kb_battle_detail,
+    _notify_muted, clear_notify_mute, kb_battle_detail,
 )
 from screens.expeditions import (
     try_scout, build_scout_report, try_patrol, select_army, try_expedition,
