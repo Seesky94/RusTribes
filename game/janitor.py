@@ -14,7 +14,10 @@ backups/snapshots (их делает scripts/backup_project.py), разовые 
   подчищаются те, которых свипер не видит: ручные ``game.db.bak_*``;
 * ``backups/snapshots`` — снимки кода: держим последние несколько;
 * ``logs`` — рабочие файлы бота (bot.log и его ротации, пульс, pid, лок) не
-  трогаем никогда, а разовые выгрузки старше суток убираем.
+  трогаем никогда, а разовые выгрузки старше суток убираем;
+* ``logs/ops`` — то же про сторожа и расписание: его лог, пульс, PID, следы
+  пусков и флаги (``bot.stop``, ``bot.hold``) остаются при любом возрасте,
+  а разовые выгрузки проб уходят по тому же сроку.
 
 Ничего не удаляется молча: сначала план — «что уйдёт и сколько это весит».
 """
@@ -36,6 +39,15 @@ LOG_KEEP_NAMES = {
     "console.log", "my_rpg.lock", "full_test.log", "full_test.err",
 }
 LOG_KEEP_PREFIXES = ("bot.log",)
+
+# То же для logs/ops: сторож и расписание. Лог сторожа ведётся постоянно,
+# следы пусков и журнал заданий — рабочая память расписания, а флаги
+# (bot.stop, bot.hold) держат остановку и придержку игры живыми.
+OPS_KEEP_NAMES = {
+    "watchdog.log", "watchdog.pid", "watchdog.heartbeat",
+    "task_runs.log", "task_out.log", "bot.stop", "bot.hold",
+}
+OPS_KEEP_PREFIXES = ("task_runs.",)
 
 
 def _size(path: Path) -> int:
@@ -77,21 +89,34 @@ def plan(root=ROOT, now=None) -> list:
     for path in snaps[KEEP_SNAPSHOTS:]:
         doomed.append((path, _size(path), "снимок кода постарше"))
 
-    logs = root / "logs"
-    if logs.is_dir():
-        for path in sorted(logs.iterdir()):
-            if path.is_dir():
-                continue
-            if path.name in LOG_KEEP_NAMES:
-                continue
-            if any(path.name.startswith(pref) for pref in LOG_KEEP_PREFIXES):
-                continue
-            try:
-                age = now - path.stat().st_mtime
-            except OSError:
-                continue
-            if age > LOGS_SCRATCH_AGE:
-                doomed.append((path, _size(path), "разовая выгрузка прогона"))
+    doomed += _scratch(root / "logs", LOG_KEEP_NAMES, LOG_KEEP_PREFIXES, now)
+    doomed += _scratch(root / "logs" / "ops", OPS_KEEP_NAMES, OPS_KEEP_PREFIXES,
+                       now)
+    return doomed
+
+
+def _scratch(directory: Path, keep_names, keep_prefixes, now: float) -> list:
+    """Разовые выгрузки в папке журналов: всё старое, кроме рабочих файлов.
+
+    В подпапки не заходим: в logs/ops живут журналы и флаги, и завести там
+    своё гнездо выгрузок — это уже не «мусор накопился», а чья-то работа.
+    """
+    doomed = []
+    if not directory.is_dir():
+        return doomed
+    for path in sorted(directory.iterdir()):
+        if path.is_dir():
+            continue
+        if path.name in keep_names:
+            continue
+        if any(path.name.startswith(pref) for pref in keep_prefixes):
+            continue
+        try:
+            age = now - path.stat().st_mtime
+        except OSError:
+            continue
+        if age > LOGS_SCRATCH_AGE:
+            doomed.append((path, _size(path), "разовая выгрузка прогона"))
     return doomed
 
 

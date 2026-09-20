@@ -15,7 +15,9 @@
 4. снимков кода держится восемь;
 5. рабочие файлы бота не трогаются, а старые выгрузки уходят;
 6. свежая выгрузка (моложе суток) остаётся — по ней ещё читают прогон;
-7. apply убирает ровно то, что обещал план, и сообщает освобождённое.
+7. в logs/ops журналы сторожа и расписания целы при любом возрасте, а разовые
+   выгрузки проб уходят;
+8. apply убирает ровно то, что обещал план, и сообщает освобождённое.
 """
 import os
 import sys
@@ -71,6 +73,21 @@ def main() -> int:
     scratch_old = _make(root / "logs" / "audit_final.txt", size=300, age=7 * DAY)
     scratch_new = _make(root / "logs" / "probe_out.txt", size=300, age=3600)
 
+    # logs/ops: журналы и флаги сторожа неприкосновенны, выгрузки проб — нет.
+    ops = root / "logs" / "ops"
+    ops_keepers = [
+        _make(ops / "watchdog.log", age=90 * DAY),
+        _make(ops / "watchdog.pid", age=90 * DAY),
+        _make(ops / "watchdog.heartbeat", age=90 * DAY),
+        _make(ops / "task_runs.log", age=90 * DAY),
+        _make(ops / "task_runs.1.log", age=90 * DAY),
+        _make(ops / "task_out.log", age=90 * DAY),
+        _make(ops / "bot.stop", age=90 * DAY),
+        _make(ops / "bot.hold", age=90 * DAY),
+    ]
+    ops_old = _make(ops / "full_run_silver3.log", size=200, age=3 * DAY)
+    ops_new = _make(ops / "race_verify.log", size=200, age=1800)
+
     doomed, freed = janitor.cleanup(root=root, now=now)
     names = {p.name for p, _s, _w in doomed}
 
@@ -104,7 +121,15 @@ def main() -> int:
     assert scratch_new.name not in names, "план убирает свежую выгрузку"
     print("6. свежая выгрузка остаётся: OK")
 
-    # 7. Уборка делает ровно то, что обещала.
+    # 7. logs/ops: журналы и флаги целы, старая выгрузка пробы — в плане.
+    for keeper in ops_keepers:
+        assert keeper.name not in names, \
+            "план трогает рабочий файл сторожа {}".format(keeper.name)
+    assert ops_old.name in names, "старая выгрузка в logs/ops не попала в план"
+    assert ops_new.name not in names, "план убирает свежую выгрузку из logs/ops"
+    print("7. рабочие файлы сторожа целы, выгрузки проб в logs/ops уходят: OK")
+
+    # 8. Уборка делает ровно то, что обещала.
     plan_names = set(names)
     doomed2, freed2 = janitor.cleanup(root=root, apply=True, now=now)
     assert {p.name for p, _s, _w in doomed2} == plan_names, "уборка разошлась с планом"
@@ -114,9 +139,11 @@ def main() -> int:
     assert daily[3].exists() and snaps[-1].exists() and keepers[0].exists(), \
         "уборка снесла то, что должно было остаться"
     assert scratch_new.exists(), "уборка снесла свежую выгрузку"
+    assert ops_keepers[0].exists() and ops_new.exists(), \
+        "уборка снесла рабочее в logs/ops"
     assert janitor.cleanup(root=root, apply=True, now=now)[0] == [], \
         "после уборки остался мусор"
-    print("7. уборка делает ровно обещанное: OK ({} освобождено)".format(freed2))
+    print("8. уборка делает ровно обещанное: OK ({} освобождено)".format(freed2))
 
     print("Уборка мусора: проверки пройдены.")
     return 0
