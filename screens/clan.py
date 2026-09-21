@@ -127,10 +127,63 @@ async def send_clan_donate_menu(message, player, clan):
     await db.set_menu(player["vk_id"], "clan:donate")
 
 
+# Сколько дней десятины показывать в журнале: дальше игрок всё равно не смотрит,
+# а список по дням не должен расти бесконечно.
+TITHE_DAYS = 7
+
+
+def _day_label(day: str) -> str:
+    """День сводки: «сегодня», «вчера» или «21.09»."""
+    today = time.strftime("%Y-%m-%d")
+    yesterday = time.strftime("%Y-%m-%d", time.localtime(time.time() - 86400))
+    if day == today:
+        return "сегодня"
+    if day == yesterday:
+        return "вчера"
+    if len(day) == 10 and day[4] == "-":
+        return "{}.{}".format(day[8:10], day[5:7])
+    return day or "—"
+
+
+def tithe_lines(rows) -> list:
+    """Десятина по дням: строка на день и игрока — сколько принёс за сутки.
+
+    Каждый род каждого грабежа даёт свою запись в журнале — построчно это был
+    сплошной поток («принёс десятину: +9 Золото», и так сотни строк), в котором
+    тонуло всё остальное. Здесь они сложены в те же сутки.
+    """
+    days = {}
+    for r in rows:
+        key = (r.get("day") or "", int(r.get("vk_id") or 0))
+        item = days.setdefault(key, {
+            "name": r.get("actor_name") or ("Кто-то" if r.get("vk_id") else "Добыча"),
+            "res": {},
+        })
+        resource = r.get("resource")
+        item["res"][resource] = item["res"].get(resource, 0) + int(r.get("total") or 0)
+    if not days:
+        return []
+    ordered = sorted(days.items(),
+                     key=lambda kv: (kv[0][0], sum(kv[1]["res"].values())), reverse=True)
+    lines = ["💰 Десятина с добычи — по дням:"]
+    for (day, _vk), item in ordered:
+        amounts = ", ".join("{} +{}".format(RES_TITLES.get(res, res), item["res"][res])
+                            for res in RES_ORDER if item["res"].get(res))
+        lines.append("   • {} · {}: {}".format(_day_label(day), item["name"], amounts))
+    return lines
+
+
 async def send_clan_treasury_log(message, player, clan):
-    rows = await db.get_treasury_log(clan["id"])
+    """Журнал казны: важное сразу, десятина — сводкой за сутки.
+
+    Вклады и выдачи показываются сразу и поимённо, десятина — одной строкой на
+    день и игрока: за месяц она даёт тысячи записей, и построчно её читать
+    незачем (кто сколько принёс, видно в суточной строке).
+    """
+    rows = await db.get_treasury_ops(clan["id"])
+    tithe = tithe_lines(await db.get_clan_tithe_days(clan["id"], TITHE_DAYS))
     lines = ["📜 Журнал казны — «{}»".format(clan["name"])]
-    if not rows:
+    if not rows and not tithe:
         lines.append("Пока пусто: вклады, выдачи и свитки появятся здесь.")
     for r in rows:
         ago = int(time.time()) - int(r.get("ts") or 0)
@@ -145,10 +198,11 @@ async def send_clan_treasury_log(message, player, clan):
             lines.append("• 📤 {} выдал {} {} (кому: {}) — {}".format(actor, amount, res_name, target, when))
         elif r["kind"] == "scroll":
             lines.append("• 📜 {} купил свиток «{}» за {} серебра — {}".format(actor, r.get("note") or "?", amount, when))
-        elif r["kind"] == "tithe":
-            lines.append("• 💰 {} принёс десятину: +{} {} — {}".format(actor, amount, res_name, when))
         else:
             lines.append("• {}".format(r.get("note") or r["kind"]))
+    if tithe:
+        lines.append("")
+        lines.extend(tithe)
     kb = Keyboard(inline=True)
     kb.row().add(Text("Назад"))
     await message.answer("\n".join(lines), keyboard=kb.get_json())

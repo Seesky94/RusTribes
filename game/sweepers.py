@@ -1079,6 +1079,12 @@ async def backup_sweeper():
                 doomed, freed = janitor.cleanup(apply=True)
                 if doomed:
                     log.info("janitor: убрано %s объектов, %s", len(doomed), freed)
+                # Старая десятина в журналах казны братчин: пишется десятками
+                # в час, а нужна только суточной сводке (срок — в janitor).
+                tithe_gone = await db.prune_treasury_tithe(janitor.tithe_cutoff())
+                if tithe_gone:
+                    log.info("janitor: старой десятины в журналах казны убрано %s записей",
+                             tithe_gone)
             first_run = False
         except asyncio.CancelledError:
             raise

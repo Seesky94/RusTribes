@@ -129,7 +129,8 @@ async def main():
     assert p["gold"] == gold_before + 100, p["gold"]
     print("8. вне братчины десятина не взимается: OK")
 
-    # 9. Журнал казны фиксирует все операции с именами.
+    # 9. Журнал казны фиксирует все операции с именами, а десятина — сырьём
+    #    в записях, но в самый журнал построчно не идёт: её показывает сводка.
     log = await db.get_treasury_log(clan["id"])
     kinds = [r["kind"] for r in log]
     assert "donate" in kinds and "payout" in kinds and "scroll" in kinds and "tithe" in kinds, kinds
@@ -139,9 +140,50 @@ async def main():
     assert payout["actor_name"] == "Старшина" and payout["target_name"] == "Дружинник", payout
     tithe_gold = [r for r in log if r["kind"] == "tithe" and r["resource"] == "gold"][0]
     assert tithe_gold["amount"] == 10, tithe_gold
+    ops = await db.get_treasury_ops(clan["id"])
+    kinds = [r["kind"] for r in ops]
+    assert "tithe" not in kinds and "donate" in kinds and "payout" in kinds, kinds
     out = await send(va, "братчина история")
-    assert "Журнал казны" in out and "внёс" in out and "выдал" in out and "десятин" in out, out[:400]
-    print("9. журнал казны: взносы, выдачи, свитки и десятина с именами: OK")
+    assert "Журнал казны" in out and "внёс" in out and "выдал" in out, out[:400]
+    print("9. журнал казны: взносы и выдачи сразу, десятина — не построчно: OK")
+
+    # 10. Десятина свёрнута по суткам: три грабежа за день — одна строка с суммой,
+    #     а не четыре записи на каждый род каждого грабежа.
+    await db.apply_robbery_loot(va, {"gold": 40, "wood": 20})
+    await db.apply_robbery_loot(va, {"gold": 60, "wood": 30})
+    days = await db.get_clan_tithe_days(clan["id"])
+    today_gold = sum(int(r["total"]) for r in days
+                     if int(r["vk_id"]) == va and r["resource"] == "gold")
+    assert today_gold == 20, (today_gold, days)  # 10 + 4 + 6 с трёх грабежей
+    out = await send(va, "братчина история")
+    block = out.split("Десятина с добычи")[1]
+    assert "сегодня · Глава: Золото +20, Дерево +10" in block, block[:300]
+    assert block.count("• ") == 1, block  # одна строка на день и игрока
+    assert "принёс десятину" not in out, out[:400]
+    print("10. десятина сведена по суткам: одна строка на день и игрока: OK")
+
+    # 11. Старая десятина уходит по сроку из game/janitor, а свежая и всё
+    #     важное (вклады, выдачи, свитки) остаются при любом возрасте.
+    from game import janitor
+    now = int(time.time())
+    cutoff = janitor.tithe_cutoff()
+    async with aiosqlite.connect(db.DB_PATH) as d:
+        for ts, kind in ((cutoff - 86400, "tithe"), (now - 3600, "tithe"),
+                         (cutoff - 86400, "donate")):
+            await d.execute(
+                "INSERT INTO clan_treasury_log (clan_id, ts, kind, vk_id, resource, amount)"
+                " VALUES (?, ?, ?, ?, ?, ?)",
+                (clan["id"], ts, kind, va, "gold", 7))
+        await d.commit()
+    assert await db.prune_treasury_tithe(cutoff, apply=False) == 1
+    assert await db.prune_treasury_tithe(cutoff) == 1
+    assert await db.prune_treasury_tithe(cutoff) == 0, "старая десятина осталась"
+    left = await db.get_treasury_log(clan["id"], limit=200)
+    tithes = [r for r in left if r["kind"] == "tithe"]
+    assert tithes and all(int(r["ts"]) >= cutoff for r in tithes), tithes
+    old_donates = [r for r in left if r["kind"] == "donate" and int(r["ts"]) < cutoff]
+    assert old_donates, "срок снёс старый вклад — вклады хранятся всегда"
+    print("11. старая десятина уходит по сроку, вклады остаются: OK")
 
     await reset([va, vb, vc, vd])
     print("\nТЕСТ КАЗНЫ БРАТЧИНЫ ПРОЙДЕН")

@@ -2465,6 +2465,74 @@ async def get_treasury_log(clan_id: int, limit: int = 30) -> list:
         return [dict(r) for r in await cur.fetchall()]
 
 
+async def prune_treasury_tithe(cutoff: int, apply: bool = True) -> int:
+    """Старая десятина в журнале казны братчины — по сроку из `game.janitor`.
+
+    Десятина — единственная запись журнала, которая пишется десятками в час
+    (каждый род каждого грабежа — своя строка), а нужна только суточной сводке
+    (`get_clan_tithe_days`). Вклады, выдачи и свитки не трогаются никогда: по
+    ним считают, кто чем помог братчине. Без `apply` только считает.
+    """
+    async with aiosqlite.connect(_path()) as db:
+        if not apply:
+            cur = await db.execute(
+                "SELECT COUNT(*) FROM clan_treasury_log WHERE kind = 'tithe' AND ts < ?",
+                (int(cutoff),),
+            )
+            row = await cur.fetchone()
+            return int(row[0] or 0) if row else 0
+        cur = await db.execute(
+            "DELETE FROM clan_treasury_log WHERE kind = 'tithe' AND ts < ?",
+            (int(cutoff),),
+        )
+        await db.commit()
+        return int(cur.rowcount or 0)
+
+
+async def get_treasury_ops(clan_id: int, limit: int = 30) -> list:
+    """Журнал казны без десятины: вклады, выдачи и свитки — новые первыми.
+
+    Десятина идёт отдельной сводкой по дням (`get_clan_tithe_days`): построчно
+    она топила всё важное — каждый род каждого грабежа давал свою запись, и из
+    тридцати строк журнала двадцать девять были ею.
+    """
+    async with aiosqlite.connect(_path()) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "SELECT l.*, p1.name AS actor_name, p2.name AS target_name"
+            " FROM clan_treasury_log l"
+            " LEFT JOIN players p1 ON p1.vk_id = l.vk_id"
+            " LEFT JOIN players p2 ON p2.vk_id = l.target_vk_id"
+            " WHERE l.clan_id = ? AND l.kind <> 'tithe'"
+            " ORDER BY l.id DESC LIMIT ?",
+            (clan_id, limit),
+        )
+        return [dict(r) for r in await cur.fetchall()]
+
+
+async def get_clan_tithe_days(clan_id: int, days: int = 7) -> list:
+    """Десятина казны, свёрнутая по дням: день, игрок, род, сколько принёс.
+
+    Считает саму базу, а не экран: за месяц одна только десятина дала тысячи
+    записей, и тащить их в память, чтобы сложить, незачем.
+    """
+    since = int(time.time()) - max(1, int(days)) * 86400
+    async with aiosqlite.connect(_path()) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "SELECT l.vk_id AS vk_id, l.resource AS resource,"
+            " SUM(l.amount) AS total, MAX(l.ts) AS last_ts,"
+            " date(l.ts, 'unixepoch', 'localtime') AS day, p.name AS actor_name"
+            " FROM clan_treasury_log l"
+            " LEFT JOIN players p ON p.vk_id = l.vk_id"
+            " WHERE l.clan_id = ? AND l.kind = 'tithe' AND l.ts >= ?"
+            " GROUP BY day, l.vk_id, l.resource"
+            " ORDER BY day DESC, total DESC",
+            (clan_id, since),
+        )
+        return [dict(r) for r in await cur.fetchall()]
+
+
 async def disband_clan(clan_id: int) -> None:
     async with aiosqlite.connect(_path()) as db:
         await db.execute("DELETE FROM clan_members WHERE clan_id = ?", (clan_id,))

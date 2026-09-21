@@ -17,7 +17,9 @@
 6. свежая выгрузка (моложе суток) остаётся — по ней ещё читают прогон;
 7. в logs/ops журналы сторожа и расписания целы при любом возрасте, а разовые
    выгрузки проб уходят;
-8. apply убирает ровно то, что обещал план, и сообщает освобождённое.
+8. apply убирает ровно то, что обещал план, и сообщает освобождённое;
+9. срок для десятины в журнале казны считается ровно на месяц назад (само
+   удаление живёт в db_queries и стережётся проверкой казны).
 """
 import os
 import sys
@@ -144,6 +146,13 @@ def main() -> int:
     assert janitor.cleanup(root=root, apply=True, now=now)[0] == [], \
         "после уборки остался мусор"
     print("8. уборка делает ровно обещанное: OK ({} освобождено)".format(freed2))
+
+    # 9. Срок десятины: граница ровно на месяц назад от переданного момента.
+    assert janitor.KEEP_TITHE_DAYS == 30, janitor.KEEP_TITHE_DAYS
+    stamp = 1_800_000_000
+    assert janitor.tithe_cutoff(stamp) == stamp - 30 * DAY, janitor.tithe_cutoff(stamp)
+    assert janitor.tithe_cutoff(stamp + DAY) - janitor.tithe_cutoff(stamp) == DAY
+    print("9. граница десятины — месяц назад: OK")
 
     print("Уборка мусора: проверки пройдены.")
     return 0
