@@ -269,10 +269,11 @@ async def _patrol_kurgans(vk_id, locations, cx, cy) -> int:
 
 
 async def _patrol_finds(vk_id, locations) -> list:
-    """Случайные находки патруля: клад, припасы или серебро (максимум 3).
+    """Случайные находки патруля: клад, припасы или старая ладья (максимум 3).
 
     Каждая локация 10×10 в охвате даёт шанс на находку — активная игра
-    вознаграждается, даже если новых курганов не попалось.
+    вознаграждается, даже если новых курганов не попалось. Серебра здесь нет
+    (21.09): оно идёт только с соляных промыслов.
     """
     finds = []
     for _lx, _ly in locations:
@@ -282,7 +283,7 @@ async def _patrol_finds(vk_id, locations) -> list:
         if roll < 0.50:
             gold = random.randint(80, 220)
             await db.apply_loot(vk_id, {"gold": gold})
-            finds.append("🗺 Клад разбойников: золото +{}".format(gold))
+            finds.append("🗺 Клад разбойников: {} +{}".format(RES_TITLES["gold"], gold))
         elif roll < 0.95:
             res = random.choice(["wood", "stone", "iron"])
             amt = random.randint(60, 160)
@@ -291,11 +292,11 @@ async def _patrol_finds(vk_id, locations) -> list:
                 {"wood": "Заросли кедра", "stone": "Каменная осыпь", "iron": "Железная жила"}[res],
                 RES_TITLES[res], amt))
         else:
-            # Древняя ладья — редкая находка (5%): серебро в мире идёт с варниц,
-            # и дозор приносит лишь горсть монет со дна.
-            silver = random.randint(1, 2)
-            await db.apply_loot(vk_id, {"silver": silver})
-            finds.append("🏺 Древняя ладья: серебро +{}".format(silver))
+            # Древняя ладья — редкая находка (5%): в обмелевшем корпусе берут
+            # что покрепче — ржавые гвозди, якорь, оковку.
+            iron = random.randint(30, 80)
+            await db.apply_loot(vk_id, {"iron": iron})
+            finds.append("🏺 Древняя ладья: {} +{}".format(RES_TITLES["iron"], iron))
         if len(finds) >= 3:
             break
     return finds

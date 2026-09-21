@@ -1,5 +1,6 @@
 """Разведка и патруль быстрые (активный фарм курганов), а патруль
-дополнительно даёт случайные находки: клад, припасы или серебро."""
+дополнительно даёт случайные находки: клад, припасы или железо со старой
+ладьи. Серебра в находках нет — оно идёт только с соляных промыслов."""
 import asyncio
 import os
 import random
@@ -104,21 +105,28 @@ async def main():
     # 7. Находки патруля: максимум 3 за вылазку, добыча начисляется.
     await clear_field(vk)
     p = dict(await db.get_player(vk))
-    before = sum(int(p.get(r) or 0) for r in ("gold", "wood", "stone", "iron", "silver"))
+    silver_before = int(p.get("silver") or 0)
+    before = sum(int(p.get(r) or 0) for r in ("gold", "wood", "stone", "iron"))
     random.seed(7)
     finds = await m._patrol_finds(vk, [(i * 10, i * 10) for i in range(30)])
     assert len(finds) <= 3, finds
     assert finds, "при 30 локациях патруль почти наверняка что-то находит"
     for line in finds:
         assert " +" in line, line
+    # Серебра в находках нет: оно идёт только с соляных промыслов (21.09).
     for line in finds:
-        if "золото +" in line:
+        assert "серебро" not in line.lower(), line
+        if "ладью" in line or "ладья" in line:
+            assert "Железо" in line, line
+    for line in finds:
+        if "золото +" in line.lower():
             amount = int(line.rsplit("+", 1)[1])
             assert 80 <= amount <= 220, line
     p = dict(await db.get_player(vk))
-    after = sum(int(p.get(r) or 0) for r in ("gold", "wood", "stone", "iron", "silver"))
+    after = sum(int(p.get(r) or 0) for r in ("gold", "wood", "stone", "iron"))
     assert after > before, (before, after)
-    print("7. находки патруля (≤3, добыча начислена):", finds)
+    assert int(p.get("silver") or 0) == silver_before, "патруль принёс серебро"
+    print("7. находки патруля (≤3, добыча начислена, без серебра):", finds)
 
     # 8. Лимит активных курганов: старые находки сверх лимита срезаются.
     async with aiosqlite.connect(db.DB_PATH) as d:
