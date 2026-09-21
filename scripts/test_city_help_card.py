@@ -87,8 +87,8 @@ async def main():
     assert "Вернуть мою подмогу 22 22" in kb_txt, kb_txt
     # 4. Итоговая оборона: своё войско плюс чужая подмога, одной мощью —
     # но живой оценкой: точных чисел о чужом городе в игре нет нигде.
-    assert "🛡 Оборона: около" in text and "мощь около" in text, text
-    assert "своё войско" in text and "подмога около" in text, text
+    assert "🛡 Оборона: около" in text and "мощь: около" in text, text
+    assert "своё войско: " in text and "подмога: около" in text, text
     from game.raids import city_defense as _city_defense
     truth = await _city_defense(ally, 22, 22)
     for number in (truth["warriors"], truth["power"], truth["help_warriors"]):
@@ -124,7 +124,7 @@ async def main():
     text2 = "\n".join(m2.answers)
     assert "это городище твоей братчины" in text2, text2
     assert "🛡 Стоит подмога от «Ходок»" in text2 and "Пехота ×120" in text2, text2
-    assert "🛡 Оборона: около" in text2 and "подмога около" in text2, text2
+    assert "🛡 Оборона: около" in text2 and "подмога: около" in text2, text2
     print("3. карточка города своей братчины тоже водит подмогу: OK")
 
     # 3a. Чем лучше свой дозор, тем вернее оценка: та же карточка со своей
@@ -145,7 +145,7 @@ async def main():
     text3 = "\n".join(m3.answers)
     kb3 = keyboard_text(m3)
     assert "твой город" in text3, text3
-    assert "🛡 Оборона:" in text3 and "подмога 30" in text3, text3
+    assert "🛡 Оборона:" in text3 and "подмога: 30" in text3, text3
     assert "🛡 Подмога 10 10" in kb3 and "Назад" in kb3, kb3
     print("6. своя карточка города: оборона с подмогой и кнопки: OK")
 

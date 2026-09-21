@@ -233,12 +233,12 @@ async def check_long_screens():
     # Список владений листается страницами: одна команда — одна весть,
     # а все владения игрок видит, пролистав до конца.
     screen, label = await _estates_screen(FAT, "🏞 Владения")
-    seen = screen.count("📍 (")
+    seen = screen.count("📍 Координаты: (")
     assert seen <= len(estates), seen
     pages = 1
     while label:
         screen, label = await _estates_screen(FAT, label)
-        seen += screen.count("📍 (")
+        seen += screen.count("📍 Координаты: (")
         pages += 1
         assert pages <= len(estates) + 1, "листание владений зациклилось"
     assert seen == len(estates), ("в ответ не попали все владения: {} из {}".format(

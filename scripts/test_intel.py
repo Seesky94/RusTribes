@@ -30,6 +30,14 @@ import main as m
 from game import intel
 
 
+def report_note(text: str) -> str:
+    """Строка доклада («дозор: счёт на глаз») — своя мера в сводке."""
+    for line in text.split("\n"):
+        if line.strip().startswith("дозор:"):
+            return line.strip()
+    return ""
+
+
 def test_spread_rules():
     """1. Правила разброса: пол 5%, потолок 60%, гильдия против службы."""
     no_guild = intel.intel_spread(0, set())
@@ -221,23 +229,23 @@ async def live_marches():
     import re
     assert "1234" not in out, out
     assert "%" not in out and "±" not in out and "~" not in out, out
-    assert "в том числе: около" in out, out
-    seen_total = re.search(r"· (около .+?) воинов", out)
+    assert "всего около" in out and "• около" in out, out
+    seen_total = re.search(r"всего (около .+?) воинов", out)
     assert seen_total, out
     total_phrase = seen_total.group(1)
     assert re.search(r"(\d+|тысяч|сотен|десятк)", total_phrase), total_phrase
     print("6. «Походы»: 1234 воина показаны живой оценкой ({}): OK".format(total_phrase))
-    print("   " + out.split("Рать «Недруг»")[1].split("идёт на")[0].strip().replace("\n", "\n   "))
+    print("   " + out.split("Рать «Недруг»")[1].split("прибудет")[0].strip().replace("\n", "\n   "))
 
     # 7. Чужая Тайная служба смущает доклад: слово доклада грубеет, а числа
     # округляются крупнее — «около тысячи» вместо мелочного «около 900».
-    before = out.split("дозор:")[1].split("·")[0].strip()
+    before = report_note(out)
     await db.start_construction(foe, "antispy_guild", 10, 1)
     await db.finish_constructions(foe, 2)
     out2 = await send(viewer, "походы")
-    after = out2.split("дозор:")[1].split("·")[0].strip()
-    assert after != before and after.startswith("счёт грубый"), (before, after)
-    coarse = re.search(r"· (около .+?) воинов", out2).group(1)
+    after = report_note(out2)
+    assert after != before and "счёт грубый" in after, (before, after)
+    coarse = re.search(r"всего (около .+?) воинов", out2).group(1)
     # Смутному докладу круглый шаг: сотни — сотнями, тысячи — тысячами.
     assert re.fullmatch(r"около [1-9]00|около (тысячи|полутора тысяч|двух тысяч)", coarse), coarse
     print("7. Тайная служба ур. 10 у недруга: доклад грубее ({} → {} · {}): OK".format(
@@ -271,7 +279,7 @@ async def live_marches():
                                int(time.time()) + 600)
     out3 = await send(viewer, "походы")
     caravan = next((ln.strip() for ln in out3.split("\n")
-                    if ln.strip().startswith("дозор:") and "золота" in ln), "")
+                    if ln.strip().startswith("груз:")), "")
     assert caravan, out3
     for exact in ("3000", "12400", "830"):
         assert exact not in out3, (exact, out3)

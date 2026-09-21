@@ -99,7 +99,7 @@ async def main():
     await db.set_army(me, {"melee": 100})
     await db.add_garrison(ally, 60, 60, {"melee": 200, "ranged": 50})
     out = await send(me, "армия")
-    assert "🛡 Подмога от «Илья»: Пехота ×200, Стрелки ×50" in out, out
+    assert "🛡 Подмога от «Илья»:\n  • Пехота ×200\n  • Стрелки ×50" in out, out
     assert "Воинов дома: 100" in out, "чужая подмога не должна считаться моим войском"
     # Подмога входит в оборону: число растёт и помечено, а своё войско — нет.
     city = await city_defense(me, 60, 60)
@@ -114,7 +114,7 @@ async def main():
                          kind="reinforce", target_kind="city", target_id=me)
     out = await send(me, "армия")
     # Точная секунда зависит от момента замера — сверяем состав и подпись срока.
-    assert "🛡 Идёт подмога от «Гридь»: Пехота ×100 — через " in out, out
+    assert "🛡 Идёт подмога от «Гридь»:\n  • Пехота ×100\n   прибудет через " in out, out
     assert "мин " in out, out
     print("4. идущая подмога видна со сроком: OK")
 
@@ -143,8 +143,8 @@ async def main():
     # 6. Двое помощников — две строки, и каждая со своим составом.
     await db.add_garrison(other, 60, 60, {"cavalry": 30})
     out = await send(me, "армия")
-    assert "🛡 Подмога от «Илья»: Пехота ×200, Стрелки ×50" in out, out
-    assert "🛡 Подмога от «Гридь»: Конница ×30" in out, out
+    assert "🛡 Подмога от «Илья»:\n  • Пехота ×200\n  • Стрелки ×50" in out, out
+    assert "🛡 Подмога от «Гридь»:\n  • Конница ×30" in out, out
     print("6. подмога от двух игроков — двумя строками: OK")
 
     # 7. Жалование — тем же столбиком, что и всё остальное.
