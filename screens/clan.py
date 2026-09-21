@@ -61,8 +61,8 @@ async def send_clan_menu(message, player, clan=None):
     lines = [
         "🤝 Братчина «{}»".format(clan["name"]),
         "👑 Глава: {}".format(leader["name"] if leader else "—"),
-        "🛡 Участников: {} · твоя роль: {}".format(
-            len(members), ROLE_TITLES.get(role, "дружинник")),
+        "🛡 Участников: {}".format(len(members)),
+        "   твоя роль: {}".format(ROLE_TITLES.get(role, "дружинник")),
     ]
     treas = [(r, int(clan[r] or 0)) for r in RES_ORDER if int(clan[r] or 0) > 0]
     if treas:

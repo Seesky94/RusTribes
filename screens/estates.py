@@ -8,8 +8,10 @@ from vkbottle import Keyboard, Text
 import config
 import db
 from game.units import UNIT_BY_CODE
+from game.textfmt import headed
 from screens.common import (
-    RES_TITLES, city_of, fmt_army, fmt_duration, kb_main, split_army_local,
+    RES_TITLES, army_lines, city_of, fmt_duration, kb_main, measures,
+    split_army_local,
 )
 from screens.map import _menu_map_viewport
 from screens.expeditions import select_army
@@ -30,7 +32,7 @@ async def handle_estate_card(message, player, x, y):
     owner = estate.get("vk_id")
     guard_txt = "🛡 Охрана: дикая ватага ({} воинов)".format(total_g) if not owner else "🛡 Гарнизон: {} воинов".format(total_g)
     # Уровень владения игроку не показываем — владения различают по добыче.
-    lines = ["🏞 {}".format(typ.title), "📍 Координаты: ({}; {})".format(x, y), typ.desc, "💰 Доход: {} +{}/ч".format(RES_TITLES.get(typ.resource, typ.resource), estate_tier_income(typ, estate.get("tier", 1))), guard_txt]
+    lines = ["🏞 {}".format(typ.title), "📍 Координаты: ({}, {})".format(x, y), typ.desc, "💰 Доход: {} +{}/ч".format(RES_TITLES.get(typ.resource, typ.resource), estate_tier_income(typ, estate.get("tier", 1))), guard_txt]
     if typ.resource == "silver":
         # Серебряный промысел без гарнизона даёт половину — добычу надо стеречь.
         own_here = sum(sum(g.get("army", {}).values()) for g in garrisons
@@ -89,12 +91,13 @@ async def show_estate_capture_planner(message, player, x, y):
     # Доступное войско — то, что лежит в городе (в походах уже списано):
     # игрок видит, что может отправить, и не «щупает» вслепую.
     army = await db.get_army(player["vk_id"])
-    army_line = "⚔ Доступно войска: {}".format(fmt_army(army)) if any(army.values()) else "⚠ Доступного войска нет — всё в походах и гарнизонах."
+    army_line = headed("⚔ Доступно войска:", army_lines(army)) if any(army.values()) else "⚠ Доступного войска нет — всё в походах и гарнизонах."
     lines = [
         "⚔ Захват владения — {}".format(typ.title),
-        "📍 Координаты: ({}; {})".format(x, y),
+        "📍 Координаты: ({}, {})".format(x, y),
         "💰 Доход: {} +{}/ч".format(RES_TITLES.get(typ.resource, typ.resource), estate_tier_income(typ, estate.get("tier", 1))),
-        "🛡 Гарнизон: {} воинов · 👑 Владелец: {}".format(total_g, owner_txt),
+        "🛡 Гарнизон: {} воинов".format(total_g),
+        "👑 Владелец: {}".format(owner_txt),
         army_line,
     ]
     lines += [
@@ -370,7 +373,8 @@ async def send_estates_menu(message, player, page=1):
     start = (page - 1) * ESTATES_PER_PAGE
     lines = ["🏞 Внешние владения — {}".format(city_of(player))]
     if pages > 1:
-        lines.append("📄 Страница {} из {} · владений: {}".format(page, pages, len(estates)))
+        lines.extend(measures("📄 Страница {} из {}".format(page, pages),
+                              [("владений", len(estates))]))
     lines.append("Доход владений:")
     lines.extend("  {} +{}/ч".format(RES_TITLES.get(r, r), v) for r, v in income.items())
     if salt:
@@ -383,8 +387,14 @@ async def send_estates_menu(message, player, page=1):
         left = max(0, int((e.get("expires_at") or now) - now))
         garrison = sum(sum(g["army"].values()) for g in await db.get_garrisons_at(e["x"], e["y"]) if g["owner_vk_id"] == player["vk_id"])
         lines.append("\n{}. {}".format(i, typ.title if typ else e.get("type")))
-        lines.append("   📍 ({}, {}) · ⏳ {}".format(e.get("x"), e.get("y"), fmt_duration(left)))
-        lines.append("   💰 {} +{}/ч · 🛡 Гарнизон: {}".format(RES_TITLES.get(typ.resource, typ.resource) if typ else "ресурс", estate_tier_income(typ, e.get("tier", 1)) if typ else 0, garrison))
+        lines.extend(measures(None, [
+            ("📍 Координаты", "({}, {})".format(e.get("x"), e.get("y"))),
+            ("⏳ Срок", fmt_duration(left)),
+            ("💰 Доход", "{} +{}/ч".format(
+                RES_TITLES.get(typ.resource, typ.resource) if typ else "ресурс",
+                estate_tier_income(typ, e.get("tier", 1)) if typ else 0)),
+            ("🛡 Гарнизон", garrison or "нет"),
+        ]))
     if not estates:
         lines.append("Пока никаких внешних владений нет.")
     else:

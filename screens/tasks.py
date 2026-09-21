@@ -65,12 +65,11 @@ async def send_tasks_menu(message, player):
         left = fmt_duration(max(0, march.get("ready_at", now) - now))
         if kind == "return":
             loot = march.get("loot") or {}
-            tail = ""
+            lines.append("🏠 Возвращение из похода ({},{}): рать идёт домой".format(x, y))
+            lines.append("   осталось {}".format(left))
             if loot:
-                tail = " · в обозе: " + ", ".join(
-                    "{} ×{}".format(RES_TITLES.get(r, r), v) for r, v in loot.items())
-            lines.append("🏠 Возвращение из похода ({},{}): рать идёт домой — {}{}".format(
-                x, y, left, tail))
+                lines.append("   в обозе: " + ", ".join(
+                    "{} ×{}".format(RES_TITLES.get(r, r), v) for r, v in loot.items()))
         else:
             lines.append("🚩 {} ({},{}): {} — {}".format(
                 _mt(kind).title, x, y, _MARCH_VERBS.get(kind, "рать идёт в поход"), left))

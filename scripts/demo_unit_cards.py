@@ -4,7 +4,7 @@
 Зачем: тексты карточек правятся часто, а посмотреть на них можно было только
 в чате. Здесь все семь карточек идут подряд, вместе с умением, статами,
 грузоподъёмностью, ценой и жалованием, — тем же сборщиком, что и в игре
-(`screens.army.unit_stats_line` / `carry_note`), поэтому витрина не может
+(`screens.army.unit_stats_lines` / `carry_note`), поэтому витрина не может
 разойтись с настоящей карточкой.
 
 Запуск: python scripts/demo_unit_cards.py
@@ -15,13 +15,14 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from game.units import UNITS, unit_cost
-from screens.army import carry_note, unit_stats_line
+from screens.army import carry_note, unit_stats_lines
 from screens.common import fmt_cost
 
 
 def card(u, nation="polyane") -> list[str]:
     """Карточка рода — тот же порядок строк, что в `send_unit_card`."""
-    lines = ["{}".format(u.title), u.desc, unit_stats_line(u)]
+    lines = ["{}".format(u.title), u.desc]
+    lines.extend(unit_stats_lines(u))
     carry = carry_note(u)
     if carry:
         lines.append(carry)

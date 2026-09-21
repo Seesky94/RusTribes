@@ -7,6 +7,7 @@ from vkbottle import Keyboard, Text
 import config
 import db
 from game import worldmap
+from game.textfmt import headed
 from game.units import UNIT_BY_CODE
 from game.raids import raid_candidates as _raid_candidates
 from screens.common import RES_TITLES, fmt_duration, kb_map_nav
@@ -26,15 +27,17 @@ async def show_camp_card(message, player, x, y):
     density = len(threatened)
     chance = raid_mod.camp_raid_chance(density)
     avg_gap = int(raid_mod.RAID_CHECK_INTERVAL_SEC / max(chance, 0.01))
-    guard_txt = ", ".join("{} {}".format(
+    guard_txt = ["{} {}".format(
         UNIT_BY_CODE.get(s).title if UNIT_BY_CODE.get(s) else s, n)
-        for s, n in guards.items()) or "пусто"
+        for s, n in guards.items()] or ["пусто"]
     lines = [
         "🔥 Лагерь ватаги ({},{})".format(x, y),
         "Разбойники осели надолго: грабят караваны и города вокруг.",
-        "🛡 Охрана — около {} воинов: {}".format(sum(guards.values()), guard_txt),
-        "💰 Казна лагеря: {} · унесёшь по грузоподъёмности рати".format(", ".join("{} {}".format(RES_TITLES[r], v) for r, v in loot.items())),
-        "⚠ Радиус угрозы: {} клеток · городов в зоне: {}".format(raid_mod.RAID_RADIUS, density),
+        headed("🛡 Охрана — около {} воинов:".format(sum(guards.values())), guard_txt),
+        "💰 Казна лагеря: {}".format(", ".join("{} {}".format(RES_TITLES[r], v) for r, v in loot.items())),
+        "   унесёшь по грузоподъёмности рати",
+        "⚠ Радиус угрозы: {} клеток".format(raid_mod.RAID_RADIUS),
+        "   городов в зоне: {}".format(density),
         "⚔ Набег в среднем: каждые {}".format(fmt_duration(avg_gap)),
     ]
     kb = Keyboard()

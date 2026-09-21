@@ -9,8 +9,8 @@ from game.buildings import train_bonus
 from game.textfmt import headed
 from game.units import UNIT_BY_CODE, UNITS, unit_cost, speed_display
 from screens.common import (
-    RES_TITLES, city_of, fmt_army, fmt_cost, fmt_duration, kb_army_hub,
-    kb_garrisons, kb_hire, kb_hire_menu, ru_name,
+    RES_TITLES, army_lines, city_of, fmt_army, fmt_cost, fmt_duration,
+    kb_army_hub, kb_garrisons, kb_hire, kb_hire_menu, ru_name,
 )
 
 # Походы, которые ведут рать именно в гарнизон: их показываем в «Гарнизонах»,
@@ -20,11 +20,19 @@ _GARRISON_MARCH_KINDS = {
     "estate_garrison": "в гарнизон владения",
 }
 
-def unit_stats_line(u) -> str:
-    """Статы юнита одной строкой: атака · здоровье · защита · скорость."""
+def unit_stats_lines(u) -> list:
+    """Статы рода — по строке на стат: атака, здоровье, защита, скорость.
+
+    Одной строкой через « · » они уезжали вправо; в карточке обозника к ним
+    добавляются груз и умение, и с телефона это читалось как каша.
+    """
     atk = "{}-{}".format(*u.attack) if u.attack else "—"
-    return "⚔ Атака: {} · ❤ Здоровье: {} · 🛡 Защита: {} · 👟 Скорость: {}".format(
-        atk, u.health, u.defense, speed_display(u))
+    return [
+        "⚔ Атака: {}".format(atk),
+        "❤ Здоровье: {}".format(u.health),
+        "🛡 Защита: {}".format(u.defense),
+        "👟 Скорость: {}".format(speed_display(u)),
+    ]
 
 
 def carry_note(u) -> str:
@@ -132,14 +140,16 @@ async def help_lines(player) -> list:
     lines = []
     for owner, army in sorted(standing.items()):
         who = await db.get_player(owner)
-        lines.append("🛡 Подмога от «{}»: {}".format(
-            who["name"] if who else "Кто-то", fmt_army(army) or "—"))
+        lines.append(headed("🛡 Подмога от «{}»:".format(
+            who["name"] if who else "Кто-то"), army_lines(army) or ["—"]))
     for owner, army in sorted(coming.items()):
         who = await db.get_player(owner)
         eta = coming_eta.get(owner) or 0
-        lines.append("🛡 Идёт подмога от «{}»: {} — через {}".format(
-            who["name"] if who else "Кто-то", fmt_army(army) or "—",
-            fmt_duration(max(0, eta - now)) if eta else "неизвестно"))
+        left = ("прибудет через {}".format(fmt_duration(max(0, eta - now)))
+                if eta else "срок неизвестен")
+        lines.append(headed("🛡 Идёт подмога от «{}»:".format(
+            who["name"] if who else "Кто-то"), army_lines(army) or ["—"]))
+        lines.append("   " + left)
     return lines
 
 
@@ -214,10 +224,13 @@ async def send_hire_menu(message, player):
     if trainings:
         lines.append(headed("⏳ Найм:", training_lines(trainings)))
     limit = await training_queue_limit(player["vk_id"])
-    lines.append("\n📋 Очереди найма: {}/{} · Коснись рода кнопкой (или цифрой) — откроется карточка с наймом:".format(
-        len(trainings), limit))
-    lines.append("💸 Распустить можно командой: «распустить <род> <число>» — вернёт 20% затрат; "
-                 "весь род разом — «распустить все <род>».")
+    lines.extend([
+        "",
+        "📋 Очереди найма: {} из {}".format(len(trainings), limit),
+        "Коснись рода кнопкой (или цифрой) — откроется карточка с наймом.",
+        "💸 Роспуск командой: «распустить <род> <число>» — вернёт 20% затрат.",
+        "   Весь род разом: «распустить все <род>».",
+    ])
     # Найм ждут своим ходом: серебра в ускорении нет, оно уходит в походы и владения.
     await message.answer("\n".join(lines), keyboard=kb_hire_menu())
     await db.set_menu(player["vk_id"], "hire")
@@ -237,8 +250,8 @@ async def send_garrisons_menu(message, player):
         if len(garrisons) > 12:
             lines.append("  … и ещё {} гарнизон(ов).".format(len(garrisons) - 12))
         lines.append("  🏠 Отозвать домой — кнопками ниже.")
-        lines.append("     Точечно можно и командой: «вернуть гарнизон X Y»; "
-                     "все разом — «вернуть все гарнизоны».")
+        lines.append("     Точечно: «вернуть гарнизон X Y».")
+        lines.append("     Все разом: «вернуть все гарнизоны».")
     else:
         lines.append("\n🔸 Гарнизонов вне города нет.")
     incoming = [m for m in await db.get_marches(player["vk_id"])
@@ -248,8 +261,10 @@ async def send_garrisons_menu(message, player):
         for m in incoming:
             place = await garrison_place(player, m["x"], m["y"])
             comp = fmt_army(m.get("army") or {}) or "—"
-            lines.append("  • 🚩 {} → ({}, {}) — {}\n    {} · осталось {}".format(
-                _GARRISON_MARCH_KINDS[m["kind"]], m["x"], m["y"], place, comp,
+            lines.append("  • 🚩 {} → ({}, {}) — {}".format(
+                _GARRISON_MARCH_KINDS[m["kind"]], m["x"], m["y"], place))
+            lines.append("     {}".format(comp))
+            lines.append("     осталось {}".format(
                 fmt_duration(max(0, int(m["ready_at"]) - now))))
     if not garrisons and not incoming:
         lines.append("Всё войско дома.")
@@ -270,18 +285,24 @@ async def send_unit_card(message, player, code):
         affordable = can if affordable is None else min(affordable, can)
     affordable = affordable or 0
     if affordable >= 1:
-        pocket = "\n💰 Казна позволяет нанять ещё: {}".format(affordable)
+        pocket = "💰 Казна позволяет нанять ещё: {}".format(affordable)
     else:
-        pocket = "\n💰 В казне не хватает даже на одного."
-    role = "\n" + u.role if u.role else ""
-    carry = carry_note(u)
-    carry = "\n" + carry if carry else ""
-    warning = ""
+        pocket = "💰 В казне не хватает даже на одного."
+    # Карточка рода — по строке на всё: статы, груз, умение, цена, жалование.
+    lines = [u.title, u.desc]
+    lines.extend(unit_stats_lines(u))
+    if carry_note(u):
+        lines.append(carry_note(u))
+    if u.role:
+        lines.append(u.role)
     if code == "mercenary":
         # Без разбора правил: игроку достаточно знать, что войско одноразовое.
-        warning = "\n⚠️ Наёмники — войско одного удара."
-    await message.answer("{}\n{}\n{}{}{}{}\nЦена: {}\nЖалование: {}{}".format(
-        u.title, u.desc, unit_stats_line(u), carry, role, warning, fmt_cost(cost), fmt_cost(u.salary), pocket), keyboard=kb_hire())
+        lines.append("⚠️ Наёмники — войско одного удара.")
+    lines.append("Цена: {}".format(fmt_cost(cost)))
+    lines.append("Жалование: {}".format(fmt_cost(u.salary)))
+    if pocket:
+        lines.append(pocket)
+    await message.answer("\n".join(lines), keyboard=kb_hire())
     await db.set_menu(player["vk_id"], "unit:{}".format(code))
 
 

@@ -58,12 +58,48 @@ def _as_dict(row):
     return dict(row) if row is not None and hasattr(row, "keys") else (row or {})
 
 
+def army_lines(army: dict) -> list:
+    """Войско по родам — по строке на род, в порядке списка найма.
+
+    Тот же порядок, что в «Найме» и в сводке «Армии»: пехота, конница,
+    стрелки, птицы, обоз, целители, жрецы. По алфавиту кодов рода шли вразнобой
+    («Обозники, Жрецы, Конница…»), и состав приходилось перечитывать.
+    """
+    army = army or {}
+    rows = ["{} ×{}".format(u.title, army[u.code]) for u in UNITS
+            if army.get(u.code, 0) > 0]
+    # Род вне списка (старая запись, чужой код) не теряется — идёт в конце.
+    for code in sorted(k for k, n in army.items() if n > 0 and k not in _KNOWN_SLOTS):
+        title = UNIT_BY_CODE[code].title if UNIT_BY_CODE.get(code) else code
+        rows.append("{} ×{}".format(title, army[code]))
+    return rows
+
+
 def fmt_army(army: dict) -> str:
     """Короткое перечисление войска: «Пехота ×16, Обозники ×337» (только ненулевые)."""
-    return ", ".join(
-        "{} ×{}".format(UNIT_BY_CODE[s].title if UNIT_BY_CODE.get(s) else s, n)
-        for s, n in sorted(army.items()) if n
-    )
+    return ", ".join(army_lines(army))
+
+
+_KNOWN_SLOTS = {u.code for u in UNITS}
+
+
+def measures(head, rows, indent: str = "   ") -> list:
+    """Сводка в едином стиле игры: одна мера — одна строка.
+
+    У сводки (оборона города, дозор, гарнизон владения) всегда несколько мер:
+    воины, мощь, место, срок, доход. Через « · » они уезжают вправо, и в
+    мессенджере строка переносится сама — числа приходится собирать обратно.
+    Здесь у каждой меры своя строка: `head` остаётся заголовком (или его нет
+    вовсе), а дальше идёт «метка: значение» по строке на меру. Пустая мера
+    строки не получает — нет числа, нет и строки.
+    """
+    out = [head] if head else []
+    for label, value in rows:
+        if value is None or value == "" or value == 0:
+            continue
+        out.append("{}{}".format(
+            indent, "{}: {}".format(label, value) if label else str(value)))
+    return out
 
 
 def fmt_duration(sec):

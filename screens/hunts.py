@@ -12,7 +12,7 @@ from game.buildings import patrol_radius
 from game.units import UNIT_BY_CODE
 from game.scouting import visible_movements, find_target_in_radius
 from game.meet import incoming_targets
-from screens.common import city_of, fmt_duration
+from screens.common import city_of, fmt_duration, measures
 
 # Сколько ратей, идущих на город, показываем кнопками: остальные видны в тексте
 # и в карточке города — клавиатура не должна превращаться в стену кнопок.
@@ -35,10 +35,13 @@ async def send_hunts_screen(message, player):
     scouted = len(await db.scouted_locations(vk_id))
     lines = ["🗺 Походы — что видит дозор", ""]
     if guild > 0:
-        lines.append("🔍 Гильдия разведчиков ур.{}: обзор {} клеток вокруг города · локаций разведано: {}".format(
-            guild, r, scouted))
+        lines.extend(measures(
+            "🔍 Гильдия разведчиков ур.{}".format(guild),
+            [("обзор", "{} клеток вокруг города".format(r)),
+             ("разведано локаций", scouted)]))
     else:
-        lines.append("🔍 Гильдия разведчиков не построена: видно только разведанные тракты ({} локаций).".format(scouted))
+        lines.append("🔍 Гильдии разведчиков нет.")
+        lines.append("   видны только разведанные тракты: {}".format(scouted))
     lines.append("Набег: караван — «перехват X Y» (конница); чужая рать — «перехват X Y всей армией» или «перехват X Y пехота 10 обозники 2».")
     lines.append("")
     targets = await visible_movements(vk_id, dict(player), now)
@@ -61,15 +64,21 @@ async def send_hunts_screen(message, player):
     cargo_spread = intel.spread_of(viewer)
     deception = {}
     for i, t in enumerate(targets, 1):
+        # Одна мера — одна строка: раньше срок, груз и слово дозора стояли
+        # через « · », и с телефона строки рвались пополам.
         if t["kind"] == "caravan":
             cargo = intel.approx_cargo(t["res"] or {}, cargo_spread,
                                       rng=intel.report_rng("caravan", t["id"]))
-            res_txt = ", ".join(intel.living_cargo(cargo, cargo_spread)) or "пустой обоз"
-            lines.append("{}. 🐎 Караван «{}» → ({},{}), сейчас у ({},{})".format(
-                i, t["owner_name"], t["tx"], t["ty"], t["cx"], t["cy"]))
-            lines.append("   {} · {}".format(intel.intel_phrase(cargo_spread), res_txt))
-            lines.append("   прибудет через {} · в зоне ещё {}".format(
-                fmt_duration(t["eta"]), fmt_duration(t["in_zone_left"])))
+            cargo_txt = ", ".join(intel.living_cargo(cargo, cargo_spread)) or "пусто"
+            lines.append("{}. 🐎 Караван «{}» → ({},{})".format(
+                i, t["owner_name"], t["tx"], t["ty"]))
+            lines.extend([
+                "   сейчас у ({},{})".format(t["cx"], t["cy"]),
+                "   {}".format(intel.intel_phrase(cargo_spread)),
+                "   груз: {}".format(cargo_txt),
+                "   прибудет через {}".format(fmt_duration(t["eta"])),
+                "   в зоне ещё {}".format(fmt_duration(t["in_zone_left"])),
+            ])
         else:
             owner_id = t.get("owner_vk_id")
             if owner_id is not None and owner_id not in deception:
@@ -78,13 +87,17 @@ async def send_hunts_screen(message, player):
             guess, total = intel.approx_army_lines(
                 t["army"] or {}, spread, rng=intel.report_rng("march", t["id"]))
             # Донесение — живая оценка: «около тысячи всадников», а не «~1360 (±30%)».
-            army_txt = ", ".join(intel.living_units(guess, spread)) or "пустая рать"
-            lines.append("{}. ⚔ Рать «{}», сейчас у ({},{})".format(
-                i, t["owner_name"], t["cx"], t["cy"]))
-            lines.append("   {} · {}\n   в том числе: {}".format(
-                intel.intel_phrase(spread), intel.living_total(total, spread), army_txt))
-            lines.append("   идёт на ({},{}): прибудет через {} · в зоне ещё {}".format(
-                t["tx"], t["ty"], fmt_duration(t["eta"]), fmt_duration(t["in_zone_left"])))
+            units = intel.living_units(guess, spread)
+            lines.append("{}. ⚔ Рать «{}» → ({},{})".format(
+                i, t["owner_name"], t["tx"], t["ty"]))
+            lines.append("   сейчас у ({},{})".format(t["cx"], t["cy"]))
+            lines.append("   {}".format(intel.intel_phrase(spread)))
+            lines.append("   всего {}{}".format(
+                intel.living_total(total, spread) or "воинов не видно",
+                ":" if units else ""))
+            lines.extend("     • {}".format(u) for u in units)
+            lines.append("   прибудет через {}".format(fmt_duration(t["eta"])))
+            lines.append("   в зоне ещё {}".format(fmt_duration(t["in_zone_left"])))
         if t["kind"] == "march" and int(t["id"]) in incoming:
             lines.append("   🏰 Идёт на «{}» — можно выйти навстречу: кнопка «⚔ Встретить {}»".format(
                 city_of(player), t["id"]))
@@ -100,8 +113,8 @@ async def send_hunts_screen(message, player):
                 dur = worldmap.travel_seconds(player["map_x"], player["map_y"], t["cx"], t["cy"],
                                               config.MARCH_BASE_ATTACK, config.MARCH_PER_DIST_ATTACK,
                                               army=_free)
-            lines.append("   ⚔ «перехват {} {}» — догнать за {}".format(
-                t["cx"], t["cy"], fmt_duration(dur)))
+            lines.append("   ⚔ «перехват {} {}»".format(t["cx"], t["cy"]))
+            lines.append("   догнать за {}".format(fmt_duration(dur)))
         else:
             lines.append("   🤝 Это караван/рать братчины или союзника — не трогаем.")
     order = list(incoming.values())          # ближайшие по времени подхода — первыми

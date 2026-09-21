@@ -100,15 +100,17 @@ async def send_rally_menu(message, player, clan, rally=None):
             cnt = sum(c["army"].values())
             total += cnt
             who = await db.get_player(c["vk"])
-            lines.append("• {} — {} воинов · на месте".format(
+            lines.append("• {} — {} воинов".format(
                 who["name"] if who else "Кто-то", cnt))
+            lines.append("   на месте")
         marching = await db.get_rally_marches(clan["id"], "arch_rally")
         for m in marching:
             cnt = sum(m["army"].values())
             total += cnt
             who = await db.get_player(m["vk_id"])
-            lines.append("• {} — {} воинов · в пути, придёт через {}".format(
-                who["name"] if who else "Кто-то", cnt,
+            lines.append("• {} — {} воинов".format(
+                who["name"] if who else "Кто-то", cnt))
+            lines.append("   в пути — придёт через {}".format(
                 fmt_duration(max(0, int(m["ready_at"]) - now))))
         lines.append("Всего: {} воинов ({} в пути)".format(
             total, sum(sum(m["army"].values()) for m in marching)))
@@ -133,15 +135,17 @@ async def send_rally_menu(message, player, clan, rally=None):
             cnt = sum(c["army"].values())
             total += cnt
             who = await db.get_player(c["vk"])
-            lines.append("• {} — {} воинов · на месте".format(
+            lines.append("• {} — {} воинов".format(
                 who["name"] if who else "Кто-то", cnt))
+            lines.append("   на месте")
         marching = await db.get_rally_marches(clan["id"])
         for m in marching:
             cnt = sum(m["army"].values())
             total += cnt
             who = await db.get_player(m["vk_id"])
-            lines.append("• {} — {} воинов · в пути, прибудет через {}".format(
-                who["name"] if who else "Кто-то", cnt,
+            lines.append("• {} — {} воинов".format(
+                who["name"] if who else "Кто-то", cnt))
+            lines.append("   в пути — прибудет через {}".format(
                 fmt_duration(max(0, int(m["ready_at"]) - now))))
         lines.append("Всего: {} воинов ({} в пути)".format(
             total, sum(sum(m["army"].values()) for m in marching)))

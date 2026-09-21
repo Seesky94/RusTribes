@@ -44,7 +44,7 @@ async def send_map(message, player, cx=None, cy=None):
     kb = kb_map_keyboard(foreign, visible_discoveries, visible_estates, camps, show_archkurgan=arch_xy is not None)
     header = '🗺 Карта мира — участок {}–{} × {}–{}\n'.format(bx0, bx1, by0, by1)
 
-    coords = '📍 Центр: ({};{}) · биом: {} {}\n\n'.format(my_x, my_y, biome_name(my_y), biome_square(my_y))
+    coords = '📍 Центр: ({};{})\n🌍 Биом: {} {}\n\n'.format(my_x, my_y, biome_name(my_y), biome_square(my_y))
     await message.answer(header + coords + viewport, keyboard=kb)
     await db.set_menu(player["vk_id"], 'map:{}:{}'.format(bx0, by0))
 
@@ -186,9 +186,11 @@ async def show_archkurgan_card(message, player):
         horde_power_now = horde_power(state)
         if state.remaining_army:
             total = sum(state.remaining_army.values())
-            lines.append("👹 Армия орды: {} воинов · мощь: {}".format(total, horde_power_now))
+            lines.append("👹 Армия орды: {} воинов".format(total))
+            lines.append("   мощь: {}".format(horde_power_now))
         else:
-            lines.append("👹 Армия орды: неизвестна · мощь: {}".format(horde_power_now))
+            lines.append("👹 Армия орды: неизвестна")
+            lines.append("   мощь: {}".format(horde_power_now))
         pool = state.pool or {}
         if pool:
             lines.append("💰 Сокровищница орды: {}".format(", ".join(
@@ -239,8 +241,8 @@ async def show_archkurgan_card(message, player):
             int(m["vk_id"]) == int(player["vk_id"]) for m in marching)
         tail = " ({} в пути)".format(on_road) if on_road else ""
         lines.append("")
-        lines.append("💀 Сбор братчины: {} воинов{} · выступление через {}".format(
-            total + on_road, tail, fmt_duration(rally_left)))
+        lines.append("💀 Сбор братчины: {} воинов{}".format(total + on_road, tail))
+        lines.append("   выступление через {}".format(fmt_duration(rally_left)))
 
     kb = Keyboard().row()
     if state.alive and state.spawn_time and now >= (state.grace_end or 0) and cd_left <= 0:

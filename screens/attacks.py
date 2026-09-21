@@ -9,8 +9,11 @@ import db
 from game import worldmap
 from game.nations import NATIONS
 from game.buildings import spy_speed_mult
+from game.textfmt import headed
 from game.units import UNIT_BY_CODE
-from screens.common import _as_dict, fmt_army, fmt_duration, split_army_local
+from screens.common import (
+    _as_dict, army_lines, fmt_duration, measures, split_army_local,
+)
 from screens.map import _menu_map_viewport
 from screens.expeditions import select_army
 from screens.camp import show_camp_card
@@ -101,10 +104,9 @@ async def try_attack(message, player, x, y, requested=None, march_kind="attack",
             from game.wall import wall_title
             wall_note = "\n🏰 У цели {}.".format(wall_title(wall_level))
     emoji, title, _ = KIND_LABELS.get(march_kind, KIND_LABELS["attack"])
-    await message.answer("{} {} на «{}» выступил. Состав: {}. Путь {}.{}".format(
-        emoji, title, target["city_name"],
-        ", ".join("{} ×{}".format(UNIT_BY_CODE[k].title, v) for k, v in sent.items()),
-        fmt_duration(dur), wall_note))
+    await message.answer("{} {} на «{}» выступил. Путь {}.{}{}".format(
+        emoji, title, target["city_name"], fmt_duration(dur), wall_note,
+        "\n" + headed("Состав:", army_lines(sent)) if sent else ""))
 
 
 async def _clan_relation(player, target):
@@ -140,12 +142,11 @@ async def _defense_block(player, vk_id, x, y, own=False) -> list:
     if d["warriors"] <= 0:
         return ["🛡 Оборона: пусто — в городе нет войска."]
     if own:
-        lines = ["🛡 Оборона: {} воинов · мощь {}".format(d["warriors"], d["power"])]
-        parts = ["своё войско {}".format(d["own_warriors"])]
-        if d["help_warriors"]:
-            parts.append("подмога {}".format(d["help_warriors"]))
-        lines.append("   " + " · ".join(parts))
-        return lines
+        # Одна мера — одна строка: воины в заголовке, мощь и подмога под ним.
+        return measures("🛡 Оборона: {} воинов".format(d["warriors"]),
+                        [("мощь", d["power"]),
+                         ("своё войско", d["own_warriors"]),
+                         ("подмога", d["help_warriors"])])
     # Чужая оборона — оценкой, как и чужое войско. Множитель доклада один на
     # всю строку: войско, подмога и мощь не должны расходиться между собой
     # (один наблюдатель — одна ошибка, game/intel.py).
@@ -157,18 +158,13 @@ async def _defense_block(player, vk_id, x, y, own=False) -> list:
     def guess(count):
         return intel.living_number(intel.approx_count(count, k, spread), spread)
 
-    lines = ["🛡 Оборона: {} ({}) · мощь {}".format(
-        intel.living_total(intel.approx_count(d["warriors"], k, spread), spread),
-        intel.intel_note(spread), guess(d["power"]))]
-    parts = []
-    for label, count in (("своё войско", d["own_warriors"]),
-                         ("подмога", d["help_warriors"])):
-        value = guess(count)
-        if value:
-            parts.append("{} {}".format(label, value))
-    if parts:
-        lines.append("   " + " · ".join(parts))
-    return lines
+    return measures(
+        "🛡 Оборона: {} ({})".format(
+            intel.living_total(intel.approx_count(d["warriors"], k, spread), spread),
+            intel.intel_note(spread)),
+        [("мощь", guess(d["power"])),
+         ("своё войско", guess(d["own_warriors"])),
+         ("подмога", guess(d["help_warriors"]))])
 
 
 async def _wall_block(vk_id, glance=False) -> list:
@@ -230,11 +226,11 @@ async def _city_help_block(player, x, y) -> tuple[list, bool]:
     lines = []
     for owner, army in sorted(standing.items()):
         if owner == me:
-            lines.append("🛡 Твой гарнизон здесь: {}".format(fmt_army(army) or "—"))
+            lines.append(headed("🛡 Твой гарнизон здесь:", army_lines(army) or ["—"]))
             continue
         who = _as_dict(await db.get_player(owner))
-        lines.append("🛡 Стоит подмога от «{}»: {}".format(
-            (who or {}).get("name") or "Кто-то", fmt_army(army) or "—"))
+        lines.append(headed("🛡 Стоит подмога от «{}»:".format(
+            (who or {}).get("name") or "Кто-то"), army_lines(army) or ["—"]))
     for owner, army in sorted(coming.items()):
         who = _as_dict(await db.get_player(owner))
         name = (who or {}).get("name") or "Кто-то"
@@ -244,13 +240,15 @@ async def _city_help_block(player, x, y) -> tuple[list, bool]:
         if who and who.get("map_x") is not None:
             home = _as_dict(await db.get_city_at(int(who["map_x"]), int(who["map_y"])))
             if home:
-                origin = " из «{}»".format(home["city_name"])
-        left = fmt_duration(max(0, (eta.get(owner) or now) - now)) if eta.get(owner) else "неизвестно"
+                origin = " (из «{}»)".format(home["city_name"])
+        left = ("прибудет через {}".format(fmt_duration(max(0, (eta.get(owner) or now) - now)))
+                if eta.get(owner) else "срок неизвестен")
         if owner == me:
             head = "🛡 Твоя подмога в пути"
         else:
             head = "🛡 Идёт подмога от «{}»".format(name)
-        lines.append("{}: {}{} — через {}".format(head, fmt_army(army) or "—", origin, left))
+        lines.append(headed("{}{}:".format(head, origin), army_lines(army) or ["—"]))
+        lines.append("   " + left)
     return lines, bool(standing.get(me))
 
 
@@ -366,7 +364,7 @@ async def show_attack_planner(message, player, x, y):
     if rel == "war":
         war_hint = "\n🔥 Война с братчиной: сила атаки ×{}".format(config.WAR_ATTACK_BONUS)
     army = await db.get_army(player["vk_id"])
-    army_line = "⚔ Доступно войска: {}".format(fmt_army(army)) if any(army.values()) else "⚠ Доступного войска нет — всё в походах и гарнизонах."
+    army_line = headed("⚔ Доступно войска:", army_lines(army)) if any(army.values()) else "⚠ Доступного войска нет — всё в походах и гарнизонах."
     text = (
         "⚔ Цель: «{}» ({},{}){}\n"
         "{}\n"
@@ -399,7 +397,7 @@ async def show_attack_compose(message, player, x, y, kind):
         return
     emoji, title, cmd = KIND_LABELS.get(kind, KIND_LABELS["attack"])
     army = await db.get_army(player["vk_id"])
-    army_line = "⚔ Доступно войска: {}".format(fmt_army(army)) if any(army.values()) else "⚠ Доступного войска нет — всё в походах и гарнизонах."
+    army_line = headed("⚔ Доступно войска:", army_lines(army)) if any(army.values()) else "⚠ Доступного войска нет — всё в походах и гарнизонах."
     kb = Keyboard()
     kb.row().add(Text("{} {} всей армией {} {}".format(emoji, cmd.capitalize(), x, y)))
     kb.row().add(Text("Назад"))
@@ -417,7 +415,7 @@ async def show_reinforce_compose(message, player, x, y):
         await message.answer("Там никого нет.")
         return
     army = await db.get_army(player["vk_id"])
-    army_line = "⚔ Доступно войска: {}".format(fmt_army(army)) if any(army.values()) else "⚠ Доступного войска нет — всё в походах и гарнизонах."
+    army_line = headed("⚔ Доступно войска:", army_lines(army)) if any(army.values()) else "⚠ Доступного войска нет — всё в походах и гарнизонах."
     kb = Keyboard()
     kb.row().add(Text("🛡 Подмога всей армией {} {}".format(x, y)))
     kb.row().add(Text("Назад"))
