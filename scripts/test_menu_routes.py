@@ -6,7 +6,7 @@ commands = Path('screens/commands.py').read_text(encoding='utf-8')
 
 assert '"🏆 списки": "списки"' in commands
 assert '"🤝 братчина": "братчина"' in commands
-assert 'await top_players()' in main
+assert 'await send_tops_menu(message, player)' in main
 # Базовые клавиатуры вынесены в screens/common.py; kb_menu не содержит
 # пунктов главного меню («Текущие дела», «Владения» и т.п.).
 assert 'def kb_menu()' in common

@@ -3033,8 +3033,13 @@ async def set_arch_kurgan_state(state: dict) -> None:
         await db.commit()
 
 
-async def get_top_snapshot() -> Optional[dict]:
-    """Снапшот ратных списков: время обновления и строки топа (JSON)."""
+async def get_tops_snapshot() -> Optional[dict]:
+    """Снапшот списков: время обновления, города и братчины (JSON, одна строка).
+
+    Города и братчины считаются одним проходом по игрокам, поэтому и лежат
+    вместе. Старый формат (просто список городов) читается так же — иначе
+    первый же запрос после обновления падал бы.
+    """
     async with aiosqlite.connect(_path()) as db:
         cur = await db.execute(
             "SELECT updated_at, data FROM top_snapshot WHERE id = 1"
@@ -3042,20 +3047,69 @@ async def get_top_snapshot() -> Optional[dict]:
         row = await cur.fetchone()
         if not row:
             return None
-        return {"updated_at": int(row[0]), "data": json.loads(row[1])}
+        data = json.loads(row[1])
+        if isinstance(data, list):
+            # Старый формат (одни города): срок обнуляем, чтобы первый же
+            # заход дописал братчины в новый вид снапшота.
+            return {"updated_at": 0, "players": data, "clans": []}
+        return {"updated_at": int(row[0]),
+                "players": data.get("players", []),
+                "clans": data.get("clans", [])}
 
 
-async def set_top_snapshot(updated_at: int, rows: list) -> None:
-    """Сохранить снапшот ратных списков (перезаписывается раз в сутки)."""
+async def set_tops_snapshot(updated_at: int, players: list, clans: list) -> None:
+    """Сохранить снапшот списков (перезаписывается раз в сутки)."""
     async with aiosqlite.connect(_path()) as db:
         await db.execute(
             "CREATE TABLE IF NOT EXISTS top_snapshot (id INTEGER PRIMARY KEY, updated_at INTEGER NOT NULL, data TEXT NOT NULL)"
         )
         await db.execute(
             "INSERT OR REPLACE INTO top_snapshot (id, updated_at, data) VALUES (1, ?, ?)",
-            (int(updated_at), json.dumps(rows, ensure_ascii=False)),
+            (int(updated_at),
+             json.dumps({"players": players, "clans": clans}, ensure_ascii=False)),
         )
         await db.commit()
+
+
+async def all_clans() -> list:
+    """Все братчины: [{id, name, leader_vk_id, members}] — для списков."""
+    async with aiosqlite.connect(_path()) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "SELECT c.id, c.name, c.leader_vk_id, COUNT(m.vk_id) AS members"
+            " FROM clans c LEFT JOIN clan_members m ON m.clan_id = c.id"
+            " GROUP BY c.id ORDER BY c.id"
+        )
+        return [dict(r) for r in await cur.fetchall()]
+
+
+async def top_warlords(limit: int = 15) -> list:
+    """Воеводы: кто больше всех побил соседей (wins). Пустое не показываем."""
+    async with aiosqlite.connect(_path()) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "SELECT name, city_name, wins FROM players"
+            " WHERE COALESCE(wins, 0) > 0 ORDER BY wins DESC, silver_earned DESC LIMIT ?",
+            (int(limit),),
+        )
+        return [dict(r) for r in await cur.fetchall()]
+
+
+async def first_deeds() -> list:
+    """Подвиги мира: по каждому достижению — кто взял его первым.
+
+    В SQLite голая колонка рядом с MIN() возвращает строку самого min —
+    так «первый» и его время берутся одним запросом.
+    """
+    async with aiosqlite.connect(_path()) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "SELECT a.code, a.vk_id, MIN(a.earned_at) AS earned_at,"
+            " p.name, p.city_name FROM achievements a"
+            " LEFT JOIN players p ON p.vk_id = a.vk_id"
+            " GROUP BY a.code ORDER BY a.earned_at"
+        )
+        return [dict(r) for r in await cur.fetchall()]
 
 
 async def add_garrison(owner_vk_id: int, x: int, y: int, army: dict) -> int:

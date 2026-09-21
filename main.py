@@ -88,7 +88,7 @@ from screens.commands import (
 )
 from screens.router import (
     ensure_coords, show_main_menu, handle_navigation_command, menu_select,
-    _welcome_start, do_restart, route_message, dispatcher, top_players,
+    _welcome_start, do_restart, route_message, dispatcher,
 )
 from game.kurgans import recommend_expedition_army
 from game.raids import raid_candidates as _raid_candidates

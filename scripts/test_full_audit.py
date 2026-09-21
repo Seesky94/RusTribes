@@ -76,9 +76,12 @@ async def main():
     assert "карта X Y" in out and "нанять" in out and "сбор X Y" in out, out[:300]
     print("1. Инфо открывается с командами: OK")
 
-    # 2. Списки — рейтинг городов.
+    # 2. Списки — подраздел, а в нём рейтинг городов.
     out = await press(vk, "🏆 Списки")
     no_break(out, "списки")
+    assert "🏰 Города" in out and "🤝 Братчины" in out, out[:300]
+    out = await press(vk, "🏰 Города")
+    no_break(out, "города")
     assert "Ратные списки" in out, out[:200]
     print("2. Списки открываются: OK")
 

@@ -145,6 +145,14 @@ def kb_menu():
         .add(Text("Назад")).get_json())
 
 
+def kb_tops():
+    """Клавиатура подраздела «🏆 Списки»: четыре списка и назад в меню."""
+    return (Keyboard()
+        .add(Text("🏰 Города")).add(Text("⚔ Воеводы")).row()
+        .add(Text("🤝 Братчины")).add(Text("🏅 Подвиги")).row()
+        .add(Text("Назад")).get_json())
+
+
 def kb_map_nav():
     return (Keyboard()
         .add(Text("⬅ влево")).add(Text("⬆ вверх")).add(Text("➡ вправо")).row()

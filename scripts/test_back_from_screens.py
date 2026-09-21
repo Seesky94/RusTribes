@@ -131,6 +131,15 @@ async def main():
         assert m == "main", (label, m, out[:120])
     print("6. «🏰 Город» из любого экрана обновляет главный: OK")
 
+    # Подраздел «Списки» открыт из «📋 Меню»: назад ведёт в меню, а не в себя.
+    await press(vk, "📋 Меню")
+    out = await press(vk, "🏆 Списки")
+    assert (await menu_of(vk)) == "tops" and "🏆 Списки" in out, out
+    out = await press(vk, "Назад")
+    assert (await menu_of(vk)) == "menu", (await menu_of(vk), out[:200])
+    assert "📋 Меню" in out, out[:200]
+    print("7. Назад из подраздела «Списки» → Меню: OK")
+
     await reset(vk)
     print("\nТЕСТ «НАЗАД» ИЗ ВСЕХ ЭКРАНОВ ПРОЙДЕН")
 

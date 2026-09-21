@@ -32,6 +32,10 @@ from screens.map import (
 from screens.quests import send_quests_menu
 from screens.news import send_notifications_menu, send_history_entry
 from screens.achievements import send_achievements_menu
+from screens.tops import (
+    send_tops_menu, send_top_cities, send_top_warlords, send_top_clans,
+    send_top_deeds,
+)
 from screens.market import send_market_menu
 from screens.science import send_science_menu, send_science_group_menu
 from screens.caravan import handle_caravan_raid
@@ -230,6 +234,13 @@ async def handle_navigation_command(message, player, command):
             # «Бонусы» открыты из «Меню»: назад в меню.
             await message.answer("📋 Меню", keyboard=kb_menu())
             await db.set_menu(player["vk_id"], "menu")
+        elif menu == "tops":
+            # Сам подраздел «Списки»: назад в «📋 Меню».
+            await message.answer("📋 Меню", keyboard=kb_menu())
+            await db.set_menu(player["vk_id"], "menu")
+        elif menu.startswith("tops:"):
+            # Любой список: назад в подраздел «Списки».
+            await send_tops_menu(message, player)
         elif menu.startswith("hero:ransom:confirm:"):
             # Подтверждение выкупа: назад к деталям витязя.
             from screens.heroes import send_hero_detail
@@ -354,8 +365,20 @@ async def handle_navigation_command(message, player, command):
     if command in ("владения", "экспансия"):
         await send_estates_menu(message, player)
         return True
-    if command in ("списки",):
-        await message.answer(await top_players(), keyboard=kb_menu())
+    if command == "списки":
+        await send_tops_menu(message, player)
+        return True
+    if command == "списки города":
+        await send_top_cities(message, player)
+        return True
+    if command == "списки воеводы":
+        await send_top_warlords(message, player)
+        return True
+    if command == "списки братчины":
+        await send_top_clans(message, player)
+        return True
+    if command == "списки подвиги":
+        await send_top_deeds(message, player)
         return True
     if command == "инфо":
         await message.answer(INFO_TEXT, keyboard=kb_menu())
@@ -1319,38 +1342,3 @@ async def dispatcher(message):
             log.exception("failed to send error notice")
 
 
-TOP_REFRESH_SEC = 86400  # ратные списки обновляются раз в сутки
-
-
-async def top_players(limit=10):
-    """Ратные списки: снапшот раз в 24 часа (не пересчитывается на каждом тапе)."""
-    import time
-    from game.ranks import compute_rating
-    now = int(time.time())
-    snap = await db.get_top_snapshot()
-    if snap and now - snap["updated_at"] < TOP_REFRESH_SEC:
-        rows = snap["data"]
-        updated_at = snap["updated_at"]
-    else:
-        rows = []
-        for vk_id in await db.get_players_ids():
-            p = await db.get_player(vk_id)
-            if not p:
-                continue
-            lv = await db.get_levels(vk_id)
-            sc = await db.get_sciences(vk_id)
-            est = await db.get_estates(vk_id)
-            p = _as_dict(p)
-            rating = compute_rating(p, lv, sc, est)
-            rows.append((rating, p.get("city_name") or "Новое городище", p.get("name") or "Игрок"))
-        rows.sort(reverse=True)
-        await db.set_top_snapshot(now, rows)
-        updated_at = now
-    lines = ["🏆 Ратные списки", "Лучшие города мира:",
-             "🔄 Обновляются раз в сутки · последнее обновление {}".format(
-                 time.strftime("%d.%m %H:%M", time.localtime(updated_at)))]
-    if not rows:
-        lines.append("Пока на сервере нет игроков.")
-    for i, (rating, city, name) in enumerate(rows[:limit], 1):
-        lines.append("{}. 🏰 {} — {}\n   ⭐ {}".format(i, city, name, rating))
-    return "\n".join(lines)
