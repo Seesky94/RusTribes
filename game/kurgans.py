@@ -142,6 +142,11 @@ def format_report(report: dict, ru_names: dict | None = None, brief: bool = Fals
     if haul:
         lines = [f"⛏ Отряд вернулся с «{title}» — добыча сдана на склад:"]
         lines += bullets(haul).splitlines()
+        # Амбары могли не принять всё — говорим об этом здесь же, а не в журнале.
+        from game.messaging import overflow_line
+        over = overflow_line(report.get("overflow") or {})
+        if over:
+            lines.append("  " + over)
     elif losses:
         lines = [f"⛏ Вернулись с «{title}» не с пустыми руками — с голыми щитами:"]
     else:

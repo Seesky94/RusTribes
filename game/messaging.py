@@ -49,6 +49,39 @@ async def clear_notify_mute(vk_id: int) -> bool:
     return False
 
 
+def _num(value) -> str:
+    """Число без хвоста «.0»: 500, а не 500.0."""
+    value = float(value)
+    if abs(value - round(value)) < 0.001:
+        return str(int(round(value)))
+    return "{:.1f}".format(value)
+
+
+def res_text(res: dict) -> str:
+    """«Дерево +500, Камень +120» — добро строкой, как его зовут вести.
+
+    Одна мера на все донесения о караванах: сколько добра вышло, сколько дошло
+    и сколько вернулось — чтобы игрок сверял числа, а не догадывался.
+    """
+    from screens.common import RES_TITLES
+    return ", ".join("{} +{}".format(RES_TITLES.get(r, r), _num(v))
+                     for r, v in (res or {}).items() if v)
+
+
+def overflow_line(left: dict, who: str = "") -> str:
+    """Строка вести о том, что в амбары не влезло (пусто — всё влезло).
+
+    Одна формулировка на все вести о добыче: находка, курган, поход, караван.
+    Добро сверх вместимости не пропадает молча — игрок узнаёт об этом из той
+    же вести, что и о добыче, а не ищет в журнале ресурсов. Имя хозяина
+    амбаров называют там, где весть читает вся дружина.
+    """
+    if not left:
+        return ""
+    return "📦 Амбары полны{} — {} не уместилось".format(
+        " у «{}»".format(who) if who else "", res_text(left))
+
+
 async def notify(vk_id, text, kind="general", keyboard=None):
     global _notification_last_sent
     # Запись всегда попадает в «Вести» ЦЕЛИКОМ — даже если VK-отправку придержит

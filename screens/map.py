@@ -368,7 +368,8 @@ async def try_archkurgan_attack(message, player):
         # Награды топ-3 по урону орде: серебро (50/30/20) + артефакт каждому.
         rewards = archkurgan_fall_rewards(state)
         for pid, _dmg, silver, art in rewards:
-            await db.apply_robbery_loot(pid, {"silver": silver})
+            await db.apply_robbery_loot(pid, {"silver": silver}, kind="archkurgan",
+                                        note="орда пала — награда")
             await db.add_artefact(pid, art, 1)
         # Сокровищница орды достаётся тому, кто нанёс последний удар.
         pool_loot = {r: int(v) for r, v in (state.pool or {}).items() if int(v) > 0}
@@ -381,9 +382,10 @@ async def try_archkurgan_attack(message, player):
         if pool_loot:
             loot = dict(loot)
             loot.update(pool_loot)
-        tithe = await db.apply_robbery_loot(vk_id, loot)
+        tithe, left = await db.apply_robbery_loot(vk_id, loot, kind="archkurgan",
+                                                  note="удар по Архикургану")
     else:
-        loot, tithe = {}, {}
+        loot, tithe, left = {}, {}, {}
 
     # Знамя Орды — не братчине, а воину: его берёт тот, кто нанёс орде
     # наибольший урон за всю её жизнь.
@@ -417,6 +419,10 @@ async def try_archkurgan_attack(message, player):
         lines.append("👹 Орды осталось: {} воинов".format(sum(state.remaining_army.values())))
         if loot:
             lines += _bullets("📦 Добыча сдана на склад:", loot, "+")
+            from game.messaging import overflow_line
+            over = overflow_line(left)
+            if over:
+                lines.append(over)
         if pool_loot:
             lines += _bullets("💰 Сокровищница орды взята:", pool_loot, "+")
         if tithe:

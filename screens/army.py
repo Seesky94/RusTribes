@@ -6,6 +6,7 @@ import db
 from game import tick
 from game.balance import COMBAT_SLOTS
 from game.buildings import train_bonus
+from game.messaging import overflow_line
 from game.textfmt import headed
 from game.units import UNIT_BY_CODE, UNITS, unit_cost, speed_display
 from screens.common import (
@@ -392,8 +393,14 @@ async def try_dismiss(message, player, code, count):
     count = want
     refund = {r: int(v * count * 0.2) for r, v in unit_cost(u, player["nation"]).items()}
     refund = {r: v for r, v in refund.items() if v > 0}
+    left = {}
     if refund:
-        await db.apply_loot(player["vk_id"], refund)
-    await message.answer("💸 Распущено: {} ×{}. Возвращено 20% затрат: {}.".format(
-        u.title, count, fmt_cost(refund) if refund else "—"))
+        left = await db.apply_loot(player["vk_id"], refund, kind="dismiss",
+                                   note="роспуск {} ×{}".format(u.title, count))
+    words = "💸 Распущено: {} ×{}. Возвращено 20% затрат: {}.".format(
+        u.title, count, fmt_cost(refund) if refund else "—")
+    over = overflow_line(left)
+    if over:
+        words += "\n" + over
+    await message.answer(words)
     await send_hire_menu(message, player)

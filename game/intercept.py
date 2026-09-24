@@ -44,7 +44,7 @@ async def _loot_for(res: dict, cavalry: int) -> dict:
 
 async def resolve_intercept(march) -> None:
     """Прибытие конницы: бой с обозом или с вражеской ратью в поле."""
-    from game.messaging import notify, kb_battle_detail
+    from game.messaging import notify, kb_battle_detail, overflow_line
     from game.resolve import (_schedule_returns, _hero_kwargs, _heroes_outcome_after_battle,
                               _volkhvy_buffs_for, field_report)
     from game.battle import split_army, resolve_pvp
@@ -201,15 +201,28 @@ async def resolve_intercept(march) -> None:
                 else "рать «{}»".format(owner_name)
             # Кто кого — одной строкой, а рядом карточка боя: потери и строй
             # в ней, добыча — отдельно (её считает конница, а не движок).
-            await notify(vk_id, "🐎 Перехват удался: {} разбит у ({},{}).\n{}\n"
-                                "🐎 Добыча сдана на склад: {}!".format(what, x, y, a_card, gain_txt),
-                         kind="battle", keyboard=kb_battle_detail(a_id))
+            words = ("🐎 Перехват удался: {} разбит у ({},{}).\n{}\n"
+                     "🐎 Добыча сдана на склад: {}!".format(what, x, y, a_card, gain_txt))
+            over = overflow_line(left)
+            if over:
+                words += "\n" + over
+            await notify(vk_id, words, kind="battle", keyboard=kb_battle_detail(a_id))
             if target["type"] == "caravan":
-                res_txt = ", ".join("{} ×{}".format(RES_TITLES_RU.get(r, r), v)
-                                    for r, v in (target["res"] or {}).items()) or "пустой обоз"
-                await notify(target["owner_vk"],
-                             "🐎 Караван разграблен в пути: потеряно {}. Разбойник: «{}».".format(
-                                 res_txt, player.get("name", "Игрок") if player else "Игрок"))
+                who_did = player.get("name", "Игрок") if player else "Игрок"
+                if target["item"].get("army"):
+                    # Уцелевший обоз с остатком груза идёт домой: терять ему
+                    # нечего, кроме потерь в бою — о них говорит карточка боя.
+                    taken = ", ".join("{} ×{}".format(RES_TITLES_RU.get(r, r), v)
+                                      for r, v in (loot or {}).items()) or "ничего"
+                    victim = ("🐎 Караван разграблен в пути: конница взяла {}. "
+                              "Разбойник: «{}».\n📦 Уцелевший обоз повернул домой."
+                              .format(taken, who_did))
+                else:
+                    res_txt = ", ".join("{} ×{}".format(RES_TITLES_RU.get(r, r), v)
+                                        for r, v in (target["res"] or {}).items()) or "пустой обоз"
+                    victim = ("🐎 Караван разграблен в пути: потеряно {}. "
+                              "Разбойник: «{}».".format(res_txt, who_did))
+                await notify(target["owner_vk"], victim)
             else:
                 await notify(target["owner_vk"],
                              "⚔ Рать разбита в поле у ({},{}). Разбойник: «{}». "

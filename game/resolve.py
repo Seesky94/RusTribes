@@ -11,7 +11,7 @@ import db
 from game import outcome, tick
 from game.units import UNIT_BY_CODE
 from game.messaging import (notify, notify_battle, notify_clan_members,
-                            notify_rally_participants)
+                            notify_rally_participants, overflow_line)
 from screens.common import RES_TITLES, RES_ORDER
 
 
@@ -200,13 +200,17 @@ async def resolve_camp_destroy(march):
         # Добычу увозит обоз: движок уже ограничил её грузоподъёмностью
         # отряда (как у курганов и городов) — берём готовую, не полную казну.
         loot = report.get("loot") or {}
-        tithe = await db.apply_robbery_loot(march["vk_id"], loot)
+        tithe, left = await db.apply_robbery_loot(march["vk_id"], loot, kind="camp",
+                                                  note="разорён лагерь ватаги")
         # Свой экран и у лагеря: карточка боя — тот же язык, что у похода и
         # полевой сечи, а в ней нет только одного — что сталось с самим лагерем.
         # Об этом говорим строкой ниже. Потери, лекарей и добычу повторять
         # незачем: они уже в карточке.
         lines = [_battle_card(report, True),
                  "🔥 Лагерь ватаги разорён — охрана перебита."]
+        over = overflow_line(left)
+        if over:
+            lines.append(over)
         if tithe:
             lines.append("💰 Десятина в казну братчины: {}.".format(", ".join(
                 "{} ×{}".format(RES_TITLES.get(r, r), v) for r, v in tithe.items())))

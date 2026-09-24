@@ -159,7 +159,29 @@ async def main():
     assert "набегов за сутки" in out, out
     print("7. лимит {} набегов в сутки: OK".format(config.INTERCEPT_MAX_PER_DAY))
 
+    # 8. Добыча не влезла в амбары — весть о перехвате говорит об этом сама,
+    # а не только журнал ресурсов. Лимит набегов сбрасываем: он тут ни при чём.
     import aiosqlite
+    from game.buildings import city_storage_cap
+    async with aiosqlite.connect(db.DB_PATH) as d:
+        await d.execute("DELETE FROM marches WHERE vk_id=? AND kind='intercept'", (vc,))
+        await d.commit()
+    cap = city_storage_cap(await db.get_levels(vc), await db.get_sciences(vc))
+    async with aiosqlite.connect(db.DB_PATH) as d:
+        await d.execute("UPDATE players SET stone=? WHERE vk_id=?", (cap, vc))
+        await d.execute("DELETE FROM notifications WHERE vk_id=?", (vc,))
+        await d.commit()
+    await db.schedule_transfer(vb, 30, 20, {"stone": 200}, int(time.time()) + 3600)
+    await db.add_army(vc, "cavalry", 50)
+    out = await send(vc, "перехват 30 40")
+    assert "Конница" in out, out
+    march = await due_intercept()
+    await resolve_march(march)
+    news = "\n".join((x.get("text") or "") for x in await db.get_notifications(vc))
+    assert "Добыча сдана на склад" in news, news
+    assert "📦 Амбары полны" in news, news
+    print("8. перехват на полные амбары: весть говорит об остатке: OK")
+
     async with aiosqlite.connect(db.DB_PATH) as d:
         for t in ("players", "buildings", "armies", "marches", "transfers",
                   "notifications", "clans", "clan_members", "scouted_locations"):

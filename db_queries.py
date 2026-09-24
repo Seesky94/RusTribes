@@ -889,9 +889,12 @@ async def apply_expedition_rewards(vk_id: int, report: dict) -> dict:
     res = dict(report.get("resources", {}))
     if report.get("silver"):
         res["silver"] = res.get("silver", 0) + report["silver"]
-    tithe = await apply_robbery_loot(vk_id, res)
+    tithe, left = await apply_robbery_loot(vk_id, res, kind="kurgan",
+                                           note="курган раскопан")
     if tithe:
         report["tithe"] = tithe
+    if left:
+        report["overflow"] = left
     if report.get("obereg"):
         await add_artefact(vk_id, "obereg_rod")
     if report.get("artefact"):
@@ -4610,53 +4613,76 @@ async def spend_science_points(vk_id: int, amount: int) -> bool:
         return cur.rowcount > 0
 
 
-async def apply_loot(vk_id: int, loot: dict, silver_is_earned: bool = True) -> None:
+async def apply_loot(vk_id: int, loot: dict, silver_is_earned: bool = True,
+                    kind: str = "loot", note: str = "") -> dict:
     """Добавляет добычу с учётом вместимости амбаров (серебро — без лимита).
 
     ``silver_is_earned=False`` — для серебра, которое игрок получает обратно,
     а не добывает (выдача из казны братчины): иначе его можно было бы гонять
     по кругу «взнос в казну → выдача» и накручивать славу за добытое серебро.
+
+    **Возвращает то, что в амбары не влезло** (`{ресурс: остаток}`): караван
+    по этому остатку возвращает добро отправителю, а не теряет его молча
+    (см. `game/sweepers._deliver_caravan`). Серебро умещается всегда и в остаток
+    не попадает.
     """
-    from game.buildings import storage_cap
+    from game.buildings import city_storage_cap
 
     player = await get_player(vk_id)
     levels = await get_levels(vk_id)
-    cap = storage_cap(levels.get("kleti", {}).get("level", 0))
+    # Потолок — тот же, что у тика и на экране (с наукой «Житница»). Пока тут
+    # стоял голый `storage_cap`, начисление писалось как `min(запас + приход,
+    # 90 000)`: у игрока с 108 000 в амбарах любое событие или караван ОБРЕЗАЛИ
+    # запас ВНИЗ до 90 000 — находка «+630 еды» съедала 18 000 еды.
+    cap = city_storage_cap(levels, await get_sciences(vk_id))
     sets = []
     params = []
+    left = {}
+    landed = {}
     for res_name, amount in loot.items():
         if res_name == "silver":
             sets.append("silver = silver + ?")
             params.append(amount)
+            landed["silver"] = int(amount)
             if silver_is_earned:
                 sets.append("silver_earned = silver_earned + ?")
                 params.append(amount)
         else:
+            before = player[res_name] or 0
+            if before + amount > cap:
+                left[res_name] = round(before + amount - cap, 3)
+            landed[res_name] = int(amount) - int(max(0, round(before + amount - cap, 3)))
             sets.append(f"{res_name} = min({res_name} + ?, ?)")
             params.extend([amount, cap])
     if not sets:
-        return
+        return {}
     async with aiosqlite.connect(_path()) as db:
         await db.execute(
             f"UPDATE players SET {', '.join(sets)} WHERE vk_id = ?",
             [*params, vk_id],
         )
         await db.commit()
+    # В журнал идёт только то, что ЛЕГЛО в амбары: если часть не влезла и
+    # уехала назад, обещать игроку полную добычу в следе нельзя.
+    await log_res(vk_id, kind, landed, note)
+    return left
 
 
-async def apply_robbery_loot(vk_id: int, loot: dict) -> dict:
+async def apply_robbery_loot(vk_id: int, loot: dict, kind: str = "loot",
+                             note: str = "") -> tuple:
     """Начисляет добычу игроку: 10% уходит в казну его братчины.
 
-    Возвращает словарь того, что ушло в казну (пустой, если братчины нет
-    или добычи не было). Налог снимается только с грабежа — рефанды,
-    квесты и караваны идут через apply_loot без десятины.
+    Возвращает пару: что ушло в казну и что не влезло в амбары (пустые
+    словари, если братчины нет / всё влезло). Налог снимается только с
+    грабежа — рефанды, квесты и караваны идут через apply_loot без десятины.
+    Остаток нужен вести: иначе игрок читает «сдал на склад» про добро,
+    которого на складе нет, и ищет его в журнале.
     """
     if not loot:
-        return {}
+        return {}, {}
     clan = await get_member_clan(vk_id)
     if not clan:
-        await apply_loot(vk_id, loot)
-        return {}
+        return {}, await apply_loot(vk_id, loot, kind=kind, note=note)
     tithe = {}
     remainder = {}
     for r, v in loot.items():
@@ -4666,22 +4692,30 @@ async def apply_robbery_loot(vk_id: int, loot: dict) -> dict:
         t = int(v) // 10
         tithe[r] = t if t > 0 else 0
         remainder[r] = v - tithe[r]
+    taken = {}
     if any(tithe.values()):
         tithe = {r: v for r, v in tithe.items() if v > 0}
-        sets = ", ".join(f"{r} = {r} + ?" for r in tithe)
-        async with aiosqlite.connect(_path()) as db:
-            await db.execute(
-                f"UPDATE clans SET {sets} WHERE id = ?",
-                [*tithe.values(), clan["id"]],
-            )
-            await db.commit()
-        for r, v in tithe.items():
+        taken = await clan_receive(clan["id"], tithe)
+        for r, v in taken.items():
             await log_treasury(clan["id"], "tithe", vk_id, None, r, v)
-    await apply_loot(vk_id, remainder)
-    return tithe
+        # Кладовая полна — десятина остаётся добытчику: она уже вычтена из
+        # добычи, и пропадать ей негде.
+        for r, v in tithe.items():
+            left = v - int(taken.get(r, 0))
+            if left > 0:
+                remainder[r] = remainder.get(r, 0) + left
+        # В журнале игрока десятина — отдельная пропажа со своим именем:
+        # иначе из добычи «пропадало» бы то, что ушло в общий сундук.
+        if taken:
+            await log_res(vk_id, "tithe",
+                          {r: -int(v) for r, v in taken.items()},
+                          "в казну братчины «{}»".format(clan["name"]))
+    left = await apply_loot(vk_id, remainder, kind=kind, note=note)
+    return taken, left
 
 
-async def add_gold(vk_id: int, amount: int) -> None:
+async def add_gold(vk_id: int, amount: int, kind: str = "loot",
+                   note: str = "") -> None:
     """Начисляет золото напрямую, без учёта вместимости амбаров."""
     if not amount:
         return

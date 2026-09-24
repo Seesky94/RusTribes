@@ -8,6 +8,7 @@ import random
 import time
 
 import db
+from game.messaging import overflow_line
 
 _LOOT_NAMES = {
     "gold": "золото", "wood": "дерево", "grain": "еда",
@@ -42,9 +43,14 @@ async def handle_caravan_raid(message, player):
                        banner_attack=_banner_eff(await db.get_banners(player["vk_id"]))["attack"])
     await db.remove_caravan(player["vk_id"])
     if atk >= guards:
-        await db.apply_loot(player["vk_id"], loot)
-        await message.answer("🏇 Конница налетела с тыла! Охрана смята ({} против {}).\nДобыча сдана на склад: {}.".format(
-            atk, guards, _fmt_loot(loot)))
+        left = await db.apply_loot(player["vk_id"], loot, kind="caravan",
+                                   note="караван разграблен")
+        words = "🏇 Конница налетела с тыла! Охрана смята ({} против {}).\nДобыча сдана на склад: {}.".format(
+            atk, guards, _fmt_loot(loot))
+        over = overflow_line(left)
+        if over:
+            words += "\n" + over
+        await message.answer(words)
     else:
         lost = max(1, int(cav * random.uniform(0.3, 0.6)))
         await db.add_army(player["vk_id"], "cavalry", -lost)

@@ -108,7 +108,7 @@ async def main():
     silver_before = int(p.get("silver") or 0)
     before = sum(int(p.get(r) or 0) for r in ("gold", "wood", "stone", "iron"))
     random.seed(7)
-    finds = await m._patrol_finds(vk, [(i * 10, i * 10) for i in range(30)])
+    finds, _left = await m._patrol_finds(vk, [(i * 10, i * 10) for i in range(30)])
     assert len(finds) <= 3, finds
     assert finds, "при 30 локациях патруль почти наверняка что-то находит"
     for line in finds:

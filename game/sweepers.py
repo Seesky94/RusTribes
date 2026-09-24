@@ -21,7 +21,7 @@ from game.buildings import (BUILDING_BY_CODE, city_storage_cap, patrol_radius,
                             antispy_catch_chance)
 from game.sciences import SCIENCE_BY_CODE
 from game.units import UNIT_BY_CODE
-from game.messaging import notify
+from game.messaging import notify, notify_clan_members, overflow_line, res_text
 from game.resolve import (
     resolve_march, resolve_rally,
     station_garrison, handle_estate_capture_arrival,
@@ -294,38 +294,61 @@ async def _patrol_kurgans(vk_id, locations, cx, cy) -> int:
     return found
 
 
-async def _patrol_finds(vk_id, locations) -> list:
+async def _patrol_finds(vk_id, locations) -> tuple:
     """Случайные находки патруля: клад, припасы или старая ладья (максимум 3).
 
     Каждая локация 10×10 в охвате даёт шанс на находку — активная игра
     вознаграждается, даже если новых курганов не попалось. Серебра здесь нет
     (21.09): оно идёт только с соляных промыслов.
+
+    Возвращает сами находки и то, что не влезло в амбары: об этом весть
+    говорит сразу, а не только журнал.
     """
     finds = []
+    left = {}
+
+    def _keep(part):
+        for r, v in (part or {}).items():
+            left[r] = left.get(r, 0) + v
+
     for _lx, _ly in locations:
         if random.random() >= 0.30:
             continue
         roll = random.random()
         if roll < 0.50:
             gold = random.randint(80, 220)
-            await db.apply_loot(vk_id, {"gold": gold})
+            _keep(await db.apply_loot(vk_id, {"gold": gold}, kind="find",
+                                      note="клад разбойников"))
             finds.append("🗺 Клад разбойников: {} +{}".format(RES_TITLES["gold"], gold))
         elif roll < 0.95:
             res = random.choice(["wood", "stone", "iron"])
             amt = random.randint(60, 160)
-            await db.apply_loot(vk_id, {res: amt})
-            finds.append("⛏ {}: {} +{}".format(
-                {"wood": "Заросли кедра", "stone": "Каменная осыпь", "iron": "Железная жила"}[res],
-                RES_TITLES[res], amt))
+            find = {"wood": "Заросли кедра", "stone": "Каменная осыпь",
+                    "iron": "Железная жила"}[res]
+            _keep(await db.apply_loot(vk_id, {res: amt}, kind="find", note=find.lower()))
+            finds.append("⛏ {}: {} +{}".format(find, RES_TITLES[res], amt))
         else:
             # Древняя ладья — редкая находка (5%): в обмелевшем корпусе берут
             # что покрепче — ржавые гвозди, якорь, оковку.
             iron = random.randint(30, 80)
-            await db.apply_loot(vk_id, {"iron": iron})
+            _keep(await db.apply_loot(vk_id, {"iron": iron}, kind="find",
+                                      note="древняя ладья"))
             finds.append("🏺 Древняя ладья: {} +{}".format(RES_TITLES["iron"], iron))
         if len(finds) >= 3:
             break
-    return finds
+    return finds, left
+
+
+def _patrol_report(found: int, finds: list, left: dict) -> str:
+    """Весть о разведке: курганы, находки и — отдельной строкой — полные амбары."""
+    msg = ("🔍 Разведка завершена: найдено новых курганов: {}. "
+           "Новые точки нанесены на карту.".format(found))
+    if finds:
+        msg += "\n🎁 Находки патруля:\n" + "\n".join("• " + f for f in finds)
+    over = overflow_line(left)
+    if over:
+        msg += "\n" + over
+    return msg
 
 
 async def patrol_sweeper():
@@ -347,13 +370,10 @@ async def patrol_sweeper():
                     for ly in range(y0, y1 + 1, worldmap.LOCATION_SIZE)
                 }
                 found = await _patrol_kurgans(vk_id, locations, x, y)
-                finds = await _patrol_finds(vk_id, locations)
+                finds, left = await _patrol_finds(vk_id, locations)
                 # Патруль открывает тракты для дозора «Походов».
                 await db.add_scouted_locations(vk_id, list(locations))
-                msg = "🔍 Разведка завершена: найдено новых курганов: {}. Новые точки нанесены на карту.".format(found)
-                if finds:
-                    msg += "\n🎁 Находки патруля:\n" + "\n".join("• " + f for f in finds)
-                await notify(vk_id, msg)
+                await notify(vk_id, _patrol_report(found, finds, left))
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -612,22 +632,34 @@ async def _process_march(march) -> None:
                 from game import customs
                 loot, duties = await customs.collect(
                     march["vk_id"], await _return_road(march), loot)
-                tithe = await db.apply_robbery_loot(march["vk_id"], loot) if loot else {}
+                tithe, left = await db.apply_robbery_loot(
+                    march["vk_id"], loot, kind="loot",
+                    note=("остаток из каравана на ({}, {})" if caravan
+                          else "обоз из похода на ({}, {})").format(march["x"], march["y"])
+                ) if loot else ({}, {})
                 if loot:
                     text += "\n📦 Обоз сдал на склад: " + ", ".join(
                         "{} +{}".format(RES_TITLES.get(r, r), v) for r, v in loot.items())
+                over = overflow_line(left)
+                if over:
+                    text += "\n" + over
                 if tithe:
                     text += "\n💰 В казну братчины: " + ", ".join(
                         "{} ×{}".format(RES_TITLES.get(r, r), v) for r, v in tithe.items())
                 for owner, part in duties.items():
-                    got = await db.apply_robbery_loot(owner, part)
-                    await notify(owner, "🛃 Мыто с чужого обоза: рать шла мимо твоих "
-                                        "земель — в казну {}.{}".format(
-                                            ", ".join("{} +{}".format(RES_TITLES.get(r, r), v)
-                                                      for r, v in part.items()),
-                                            "\n💰 В казну братчины: " + ", ".join(
-                                                "{} ×{}".format(RES_TITLES.get(r, r), v)
-                                                for r, v in got.items()) if got else ""))
+                    got, kept = await db.apply_robbery_loot(owner, part, kind="customs",
+                                                           note="мыто с чужого обоза")
+                    words = "🛃 Мыто с чужого обоза: рать шла мимо твоих " \
+                            "земель — в казну {}.{}".format(
+                                ", ".join("{} +{}".format(RES_TITLES.get(r, r), v)
+                                          for r, v in part.items()),
+                                "\n💰 В казну братчины: " + ", ".join(
+                                    "{} ×{}".format(RES_TITLES.get(r, r), v)
+                                    for r, v in got.items()) if got else "")
+                    over = overflow_line(kept)
+                    if over:
+                        words += "\n" + over
+                    await notify(owner, words)
             await notify(march["vk_id"], text)
         else:
             await resolve_march(march)
@@ -760,7 +792,8 @@ async def _resolve_arch_rally(rally):
         mark_fallen(state, now)
         rewards = archkurgan_fall_rewards(state)
         for pid, _d, silver, art in rewards:
-            await db.apply_robbery_loot(pid, {"silver": silver})
+            await db.apply_robbery_loot(pid, {"silver": silver}, kind="archkurgan",
+                                        note="орда пала — награда")
             await db.add_artefact(pid, art, 1)
         # Знамя Орды — не братчине, а воину: его берёт тот, кто нанёс орде
         # наибольший урон за всю её жизнь.
@@ -780,6 +813,9 @@ async def _resolve_arch_rally(rally):
     # Добыча по долям войска; 10% каждой доли — в казну братчины.
     total_tithe = {}
     loot = {}
+    # Кому амбары не приняли долю — отчёт называет по имени: весть читает вся
+    # дружина, и безымянное «не уместилось» выглядело бы общей бедой.
+    overflow_by = {}
     if report["won"]:
         loot = archkurgan_loot(state)
         for res, amount in loot.items():
@@ -788,15 +824,24 @@ async def _resolve_arch_rally(rally):
                 part = remaining if i == len(shares) - 1 else int(amount * share / total_units)
                 remaining -= part
                 if part > 0:
-                    t = await db.apply_robbery_loot(vk, {res: part})
+                    t, kept = await db.apply_robbery_loot(vk, {res: part}, kind="archkurgan",
+                                                          note="добыча из Архикургана")
                     for r, v in t.items():
                         total_tithe[r] = total_tithe.get(r, 0) + v
+                    for r, v in (kept or {}).items():
+                        mine = overflow_by.setdefault(vk, {})
+                        mine[r] = mine.get(r, 0) + v
     # Сокровищница орды — сверх обычной добычи, равными долями на всю дружину.
+    pool_over = {}
     for pid, share in pool_shares.items():
         if share:
-            t = await db.apply_robbery_loot(pid, share)
+            t, kept = await db.apply_robbery_loot(pid, share, kind="archkurgan",
+                                                  note="сокровищница Архикургана")
             for r, v in t.items():
                 total_tithe[r] = total_tithe.get(r, 0) + v
+            for r, v in (kept or {}).items():
+                mine = pool_over.setdefault(pid, {})
+                mine[r] = mine.get(r, 0) + v
 
     # Выжившие возвращаются домой.
     await _schedule_returns([(c["vk"], dict(c["army"])) for c in contribs],
@@ -817,6 +862,9 @@ async def _resolve_arch_rally(rally):
         if total_tithe:
             lines.append("  💰 В казну братчины: {}".format(", ".join(
                 "{} ×{}".format(RES_TITLES.get(r, r), v) for r, v in total_tithe.items())))
+        for pid, ov in overflow_by.items():
+            who = _as_dict(await db.get_player(pid)) or {}
+            lines.append("  " + overflow_line(ov, who.get("name") or "воина"))
     if slain:
         lines.append("🏴 Архикурган ПАЛ! Орда рассеяна по степям — до её возрождения.")
     if banner_granted:
@@ -865,12 +913,13 @@ async def _resolve_arch_rally(rally):
     for pid, share in pool_shares.items():
         if not share:
             continue
-        await notify(
-            pid,
-            "💰 Архикурган пал — сокровищница орды твоя доля:\n{}".format(
-                ", ".join("{} +{}".format(RES_TITLES.get(r, r), v)
-                          for r, v in share.items())),
-            kind="arch_pool")
+        words = "💰 Архикурган пал — сокровищница орды твоя доля:\n{}".format(
+            ", ".join("{} +{}".format(RES_TITLES.get(r, r), v)
+                      for r, v in share.items()))
+        over = overflow_line(pool_over.get(pid) or {})
+        if over:
+            words += "\n" + over
+        await notify(pid, words, kind="arch_pool")
 
 
 async def _refund_rally(rally) -> None:
@@ -1269,18 +1318,26 @@ async def _fire_event(vk_id, now):
     else:
         text, changes, silver, sp = apply_event(ev.code, player, kleti, scale)
         if text:
+            # В журнал — первая строка вести о событии: по ней видно, откуда
+            # пришло и куда ушло, без поисков в «Вестях».
+            note = text.splitlines()[0].strip()[:80]
+            overflow = {}
             if changes:
                 neg = {r: -v for r, v in changes.items() if v < 0}
                 pos = {r: v for r, v in changes.items() if v > 0}
                 if neg:
-                    await db.deduct_resources(vk_id, {r: v for r, v in neg.items()})
+                    await db.deduct_resources(vk_id, {r: v for r, v in neg.items()},
+                                              kind="event", note=note)
                 if pos:
-                    await db.apply_loot(vk_id, pos)
+                    overflow = await db.apply_loot(vk_id, pos, kind="event", note=note)
             if silver:
-                await db.apply_loot(vk_id, {"silver": silver})
+                await db.apply_loot(vk_id, {"silver": silver}, kind="event", note=note)
             if sp:
                 await db.add_science_points(vk_id, sp)
-            await notify(vk_id, text)
+            # Находка не влезла в амбары — весть говорит об этом сразу: иначе
+            # игрок ищет пропажу в журнале.
+            over = overflow_line(overflow)
+            await notify(vk_id, "{}\n{}".format(text, over) if over else text)
     await db.reschedule_event(vk_id, now + random.randint(config.EVENT_MIN_GAP_SEC, config.EVENT_MAX_GAP_SEC))
 
 
