@@ -321,7 +321,8 @@ async def handle_estate_extend(message, player, x, y):
     if int(player.get("silver") or 0) < HOLD_EXTEND_COST:
         await message.answer("Нужно {} серебра.".format(HOLD_EXTEND_COST))
         return
-    if not await db.spend_resources(player["vk_id"], {"silver": HOLD_EXTEND_COST}):
+    if not await db.spend_resources(player["vk_id"], {"silver": HOLD_EXTEND_COST},
+                                    kind="estate", note="продление владения"):
         await message.answer("Не удалось списать серебро.")
         return
     await db.extend_estate(estate["id"], HOLD_EXTEND_SEC)

@@ -1212,6 +1212,12 @@ async def backup_sweeper():
                 if tithe_gone:
                     log.info("janitor: старой десятины в журналах казны убрано %s записей",
                              tithe_gone)
+                # Старые записи журнала движений ресурсов: по ним разбирают
+                # пропажи, но месячной глубины для этого довольно.
+                log_gone = await db.prune_res_log(janitor.res_log_cutoff())
+                if log_gone:
+                    log.info("janitor: старых записей журнала ресурсов убрано %s",
+                             log_gone)
             first_run = False
         except asyncio.CancelledError:
             raise

@@ -384,6 +384,17 @@ async def handle_navigation_command(message, player, command):
     if command == "вести":
         await send_notifications_menu(message, player)
         return True
+    # Журнал движений ресурсов: своё добро видит каждый, чужое и возврат — владелец.
+    if command == "журнал" or command.startswith("журнал "):
+        from screens.journal import (handle_journal, handle_journal_page,
+                                     resolve_journal_page)
+        # Листание: как и у владений, страница живёт в подписи кнопки.
+        page = resolve_journal_page(command)
+        if page is not None:
+            await handle_journal_page(message, player, page)
+        else:
+            await handle_journal(message, player, raw)
+        return True
     if command in ("поручения", "📜 поручения"):
         await send_quests_menu(message, player)
         return True
@@ -736,9 +747,29 @@ async def route_message(message):
             await message.answer("🧹 Известия и летопись очищены.", keyboard=kb)
             await db.set_menu(vk_id, "notifications")
         return
+    # Номер записи журнала: владелец называет его ответом на вопрос бота.
+    if player.get("menu") == "input:journal_refund":
+        from screens.journal import handle_refund_input
+        await handle_refund_input(message, player, raw)
+        return
     # Имя братчины вводится отдельным сообщением после кнопки «Создать братчину».
     if player.get("menu") in ("clan:create", "input:clan_name"):
         await _try_create_clan(message, player, raw)
+        return
+    # Крепость братчины: имя и клетка вводятся ответом на вопрос бота.
+    if player.get("menu") == "input:keep_found":
+        from screens.keep import handle_found_input
+        await handle_found_input(message, player, raw)
+        return
+    # Общий поход из крепости: цель похода вводится ответом на вопрос бота.
+    if player.get("menu") == "input:campaign_target":
+        from screens.rally import handle_campaign_input
+        await handle_campaign_input(message, player, raw)
+        return
+    if str(player.get("menu") or "").startswith("input:keep_coords:"):
+        from screens.keep import handle_coords_input
+        name = str(player["menu"]).split(":", 2)[2]
+        await handle_coords_input(message, player, name, raw)
         return
     if player.get("menu") == "input:city_name":
         if not raw:
@@ -1322,7 +1353,8 @@ async def route_message(message):
         if await db.get_camp_at(x, y):
             await message.answer("Там лагерь ватаги — выбери другую точку.")
             return
-        if not await db.spend_resources(vk_id, {"silver": 15}):
+        if not await db.spend_resources(vk_id, {"silver": 15}, kind="city",
+                                        note="перенос городища"):
             await message.answer("Не хватает серебра: перенос стоит 15.")
             return
         await db.set_coords(vk_id, x, y)

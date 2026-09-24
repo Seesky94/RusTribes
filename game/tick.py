@@ -290,7 +290,11 @@ async def collect(player):
             frac["silver"] = round(new_frac, 4)
         else:
             frac.pop("silver", None)
-        await db.save_resources(vk_id, save, frac=frac)
+        # В журнал — то, насколько изменился видимый игроку запас за этот тик:
+        # добыча, потолок амбаров и жалование одним движением на ресурс.
+        moves = {k: int(save[k]) - int(player[k] or 0) for k in save}
+        moves = {k: v for k, v in moves.items() if v}
+        await db.save_resources(vk_id, save, frac=frac, moves=moves, kind="tick")
 
     done_research = await db.finish_researches_due(now, vk_id)
 

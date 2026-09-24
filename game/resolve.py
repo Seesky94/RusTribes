@@ -404,7 +404,8 @@ async def resolve_march(march):
     loot = report.get("loot") or {}
     loot_pending = bool(loot)
     if loot:
-        await db.deduct_resources(target["vk_id"], loot)
+        await db.deduct_resources(target["vk_id"], loot, kind="raid",
+                                  note="рать разбита в поле — обоз увёз добычу")
     await _schedule_returns([(march["vk_id"], march["army"])], march["x"], march["y"],
                             loot_by_owner={int(march["vk_id"]): loot} if loot_pending else None)
     # Потери и лечение общей обороны уже равномерно разделены движком:
@@ -417,7 +418,9 @@ async def resolve_march(march):
             slaves = min(pop, max(1, int(pop * config.SLAVE_SHARE)))
             if slaves > 0:
                 await db.add_population_debt(target["vk_id"], slaves)
-                await db.add_gold(march["vk_id"], slaves * config.SLAVE_GOLD_PER)
+                await db.add_gold(march["vk_id"], slaves * config.SLAVE_GOLD_PER,
+                                  kind="slaves",
+                                  note="полон: {} жителей".format(slaves))
                 report["slaves"] = slaves
                 report["slave_gold"] = slaves * config.SLAVE_GOLD_PER
     from game.battle import battle_card as _battle_card
@@ -679,7 +682,8 @@ async def resolve_rally(rally):
                 if part > 0:
                     part_map = loot_by_owner.setdefault(vk, {})
                     part_map[res] = part_map.get(res, 0) + part
-        await db.deduct_resources(target["vk_id"], report["loot"])
+        await db.deduct_resources(target["vk_id"], report["loot"], kind="raid",
+                                  note="ратный сбор разорил город")
     await _schedule_returns([(c["vk"], c["army"]) for c in rally["contributions"]],
                             rally["x"], rally["y"], loot_by_owner=loot_by_owner or None)
     from game.battle import battle_card as _battle_card

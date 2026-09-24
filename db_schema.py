@@ -583,6 +583,7 @@ async def init_db() -> None:
         await _cleanup_estate_location_overflow(db)
         await _thin_wild_estates(db)
         await _migrate_trainings(db)
+        await _migrate_res_log(db)
         cur = await db.execute("PRAGMA table_info(players)")
         cols = {row[1] for row in await cur.fetchall()}
         if "last_tick" not in cols:
@@ -831,6 +832,15 @@ async def _migrate_sieges_away(db) -> None:
                 )
     await db.execute("DROP TABLE IF EXISTS sieges")
     await db.commit()
+
+
+async def _migrate_res_log(db) -> None:
+    """Журнал ресурсов завёлся без отметки о возврате; дописываем её на месте."""
+    cur = await db.execute("PRAGMA table_info(res_log)")
+    cols = {row[1] for row in await cur.fetchall()}
+    if cols and "refunded" not in cols:
+        await db.execute(
+            "ALTER TABLE res_log ADD COLUMN refunded INTEGER NOT NULL DEFAULT 0")
 
 
 async def _migrate_trainings(db) -> None:

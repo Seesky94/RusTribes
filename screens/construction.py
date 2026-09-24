@@ -122,7 +122,8 @@ async def handle_speedup_building(message, player, b):
     if int(_as_dict(player).get("silver") or 0) < cost:
         await message.answer("Нужно {} серебра.".format(cost))
         return
-    if not await db.spend_resources(player["vk_id"], {"silver": cost}):
+    if not await db.spend_resources(player["vk_id"], {"silver": cost}, kind="build",
+                                    note="досрочная стройка «{}»".format(b.title)):
         await message.answer("Не удалось списать серебро.")
         return
     await db.speed_up_construction(player["vk_id"], b.code)
@@ -234,7 +235,8 @@ async def try_build(message, player, b):
         await message.answer("⏳ {} уже строится — второе нажатие ничего не меняет.".format(b.title))
         return
     costs = cost_for(b, target)
-    if not await db.spend_resources(player["vk_id"], costs):
+    if not await db.spend_resources(player["vk_id"], costs, kind="build",
+                                    note="стройка «{}» до ур. {}".format(b.title, target)):
         await db.release_construction(player["vk_id"], b.code)
         await message.answer("Не хватает ресурсов: {}.".format(fmt_cost(_deficit(player, costs))))
         return

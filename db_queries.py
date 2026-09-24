@@ -2,11 +2,14 @@
 походов, рынка, братчин, кургана и т.д.
 Отделено от схемы (db_schema); db.py остаётся фасадом."""
 import json
+import logging
 import random
 import time
 from typing import Optional
 
 import aiosqlite
+
+log = logging.getLogger("game")
 
 from game.nations import START_RESOURCES
 from game.buildings import BUILDINGS
@@ -308,7 +311,142 @@ async def finish_constructions(vk_id: int, now: int) -> list:
     return done
 
 
-async def spend_resources(vk_id: int, costs: dict) -> bool:
+async def log_res(vk_id: int, kind: str, changes: dict, note: str = "",
+                  merge_sec: int = 0) -> None:
+    """Движение ресурсов игрока в журнал: + нашли, − ушло.
+
+    Журнал не должен решать судьбу игры: если запись не удалась (база занята),
+    игрок всё равно получает своё — в лог уходит предупреждение, а не исключение.
+    ``merge_sec`` — сколько секунд дописывать в последнюю строку того же вида:
+    жалование капает каждым тиком, и строка на тик — это флуд, а не след.
+    """
+    items = [(r, int(v)) for r, v in (changes or {}).items() if int(v or 0)]
+    if not items:
+        return
+    now = int(time.time())
+    try:
+        async with aiosqlite.connect(_path()) as db:
+            for res, amount in items:
+                if merge_sec:
+                    cur = await db.execute(
+                        "SELECT id, ts FROM res_log WHERE vk_id = ? AND kind = ?"
+                        " AND resource = ? ORDER BY id DESC LIMIT 1",
+                        (vk_id, kind, res))
+                    row = await cur.fetchone()
+                    if row is not None and now - int(row[1]) <= merge_sec:
+                        await db.execute(
+                            "UPDATE res_log SET amount = amount + ?, ts = ?,"
+                            " note = ? WHERE id = ?",
+                            (amount, now, note or None, int(row[0])))
+                        continue
+                await db.execute(
+                    "INSERT INTO res_log (vk_id, ts, kind, resource, amount, note)"
+                    " VALUES (?, ?, ?, ?, ?, ?)",
+                    (vk_id, now, kind, res, amount, note or None))
+            await db.commit()
+    except Exception as exc:  # журнал — свидетель, а не распорядитель
+        log.warning("res_log: не записал %s игроку %s: %s", kind, vk_id, exc)
+
+
+async def get_res_log(vk_id: int, limit: int = 10, offset: int = 0) -> list:
+    """Движения игрока (новые первыми) — страница журнала или след за записью."""
+    sql = ("SELECT id, ts, kind, resource, amount, note, refunded"
+           " FROM res_log WHERE vk_id = ? ORDER BY id DESC LIMIT ?")
+    params: list = [vk_id, int(limit)]
+    if offset:
+        sql += " OFFSET ?"
+        params.append(int(offset))
+    async with aiosqlite.connect(_path()) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(sql, params)
+        return [dict(r) for r in await cur.fetchall()]
+
+
+async def count_res_log(vk_id: int) -> int:
+    async with aiosqlite.connect(_path()) as db:
+        cur = await db.execute("SELECT COUNT(*) FROM res_log WHERE vk_id = ?", (vk_id,))
+        row = await cur.fetchone()
+        return int(row[0] or 0) if row else 0
+
+
+async def count_res_log_older(cutoff: int) -> int:
+    """Сколько записей журнала старше границы — для плана уборки."""
+    async with aiosqlite.connect(_path()) as db:
+        cur = await db.execute("SELECT COUNT(*) FROM res_log WHERE ts < ?",
+                              (int(cutoff),))
+        row = await cur.fetchone()
+        return int(row[0] or 0) if row else 0
+
+
+async def prune_res_log(cutoff: int) -> int:
+    """Убрать старые записи журнала (возраст решает уборщик, а не память)."""
+    async with aiosqlite.connect(_path()) as db:
+        cur = await db.execute("DELETE FROM res_log WHERE ts < ?", (int(cutoff),))
+        await db.commit()
+        return cur.rowcount
+
+
+async def res_log_row(entry_id: int):
+    """Одна запись журнала — для разбора и возврата по ней (None — нет такой)."""
+    async with aiosqlite.connect(_path()) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute("SELECT * FROM res_log WHERE id = ?", (int(entry_id),))
+        row = await cur.fetchone()
+        return dict(row) if row else None
+
+
+async def refund_res_log(entry_id: int) -> dict:
+    """Возврат по записи журнала: что ушло — вернётся, что пришло — уйдёт.
+
+    Отметка `refunded` ставится заявкой (`UPDATE … WHERE refunded = 0`): по
+    одной и той же записи возврат проходит ровно раз, сколько бы раз её ни
+    открыли. Сам возврат тоже ложится в журнал (вид `refund`) — след остаётся,
+    и видно, кто когда что вернул. Возврат уважает потолок амбаров: что не
+    влезло, то в остатке, и об этом игроку говорят прямо.
+    """
+    row = await res_log_row(entry_id)
+    if row is None:
+        return {"ok": False, "why": "Записи с таким номером нет."}
+    if row["kind"] == "refund":
+        return {"ok": False, "why": "Эта запись сама о возврате.", "row": row}
+    async with aiosqlite.connect(_path()) as db:
+        claim = await db.execute(
+            "UPDATE res_log SET refunded = 1 WHERE id = ? AND refunded = 0",
+            (int(entry_id),))
+        await db.commit()
+        if claim.rowcount == 0:
+            return {"ok": False, "why": "По этой записи уже возвращали.", "row": row}
+    vk_id, resource = int(row["vk_id"]), row["resource"]
+    amount = int(row["amount"])
+    note = "возврат по записи #{}".format(int(entry_id))
+    left = {}
+    try:
+        if amount > 0:
+            # Это была находка — забираем назад ровно то, что ещё цело: больше,
+            # чем у игрока есть, не снять, и об этом надо сказать владельцу.
+            player = await get_player(vk_id)
+            have = int(dict(player).get(resource, 0) or 0) if player else 0
+            take = min(amount, have)
+            if take > 0:
+                await deduct_resources(vk_id, {resource: take}, kind="refund",
+                                       note=note)
+            if amount > take:
+                left = {resource: amount - take}
+        else:
+            left = await apply_loot(vk_id, {resource: -amount}, kind="refund",
+                                    note=note)
+    except Exception:
+        # Не вернули — снимаем отметку, чтобы запись не осталась «возвращённой».
+        async with aiosqlite.connect(_path()) as db:
+            await db.execute("UPDATE res_log SET refunded = 0 WHERE id = ?",
+                             (int(entry_id),))
+            await db.commit()
+        raise
+    return {"ok": True, "row": row, "left": left}
+
+
+async def spend_resources(vk_id: int, costs: dict, kind: str = "spend",
+                          note: str = "") -> bool:
     if not costs:
         return True
     sets = ", ".join(f"{res} = {res} - ?" for res in costs)
@@ -319,11 +457,21 @@ async def spend_resources(vk_id: int, costs: dict) -> bool:
             f"UPDATE players SET {sets} WHERE vk_id = ? AND {where}", params
         )
         await db.commit()
-        return cur.rowcount > 0
+        paid = cur.rowcount > 0
+    if paid:
+        await log_res(vk_id, kind, {r: -int(v) for r, v in costs.items()}, note)
+    return paid
 
 
-async def save_resources(vk_id: int, res: dict, frac: dict | None = None) -> None:
-    """Сохранить ресурсы игрока (и дробные остатки, если переданы)."""
+async def save_resources(vk_id: int, res: dict, frac: dict | None = None,
+                        moves: dict | None = None, kind: str = "tick",
+                        note: str = "") -> None:
+    """Сохранить ресурсы игрока (и дробные остатки, если переданы).
+
+    ``moves`` — насколько изменился каждый ресурс за этот проход: тик считает
+    добычу и жалование сам, и только он знает разницу. Считать её здесь было
+    бы вторым чтением базы на каждое действие игрока.
+    """
     import json
     keys = list(res.keys())
     sets = ", ".join(f"{k} = ?" for k in keys)
@@ -346,6 +494,9 @@ async def save_resources(vk_id: int, res: dict, frac: dict | None = None) -> Non
             [*values, int(time.time()), vk_id],
         )
         await db.commit()
+    if moves:
+        import config as _cfg
+        await log_res(vk_id, kind, moves, note, merge_sec=_cfg.RES_LOG_TICK_MERGE_SEC)
 
 
 async def get_army(vk_id: int) -> dict:
@@ -795,6 +946,7 @@ async def create_market_order(vk_id: int, resource: str, amount: int, price: int
         except Exception:
             await db.execute("ROLLBACK")
             raise
+    await log_res(vk_id, "market", {resource: -int(amount)}, "лот выставлен")
     return oid
 
 
@@ -835,6 +987,8 @@ async def cancel_market_order(seller_vk_id: int, order_id: int) -> None:
             (order["remaining"], seller_vk_id),
         )
         await db.commit()
+    await log_res(seller_vk_id, "market", {order["resource"]: int(order["remaining"])},
+                  "лот снят")
 
 
 async def expire_market_orders(now: int | None = None) -> int:
@@ -851,6 +1005,7 @@ async def expire_market_orders(now: int | None = None) -> int:
         )
         rows = [dict(r) for r in await cur.fetchall()]
         expired = 0
+        returned = []
         for order in rows:
             # Лот берётся заявкой: два прохода задачника вернут остаток один раз.
             claim = await db.execute(
@@ -863,9 +1018,14 @@ async def expire_market_orders(now: int | None = None) -> int:
                 "UPDATE players SET {} = {} + ? WHERE vk_id = ?".format(order["resource"], order["resource"]),
                 (order["remaining"], order["seller_vk_id"]),
             )
+            returned.append(order)
             expired += 1
         await db.commit()
-        return expired
+    for order in returned:
+        await log_res(int(order["seller_vk_id"]), "market",
+                      {order["resource"]: int(order["remaining"])},
+                      "лот истёк и снят")
+    return expired
 
 
 async def buy_market_order(buyer_vk_id: int, order_id: int, amount: int) -> tuple[bool, int, int]:
@@ -894,7 +1054,11 @@ async def buy_market_order(buyer_vk_id: int, order_id: int, amount: int) -> tupl
         await db.execute(f"UPDATE players SET {order['resource']} = {order['resource']} + ? WHERE vk_id = ?", (amount, buyer_vk_id))
         await db.execute("UPDATE players SET market_trades = market_trades + 1 WHERE vk_id = ?", (buyer_vk_id,))
         await db.commit()
-        return True, total, seller_id
+    await log_res(buyer_vk_id, "market",
+                  {"gold": -int(total), order["resource"]: int(amount)},
+                  "покупка на торгу")
+    await log_res(seller_id, "market", {"gold": int(total)}, "продажа на торгу")
+    return True, total, seller_id
 
 
 async def get_science_owners(code: str) -> list:
@@ -4526,9 +4690,12 @@ async def add_gold(vk_id: int, amount: int) -> None:
             "UPDATE players SET gold = gold + ? WHERE vk_id = ?", (amount, vk_id)
         )
         await db.commit()
+    await log_res(vk_id, kind, {"gold": int(amount)}, note)
 
 
-async def deduct_resources(vk_id: int, costs: dict) -> None:
+async def deduct_resources(vk_id: int, costs: dict, kind: str = "raid",
+                           note: str = "") -> None:
+    """Списывает ресурсы без проверки остатка (урон по городу): минус в журнал."""
     if not costs:
         return
     sets = ", ".join(f"{res} = max({res} - ?, 0)" for res in costs)
@@ -4538,3 +4705,4 @@ async def deduct_resources(vk_id: int, costs: dict) -> None:
             [*costs.values(), vk_id],
         )
         await db.commit()
+    await log_res(vk_id, kind, {r: -int(v) for r, v in costs.items()}, note)

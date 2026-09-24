@@ -26,7 +26,8 @@ async def try_research(message, player, code):
     if not await db.spend_science_points(player["vk_id"], sci.sp):
         await message.answer("Не хватает очков науки.")
         return
-    if sci.cost and not await db.spend_resources(player["vk_id"], sci.cost):
+    if sci.cost and not await db.spend_resources(player["vk_id"], sci.cost, kind="science",
+                                                note="изучение «{}»".format(sci.title)):
         await db.add_science_points(player["vk_id"], sci.sp)
         await message.answer("Не хватает ресурсов: {}.".format(fmt_cost(sci.cost)))
         return

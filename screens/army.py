@@ -341,7 +341,8 @@ async def try_hire(message, player, u, count):
     # ресурсов. Верхний предохранитель лишь от опечаток вроде «нанять 999999999».
     count = max(1, min(10 ** 4, int(count)))
     costs = {k: v * count for k, v in unit_cost(u, player["nation"]).items()}
-    if not await db.spend_resources(player["vk_id"], costs):
+    if not await db.spend_resources(player["vk_id"], costs, kind="hire",
+                                    note="найм {} ×{}".format(u.title, count)):
         have = {r: int(player.get(r, 0) or 0) for r in costs}
         deficit = {r: v - have.get(r, 0) for r, v in costs.items() if v > have.get(r, 0)}
         await message.answer("Не хватает ресурсов: {}.".format(fmt_cost(deficit)))
@@ -350,7 +351,11 @@ async def try_hire(message, player, u, count):
     ready_at = int(time.time()) + max(1, int(u.train_sec * count * speed))
     if not await db.start_training(player["vk_id"], u.code, count, ready_at, limit=limit):
         # Очередь заняли под нами (двойное нажатие): казна возвращается, найм не начат.
-        await db.save_resources(player["vk_id"], costs)
+        # Возврат — именно НАЧИСЛЕНИЕ: `save_resources` здесь затирал запас
+        # значением затрат, и игрок терял всё, что у него было сверх цены найма.
+        await db.apply_loot(player["vk_id"], costs, kind="hire",
+                            note="найм {} ×{} не начат — казна возвращена".format(
+                                u.title, count))
         await message.answer("Все очереди найма заняты — найм не начат, казна возвращена.")
         return
     await message.answer("⚔ Найм начат: {} ×{}. Готово через {}.".format(u.title, count, fmt_duration(max(1, ready_at - int(time.time())))))

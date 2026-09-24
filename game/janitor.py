@@ -38,6 +38,7 @@ KEEP_MANUAL_DB = 3      # ручные копии базы в data/
 KEEP_SNAPSHOTS = 8      # снимки кода в backups/snapshots
 LOGS_SCRATCH_AGE = 24 * 3600
 KEEP_TITHE_DAYS = 30    # десятина в журнале казны братчины; сводка — 7 суток
+KEEP_RES_LOG_DAYS = 30  # журнал движений ресурсов: месяц разбора и хватит
 
 # Что в logs/ трогать нельзя: без этих файлов бот не поднимется или потеряет
 # связь с тем, кто за ним следит.
@@ -86,6 +87,17 @@ def tithe_cutoff(now=None) -> int:
     """
     moment = time.time() if now is None else now
     return int(moment) - KEEP_TITHE_DAYS * 86400
+
+
+def res_log_cutoff(now=None) -> int:
+    """Граница журнала движений ресурсов: старше — разбору уже не нужны.
+
+    Месяц — это про разбор жалобы, которая пришла через неделю, а не про игру
+    сегодня. Записи пишутся на каждое движение, так что срок здесь решает
+    вес базы, а не память о прошлом.
+    """
+    moment = time.time() if now is None else now
+    return int(moment) - KEEP_RES_LOG_DAYS * 86400
 
 
 def plan(root=ROOT, now=None) -> list:

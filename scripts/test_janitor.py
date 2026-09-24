@@ -154,6 +154,14 @@ def main() -> int:
     assert janitor.tithe_cutoff(stamp + DAY) - janitor.tithe_cutoff(stamp) == DAY
     print("9. граница десятины — месяц назад: OK")
 
+    # 10. Тот же месяц держится и у журнала движений ресурсов: он пишется на
+    # каждое действие игрока, и срок здесь решает вес базы.
+    assert janitor.KEEP_RES_LOG_DAYS == 30, janitor.KEEP_RES_LOG_DAYS
+    assert janitor.res_log_cutoff(stamp) == stamp - 30 * DAY, \
+        janitor.res_log_cutoff(stamp)
+    assert janitor.res_log_cutoff(stamp + DAY) - janitor.res_log_cutoff(stamp) == DAY
+    print("10. граница журнала ресурсов — месяц назад: OK")
+
     print("Уборка мусора: проверки пройдены.")
     return 0
 
