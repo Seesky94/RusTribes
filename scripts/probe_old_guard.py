@@ -114,8 +114,13 @@ async def old_degrade_random_building(vk_id):
     return code, new_levels[code]["level"]
 
 
-async def old_buy_buff(vk_id, code, cost, hours, now):
-    """Так лавка свитков и считала: проверка — списание — выдача."""
+async def old_buy_buff(vk_id, code, cost, hours, now, max_hours=None):
+    """Так лавка свитков и считала: проверка — списание — выдача.
+
+    Действующий свиток брать не давала (впрок не закупались) и потолка запаса
+    не знала — `max_hours` тут принимается только чтобы старый код доходил до
+    своих утверждений и падал на них, а не на вызове.
+    """
     until = await db.get_buff_until(vk_id, code)
     if until and until > now:
         return "active"

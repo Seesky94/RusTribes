@@ -25,6 +25,33 @@ SCROLLS = [
 
 SCROLL_BY_CODE = {s.code: s for s in SCROLLS}
 
+# Свиток можно брать впрок: каждый купленный срок ложится к действующему, пока
+# запас не дошёл до недели. Дальше — «больше не берут»: держать усиление дольше
+# не даём, иначе один игрок живёт в бафах круглыми сутками.
+MAX_STOCK_HOURS = 7 * 24
+
+
+def stock_room(until, hours, now=None) -> int:
+    """Сколько ещё сроков этого свитка влезет в запас впрок.
+
+    Считаем целыми сроками, а не «сколько часов осталось до потолка»: свиток
+    кладётся целиком, поэтому 48-часовой упирается в шесть суток, а не в семь.
+    Лавка должна обещать ровно то, что покупка исполнит.
+    """
+    now = int(now if now is not None else time.time())
+    step = max(1, int(hours)) * 3600
+    left = max(0, int(until or 0) - now)
+    return max(0, (MAX_STOCK_HOURS * 3600 - left) // step)
+
+
+def stock_text(until, hours, now=None) -> str:
+    """Что лавка говорит о запасе впрок: «ещё 4 д. 0 ч» или «больше не берут»."""
+    room = stock_room(until, hours, now)
+    if room <= 0:
+        return "больше не берут"
+    return "ещё {}".format(_span_text(room * max(1, int(hours)) * 3600))
+
+
 # Сток серебра: ускорение работ. Час работы — один знак, округляя вверх
 # и не меньше одного: спешка стоит, даже если осталось десять минут.
 SPEEDUP_SILVER_PER_HOUR = 1
@@ -49,10 +76,17 @@ async def harvest_mult(vk_id: int) -> float:
     return 1.30 if await is_active(vk_id, "harvest") else 1.0
 
 
+def _span_text(seconds: int) -> str:
+    h = int(seconds) // 3600
+    m = (int(seconds) % 3600) // 60
+    if h >= 48:
+        # Длинный запас читается днями: «4 д. 6 ч» понятнее, чем «102 ч 10 мин».
+        return "{} д. {} ч".format(h // 24, h % 24)
+    return "{} ч {} мин".format(h, m) if h else "{} мин".format(m)
+
+
 def time_left(until: int) -> str:
-    left = until - int(time.time())
+    left = int(until) - int(time.time())
     if left <= 0:
         return "истёк"
-    h = int(left // 3600)
-    m = int((left % 3600) // 60)
-    return f"{h} ч {m} мин" if h else f"{m} мин"
+    return _span_text(left)

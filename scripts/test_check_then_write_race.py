@@ -24,6 +24,8 @@ import tempfile
 import time
 from pathlib import Path
 
+import aiosqlite
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import db
@@ -197,23 +199,36 @@ async def race_degrade():
 
 
 async def race_scroll_buy():
-    """Свиток: два нажатия разом не оплачивают один срок дважды."""
+    """Свиток: серебро списывают ровно по числу выданных сроков, впрок — до недели.
+
+    Раньше второй нажим оплачивал тот же срок дважды; теперь сроки складываются,
+    и сторож считает не отказ, а счёт: сколько раз списали — столько часов и дали,
+    а сверх недели запас не растёт даже в гонках.
+    """
     await _fresh("race_scroll.db")
     await _mk(VK, "Набожный")
-    await db.execute_update("UPDATE players SET silver = 40 WHERE vk_id = ?", (VK,))
+    await db.execute_update("UPDATE players SET silver = 400 WHERE vk_id = ?", (VK,))
     now = int(time.time())
     res = await asyncio.gather(
-        db.buy_buff(VK, "harvest", 15, 24, now),
-        db.buy_buff(VK, "harvest", 15, 24, now),
+        db.buy_buff(VK, "harvest", 15, 24, now, max_hours=7 * 24),
+        db.buy_buff(VK, "harvest", 15, 24, now, max_hours=7 * 24),
     )
-    assert sorted(res) == ["active", "ok"], ("свиток оплатили за один срок дважды", res)
+    bought = sum(1 for r in res if r == "ok")
+    assert bought >= 1, res
     silver = (await db.get_player(VK))["silver"]
-    assert silver == 25, ("серебро списали не один раз", silver)
-    assert await db.get_buff_until(VK, "harvest") == now + 24 * 3600
-    # Свиток кончился — берётся снова.
-    assert await db.buy_buff(VK, "harvest", 15, 24, now + 24 * 3600 + 1) == "ok"
-    # Серебра нет — отказ.
-    assert await db.buy_buff(VK, "harvest", 999, 24, now + 10 ** 9) == "poor"
+    assert silver == 400 - 15 * bought, ("серебро списали не по числу купленных сроков", silver, res)
+    assert await db.get_buff_until(VK, "harvest") == now + 24 * 3600 * bought, res
+    # Впрок: сроки ложатся друг к другу, а сверх недели запас не растёт.
+    async with aiosqlite.connect(db.DB_PATH) as d:
+        await d.execute("DELETE FROM buffs WHERE vk_id = ?", (VK,))
+        await d.commit()
+    for i in range(7):
+        assert await db.buy_buff(VK, "harvest", 15, 24, now, max_hours=7 * 24) == "ok", i
+    assert await db.get_buff_until(VK, "harvest") == now + 7 * 24 * 3600
+    assert await db.buy_buff(VK, "harvest", 15, 24, now, max_hours=7 * 24) == "full"
+    # Серебра нет — отказ (и потолок тут уже не мешает: он равен неделе).
+    assert await db.buy_buff(VK, "harvest", 10 ** 6, 24, now + 10 ** 9,
+                             max_hours=7 * 24) == "poor"
 
 
 SCENARIOS = [

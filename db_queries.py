@@ -3362,23 +3362,30 @@ async def set_buff(vk_id: int, code: str, until: int) -> None:
         await db.commit()
 
 
-async def buy_buff(vk_id: int, code: str, cost: int, hours: int, now: int) -> str:
-    """Покупка свитка: «уже действует», «не хватило» или «ok».
+async def buy_buff(vk_id: int, code: str, cost: int, hours: int, now: int,
+                   max_hours: int | None = None) -> str:
+    """Покупка свитка: «уже действует» (пора заканчивать срок), «полно», «poor» или «ok».
 
-    Проверка «действует ли», списание серебра и выдача усиления — под одним
-    замком (`BEGIN IMMEDIATE`). Раньше действующий свиток читался отдельным
-    запросом, а серебро списывалось после: два нажатия разом оплачивали
-    свиток дважды за один срок, а для серебра это будущая донатная валюта.
+    Свиток можно брать впрок: каждый купленный срок добавляется к уже
+    действующему, пока запас не дошёл до потолка (`max_hours` — неделя). Так
+    игрок закупается на неделю вперёд, а не ждёт, пока баф истечёт.
+
+    Проверка, списание серебра и выдача усиления — под одним замком
+    (`BEGIN IMMEDIATE`): два нажатия разом не оплатят один срок дважды и не
+    увели запас сверх потолка.
     """
+    step = max(1, int(hours)) * 3600
+    limit = int(max_hours) * 3600 if max_hours else None
     async with aiosqlite.connect(_path(), isolation_level=None) as db:
         await db.execute("BEGIN IMMEDIATE")
         try:
             cur = await db.execute(
                 "SELECT until FROM buffs WHERE vk_id = ? AND code = ?", (vk_id, code))
             row = await cur.fetchone()
-            if row is not None and int(row[0]) > int(now):
+            until = max(int(now), int(row[0])) if row is not None else int(now)
+            if limit is not None and until + step > int(now) + limit:
                 await db.execute("ROLLBACK")
-                return "active"
+                return "full"
             cur = await db.execute(
                 "UPDATE players SET silver = silver - ? WHERE vk_id = ? AND silver >= ?",
                 (int(cost), vk_id, int(cost)),
@@ -3386,11 +3393,10 @@ async def buy_buff(vk_id: int, code: str, cost: int, hours: int, now: int) -> st
             if cur.rowcount == 0:
                 await db.execute("ROLLBACK")
                 return "poor"
-            until = int(now) + max(1, int(hours)) * 3600
             await db.execute(
                 "INSERT INTO buffs (vk_id, code, until) VALUES (?, ?, ?)"
                 " ON CONFLICT(vk_id, code) DO UPDATE SET until = ?",
-                (vk_id, code, until, until),
+                (vk_id, code, until + step, until + step),
             )
             await db.execute("COMMIT")
         except Exception:

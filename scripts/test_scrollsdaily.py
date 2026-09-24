@@ -92,6 +92,62 @@ async def main():
     assert march_fast <= march_base * 0.65, (march_fast, march_base)
     print(f"8. быстрые ноги: марш {march_base}с → {march_fast}с (−40%): OK")
 
+    # 9. Свиток берут впрок: сроки складываются, но запас не перерастает неделю.
+    await reset([vk])
+    await db.create_player(vk, "Тест", "polyane")
+    async with aiosqlite.connect(db.DB_PATH) as d:
+        await d.execute("UPDATE players SET silver = 1000 WHERE vk_id = ?", (vk,))
+        await d.commit()
+    stock = sc_mod.SCROLL_BY_CODE["shield"]
+    now = int(time.time())
+    fit = sc_mod.MAX_STOCK_HOURS // stock.hours
+    got = [await db.buy_buff(vk, stock.code, stock.cost, stock.hours, now,
+                             max_hours=sc_mod.MAX_STOCK_HOURS)
+           for _ in range(fit)]
+    assert all(r == "ok" for r in got), got
+    until = await db.get_buff_until(vk, stock.code)
+    assert until - now >= fit * stock.hours * 3600, until - now
+    over = await db.buy_buff(vk, stock.code, stock.cost, stock.hours, now,
+                             max_hours=sc_mod.MAX_STOCK_HOURS)
+    p = await db.get_player(vk)
+    print(f"9. свиток впрок: запас {sc_mod.time_left(until)}, сверх недели — «{over}», "
+          f"серебро {p['silver']}: OK")
+    assert over == "full"
+    assert p["silver"] == 1000 - stock.cost * len(got)
+
+    # 10. Лавка обещает ровно столько, сколько покупка исполнит: запас считается
+    # целыми сроками свитка, а не часами до потолка. Обещание проверяем живой
+    # покупкой — сколько обещано, столько и покупается, а на пределе — отказ.
+    await reset([vk])
+    await db.create_player(vk, "Тест", "polyane")
+    async with aiosqlite.connect(db.DB_PATH) as d:
+        await d.execute("UPDATE players SET silver = 100000 WHERE vk_id = ?", (vk,))
+        await d.commit()
+    now = int(time.time())
+    for scroll in sc_mod.SCROLLS:
+        assert await db.buy_buff(vk, scroll.code, scroll.cost, scroll.hours, now,
+                                 max_hours=sc_mod.MAX_STOCK_HOURS) == "ok"
+        until = await db.get_buff_until(vk, scroll.code)
+        room = sc_mod.stock_room(until, scroll.hours, now)
+        promise = sc_mod.stock_text(until, scroll.hours, now)
+        if scroll.code == "shield":
+            # 48 ч уже лежат, влезает ещё два срока — лавка говорит про 4 дня,
+            # а не про «ещё на 1 д.», которую покупка отказывалась исполнить.
+            assert promise == "ещё 4 д. 0 ч", promise
+        got = [await db.buy_buff(vk, scroll.code, scroll.cost, scroll.hours, now,
+                                 max_hours=sc_mod.MAX_STOCK_HOURS)
+               for _ in range(room)]
+        assert room > 0 and all(r == "ok" for r in got), (scroll.code, promise, got)
+        over = await db.buy_buff(vk, scroll.code, scroll.cost, scroll.hours, now,
+                                 max_hours=sc_mod.MAX_STOCK_HOURS)
+        assert over == "full", (scroll.code, promise, over)
+        print("10. {} ({} ч): обещано «{}» → куплено {} сроков, сверх — «{}», запас {}: OK".format(
+            scroll.title, scroll.hours, promise, len(got), over,
+            sc_mod.time_left(await db.get_buff_until(vk, scroll.code))))
+    until = await db.get_buff_until(vk, "shield")
+    assert sc_mod.stock_text(until, 48, now) == "больше не берут", until
+    print("11. 48-часовой свиток на пределе шести суток: обещание не расходится с покупкой: OK")
+
     await reset([vk])
     print("\nТЕСТЫ СВИТКОВ/ЕЖЕДНЕВКИ/ДОСТИЖЕНИЙ/РЕЛЬЕФА ПРОЙДЕНЫ")
 
