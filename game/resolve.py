@@ -139,7 +139,7 @@ async def station_garrison(march):
     else:
         for slot, count in march["army"].items():
             await db.add_army(march["vk_id"], slot, count)
-        await notify(march["vk_id"], "🛡 Город исчез; войско вернулось домой.")
+        await notify(march["vk_id"], "🛡 Города или крепости тут уже нет; войско вернулось домой.")
 
 
 async def resolve_camp_destroy(march):
@@ -291,6 +291,14 @@ async def resolve_march(march):
     player = await db.get_player(march["vk_id"])
     if not player:
         return
+    if not target:
+        # На клетке может стоять крепость братчины: у неё свой бой — держат её
+        # рати подмоги, а добыча идёт из казны братчины (game/keep_war).
+        keep = await db.get_keep_at(march["x"], march["y"])
+        if keep:
+            from game.keep_war import resolve_keep_assault
+            await resolve_keep_assault(march)
+            return
     if not target or int(target["vk_id"]) == int(march["vk_id"]):
         for slot, count in march["army"].items():
             await db.add_army(march["vk_id"], slot, count)

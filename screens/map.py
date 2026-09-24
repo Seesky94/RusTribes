@@ -26,6 +26,7 @@ async def send_map(message, player, cx=None, cy=None):
     discoveries = await db.get_discoveries(player['vk_id'])
     my_x = px if px is not None else 100
     my_y = py if py is not None else 100
+
     cities = {(c['map_x'], c['map_y']): True for c in foreign}
     kurgans = {(d['x'], d['y']): True for d in discoveries if bx0 <= d['x'] <= bx1 and by0 <= d['y'] <= by1}
     # Соляной промысел помечен на карте особо: его видно всем, и за него дерутся.
@@ -37,11 +38,18 @@ async def send_map(message, player, cx=None, cy=None):
         _typ = _ETYPES.get(e.get('type'))
         estate_marks[(e['x'], e['y'])] = '🧂' if (_typ and _typ.resource == 'silver') else True
     camp_marks = {(c['x'], c['y']): True for c in camps}
+    # Крепости братчин видны на карте всем: рядом со знаком стоит имя братчины,
+    # а по кнопке открывается карточка — и своя, и чужая.
+    all_keeps = await db.get_all_keeps()
+    keeps = {(k['x'], k['y']): True for k in all_keeps
+             if bx0 <= k['x'] <= bx1 and by0 <= k['y'] <= by1}
     arch_xy = (ARCHKURGAN_X, ARCHKURGAN_Y) if bx0 <= ARCHKURGAN_X <= bx1 and by0 <= ARCHKURGAN_Y <= by1 else None
-    viewport = render_viewport(bx0 + 5, by0 + 5, cities, home_xy=(my_x, my_y), kurgans=kurgans, estates=estate_marks, camps=camp_marks, archkurgan_xy=arch_xy)
+    viewport = render_viewport(bx0 + 5, by0 + 5, cities, home_xy=(my_x, my_y), kurgans=kurgans, estates=estate_marks, camps=camp_marks, archkurgan_xy=arch_xy, keeps=keeps)
     visible_discoveries = [d for d in discoveries if bx0 <= d['x'] <= bx1 and by0 <= d['y'] <= by1]
     visible_estates = [e for e in estates if bx0 <= e['x'] <= bx1 and by0 <= e['y'] <= by1]
-    kb = kb_map_keyboard(foreign, visible_discoveries, visible_estates, camps, show_archkurgan=arch_xy is not None)
+    area_keeps = await db.get_keeps_in_area(bx0, by0, bx1, by1)
+    kb = kb_map_keyboard(foreign, visible_discoveries, visible_estates, camps, show_archkurgan=arch_xy is not None,
+                         keeps=area_keeps)
     header = '🗺 Карта мира — участок {}–{} × {}–{}\n'.format(bx0, bx1, by0, by1)
 
     coords = '📍 Центр: ({};{})\n🌍 Биом: {} {}\n\n'.format(my_x, my_y, biome_name(my_y), biome_square(my_y))
@@ -49,10 +57,13 @@ async def send_map(message, player, cx=None, cy=None):
     await db.set_menu(player["vk_id"], 'map:{}:{}'.format(bx0, by0))
 
 
-def kb_map_keyboard(foreign, kurgans, estates, camps=None, show_archkurgan=False):
+def kb_map_keyboard(foreign, kurgans, estates, camps=None, show_archkurgan=False,
+                    keeps=None):
     # Курганы не добавляем кнопками: они видны на самом поле карты, а полный
     # список — под кнопкой «⛏ Курганы». Это экономит драгоценные строки
     # клавиатуры (у VK лимит) под города, владения и лагеря.
+    from game.worldmap import KEEP_MARK
+
     kb = Keyboard()
     kb.row().add(Text("⬅")).add(Text("⬆")).add(Text("➡"))
     kb.row().add(Text("⬇")).add(Text("🏠 домой"))
@@ -71,6 +82,12 @@ def kb_map_keyboard(foreign, kurgans, estates, camps=None, show_archkurgan=False
         kb.row().add(Text("🏞 {} {} {}".format(typ.title if typ else "Владение", row["x"], row["y"])))
     for row in camps or []:
         kb.row().add(Text("🔥 Лагерь {} {}".format(row["x"], row["y"])))
+    for k in keeps or []:
+        # Крепость стоит на карте под своим именем — и своя, и чужая. Ступень
+        # («На Заставу», «В Острог») зовётся только в меню братчины: на карте
+        # она говорит о крепости меньше, чем её имя.
+        kb.row().add(Text("{} {} ({};{})".format(
+            KEEP_MARK, (k["name"] or "Крепость")[:16], k["x"], k["y"])))
     kb.row().add(Text("Назад"))
     return kb.get_json()
 
@@ -226,8 +243,8 @@ async def show_archkurgan_card(message, player):
     # Ратный сбор братчины против Архикургана: статус + кнопки.
     clan = await db.get_member_clan(player["vk_id"])
     arch_rally = await db.get_arch_rally(clan["id"]) if clan else None
-    from screens.clan import _clan_role
-    role = _clan_role(clan) if clan else None
+    from game.clan_rights import may
+    can_rally = bool(clan) and may(clan, "marches")
     rally_left = int(arch_rally["arrive_at"]) - now if arch_rally else 0
     rally_joined = bool(arch_rally) and any(
         int(c["vk"]) == int(player["vk_id"]) for c in arch_rally["contributions"])
@@ -249,7 +266,7 @@ async def show_archkurgan_card(message, player):
         kb.add(Text("⚔ Атаковать Архикурган"))
     kb.add(Text("Назад"))
     horde_ready = state.alive and state.spawn_time and now >= (state.grace_end or 0)
-    if horde_ready and clan and role in ("leader", "officer") and not arch_rally:
+    if horde_ready and can_rally and not arch_rally:
         kb.row().add(Text("⚔ Сбор на Архикурган"))
     if arch_rally and rally_left > 0 and not rally_joined:
         kb.row().add(Text("⚔ Вступить в сбор"))

@@ -23,6 +23,15 @@ MARCH_TYPES = {
     "slaves": MarchType("slaves", "Захват рабов", 0.05, 0.95),
     "estate_capture": MarchType("estate_capture", "Захват владения", 0.0, 1.0),
     "rally": MarchType("rally", "Ратный сбор", 0.0, 1.0, siege_train=True),
+    # Общий поход братчины — два этапа одного дела (game/campaign): рати идут к
+    # крепости, а по сроку дружина выходит оттуда к цели. Осадный снаряд на этих
+    # маршах не разворачивают: обоз и таран катятся с боем у цели — его ведёт
+    # ратный сбор, в который дружина сходится (game.resolve.resolve_rally).
+    "campaign": MarchType("campaign", "Сбор у крепости", 0.0, 1.0),
+    "campaign_out": MarchType("campaign_out", "Общий поход", 0.0, 1.0),
+    # Обратный путь обоза: караван сдал груз и вернулся домой тем же путём,
+    # что и уходил (game/caravan). Не бой — ни добычи, ни тарана.
+    "caravan_return": MarchType("caravan_return", "Возврат обоза", 0.0, 1.0),
 }
 
 

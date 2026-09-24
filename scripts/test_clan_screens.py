@@ -59,12 +59,14 @@ def _kb_labels(keyboards):
 async def main():
     db.DB_PATH = os.path.join(tempfile.mkdtemp(), "test_clan_screens.db")
     await db.init_db()
-    va, vb = 999071, 999072
-    await reset([va, vb])
+    va, vb, vc = 999071, 999072, 999073
+    await reset([va, vb, vc])
     await db.create_player(va, "Глава", "polyane")
     await db.create_player(vb, "Воин", "polyane")
+    await db.create_player(vc, "Сосед", "slovene")
     await db.set_coords(va, 20, 20)
     await db.set_coords(vb, 22, 22)
+    await db.set_coords(vc, 24, 24)
 
     # 1. Создание братчины.
     out = await send(va, "братчина создать Медведь и Ладья")
@@ -114,6 +116,41 @@ async def main():
     assert await db.get_clan_role(vb) == "member", await db.get_clan_role(vb)
     print("4. назначение/понижение роли: OK")
 
+    # 4б. «🛡 Управление»: у главы — порядок, у дружинника — только выход.
+    #     На главном экране — только разделы, и кнопки роспуска нет нигде.
+    msg_m = Msg(va, "братчина управление")
+    await game_main.route_message(msg_m)
+    kbl = _kb_labels(msg_m.keyboards)
+    for label in ("✉️ Пригласить", "📥 Заявки", "🛡 Назначить", "🚫 Исключить",
+                  "✏️ Переименовать братчину"):
+        assert label in kbl, (label, kbl)
+    assert "🚪 Выйти" not in kbl, kbl
+    msg_main = Msg(va, "братчина")
+    await game_main.route_message(msg_main)
+    kbl_main = _kb_labels(msg_main.keyboards)
+    assert "🛡 Управление" in kbl_main, kbl_main
+    for gone in ("🚪 Выйти", "💥 Распустить", "✉️ Пригласить", "🚫 Исключить"):
+        assert gone not in kbl_main, (gone, kbl_main)
+    msg_m2 = Msg(vb, "братчина управление")
+    await game_main.route_message(msg_m2)
+    kbl_member = _kb_labels(msg_m2.keyboards)
+    assert "🚪 Выйти" in kbl_member, kbl_member
+    for label in ("✉️ Пригласить", "📥 Заявки", "🛡 Назначить", "🚫 Исключить",
+                  "✏️ Переименовать братчину"):
+        assert label not in kbl_member, (label, kbl_member)
+    print("4б. «Управление»: кнопки по роли, роспуск убран отовсюду: OK")
+
+    # 4в. Права следуют за кнопками: дружинник тех же действий не сделает.
+    out = await send(vb, f"братчина пригласить {vc}")
+    assert "глава или старшина" in out, out
+    out = await send(vb, f"братчина назначить {vb} старшина")
+    assert "глава или старшина" in out, out
+    out = await send(vb, f"братчина исключить {va}")
+    assert "глава или старшина" in out, out
+    assert await db.get_member_clan(vc) is None, "дружинник позвал игрока"
+    assert await db.get_clan_role(vb) == "member", await db.get_clan_role(vb)
+    print("4в. дружинник командой не приглашает, не назначает и не исключает: OK")
+
     # 5. Исключение.
     out = await send(va, f"братчина исключить {vb}")
     assert await db.get_member_clan(vb) is None, "не исключён"
@@ -127,13 +164,14 @@ async def main():
     assert await db.get_member_clan(va) is None, "не распущено"
     print("6. запрет выхода главе и роспуск с подтверждением: OK")
 
-    # 7. «Назад» из экрана братчины ведёт в «📋 Меню», а не зацикливается.
+    # 7. «Назад» из экрана братчины ведёт на главный экран (кнопка братчины
+    #    живёт на главной клавиатуре с 21.09), а не зацикливается.
     out = await send(va, "братчина")
     assert "не в братчине" in out, out
     out = await send(va, "Назад")
     assert "не в братчине" not in out, "«Назад» зациклил братчину: " + out
-    assert "Меню" in out, "«Назад» не вернул в меню: " + out
-    print("7. «Назад» из братчины ведёт в меню: OK")
+    assert "Сила атаки" in out, "«Назад» не вернул на главный экран: " + out
+    print("7. «Назад» из братчины ведёт на главный экран: OK")
 
     # 8. «Назад» из подменю братчины ведёт к меню братчины.
     await db.create_clan(vb, "Вторая")

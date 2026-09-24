@@ -114,7 +114,24 @@ def settings_text(player) -> str:
 
 
 async def handle_navigation_command(message, player, command):
+    # Сырой текст нужен крепости: имя города и подписи кнопок нельзя
+    # пропускать через norm — он опускает регистр («Преславль» → «преславль»).
+    raw = command
     command = norm(command)
+    low = command.lower()
+    if (low == "крепость" or low.startswith("крепость ")
+            or command.startswith(worldmap.KEEP_MARK)
+            or low.startswith("📜 изучить")
+            or low.startswith("🎁") or low.startswith("дар ")
+            or low.startswith("✉")):
+        # Крепость братчины: в меню братчины подпись кнопки меняется со ступенью
+        # («На Заставу», «В Кремль»), на карте крепость стоит под своим именем
+        # («🏯 Преславль (46;46)»), кнопки дел несут их имена («изучить Острог»,
+        # «поставить Острог, 2 ур»). Поэтому ведём такие команды по меткам, а не
+        # по списку алиасов.
+        from screens.keep import handle_keep
+        await handle_keep(message, player, raw)
+        return True
     if command == "меню":
         await message.answer("📋 Меню", keyboard=kb_menu())
         await db.set_menu(player["vk_id"], "menu")
@@ -132,9 +149,16 @@ async def handle_navigation_command(message, player, command):
             kind = menu.split(":", 1)[1]
             if kind == "clan_name":
                 await send_clan_menu(message, player)
+            elif kind == "keep_found" or kind.startswith("keep_coords"):
+                # Крепость ставит братчина — назад в её меню.
+                await send_clan_menu(message, player)
             elif kind in ("city_name", "nick"):
                 await message.answer(settings_text(player), keyboard=kb_settings())
                 await db.set_menu(player["vk_id"], "settings")
+            elif kind == "journal_refund":
+                # Ждём номер записи — назад в журнал, откуда спросили.
+                from screens.journal import send_journal
+                await send_journal(message, player)
             else:
                 await show_main_menu(message, player)
             return True
@@ -258,11 +282,27 @@ async def handle_navigation_command(message, player, command):
             await db.set_menu(player["vk_id"], "menu")
         elif menu == "menu":
             await show_main_menu(message, player)
+        elif menu.startswith("keep:foreign"):
+            # Чужая крепость открыта с карты — туда же и назад, на тот же кадр.
+            # `_back_to_map` уже импортирован выше — локальный импорт здесь
+            # делал его локальной переменной и ронял соседние ветки («Назад»
+            # с карточек владения и города падал с UnboundLocalError).
+            await _back_to_map(message, player, menu, "keep:foreign")
+        elif menu.startswith("keep"):
+            # Крепость: из её разделов (Скрижаль, стройка) — в саму крепость,
+            # а из крепости — в братчину, откуда её открывают.
+            from screens.keep import send_keep
+            clan = await db.get_member_clan(player["vk_id"])
+            keep = await db.get_keep(clan["id"]) if clan else None
+            if menu == "keep" or not (clan and keep):
+                await send_clan_menu(message, player)
+            else:
+                await send_keep(message, player, clan, keep)
         elif menu.startswith("clan"):
             if menu == "clan:main":
-                # Главное меню братчины: назад в «📋 Меню».
-                await message.answer("📋 Меню", keyboard=kb_menu())
-                await db.set_menu(player["vk_id"], "menu")
+                # Главное меню братчины: назад на главный экран, откуда её и
+                # открывают кнопкой с 21.09 (раньше жила в «📋 Меню»).
+                await show_main_menu(message, player)
             else:
                 # Подменю братчины (казна, участники, дипломатия, сбор):
                 # назад в главное меню братчины.

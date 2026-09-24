@@ -98,12 +98,12 @@ async def main():
     assert (await menu_of(vk)) == "main", await menu_of(vk)
     print("2. Назад из Настроек → главный экран (регрессия): OK")
 
-    # Братчина: игрок без членства видит «Ты пока не в братчине» → «Назад» → «📋 Меню».
+    # Братчина: кнопка живёт на главной клавиатуре, туда же и «Назад».
     out = await press(vk, "🤝 Братчина")
     assert (await menu_of(vk)) == "clan:main", await menu_of(vk)
     out = await press(vk, "Назад")
-    assert (await menu_of(vk)) == "menu" and "📋 Меню" in out, (await menu_of(vk), out[:200])
-    print("3. Назад из Братчины → Меню: OK")
+    assert (await menu_of(vk)) == "main", (await menu_of(vk), out[:200])
+    print("3. Назад из Братчины → главный экран: OK")
 
     # Вступим в братчину, чтобы проверить подменю: Казна → «Назад» → главное меню братчины.
     await press(vk, "🤝 Братчина")

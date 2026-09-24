@@ -80,7 +80,7 @@ async def main():
 
     # 3. Дружинник не может выдавать.
     out = await send(vc, f"братчина выдать {va} золото 10")
-    assert "глава и старшины" in out.lower(), out
+    assert "ведёт чин" in out.lower(), out
     print("3. дружинник не распоряжается казной: OK")
 
     # 4. Выдача не члену братчины отклоняется; нехватка казны отклоняется.
@@ -112,7 +112,7 @@ async def main():
     # 7. Десятина с грабежа: 10% уходит в казну братчины, остальное игроку.
     p = await db.get_player(va)
     gold_before = p["gold"]
-    tithe = await db.apply_robbery_loot(va, {"gold": 100, "wood": 50})
+    tithe, _left = await db.apply_robbery_loot(va, {"gold": 100, "wood": 50})
     assert tithe == {"gold": 10, "wood": 5}, tithe
     treas = await db.get_clan(clan["id"])
     assert treas["gold"] == 110 and treas["wood"] == 55, dict(treas)
@@ -123,7 +123,7 @@ async def main():
     # 8. Вне братчины добыча достаётся игроку целиком.
     p = await db.get_player(vd)
     gold_before = p["gold"]
-    t = await db.apply_robbery_loot(vd, {"gold": 100})
+    t, _left = await db.apply_robbery_loot(vd, {"gold": 100})
     assert t == {}, t
     p = await db.get_player(vd)
     assert p["gold"] == gold_before + 100, p["gold"]

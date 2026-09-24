@@ -33,11 +33,11 @@ async def try_scout(message, player, x, y):
     if await db.get_scout(player["vk_id"]):
         await message.answer("Птицы уже в небе. Дождись.")
         return
-    from game import scrolls as sc_mod
+    from game import march
     dist = worldmap.distance(player["map_x"], player["map_y"], x, y)
     dur = worldmap.travel_seconds(player["map_x"], player["map_y"], x, y,
         base=config.SCOUT_BASE_TIME, per_dist=config.SCOUT_PER_DIST,
-        speed_mult=await sc_mod.speed_mult(player["vk_id"]) * await march_science_mult(player))
+        speed_mult=await march.speed_mult(player["vk_id"]) * await march_science_mult(player))
     await db.start_scout(player["vk_id"], x, y, int(time.time()) + dur)
     await message.answer("👁 Птицы взлетели к ({};{}). Расстояние: {} клеток, вернутся через {}.".format(
         x, y, dist, fmt_duration(dur)))
@@ -60,6 +60,13 @@ async def build_scout_report(vk_id, x, y):
         return "\n".join(lines)
     city = await db.get_city_at(x, y)
     if city is None:
+        # На клетке может стоять крепость братчины: птицы видят у неё то же,
+        # что и лазутчики, — ступень, стену и подмогу (game/keep_war).
+        keep = await db.get_keep_at(x, y)
+        if keep:
+            from game.keep_war import scout_lines
+            lines += await scout_lines(vk_id, keep)
+            return "\n".join(lines)
         lines.append("Жилья не видно — глушь.")
         return "\n".join(lines)
     city = _as_dict(city)
@@ -132,8 +139,8 @@ async def try_patrol(message, player, cx, cy):
     y1 = min(worldmap.SIZE - 1, cy + radius)
     locs = len({(lx, ly) for lx in range(x0, x1 + 1, worldmap.LOCATION_SIZE)
                 for ly in range(y0, y1 + 1, worldmap.LOCATION_SIZE)})
-    from game import scrolls as sc_mod
-    speed = await sc_mod.speed_mult(player["vk_id"]) * await march_science_mult(player)
+    from game import march
+    speed = await march.speed_mult(player["vk_id"]) * await march_science_mult(player)
     secs = max(config.PATROL_BASE_TIME, int((config.PATROL_BASE_TIME + config.PATROL_PER_DIST * dist
                                              + config.PATROL_PER_LOCATION * locs) * speed))
     secs = min(secs, config.PATROL_MAX_TIME)
@@ -178,8 +185,8 @@ async def try_expedition(message, player, tier, dx=None, dy=None, discovery_id=N
     x = int(dx if dx is not None else player["map_x"])
     y = int(dy if dy is not None else player["map_y"])
     dist = worldmap.distance(player["map_x"], player["map_y"], x, y)
-    from game import scrolls as sc_mod
-    speed = await sc_mod.speed_mult(player["vk_id"]) * await march_science_mult(player)
+    from game import march
+    speed = await march.speed_mult(player["vk_id"]) * await march_science_mult(player)
     dur = worldmap.travel_seconds(player["map_x"], player["map_y"], x, y, config.MARCH_BASE_EXPEDITION, config.MARCH_PER_DIST_EXPEDITION, speed, army=sent)
     # Войско уходит заявкой (`take_army`), а не списанием по памяти: два
     # нажатия подряд не выведут одну рать дважды. Не пустил курган — заявка

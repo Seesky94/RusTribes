@@ -98,7 +98,10 @@ async def _guild_radius(vk_id: int) -> int:
     if guild <= 0:
         return 0
     radius = patrol_radius(guild)
-    return int(round(radius * recon_multiplier(await db.get_sciences(vk_id))))
+    radius *= recon_multiplier(await db.get_sciences(vk_id))
+    # «Сторожевая черта» братчины: дозор бьёт дальше, и весть о чужой рати
+    # приходит с запасом времени — как раз чтобы выйти навстречу.
+    return int(round(radius * (await db.keep_bonuses(vk_id))["recon"]))
 
 
 async def _visible_incoming(come_for: int, now: int) -> list:
@@ -189,13 +192,28 @@ async def alert_incoming(now: int | None = None) -> int:
             target_vk,
             "🚨 На «{}» идёт рать!\n"
             "«{}» ведёт рать — {} ({}).\n"
-            "Сейчас у ({},{}), прибудет через {}.\n\n"
-            "Можно выйти навстречу своей ратью — нажми кнопку или напиши «встреча»."
+            "Сейчас у ({},{}), прибудет через {}."
             .format(city["city_name"] or "город", owner_name,
                     intel.living_total(seen_total, spread), intel.intel_phrase(spread),
                     mine["cx"], mine["cy"], _fmt(m["ready_at"] - now)),
             keyboard=Keyboard().row().add(Text("⚔ Встретить")).add(Text("🗺 Походы")).get_json(),
         )
+        # Разведчик братчины видит то же, что и сам город: дозор города — это
+        # его глаза, и весть о рати идёт ему, а без чина — главе.
+        clan = await db.get_member_clan(target_vk)
+        if clan:
+            from game.clan_rights import watch_vk
+            watch = watch_vk(clan)
+            if watch and watch != target_vk:
+                await notify(
+                    watch,
+                    "👁 Дозор братчины: рать идёт на «{}».\n"
+                    "«{}» ведёт рать — {} ({}).\n"
+                    "Сейчас у ({},{}), прибудет через {}."
+                    .format(city["city_name"] or "город", owner_name,
+                            intel.living_total(seen_total, spread), intel.intel_phrase(spread),
+                            mine["cx"], mine["cy"], _fmt(m["ready_at"] - now)),
+                )
         # Помечаем один раз: иначе дозор слал бы предупреждение каждые 5 секунд.
         await db.execute_update("UPDATE marches SET alerted = 1 WHERE id = ?", (m["id"],))
         sent += 1
@@ -456,8 +474,7 @@ async def try_meet(message, player, x: int | None = None, y: int | None = None,
         targets = [t for t in targets if int(t["id"]) == int(march_id)]
         if not targets:
             await message.answer(
-                "⚔ Этой рати уже не видно: она вышла из дозора.\n"
-                "Открой «🗺 Походы» — там свежий список.")
+                "⚔ Этой рати уже не видно: она вышла из дозора.")
             return
     if not targets:
         await message.answer(

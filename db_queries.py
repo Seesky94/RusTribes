@@ -2033,15 +2033,58 @@ async def get_clan(clan_id: int):
 
 
 async def get_member_clan(vk_id: int):
-    """Клан игрока или None."""
+    """Клан игрока или None.
+
+    Вместе с членством отдаём и чины братчины (`member_post` — свой, `post_*` —
+    кто держит остальные): права считаются по этой же строке, без второго
+    запроса на каждую проверку (см. game/clan_rights.py).
+    """
     async with aiosqlite.connect(_path()) as db:
         db.row_factory = aiosqlite.Row
         cur = await db.execute(
-            "SELECT c.*, m.role AS member_role FROM clans c JOIN clan_members m ON m.clan_id = c.id"
+            "SELECT c.*, m.role AS member_role, m.post AS member_post,"
+            " (SELECT vk_id FROM clan_members WHERE clan_id = c.id AND post = 'voivode') AS post_voivode,"
+            " (SELECT vk_id FROM clan_members WHERE clan_id = c.id AND post = 'treasurer') AS post_treasurer,"
+            " (SELECT vk_id FROM clan_members WHERE clan_id = c.id AND post = 'scout') AS post_scout,"
+            " (SELECT vk_id FROM clan_members WHERE clan_id = c.id AND post = 'envoy') AS post_envoy"
+            " FROM clans c JOIN clan_members m ON m.clan_id = c.id"
             " WHERE m.vk_id = ?",
             (vk_id,),
         )
         return await cur.fetchone()
+
+
+async def assign_clan_post(clan_id: int, vk_id: int, post: str) -> bool:
+    """Отдать чин участнику: чина держит один человек — прежний его теряет.
+
+    Снятие и выдача — в одной заявке (BEGIN IMMEDIATE), иначе два назначения
+    разом оставляли бы двух воевод. `post` пустой — снять чин.
+    """
+    async with aiosqlite.connect(_path()) as db:
+        await db.execute("BEGIN IMMEDIATE")
+        if post:
+            await db.execute(
+                "UPDATE clan_members SET post = '' WHERE clan_id = ? AND post = ?",
+                (clan_id, post),
+            )
+        cur = await db.execute(
+            "UPDATE clan_members SET post = ? WHERE vk_id = ? AND clan_id = ?",
+            (post or "", vk_id, clan_id),
+        )
+        await db.commit()
+        return cur.rowcount > 0
+
+
+async def clan_posts(clan_id: int) -> dict:
+    """Кто в братчине держит чины: {код чина: имя держащего}."""
+    async with aiosqlite.connect(_path()) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "SELECT m.post, p.name FROM clan_members m JOIN players p ON p.vk_id = m.vk_id"
+            " WHERE m.clan_id = ? AND m.post != ''",
+            (clan_id,),
+        )
+        return {r["post"]: r["name"] for r in await cur.fetchall()}
 
 
 async def set_clan_role(vk_id: int, role: str) -> bool:
@@ -2328,12 +2371,57 @@ async def clan_members_info(clan_id: int) -> list:
     async with aiosqlite.connect(_path()) as db:
         db.row_factory = aiosqlite.Row
         cur = await db.execute(
-            "SELECT m.vk_id, m.role, p.name, p.city_name FROM clan_members m"
+            "SELECT m.vk_id, m.role, m.post, p.name, p.city_name FROM clan_members m"
             " JOIN players p ON p.vk_id = m.vk_id WHERE m.clan_id = ?"
             " ORDER BY CASE m.role WHEN 'leader' THEN 0 WHEN 'officer' THEN 1 ELSE 2 END, m.vk_id",
             (clan_id,),
         )
         return [dict(r) for r in await cur.fetchall()]
+
+
+async def clan_science_inputs(clan_id: int) -> list:
+    """Всё, из чего складывается наука братчины, — по строке на участника.
+
+    Прибавка у каждого своя (двор, капище, науки, знамёна), но данные берём
+    четырьмя заявками на всю братчину, а не тремя на каждого её участника:
+    экран Скрижали показывает, сколько она собирает в час, и стучаться за
+    каждым по три раза было бы расточительно.
+
+    Возвращает [{vk_id, levels, learned, banners}] — ровно в том виде, в каком
+    это ждут `game.tick.science_per_hour` и `game.banners.banner_effects`.
+    Считать их тут нельзя: числа о зданиях и науках живут в игре, и второй
+    список «какие здания дают науку» разъехался бы с первым.
+    """
+    async with aiosqlite.connect(_path()) as db:
+        cur = await db.execute(
+            "SELECT vk_id FROM clan_members WHERE clan_id = ?", (clan_id,))
+        members = {int(row[0]): {"vk_id": int(row[0]), "levels": {},
+                                 "learned": set(), "banners": set()}
+                   for row in await cur.fetchall()}
+        if not members:
+            return []
+        cur = await db.execute(
+            "SELECT b.vk_id, b.code, b.level FROM buildings b"
+            " JOIN clan_members m ON m.vk_id = b.vk_id WHERE m.clan_id = ?",
+            (clan_id,))
+        for vk_id, code, level in await cur.fetchall():
+            if int(vk_id) in members:
+                members[int(vk_id)]["levels"][code] = {"level": int(level or 0)}
+        cur = await db.execute(
+            "SELECT s.vk_id, s.code FROM sciences s"
+            " JOIN clan_members m ON m.vk_id = s.vk_id WHERE m.clan_id = ?",
+            (clan_id,))
+        for vk_id, code in await cur.fetchall():
+            if int(vk_id) in members:
+                members[int(vk_id)]["learned"].add(code)
+        cur = await db.execute(
+            "SELECT b.vk_id, b.code FROM banners b"
+            " JOIN clan_members m ON m.vk_id = b.vk_id WHERE m.clan_id = ?",
+            (clan_id,))
+        for vk_id, code in await cur.fetchall():
+            if int(vk_id) in members:
+                members[int(vk_id)]["banners"].add(code)
+    return list(members.values())
 
 
 async def count_orphan_memberships(vk_id: int) -> int:
@@ -2376,18 +2464,154 @@ async def cleanup_all_orphan_memberships() -> int:
         return cur.rowcount or 0
 
 
-async def donate_to_clan(vk_id: int, clan_id: int, res: dict) -> bool:
+async def clan_store_room(clan_id: int, res: dict) -> dict:
+    """Сколько ещё влезет в казну по каждому ресурсу.
+
+    Потолок один на все ресурсы (`game.keep.clan_store_cap`): кладовая без
+    склада держит 20 000 каждого, со складом — больше.
+    """
+    from game.keep import clan_store_cap
+
+    res = {r: int(v) for r, v in (res or {}).items() if int(v) > 0}
+    clan = await get_clan(int(clan_id))
+    if not res or clan is None:
+        return {}
+    clan = dict(clan)
+    cap = clan_store_cap(await get_keep_built(int(clan_id)))
+    return {r: max(0, cap - int(clan.get(r) or 0)) for r in res}
+
+
+async def clan_receive(clan_id: int, res: dict) -> dict:
+    """Кладёт добро в казну братчины, не переполняя её. Возвращает принятое.
+
+    Потолок считает сама база (`MIN(столбец + ?, потолок)`) — иначе два каравана,
+    пришедшие в один тик, перепрыгнули бы через него вдвоём. Сколько на самом
+    деле легло — видно по остатку: лишнее не пропадает, а отдаётся тому, кто звал.
+    """
+    from game.keep import clan_store_cap
+    from game.market import RESOURCE_NAMES
+
+    res = {r: int(v) for r, v in (res or {}).items()
+           if r in RESOURCE_NAMES and int(v) > 0}
+    if not res:
+        return {}
+    cap = clan_store_cap(await get_keep_built(int(clan_id)))
+    taken: dict = {}
+    async with aiosqlite.connect(_path(), isolation_level=None) as db:
+        await db.execute("BEGIN IMMEDIATE")
+        try:
+            for r, v in res.items():
+                cur = await db.execute(
+                    "SELECT {0} FROM clans WHERE id = ?".format(r), (clan_id,))
+                row = await cur.fetchone()
+                if row is None:
+                    continue
+                fits = max(0, min(int(v), cap - int(row[0] or 0)))
+                if fits <= 0:
+                    continue
+                await db.execute(
+                    "UPDATE clans SET {0} = {0} + ? WHERE id = ?".format(r),
+                    (fits, clan_id))
+                taken[r] = fits
+            await db.execute("COMMIT")
+        except Exception:
+            await db.execute("ROLLBACK")
+            raise
+    return taken
+
+
+async def donate_to_clan(vk_id: int, clan_id: int, res: dict) -> dict:
+    """Взнос игрока в казну братчины. Возвращает то, что казна приняла.
+
+    Кладовая конечна: списываем ровно то, что в неё влезло, а остаток остаётся
+    у игрока — добро не сгорает от того, что сундуки полны. Своё игрок отдаёт
+    целиком, как и раньше: взнос больше, чем у него есть, отклоняется, а вот
+    кладовая вправе принять меньше, чем он принёс.
+    """
     player = await get_player(vk_id)
-    if not all(player[r] >= v for r, v in res.items()):
-        return False
-    if not await spend_resources(vk_id, res):
-        return False
-    sets = ", ".join(f"{r} = {r} + ?" for r in res)
-    params = [*res.values(), clan_id]
-    async with aiosqlite.connect(_path()) as db:
-        await db.execute(f"UPDATE clans SET {sets} WHERE id = ?", params)
-        await db.commit()
-    return True
+    if player is None:
+        return {}
+    res = {r: int(v) for r, v in (res or {}).items() if int(v) > 0}
+    if not res or not all(int(player[r] or 0) >= v for r, v in res.items()):
+        return {}
+    room = await clan_store_room(clan_id, res)
+    give = {r: min(v, int(room.get(r, 0))) for r, v in res.items()}
+    give = {r: v for r, v in give.items() if v > 0}
+    if not give:
+        return {}
+    if not await spend_resources(vk_id, give, kind="clan",
+                                note="в казну братчины"):
+        return {}
+    taken = await clan_receive(clan_id, give)
+    back = {r: v - int(taken.get(r, 0)) for r, v in give.items()
+            if v - int(taken.get(r, 0)) > 0}
+    if back:
+        # Между проверкой места и записью казна могла наполниться: возвращаем.
+        await apply_loot(vk_id, back, kind="clan", note="кладовая приняла не всё")
+    return taken
+
+
+async def loot_clan(clan_id: int, res: dict) -> dict:
+    """Забирает из казны братчины, сколько в ней есть. Возвращает взятое.
+
+    Штурм считает добычу по казне на момент боя, а между счётом и грабежом
+    казна могла уйти на стройку. Поэтому списание идёт заявкой под замком, а
+    что взять не удалось — то и не берётся: казна не уходит в минус, и добыча
+    не берётся из воздуха.
+    """
+    from game.market import RESOURCE_NAMES
+    res = {r: int(v) for r, v in (res or {}).items()
+           if r in RESOURCE_NAMES and int(v) > 0}
+    if not res:
+        return {}
+    taken: dict = {}
+    async with aiosqlite.connect(_path(), isolation_level=None) as db:
+        await db.execute("BEGIN IMMEDIATE")
+        try:
+            for r, v in res.items():
+                cur = await db.execute(
+                    "UPDATE clans SET {0} = {0} - ? WHERE id = ? AND {0} >= ?".format(r),
+                    (v, clan_id, v),
+                )
+                if cur.rowcount:
+                    taken[r] = v
+                    continue
+                # Взяли меньше, чем просили: добираем остаток казны.
+                cur = await db.execute("SELECT {0} FROM clans WHERE id = ?".format(r),
+                                       (clan_id,))
+                row = await cur.fetchone()
+                left = int((row or [0])[0] or 0)
+                if left > 0:
+                    await db.execute(
+                        "UPDATE clans SET {0} = 0 WHERE id = ? AND {0} = ?".format(r),
+                        (clan_id, left),
+                    )
+                    taken[r] = left
+            await db.execute("COMMIT")
+        except Exception:
+            await db.execute("ROLLBACK")
+            raise
+    return taken
+
+
+async def clan_add_gift(clan_id: int, res: dict, vk_id: int | None = None,
+                        note: str | None = None) -> dict:
+    """Принимает дар в казну братчины: добро уже доехало, списывать нечего.
+
+    Возвращает то, что не влезло в кладовую: дар списан у гостя ещё на отправке,
+    и о потере ему нужно сказать словом, а не молчанием.
+    """
+    from game.market import RESOURCE_NAMES
+
+    res = {r: int(v) for r, v in (res or {}).items()
+           if r in RESOURCE_NAMES and int(v) > 0}
+    if not res:
+        return {}
+    taken = await clan_receive(clan_id, res)
+    for r, v in taken.items():
+        await log_treasury(clan_id, "gift", vk_id, None, r, v, note)
+    return {r: v - int(taken.get(r, 0)) for r, v in res.items()
+            if v - int(taken.get(r, 0)) > 0}
 
 
 async def clan_payout(clan_id: int, vk_id: int, res: dict) -> bool:
@@ -2418,7 +2642,8 @@ async def clan_payout(clan_id: int, vk_id: int, res: dict) -> bool:
             await db.execute("ROLLBACK")
             raise
     # Из казны возвращается уже добытое серебро — славы за него второй раз нет.
-    await apply_loot(vk_id, res, silver_is_earned=False)
+    await apply_loot(vk_id, res, silver_is_earned=False, kind="clan",
+                     note="выдача из казны братчины")
     return True
 
 
@@ -2537,8 +2762,315 @@ async def disband_clan(clan_id: int) -> None:
     async with aiosqlite.connect(_path()) as db:
         await db.execute("DELETE FROM clan_members WHERE clan_id = ?", (clan_id,))
         await db.execute("DELETE FROM clan_diplomacy WHERE clan_a = ? OR clan_b = ?", (clan_id, clan_id))
+        # Крепость братчины уходит вместе с братчиной: иначе на карте остаётся
+        # клетка, которую никто не может ни занять, ни снести.
+        await db.execute("DELETE FROM clan_keeps WHERE clan_id = ?", (clan_id,))
+        await db.execute("DELETE FROM clan_keep_contrib WHERE clan_id = ?", (clan_id,))
+        await db.execute("DELETE FROM clan_keep_techs WHERE clan_id = ?", (clan_id,))
+        await db.execute("DELETE FROM clan_keep_built WHERE clan_id = ?", (clan_id,))
         await db.execute("DELETE FROM clans WHERE id = ?", (clan_id,))
         await db.commit()
+
+
+# --- Замок братчины (game.keep) ---
+
+
+async def get_keep(clan_id: int):
+    """Крепость братчины или None."""
+    async with aiosqlite.connect(_path()) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute("SELECT * FROM clan_keeps WHERE clan_id = ?", (clan_id,))
+        return await cur.fetchone()
+
+
+async def get_all_keeps() -> list:
+    """Все крепости мира: нужны при выборе клетки под новую."""
+    async with aiosqlite.connect(_path()) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "SELECT clan_id, name, x, y, level FROM clan_keeps")
+        return [dict(r) for r in await cur.fetchall()]
+
+
+async def get_keeps_in_area(x0: int, y0: int, x1: int, y1: int) -> list:
+    """Крепости братчин в кадре карты — с именем братчины для карточки."""
+    async with aiosqlite.connect(_path()) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "SELECT k.clan_id, k.name, k.x, k.y, k.level,"
+            " k.science_points, c.name AS clan_name"
+            " FROM clan_keeps k LEFT JOIN clans c ON c.id = k.clan_id"
+            " WHERE k.x BETWEEN ? AND ? AND k.y BETWEEN ? AND ?",
+            (int(x0), int(x1), int(y0), int(y1)))
+        return [dict(r) for r in await cur.fetchall()]
+
+
+async def get_keep_at(x: int, y: int):
+    """Крепость в этой клетке или None — одной строкой с именем братчины."""
+    rows = await get_keeps_in_area(x, y, x, y)
+    return rows[0] if rows else None
+
+
+async def create_keep(clan_id: int, name: str, x: int, y: int, now: int) -> bool:
+    """Ставит Заставу. False — если у братчины крепость уже есть.
+
+    Клетка проверяется набором проверок в `game.keep.place_problem`, но
+    окончательное слово за вставкой: `clan_id` — ключ, а повторная Застава
+    от той же братчины падает на конфликте, а не заводит вторую.
+    """
+    async with aiosqlite.connect(_path()) as db:
+        try:
+            await db.execute(
+                "INSERT INTO clan_keeps (clan_id, name, x, y, level, founded_at)"
+                " VALUES (?, ?, ?, ?, 1, ?)",
+                (clan_id, name, int(x), int(y), int(now)),
+            )
+            await db.commit()
+        except Exception:
+            return False
+    return True
+
+
+async def keep_contrib_add(clan_id: int, vk_id: int, amount: float, cap: int) -> float:
+    """Кладёт очки в Скрижаль под потолок ступени. Возвращает принятое число.
+
+    Потолок — часть замысла: он заставляет братчину тратить собранное, а не
+    копить на будущее. Приняли меньше, чем несли, — остаток вернёт экран.
+    """
+    amount = float(amount)
+    if amount <= 0:
+        return 0.0
+    async with aiosqlite.connect(_path(), isolation_level=None) as db:
+        await db.execute("BEGIN IMMEDIATE")
+        try:
+            cur = await db.execute(
+                "SELECT science_points FROM clan_keeps WHERE clan_id = ?", (clan_id,))
+            row = await cur.fetchone()
+            if row is None:
+                await db.execute("ROLLBACK")
+                return 0.0
+            room = max(0.0, float(cap) - float(row[0] or 0))
+            taken = min(amount, room)
+            if taken <= 0:
+                await db.execute("ROLLBACK")
+                return 0.0
+            await db.execute(
+                "UPDATE clan_keeps SET science_points = science_points + ? WHERE clan_id = ?",
+                (taken, clan_id))
+            await db.execute(
+                "INSERT INTO clan_keep_contrib (clan_id, vk_id, amount) VALUES (?, ?, ?)"
+                " ON CONFLICT(clan_id, vk_id) DO UPDATE SET amount = amount + ?",
+                (clan_id, vk_id, taken, taken))
+            await db.execute("COMMIT")
+        except Exception:
+            await db.execute("ROLLBACK")
+            raise
+    return taken
+
+
+async def get_keep_contrib(clan_id: int, limit: int = 30) -> list:
+    """Кто сколько положил в Скрижаль: [{vk_id, amount, name}], больше впереди."""
+    async with aiosqlite.connect(_path()) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "SELECT c.vk_id, c.amount, p.name FROM clan_keep_contrib c"
+            " LEFT JOIN players p ON p.vk_id = c.vk_id"
+            " WHERE c.clan_id = ? ORDER BY c.amount DESC LIMIT ?",
+            (clan_id, limit))
+        return [dict(r) for r in await cur.fetchall()]
+
+
+async def get_keep_techs(clan_id: int) -> set:
+    """Что братчина изучила в Скрижали (право строить)."""
+    async with aiosqlite.connect(_path()) as db:
+        cur = await db.execute(
+            "SELECT code FROM clan_keep_techs WHERE clan_id = ?", (clan_id,))
+        return {r[0] for r in await cur.fetchall()}
+
+
+async def get_keep_built(clan_id: int) -> dict:
+    """Что братчина отстроила как {код: уровень} — отсюда идут бонусы."""
+    async with aiosqlite.connect(_path()) as db:
+        cur = await db.execute(
+            "SELECT code, level FROM clan_keep_built WHERE clan_id = ?", (clan_id,))
+        return {r[0]: int(r[1] or 1) for r in await cur.fetchall()}
+
+
+async def keep_bonuses(vk_id: int) -> dict:
+    """Что даёт игроку крепость его братчины — одной заявкой.
+
+    Считается на каждом тике игрока (прибавка к науке), поэтому не тремя
+    запросами, а одним: членство и крепость одним JOIN, отстроенные дела —
+    подзапросами по коду и уровню.
+    """
+    from game.keep import march_bonus, recon_bonus, science_bonus
+
+    async with aiosqlite.connect(_path()) as db:
+        cur = await db.execute(
+            "SELECT k.level,"
+            " (SELECT level FROM clan_keep_built t WHERE t.clan_id = k.clan_id"
+            "  AND t.code = 'knizhnaya_palata') AS palata,"
+            " (SELECT level FROM clan_keep_built t WHERE t.clan_id = k.clan_id"
+            "  AND t.code = 'storozhevaya_cherta') AS cherta,"
+            " (SELECT level FROM clan_keep_built t WHERE t.clan_id = k.clan_id"
+            "  AND t.code = 'trakt') AS trakt"
+            " FROM clan_members m JOIN clan_keeps k ON k.clan_id = m.clan_id"
+            " WHERE m.vk_id = ?",
+            (vk_id,))
+        row = await cur.fetchone()
+    if row is None:
+        return {"science": 0.0, "recon": 1.0, "march": 0.0}
+    built = {code: level for code, level in (("knizhnaya_palata", row[1]),
+                                             ("storozhevaya_cherta", row[2]),
+                                             ("trakt", row[3])) if level}
+    return {"science": science_bonus(built), "recon": recon_bonus(built),
+            "march": march_bonus(built)}
+
+
+async def start_keep_research(clan_id: int, code: str, sp: float, ready_at: int) -> bool:
+    """Начинает **исследование**: списывает очки Скрижали и ставит срок.
+
+    Заявка одним `UPDATE … WHERE tech_code IS NULL AND science_points >= ?`:
+    два распоряжения разом не уведут Скрижаль в минус и не начнут два дела
+    вместо одного. Исследование лишь открывает право строить — само добро
+    братчина возит потом, за ресурсы казны.
+    """
+    async with aiosqlite.connect(_path()) as db:
+        cur = await db.execute(
+            "UPDATE clan_keeps SET science_points = science_points - ?,"
+            " tech_code = ?, tech_ready_at = ?"
+            " WHERE clan_id = ? AND tech_code IS NULL AND science_points >= ?",
+            (float(sp), code, int(ready_at), clan_id, float(sp)))
+        await db.commit()
+        return cur.rowcount > 0
+
+
+async def finish_keep_researches_due(now: int, clan_id: int | None = None) -> list:
+    """Закрывает созревшие исследования. Возвращает [(clan_id, code)].
+
+    Дело забирает заявка под замком (`BEGIN IMMEDIATE` + пометка «забрано»):
+    её закрывают двое — фоновый задачник и ленивая проверка на экране крепости.
+
+    `RETURNING` здесь не годится: он отдаёт уже новые значения, и код дела
+    в нём теряется (его же и обнуляем). Поэтому сначала читаем под замком,
+    потом помечаем забранным — второй читатель того же уже не увидит.
+    """
+    out = []
+    async with aiosqlite.connect(_path(), isolation_level=None) as db:
+        await db.execute("BEGIN IMMEDIATE")
+        try:
+            db.row_factory = aiosqlite.Row
+            sql = ("SELECT clan_id, tech_code FROM clan_keeps"
+                   " WHERE tech_code IS NOT NULL AND tech_ready_at > 0"
+                   " AND tech_ready_at <= ?")
+            params: tuple = (int(now),)
+            if clan_id is not None:
+                sql += " AND clan_id = ?"
+                params = (int(now), int(clan_id))
+            cur = await db.execute(sql, params)
+            rows = [dict(r) for r in await cur.fetchall()]
+            for r in rows:
+                code = r["tech_code"]
+                await db.execute(
+                    "UPDATE clan_keeps SET tech_code = NULL, tech_ready_at = 0"
+                    " WHERE clan_id = ? AND tech_code = ?",
+                    (r["clan_id"], code))
+                await db.execute(
+                    "INSERT OR IGNORE INTO clan_keep_techs (clan_id, code, learned_at)"
+                    " VALUES (?, ?, ?)", (r["clan_id"], code, int(now)))
+                out.append((int(r["clan_id"]), code))
+            await db.execute("COMMIT")
+        except Exception:
+            await db.execute("ROLLBACK")
+            raise
+    return out
+
+
+async def start_keep_build(clan_id: int, code: str, cost: dict, ready_at: int,
+                          level: int = 0) -> bool:
+    """Начинает **стройку**: берёт ресурсы из казны братчины и ставит срок.
+
+    Тут стерегутся две беды разом: казна не уйдёт в минус и не пойдёт вторая
+    стройка вместо первой. Расход и заявка — одним `UPDATE` с условиями
+    (`build_code IS NULL` плюс каждое `столбец >= цена`), а если хоть одно
+    условие не сошлось — ни одна строка не тронута.
+    """
+    cols = [c for c in ("gold", "wood", "grain", "stone", "iron") if c in cost]
+    if not cols:
+        return False
+    takes = ", ".join("{0} = {0} - ?".format(c) for c in cols)
+    guards = " AND ".join("{} >= ?".format(c) for c in cols)
+    async with aiosqlite.connect(_path()) as db:
+        # Заявку берём первой и держим всё одной сделкой: если казны не хватит,
+        # откат снимет и заявку, а не оставит висящую стройку без оплаты.
+        cur = await db.execute(
+            "UPDATE clan_keeps SET build_code = ?, build_ready_at = ?, build_level = ?"
+            " WHERE clan_id = ? AND build_code IS NULL",
+            (code, int(ready_at), int(level), clan_id))
+        if cur.rowcount <= 0:
+            await db.rollback()
+            return False
+        cur = await db.execute(
+            "UPDATE clans SET {} WHERE id = ? AND {}".format(takes, guards),
+            [int(cost[c]) for c in cols] + [clan_id] + [int(cost[c]) for c in cols])
+        if cur.rowcount <= 0:
+            await db.rollback()
+            return False
+        await db.commit()
+    return True
+
+
+async def finish_keep_builds_due(now: int, clan_id: int | None = None) -> list:
+    """Закрывает созревшие стройки. Возвращает [(clan_id, code, level)].
+
+    Стройка ступени поднимает уровень крепости; стройка общего дела ложится
+    в `clan_keep_built` — оттуда идут бонусы. Заявка та же, под замком.
+    """
+    from game.keep import MAX_LEVEL, TECH_BY_CODE
+
+    out = []
+    async with aiosqlite.connect(_path(), isolation_level=None) as db:
+        await db.execute("BEGIN IMMEDIATE")
+        try:
+            db.row_factory = aiosqlite.Row
+            sql = ("SELECT clan_id, build_code, level, build_level FROM clan_keeps"
+                   " WHERE build_code IS NOT NULL AND build_ready_at > 0"
+                   " AND build_ready_at <= ?")
+            params: tuple = (int(now),)
+            if clan_id is not None:
+                sql += " AND clan_id = ?"
+                params = (int(now), int(clan_id))
+            cur = await db.execute(sql, params)
+            rows = [dict(r) for r in await cur.fetchall()]
+            for r in rows:
+                code = r["build_code"]
+                level = int(r["level"] or 1)
+                built_level = int(r["build_level"] or 0)
+                await db.execute(
+                    "UPDATE clan_keeps SET build_code = NULL, build_ready_at = 0,"
+                    " build_level = 0 WHERE clan_id = ? AND build_code = ?",
+                    (r["clan_id"], code))
+                tech = TECH_BY_CODE.get(code)
+                if tech and tech.raises:
+                    level = min(MAX_LEVEL, max(level, int(tech.raises)))
+                    await db.execute(
+                        "UPDATE clan_keeps SET level = ? WHERE clan_id = ?",
+                        (level, r["clan_id"]))
+                else:
+                    # Здание растёт уровнями: пишем тот, что достраивали.
+                    level = max(1, built_level)
+                    await db.execute(
+                        "INSERT INTO clan_keep_built (clan_id, code, level, built_at)"
+                        " VALUES (?, ?, ?, ?)"
+                        " ON CONFLICT(clan_id, code) DO UPDATE SET level = ?,"
+                        " built_at = ?",
+                        (r["clan_id"], code, level, int(now), level, int(now)))
+                out.append((int(r["clan_id"]), code, level))
+            await db.execute("COMMIT")
+        except Exception:
+            await db.execute("ROLLBACK")
+            raise
+    return out
 
 
 # --- Дипломатия братчин ---
@@ -3457,15 +3989,20 @@ async def get_rally_marches(clan_id: int, target_kind: str = "rally") -> list:
 
     Сбор ссылается на свои марши через target_kind, target_id=clan_id, поэтому
     чужие походы сюда не попадают. target_kind различает ратный сбор на город
-    ('rally') и сбор против Архикургана ('arch_rally'): у братчины могут быть
-    оба сразу, и рати одного сбора не должны считаться в другом.
+    ('rally'), сбор против Архикургана ('arch_rally') и сбор в крепости
+    ('campaign'): у братчины может идти только один, а рати одного сбора не
+    должны считаться в другом.
+
+    Вид марша здесь не спрашивается намеренно: у сбора бывает два плеча — рати
+    идут к точке ('rally'/'campaign'), а дружина общего похода выходит из
+    крепости к цели ('campaign_out'). Оба плеча — его, и оба он должен видеть.
     """
     out = []
     async with aiosqlite.connect(_path()) as db:
         db.row_factory = aiosqlite.Row
         cur = await db.execute(
             "SELECT id, vk_id, x, y, army_json, ready_at FROM marches"
-            " WHERE kind = 'rally' AND target_kind = ? AND target_id = ? ORDER BY ready_at",
+            " WHERE target_kind = ? AND target_id = ? ORDER BY ready_at",
             (target_kind, int(clan_id)),
         )
         for r in await cur.fetchall():
@@ -3477,7 +4014,8 @@ async def get_rally_marches(clan_id: int, target_kind: str = "rally") -> list:
 
 # Таблицы сборов: имя таблицы в SQL подставляется только из этого словаря,
 # а не из внешних данных.
-_RALLY_TABLES = {"rally": "rallies", "arch_rally": "arch_rallies"}
+_RALLY_TABLES = {"rally": "rallies", "arch_rally": "arch_rallies",
+                 "campaign": "clan_campaigns"}
 
 
 async def _bump_arrive_at(table: str, clan_id: int, when: int, only_extend: bool) -> int | None:
@@ -3515,6 +4053,11 @@ async def set_arch_rally_arrive_at(clan_id: int, when: int, only_extend: bool = 
     return await _bump_arrive_at("arch_rally", clan_id, when, only_extend)
 
 
+async def set_campaign_arrive_at(clan_id: int, when: int, only_extend: bool = False) -> int | None:
+    """Срок выступления общего похода братчины."""
+    return await _bump_arrive_at("campaign", clan_id, when, only_extend)
+
+
 async def take_rally_marches(clan_id: int, target_kind: str = "rally") -> list:
     """Снимает марши сбора с очереди и отдаёт их рати (для возврата домой).
 
@@ -3530,7 +4073,7 @@ async def take_rally_marches(clan_id: int, target_kind: str = "rally") -> list:
         now = int(time.time())
         cur = await db.execute(
             "SELECT id, vk_id, army_json, ready_at, held_until FROM marches"
-            " WHERE kind = 'rally' AND target_kind = ? AND target_id = ?",
+            " WHERE target_kind = ? AND target_id = ?",
             (target_kind, int(clan_id)),
         )
         rows = [dict(r) for r in await cur.fetchall()]
@@ -3669,6 +4212,112 @@ async def pop_due_arch_rallies(now: int) -> list:
             })
         await db.commit()
     return out
+
+
+# —— Общий поход братчины: рати сходятся в крепости, дружина выходит оттуда ——
+#
+# Запись живёт ровно один этап: пока рати собираются в крепости. Когда дружина
+# выходит из крепости, поход снимается с очереди и дело берёт на себя ратный
+# сбор у цели (таблица `rallies`) — со всей его боевой частью.
+
+async def create_campaign(clan_id: int, initiator_vk_id: int, target_x: int,
+                          target_y: int, arrive_at: int,
+                          army: dict | None = None) -> None:
+    # army — вклад того, кто объявил поход (старый параметр для тестов): рати
+    # идут к крепости маршем и входят в дружину по прибытии.
+    contribs = [{"vk": initiator_vk_id, "army": dict(army)}] if army else []
+    async with aiosqlite.connect(_path()) as db:
+        await db.execute(
+            "INSERT INTO clan_campaigns"
+            " (clan_id, target_x, target_y, initiator_vk_id, arrive_at, contributions_json)"
+            " VALUES (?, ?, ?, ?, ?, ?)"
+            " ON CONFLICT(clan_id) DO UPDATE SET"
+            " target_x = ?, target_y = ?, initiator_vk_id = ?, arrive_at = ?,"
+            " contributions_json = ?",
+            (clan_id, int(target_x), int(target_y), initiator_vk_id, int(arrive_at),
+             json.dumps(contribs),
+             int(target_x), int(target_y), initiator_vk_id, int(arrive_at),
+             json.dumps(contribs)),
+        )
+        await db.commit()
+
+
+async def get_campaign(clan_id: int):
+    async with aiosqlite.connect(_path()) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute("SELECT * FROM clan_campaigns WHERE clan_id = ?", (clan_id,))
+        row = await cur.fetchone()
+        if row is None:
+            return None
+        row = dict(row)
+        row["initiator"] = row["initiator_vk_id"]
+        row["x"] = row["target_x"]
+        row["y"] = row["target_y"]
+        row["contributions"] = json.loads(row.pop("contributions_json"))
+        return row
+
+
+async def join_campaign(clan_id: int, vk_id: int, army: dict) -> bool:
+    """Вклад рати в общий поход — ровно один на игрока, тем же замком."""
+    async with aiosqlite.connect(_path(), isolation_level=None) as db:
+        await db.execute("BEGIN IMMEDIATE")
+        try:
+            cur = await db.execute(
+                "SELECT contributions_json FROM clan_campaigns WHERE clan_id = ?", (clan_id,))
+            row = await cur.fetchone()
+            if row is None:
+                await db.execute("ROLLBACK")
+                return False
+            contribs = json.loads(row[0])
+            for c in contribs:
+                if c["vk"] == vk_id:
+                    await db.execute("ROLLBACK")
+                    return False
+            contribs.append({"vk": vk_id, "army": army})
+            await db.execute(
+                "UPDATE clan_campaigns SET contributions_json = ? WHERE clan_id = ?",
+                (json.dumps(contribs), clan_id),
+            )
+            await db.execute("COMMIT")
+        except Exception:
+            await db.execute("ROLLBACK")
+            raise
+    return True
+
+
+async def pop_due_campaigns(now: int) -> list:
+    """Забирает созревшие походы атомарно (DELETE…RETURNING)."""
+    out = []
+    async with aiosqlite.connect(_path()) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "DELETE FROM clan_campaigns WHERE arrive_at <= ? RETURNING *", (int(now),)
+        )
+        for r in await cur.fetchall():
+            out.append({
+                "clan_id": r["clan_id"],
+                "x": r["target_x"],
+                "y": r["target_y"],
+                "initiator": r["initiator_vk_id"],
+                "contributions": json.loads(r["contributions_json"]),
+            })
+        await db.commit()
+    return out
+
+
+async def cancel_campaign_refund(clan_id: int) -> bool:
+    """Отмена похода: вклады возвращаются их владельцам дома."""
+    campaign = await get_campaign(clan_id)
+    if campaign is None:
+        return False
+    for c in campaign["contributions"]:
+        for slot, cnt in c["army"].items():
+            if cnt:
+                await add_army(c["vk"], slot, cnt)
+    async with aiosqlite.connect(_path()) as db:
+        await db.execute("DELETE FROM clan_campaigns WHERE clan_id = ?", (clan_id,))
+        await db.commit()
+    return True
 
 
 async def start_patrol(vk_id: int, x: int, y: int, ready_at: int) -> None:

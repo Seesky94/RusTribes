@@ -26,25 +26,70 @@ KIND_LABELS = {
     "reinforce": ("🛡", "Подмога", "подмога"),
 }
 
+# Виды похода, которыми можно прийти к крепости: штурм и подмога. Грабить у
+# крепости нечего — казну выносят походом, а полона там не бывает.
+KEEP_MARCH_KINDS = ("attack", "reinforce")
+
+
+async def keep_relation(player, keep) -> str | None:
+    """Своя ли эта крепость и что между братчинами: «mine», «alliance», «war»."""
+    keep = dict(keep)
+    clan = await db.get_member_clan(player["vk_id"])
+    if not clan:
+        return None
+    if int(clan["id"]) == int(keep["clan_id"]):
+        return "mine"
+    rel = await db.get_diplomacy(int(clan["id"]), int(keep["clan_id"]))
+    return rel["kind"] if rel else None
+
+
+async def _keep_target(player, x, y):
+    """Крепость на клетке и её отношение к игроку: (крепость, статус)."""
+    keep = await db.get_keep_at(int(x), int(y))
+    if not keep:
+        return None, None
+    keep = dict(keep)
+    return keep, await keep_relation(player, keep)
+
+
+def keep_label(keep) -> str:
+    """Как называть цель в вести о походе."""
+    return "крепость «{}»".format(keep["name"])
+
 
 async def try_attack(message, player, x, y, requested=None, march_kind="attack", full=False):
-    # Сначала проверяем город, затем лагерь ватаги в этой точке.
+    # Сначала проверяем город, затем лагерь ватаги в этой точке, затем —
+    # крепость братчины: у неё свой бой, но поход идёт обычным маршем.
     from screens.camp import try_destroy_camp
     camp = await db.get_camp_at(int(x), int(y))
     if camp:
         await try_destroy_camp(message, player, x, y, requested=requested, full=full)
         return
     target = await db.get_city_at(int(x), int(y))
+    keep = None
     if not target:
-        await message.answer("Там глушь — некого атаковать.")
-        return
-    if int(target["vk_id"]) == int(player["vk_id"]):
+        keep, keep_rel = await _keep_target(player, x, y)
+        if not keep:
+            await message.answer("Там глушь — некого атаковать.")
+            return
+        if march_kind not in KEEP_MARCH_KINDS:
+            await message.answer("{} Крепость берут походом: грабежом и полоном её не взять."
+                                 .format(worldmap.KEEP_MARK))
+            return
+        if march_kind == "attack" and keep_rel in ("mine", "alliance"):
+            if keep_rel == "mine":
+                await message.answer("🛡 Это крепость твоей братчины.")
+            else:
+                await message.answer("🤝 Крепость союзной братчины «{}». На союзников не нападают."
+                                     .format(keep.get("clan_name") or "без имени"))
+            return
+    if target and int(target["vk_id"]) == int(player["vk_id"]):
         await message.answer("Себя пугать походом?")
         return
     # Мирные цели: своя братчина и союзники неприкосновены.
     # Подмога (kind="reinforce") для союзников разрешена — это не бой.
-    rel, _name = await _clan_relation(player, target)
-    if rel in ("same", "alliance") and march_kind != "reinforce":
+    rel, _name = await _clan_relation(player, target) if target else (None, None)
+    if target and rel in ("same", "alliance") and march_kind != "reinforce":
         if rel == "same":
             await message.answer("🛡 Это городище твоей братчины.")
         else:
@@ -72,15 +117,20 @@ async def try_attack(message, player, x, y, requested=None, march_kind="attack",
     if not await db.take_army(player["vk_id"], sent):
         await message.answer("Войско уже ушло — попробуй ещё раз.")
         return
-    dist = worldmap.distance(player["map_x"], player["map_y"], target["map_x"], target["map_y"])
+    tx = int(keep["x"]) if keep else int(target["map_x"])
+    ty = int(keep["y"]) if keep else int(target["map_y"])
+    dist = worldmap.distance(player["map_x"], player["map_y"], tx, ty)
     # «Свиток быстрых ног» ускоряет и боевые марши, а не только разведку.
-    from game import scrolls as sc_mod
-    dur = worldmap.travel_seconds(player["map_x"], player["map_y"], target["map_x"], target["map_y"],
+    from game import march
+    dur = worldmap.travel_seconds(player["map_x"], player["map_y"], tx, ty,
                                   config.MARCH_BASE_ATTACK, config.MARCH_PER_DIST_ATTACK,
-                                  speed_mult=await sc_mod.speed_mult(player["vk_id"]),
+                                  speed_mult=await march.speed_mult(player["vk_id"]),
                                   army=sent)
     try:
-        m = await db.start_march(player["vk_id"], target["map_x"], target["map_y"], sent, int(time.time()) + dur, kind=march_kind)
+        m = await db.start_march(player["vk_id"], tx, ty, sent, int(time.time()) + dur,
+                                 kind=march_kind,
+                                 target_kind="keep" if keep else "",
+                                 target_id=int(keep["clan_id"]) if keep else 0)
     except Exception:
         for slot, cnt in sent.items():
             await db.add_army(player["vk_id"], slot, cnt)
@@ -94,19 +144,30 @@ async def try_attack(message, player, x, y, requested=None, march_kind="attack",
             await db.bind_heroes(player["vk_id"], "march:{}".format(m["id"]), codes)
     if march_kind in ("rob", "slaves"):
         await db.log_raid(player["vk_id"], target["vk_id"], x, y)
-    # Стена у цели — одной подписью: игрок видит, что город прикрыт, и сам
+    # Стена у цели — одной подписью: игрок видит, что цель прикрыта, и сам
     # решает, чем идти. Что даёт стена и чем её ломать, в вести не разжёвываем.
     wall_note = ""
-    if march_kind in ("attack", "slaves"):
+    if keep:
+        from game.keep import keep_facts
+        facts = keep_facts(keep, await db.get_keep_built(int(keep["clan_id"])))
+        if facts["wall"]:
+            from game.wall import scout_line
+            wall_note = "\n" + scout_line(facts["wall"])
+    elif march_kind in ("attack", "slaves"):
         target_levels = await db.get_levels(target["vk_id"])
         wall_level = target_levels.get("chastokol", {}).get("level", 0)
         if wall_level:
             from game.wall import wall_title
             wall_note = "\n🏰 У цели {}.".format(wall_title(wall_level))
     emoji, title, _ = KIND_LABELS.get(march_kind, KIND_LABELS["attack"])
-    await message.answer("{} {} на «{}» выступил. Путь {}.{}{}".format(
-        emoji, title, target["city_name"], fmt_duration(dur), wall_note,
+    await message.answer("{} {} на {} выступил. Путь {}.{}{}".format(
+        emoji, title, keep_label(keep) if keep else "«{}»".format(target["city_name"]),
+        fmt_duration(dur), wall_note,
         "\n" + headed("Состав:", army_lines(sent)) if sent else ""))
+    if keep and march_kind == "attack":
+        # Братчина видит рать заранее — как город видит чужой поход (game/meet).
+        from game.keep_war import warn_assault
+        await warn_assault(m, keep, sent)
 
 
 async def _clan_relation(player, target):
@@ -353,7 +414,11 @@ async def show_attack_planner(message, player, x, y):
         return
     target = await db.get_city_at(int(x), int(y))
     if not target:
-        await message.answer("Там глушь — некого атаковать.")
+        keep, keep_rel = await _keep_target(player, x, y)
+        if not keep:
+            await message.answer("Там глушь — некого атаковать.")
+            return
+        await show_keep_plan(message, player, keep, keep_rel)
         return
     rel, _ = await _clan_relation(player, target)
     if rel in ("same", "alliance"):
@@ -386,15 +451,63 @@ async def show_attack_planner(message, player, x, y):
     await db.set_menu(player["vk_id"], "attackplan:{}:{}{}".format(x, y, ":map={}:{}".format(*vp) if vp else ""))
 
 
+async def show_keep_plan(message, player, keep, rel):
+    """Поход на крепость: вид похода у неё один — штурм, и он же несёт таран."""
+    if rel == "mine":
+        await message.answer("🛡 Это крепость твоей братчины — атаковать её нечего.")
+        return
+    if rel == "alliance":
+        await message.answer("🤝 Крепость союзной братчины «{}» — на союзников не нападают."
+                             .format(keep.get("clan_name") or "без имени"))
+        return
+    from game.keep import keep_facts
+    from game.wall import scout_line
+    x, y = int(keep["x"]), int(keep["y"])
+    facts = keep_facts(keep, await db.get_keep_built(int(keep["clan_id"])))
+    army = await db.get_army(player["vk_id"])
+    army_line = headed("⚔ Доступно войска:", army_lines(army)) if any(army.values()) \
+        else "⚠ Доступного войска нет — всё в походах и гарнизонах."
+    lines = ["⚔ Цель: {} братчины «{}» ({},{})".format(
+        keep_label(keep), keep.get("clan_name") or "без имени", x, y)]
+    if facts["wall"]:
+        lines.append(scout_line(facts["wall"]))
+    lines.append(army_line)
+    lines.append("")
+    lines.append("Выбери вид похода:")
+    lines.append("• ⚔ Поход — штурм крепости: с ним идут обоз и таран")
+    lines.append("📦 Добычу увозит обоз: обозник несёт 120, конный 20, пеший 10.")
+    lines.append("После выбора укажешь состав: «поход {} {} пехота 10 обозники 2» или всей армией."
+                 .format(x, y))
+    kb = Keyboard()
+    kb.row().add(Text("⚔ Поход {} {}".format(x, y)))
+    kb.row().add(Text("👁 Разведать {} {}".format(x, y)))
+    kb.row().add(Text("Назад"))
+    await message.answer("\n".join(lines), keyboard=kb.get_json())
+    vp = _menu_map_viewport(player)
+    await db.set_menu(player["vk_id"], "attackplan:{}:{}{}".format(
+        x, y, ":map={}:{}".format(*vp) if vp else ""))
+
+
 async def show_attack_compose(message, player, x, y, kind):
     target = await db.get_city_at(int(x), int(y))
+    keep = None
     if not target:
-        await message.answer("Там глушь — некого атаковать.")
-        return
-    rel, _ = await _clan_relation(player, target)
-    if rel in ("same", "alliance") and kind != "reinforce":
-        await message.answer("🤝 Это городище своей или союзной братчины — поход с мечом не собирают.")
-        return
+        keep, keep_rel = await _keep_target(player, x, y)
+        if not keep:
+            await message.answer("Там глушь — некого атаковать.")
+            return
+        if kind not in KEEP_MARCH_KINDS:
+            await message.answer("{} Крепость берут походом: грабежом и полоном её не взять."
+                                 .format(worldmap.KEEP_MARK))
+            return
+        if kind == "attack" and keep_rel in ("mine", "alliance"):
+            await message.answer("🤝 Это крепость своей или союзной братчины — поход с мечом не собирают.")
+            return
+    else:
+        rel, _ = await _clan_relation(player, target)
+        if rel in ("same", "alliance") and kind != "reinforce":
+            await message.answer("🤝 Это городище своей или союзной братчины — поход с мечом не собирают.")
+            return
     emoji, title, cmd = KIND_LABELS.get(kind, KIND_LABELS["attack"])
     army = await db.get_army(player["vk_id"])
     army_line = headed("⚔ Доступно войска:", army_lines(army)) if any(army.values()) else "⚠ Доступного войска нет — всё в походах и гарнизонах."
@@ -402,8 +515,9 @@ async def show_attack_compose(message, player, x, y, kind):
     kb.row().add(Text("{} {} всей армией {} {}".format(emoji, cmd.capitalize(), x, y)))
     kb.row().add(Text("Назад"))
     await message.answer(
-        "{} {} «{}» ({},{})\n{}\n\nСостав текстом:\n«{} {} {} пехота 10 обозники 2»\nили кнопкой «всей армией».".format(
-            emoji, title, target["city_name"], x, y, army_line, cmd, x, y),
+        "{} {} {} ({},{})\n{}\n\nСостав текстом:\n«{} {} {} пехота 10 обозники 2»".format(
+            emoji, title, keep_label(keep) if keep else "«{}»".format(target["city_name"]),
+            x, y, army_line, cmd, x, y),
         keyboard=kb.get_json())
     vp = _menu_map_viewport(player)
     await db.set_menu(player["vk_id"], "attackcompose:{}:{}:{}{}".format(x, y, kind, ":map={}:{}".format(*vp) if vp else ""))
@@ -411,17 +525,19 @@ async def show_attack_compose(message, player, x, y, kind):
 
 async def show_reinforce_compose(message, player, x, y):
     target = await db.get_city_at(int(x), int(y))
-    if not target:
+    keep = None if target else await db.get_keep_at(int(x), int(y))
+    if not target and not keep:
         await message.answer("Там никого нет.")
         return
+    where = "«{}»".format(target["city_name"]) if target else keep_label(keep)
     army = await db.get_army(player["vk_id"])
     army_line = headed("⚔ Доступно войска:", army_lines(army)) if any(army.values()) else "⚠ Доступного войска нет — всё в походах и гарнизонах."
     kb = Keyboard()
     kb.row().add(Text("🛡 Подмога всей армией {} {}".format(x, y)))
     kb.row().add(Text("Назад"))
     await message.answer(
-        "🛡 Подмога «{}» ({},{})\n{}\nСостав: «подмога {} {} пехота 10 обозники 2»\nили всей армией:".format(
-            target["city_name"], x, y, army_line, x, y),
+        "🛡 Подмога {} ({},{})\n{}\nСостав: «подмога {} {} пехота 10 обозники 2»\nили всей армией:".format(
+            where, x, y, army_line, x, y),
         keyboard=kb.get_json())
     vp = _menu_map_viewport(player)
     await db.set_menu(player["vk_id"], "reinforce:{}:{}{}".format(x, y, ":map={}:{}".format(*vp) if vp else ""))
@@ -430,15 +546,22 @@ async def show_reinforce_compose(message, player, x, y):
 async def try_reinforce(message, player, x, y, full=False, selected=None):
     target = await db.get_city_at(int(x), int(y))
     if not target:
-        await message.answer("Там никого нет — гарнизону нечего охранять.")
-        return
-    if int(target["vk_id"]) == int(player["vk_id"]):
-        await message.answer("Это твой собственный город.")
-        return
-    rel, cname = await _clan_relation(player, target)
-    if rel == "war":
-        await message.answer("🔥 С «{}» война — подмогу врагам не отправляют.".format(cname))
-        return
+        keep, keep_rel = await _keep_target(player, x, y)
+        if not keep:
+            await message.answer("Там никого нет — гарнизону нечего охранять.")
+            return
+        if keep_rel == "war":
+            await message.answer("🔥 С братчиной «{}» война — подмогу врагам не отправляют."
+                                 .format(keep.get("clan_name") or "без имени"))
+            return
+    else:
+        if int(target["vk_id"]) == int(player["vk_id"]):
+            await message.answer("Это твой собственный город.")
+            return
+        rel, cname = await _clan_relation(player, target)
+        if rel == "war":
+            await message.answer("🔥 С «{}» война — подмогу врагам не отправляют.".format(cname))
+            return
     if selected is None and not full:
         await show_reinforce_compose(message, player, x, y)
         return

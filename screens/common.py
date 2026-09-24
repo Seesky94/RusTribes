@@ -123,6 +123,11 @@ def fmt_cost(cost):
 
 
 def kb_main():
+    """Главная клавиатура: разделы игры.
+
+    «🤝 Братчина» стоит здесь с 21.09 — общие дела братчины правят всей
+    игрой (сборы, подмога, казна), и прятать их за «📋 Меню» было незачем.
+    """
     return (Keyboard()
         .add(Text("🏗 Строительство"))
         .add(Text("🏞 Владения")).row()
@@ -130,19 +135,20 @@ def kb_main():
         .add(Text("🗺 Карта")).row()
         .add(Text("📜 Исследования"))
         .add(Text("🛒 Рынок")).row()
-        .add(Text("📋 Меню"))
-        .add(Text("🏰 Город")).row()
+        .add(Text("🤝 Братчина"))
+        .add(Text("📋 Меню")).row()
+        .add(Text("🏰 Город"))
         .add(Text("⏳ Текущие дела")).get_json())
 
 
 def kb_menu():
+    """«📋 Меню»: что не вынесено на главную клавиатуру."""
     return (Keyboard()
         .add(Text("ℹ Инфо")).add(Text("⚙ Настройки")).row()
         .add(Text("🏆 Списки")).add(Text("📜 Свитки")).row()
-        .add(Text("⚡ Бонусы")).add(Text("🤝 Братчина")).row()
-        .add(Text("📜 Вести")).add(Text("📚 Поручения")).row()
-        .add(Text("🏅 Достижения")).add(Text("🏳 Знамёна")).row()
-        .add(Text("Назад")).get_json())
+        .add(Text("⚡ Бонусы")).add(Text("📜 Вести")).row()
+        .add(Text("📚 Поручения")).add(Text("🏅 Достижения")).row()
+        .add(Text("🏳 Знамёна")).add(Text("Назад")).get_json())
 
 
 def kb_tops():

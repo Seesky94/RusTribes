@@ -179,10 +179,10 @@ async def handle_estate_capture(message, player, x, y, full=False, selected=None
         await message.answer("Войско уже ушло — попробуй ещё раз.")
         return
     from game.worldmap import distance, travel_seconds
-    from game import scrolls as sc_mod
+    from game import march
     dist = distance(player["map_x"], player["map_y"], x, y)
     dur = travel_seconds(player["map_x"], player["map_y"], x, y, config.MARCH_BASE_ATTACK, config.MARCH_PER_DIST_ATTACK,
-                         speed_mult=await sc_mod.speed_mult(player["vk_id"]), army=sent)
+                         speed_mult=await march.speed_mult(player["vk_id"]), army=sent)
     try:
         m = await db.start_march(player["vk_id"], int(x), int(y), sent, int(time.time()) + dur, kind="estate_capture")
     except Exception:
@@ -263,10 +263,10 @@ async def handle_estate_garrison(message, player, x, y, full=False, selected=Non
         await message.answer("Войско уже ушло — попробуй ещё раз.")
         return
     from game.worldmap import distance, travel_seconds
-    from game import scrolls as sc_mod
+    from game import march
     dist = distance(player["map_x"], player["map_y"], x, y)
     dur = travel_seconds(player["map_x"], player["map_y"], x, y, config.MARCH_BASE_REINFORCE, config.MARCH_PER_DIST_REINFORCE,
-                         speed_mult=await sc_mod.speed_mult(player["vk_id"]), army=sent)
+                         speed_mult=await march.speed_mult(player["vk_id"]), army=sent)
     try:
         m = await db.start_march(player["vk_id"], int(x), int(y), sent, int(time.time()) + dur, kind="estate_garrison")
     except Exception:

@@ -69,6 +69,9 @@ TARGET_MARK = "🎯"
 ENEMY_MARK = "⚔"
 KURGAN_MARK = "⛏"
 ARCHKURGAN_MARK = "💀"
+# Крепость братчины — свой знак на всю игру: он стоит и на кнопках крепости,
+# и в её карточках. Город носит «🏰», крепость — «🏯».
+KEEP_MARK = "🏯"
 
 VIEW_RADIUS = 5
 LOCATION_SIZE = 10
@@ -129,6 +132,7 @@ def render_viewport(
     estates: dict | None = None,
     camps: dict | None = None,
     archkurgan_xy: tuple | None = None,
+    keeps: dict | None = None,
 ) -> str:
     """Рисует область 10×10 вокруг центра (cx-5..cx+4) в рамке."""
     xs = [x for x in range(cx - 5, cx + 5) if 0 <= x < SIZE] or [cx]
@@ -151,6 +155,10 @@ def render_viewport(
                 ch = HOME_MARK
             elif cities.get((i, j)):
                 ch = CITY_MARK
+            elif keeps and keeps.get((i, j)):
+                # Крепость братчины стоит на карте как обычное селение — её
+                # видят все, и её можно осмотреть (карточка чужой крепости).
+                ch = KEEP_MARK
             elif kurgans and kurgans.get((i, j)):
                 ch = KURGAN_MARK
             elif estates and estates.get((i, j)):

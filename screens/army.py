@@ -62,6 +62,18 @@ async def garrison_place(player, x, y) -> str:
         if rel == "alliance":
             return "город союзника «{}» — «{}»".format(cname, city["city_name"])
         return "чужой город «{}»".format(city["city_name"])
+    keep = await db.get_keep_at(int(x), int(y))
+    if keep:
+        # Крепость братчины держат те же гарнизоны, что и город: она воюет и
+        # принимает подмогу (game/keep_war).
+        from screens.attacks import keep_relation
+        rel = await keep_relation(player, keep)
+        name = keep.get("clan_name") or "без имени"
+        if rel == "mine":
+            return "крепость братчины «{}» — «{}»".format(name, keep["name"])
+        if rel == "alliance":
+            return "крепость союзника «{}» — «{}»".format(name, keep["name"])
+        return "чужая крепость «{}»".format(keep["name"])
     estate = await db.get_estate_at(int(x), int(y))
     if estate:
         from game.estates import TYPE_BY_CODE

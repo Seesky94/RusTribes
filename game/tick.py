@@ -248,6 +248,9 @@ async def collect(player):
 
         sp_gain = science_per_hour(levels, learned) * delta_h * beff["science"]
         if sp_gain > 0:
+            # Крепость братчины учит всю братчину: прибавка от ступени и от
+            # «Книжной палаты». Крепости нет — ноль, лишних запросов тоже нет.
+            sp_gain *= 1 + (await db.keep_bonuses(vk_id))["science"]
             await db.add_science_points(vk_id, sp_gain)
 
         # Угнанные в полон жители постепенно возвращаются (config.POP_RECOVERY_PER_HOUR

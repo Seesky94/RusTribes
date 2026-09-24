@@ -121,7 +121,7 @@ async def main():
 
     # 4. Дружинник не может отменить; глава отменяет с возвратом войска.
     out = await send(vc, "сбор отмена")
-    assert "Сбор отменяют" in out, out
+    assert "ведёт чин" in out, out
     assert await db.get_rally(clan["id"]) is not None
     game_main._notification_last_sent.clear()  # сброс антиспама уведомлений
     out = await send(va, "сбор отмена")

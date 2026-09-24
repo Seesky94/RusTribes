@@ -20,9 +20,9 @@ MEET_BUTTONS_MAX = 5
 
 
 async def march_speed_mult(player):
-    """Общий множитель скорости марша (свитки, науки) для набега на рать."""
-    from game import scrolls as sc_mod
-    return await sc_mod.speed_mult(player["vk_id"])
+    """Общий множитель скорости марша (свитки, науки, тракт братчины)."""
+    from game import march
+    return await march.speed_mult(player["vk_id"])
 
 
 async def send_hunts_screen(message, player):

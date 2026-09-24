@@ -70,7 +70,11 @@ async def send_profile(message, player):
         out = expense.get(res, 0)
         suffix = " ({})/ч".format(" ".join(filter(None, ["+{}".format(round(inc, 1)) if inc else "", "−{}".format(round(out, 1)) if out else ""]))) if inc or out else ""
         lines.append("{} {}: {}{}".format(EMOJI.get(res, "•"), RES_TITLES[res], player.get(res, 0), suffix))
-    science_rate = tick.science_per_hour(levels, learned) * beff["science"]
+    # Крепость братчины учит всю братчину: та же прибавка Книжной палаты, что и
+    # в тике (game/tick.py) — иначе профиль обещал бы меньше, чем капает.
+    keep_science = (await db.keep_bonuses(player["vk_id"]))["science"]
+    science_rate = (tick.science_per_hour(levels, learned) * beff["science"]
+                    * (1 + keep_science))
     lines.append("🧠 Наука: {} (+{}/ч)".format(round(player.get("science_points", 0) or 0, 1), round(science_rate, 2)))
     # Предупреждения о дефиците еды и жалования.
     warnings = []

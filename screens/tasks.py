@@ -58,6 +58,8 @@ async def send_tasks_menu(message, player):
         "reinforce": "идёт подмога", "estate_garrison": "идёт гарнизон",
         "camp_destroy": "рать идёт на лагерь ватаги", "intercept": "конница идёт на перехват",
         "rally": "рать идёт к точке сбора",
+        "campaign": "рать идёт на сбор в крепость братчины",
+        "campaign_out": "дружина братчины идёт из крепости на цель",
     }
     for march in await db.get_marches(player["vk_id"]):
         kind = march.get("kind", "attack")

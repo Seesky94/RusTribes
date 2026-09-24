@@ -198,6 +198,7 @@ CREATE TABLE IF NOT EXISTS clan_members (
     vk_id INTEGER PRIMARY KEY,
     clan_id INTEGER NOT NULL,
     role TEXT NOT NULL DEFAULT 'member',
+    post TEXT NOT NULL DEFAULT '',
     joined_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 """
@@ -339,6 +340,93 @@ CREATE TABLE IF NOT EXISTS clan_treasury_log (
 );
 """
 
+# Замок братчины: Застава → Острог → Рубленый город → Детинец → Кремль.
+# Одна крепость на братчину (clan_id — ключ), Скрижаль — общий счёт очков науки.
+#
+# У стройки два счёта, и это два разных дела врозь: tech_code/tech_ready_at —
+# **исследование** (очки Скрижали, даёт право строить), build_code/build_ready_at
+# — **постройка** (ресурсы казны, ставит само дело). Они идут следом, а не
+# разом: сначала братчина открывает «Острог», потом собирает лес и камень.
+_CREATE_CLAN_KEEPS = """
+CREATE TABLE IF NOT EXISTS clan_keeps (
+    clan_id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    x INTEGER NOT NULL,
+    y INTEGER NOT NULL,
+    level INTEGER NOT NULL DEFAULT 1,
+    science_points REAL NOT NULL DEFAULT 0,
+    tech_code TEXT,
+    tech_ready_at INTEGER NOT NULL DEFAULT 0,
+    build_code TEXT,
+    build_ready_at INTEGER NOT NULL DEFAULT 0,
+    build_level INTEGER NOT NULL DEFAULT 0,
+    founded_at INTEGER NOT NULL
+);
+"""
+
+# Общий поход братчины: рати сходятся в крепости, а по сроку дружина выходит
+# оттуда на названную цель (см. game/campaign.py). Пока идёт сбор, рати лежат в
+# contributions_json — они не в гарнизоне и не в чужих руках.
+_CREATE_CLAN_CAMPAIGNS = """
+CREATE TABLE IF NOT EXISTS clan_campaigns (
+    clan_id INTEGER PRIMARY KEY,
+    target_x INTEGER NOT NULL,
+    target_y INTEGER NOT NULL,
+    initiator_vk_id INTEGER NOT NULL,
+    arrive_at INTEGER NOT NULL,
+    contributions_json TEXT NOT NULL DEFAULT '[]'
+);
+"""
+
+# Кто сколько очков положил в Скрижаль братчины: по этой строке на участника.
+_CREATE_CLAN_KEEP_CONTRIB = """
+CREATE TABLE IF NOT EXISTS clan_keep_contrib (
+    clan_id INTEGER NOT NULL,
+    vk_id INTEGER NOT NULL,
+    amount REAL NOT NULL DEFAULT 0,
+    PRIMARY KEY (clan_id, vk_id)
+);
+"""
+
+# Что братчина **изучила** в Скрижали: право строить (Острог, Книжную палату…).
+# Изученное ещё не стоит на земле — за ним идёт стройка за ресурсы казны.
+_CREATE_CLAN_KEEP_TECHS = """
+CREATE TABLE IF NOT EXISTS clan_keep_techs (
+    clan_id INTEGER NOT NULL,
+    code TEXT NOT NULL,
+    learned_at INTEGER NOT NULL,
+    PRIMARY KEY (clan_id, code)
+);
+"""
+
+# Что братчина **отстроила**: уровень здания и дата. Только отсюда идут бонусы:
+# ступень крепости поднимает не это, а level в clan_keeps после стройки.
+_CREATE_CLAN_KEEP_BUILT = """
+CREATE TABLE IF NOT EXISTS clan_keep_built (
+    clan_id INTEGER NOT NULL,
+    code TEXT NOT NULL,
+    level INTEGER NOT NULL DEFAULT 1,
+    built_at INTEGER NOT NULL,
+    PRIMARY KEY (clan_id, code)
+);
+"""
+
+# Журнал движений ресурсов игрока: каждая находка и каждая трата. Нужен, чтобы
+# на вопрос «куда ушло добро» был след, а не догадка: без него потерю вроде
+# обрезки амбаров приходилось считать арифметикой событий.
+_CREATE_RES_LOG = """
+CREATE TABLE IF NOT EXISTS res_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    vk_id INTEGER NOT NULL,
+    ts INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    resource TEXT NOT NULL,
+    amount INTEGER NOT NULL,
+    note TEXT,
+    refunded INTEGER NOT NULL DEFAULT 0
+);
+"""
+
 _CREATE_PATROLS = """
 CREATE TABLE IF NOT EXISTS patrols (
     vk_id INTEGER PRIMARY KEY,
@@ -473,7 +561,15 @@ async def init_db() -> None:
         await db.execute(_CREATE_EVENT_LOG)
         await db.execute(_CREATE_CARAVAN_RAIDS)
         await db.execute(_CREATE_TREASURY_LOG)
+        await db.execute(_CREATE_CLAN_KEEPS)
+        await db.execute(_CREATE_CLAN_CAMPAIGNS)
+        await db.execute(_CREATE_CLAN_KEEP_CONTRIB)
+        await db.execute(_CREATE_CLAN_KEEP_TECHS)
+        await db.execute(_CREATE_CLAN_KEEP_BUILT)
         await db.execute(_CREATE_PATROLS)
+        await db.execute(_CREATE_RES_LOG)
+        await db.execute(
+            "CREATE INDEX IF NOT EXISTS res_log_vk ON res_log (vk_id, id)")
         await db.execute(_CREATE_DISCOVERIES)
         await db.execute(_CREATE_SCOUTED)
         await db.execute(_CREATE_MARKET_ORDERS)
@@ -614,6 +710,21 @@ async def init_db() -> None:
         if trcols and "held_until" not in trcols:
             await db.execute(
                 "ALTER TABLE transfers ADD COLUMN held_until INTEGER NOT NULL DEFAULT 0")
+        cur = await db.execute("PRAGMA table_info(clan_keeps)")
+        kcols = {row[1] for row in await cur.fetchall()}
+        if kcols and "build_code" not in kcols:
+            await db.execute("ALTER TABLE clan_keeps ADD COLUMN build_code TEXT")
+        if kcols and "build_ready_at" not in kcols:
+            await db.execute(
+                "ALTER TABLE clan_keeps ADD COLUMN build_ready_at INTEGER NOT NULL DEFAULT 0")
+        if kcols and "build_level" not in kcols:
+            await db.execute(
+                "ALTER TABLE clan_keeps ADD COLUMN build_level INTEGER NOT NULL DEFAULT 0")
+        cur = await db.execute("PRAGMA table_info(clan_keep_built)")
+        bcols = {row[1] for row in await cur.fetchall()}
+        if bcols and "level" not in bcols:
+            await db.execute(
+                "ALTER TABLE clan_keep_built ADD COLUMN level INTEGER NOT NULL DEFAULT 1")
         cur = await db.execute("PRAGMA table_info(clans)")
         ccols = {row[1] for row in await cur.fetchall()}
         cur = await db.execute("PRAGMA table_info(clan_members)")
@@ -621,6 +732,13 @@ async def init_db() -> None:
         if cmcols and "role" not in cmcols:
             await db.execute(
                 "ALTER TABLE clan_members ADD COLUMN role TEXT NOT NULL DEFAULT 'member'"
+            )
+        # Чин — должность в братчине (воевода, казначей, разведчик, дипломат):
+        # отдельно от уровня (глава, старшина, дружинник), потому что один
+        # человек может быть и старшиной, и воеводой (см. game/clan_rights.py).
+        if cmcols and "post" not in cmcols:
+            await db.execute(
+                "ALTER TABLE clan_members ADD COLUMN post TEXT NOT NULL DEFAULT ''"
             )
         if "population_debt" not in cols:
             await db.execute(

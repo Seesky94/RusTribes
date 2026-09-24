@@ -128,6 +128,72 @@ async def main():
     assert await db.count_orphan_memberships(vk) == 0
     print("8. глобальная очистка битых членств по всей БД: OK")
 
+    # 9. Подсказка бота вместо названия не годится — ни на одном из двух
+    #    входов (команда «создать» и ввод имени отдельным сообщением).
+    async def set_menu(value):
+        async with aiosqlite.connect(db.DB_PATH) as d:
+            await d.execute("UPDATE players SET menu=? WHERE vk_id=?", (value, vk))
+            await d.commit()
+
+    await set_menu("main")
+    for hint in ("<название>", "Братчина", "Братчина Топоров"):
+        out = await send(vk, "братчина создать " + hint)
+        assert "подсказка бота" in out, (hint, out)
+        assert await db.get_member_clan(vk) is None, hint
+    # Живой случай: игрок прислал боту саму подсказку — она тоже не имя.
+    await set_menu("clan:create")
+    out = await send(vk, "Братчина создать <название>")
+    assert "подсказка бота" in out, out
+    assert await db.get_member_clan(vk) is None, out
+    print("9. имя-подсказка бота не годится ни на одном входе: OK")
+
+    # 9б. А если игрок в том же поле прислал команду с названием внутри,
+    #     братчина всё же создаётся — названием становится само имя.
+    out = await send(vk, "создать Дружина")
+    clan = await db.get_member_clan(vk)
+    assert clan and clan["name"] == "Дружина", (clan and clan["name"], out)
+    await db.disband_clan(clan["id"])
+    await set_menu("main")
+    print("9б. команда в поле имени даёт название, а не отказ: OK")
+
+    # 10. Занятое имя: чужую братчину повторить нельзя, даже другим регистром.
+    vb = 999922
+    await db.create_player(vb, "Сосед", "slovene")
+    await db.set_coords(vb, 55, 55)
+    await send(vb, "братчина создать Ратники")
+    out = await send(vk, "братчина создать ратники")
+    assert "уже есть" in out, out
+    assert await db.get_member_clan(vk) is None, out
+    print("10. имя занятой братчины не повторяется (даже регистром): OK")
+
+    # 11. Переименование под тот же запрет, а уже созданные братчины — целы:
+    #     братчину с техническим именем в базу вписали руками (как она и живёт
+    #     на сервере), и никто её задним числом не трогает.
+    vc = 999923
+    await db.create_player(vc, "Старейшина", "krivichi")
+    await db.set_coords(vc, 60, 60)
+    tech_clan = await db.create_clan(vc, "Братчина создать <название>")
+    assert tech_clan is not None
+    kept = await db.get_member_clan(vc)
+    assert kept and kept["name"] == "Братчина создать <название>", kept["name"]
+    out = await send(vk, "братчина создать Братчина создать <название>")
+    assert "подсказка бота" in out, out
+
+    # Переименовать в подсказку — отказ, и серебро казны не тратится.
+    async with aiosqlite.connect(db.DB_PATH) as d:
+        await d.execute("UPDATE clans SET silver = 50 WHERE leader_vk_id=?", (vb,))
+        await d.commit()
+    clan_vb = await db.get_member_clan(vb)
+    out = await send(vb, "братчина переименовать Братчина")
+    assert "подсказка бота" in out, out
+    # Переименовать в чужое имя — тоже отказ.
+    out = await send(vb, "братчина переименовать Братчина создать <название>")
+    assert "подсказка бота" in out, out
+    clan_vb = await db.get_clan(clan_vb["id"])
+    assert clan_vb["name"] == "Ратники", clan_vb["name"]
+    assert int(clan_vb["silver"]) == 50, dict(clan_vb)
+    print("11. переименование под тот же запрет, казна цела, живые братчины не тронуты: OK")
+
     print("\nТЕСТ СОЗДАНИЯ БРАТЧИНЫ ПРОЙДЕН")
 
 

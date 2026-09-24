@@ -124,11 +124,14 @@ async def notify_rally_participants(clan_id, text, target_kind="rally"):
 
     Общая рассылка братчине зовёт в сбор, а вступившим нужно знать, кто ещё
     зашёл, — иначе состав меняется молча. target_kind различает ратный сбор на
-    город ('rally') и сбор против Архикургана ('arch_rally').
+    город ('rally'), сбор против Архикургана ('arch_rally') и сбор у крепости
+    ('campaign').
     """
     ids = set()
     if target_kind == "arch_rally":
         rally = await db.get_arch_rally(clan_id)
+    elif target_kind == "campaign":
+        rally = await db.get_campaign(clan_id)
     else:
         rally = await db.get_rally(clan_id)
     for c in (rally or {}).get("contributions", []):

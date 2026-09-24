@@ -124,7 +124,7 @@ async def main():
     # 3. «Выступить сейчас»: не дожидаясь срока, и только для главы/старшины/автора.
     await send(leader, "сбор 100 105 30")
     out = await send(member, "сбор выступить")
-    assert "глава, старшина" in out, out
+    assert "ведёт чин" in out, out
     rally = await db.get_rally(clan_id)
     assert int(rally["arrive_at"]) > int(time.time()) + 60, "сбор не должен ударить по отказу"
     out = await send(leader, "сбор выступить")
@@ -204,7 +204,7 @@ async def main():
     out = await send(member, "сбор в бой")
     assert "в пути" in out and "Всего: 280 воинов (280 в пути)" in out, out
     out = await send(member, "сбор выступить")
-    assert "глава, старшина" in out, out
+    assert "ведёт чин" in out, out
     out = await send(leader, "сбор выступить")
     assert "До выступления: 0 с" in out, out
     arch = await db.get_arch_rally(clan_id)

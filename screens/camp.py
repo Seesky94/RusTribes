@@ -99,10 +99,10 @@ async def try_destroy_camp(message, player, x, y, selected=None, full=False):
         await message.answer("Войско уже ушло — попробуй ещё раз.")
         return
     dist = worldmap.distance(player["map_x"], player["map_y"], x, y)
-    from game import scrolls as sc_mod
+    from game import march
     dur = worldmap.travel_seconds(player["map_x"], player["map_y"], x, y,
                                  config.MARCH_BASE_ATTACK, config.MARCH_PER_DIST_ATTACK,
-                                 speed_mult=await sc_mod.speed_mult(player["vk_id"]),
+                                 speed_mult=await march.speed_mult(player["vk_id"]),
                                  army=sent)
     try:
         await db.start_march(player["vk_id"], int(x), int(y), sent, int(time.time()) + dur, kind="camp_destroy")

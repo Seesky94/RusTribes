@@ -84,7 +84,7 @@ from screens.clan import (
     handle_clan, handle_clan_fix_memberships,
 )
 from screens.commands import (
-    _btn_key, norm, command_name, MENU_ALIASES, TOP_LEVEL_COMMANDS, INFO_TEXT,
+    _btn_key, norm, command_name, MENU_ALIASES, TOP_LEVEL_COMMANDS,
 )
 from screens.router import (
     ensure_coords, show_main_menu, handle_navigation_command, menu_select,
@@ -110,7 +110,7 @@ from game.sweepers import (
     expedition_sweeper, scout_sweeper, patrol_sweeper, spy_sweeper,
     wild_estate_sweeper, estate_expiry_sweeper, march_sweeper,
     rally_sweeper, transfer_sweeper, _camp_raid, _raid_tick, raid_sweeper,
-    backup_sweeper, market_sweeper, event_sweeper,
+    backup_sweeper, market_sweeper, event_sweeper, keep_sweeper,
     _patrol_kurgans, _patrol_finds, _replenish_wild_estates,
     arch_kurgan_sweeper, heroes_sweeper, heartbeat_sweeper,
 )
@@ -299,7 +299,7 @@ async def main():
     tasks = []
     try:
         await db.init_db()
-        workers = [build_sweeper, training_sweeper, research_sweeper, expedition_sweeper, scout_sweeper, patrol_sweeper, spy_sweeper, estate_expiry_sweeper, wild_estate_sweeper, march_sweeper, meet_sweeper, rally_sweeper, raid_sweeper, transfer_sweeper, market_sweeper, backup_sweeper, event_sweeper, arch_kurgan_sweeper, heroes_sweeper, heartbeat_sweeper]
+        workers = [build_sweeper, training_sweeper, research_sweeper, expedition_sweeper, scout_sweeper, patrol_sweeper, spy_sweeper, estate_expiry_sweeper, wild_estate_sweeper, march_sweeper, meet_sweeper, rally_sweeper, raid_sweeper, transfer_sweeper, market_sweeper, backup_sweeper, event_sweeper, arch_kurgan_sweeper, keep_sweeper, heroes_sweeper, heartbeat_sweeper]
         tasks = [asyncio.create_task(worker(), name=worker.__name__) for worker in workers]
         log.info("Бот запущен, слушаю события...")
         polling = asyncio.create_task(poll_loop(), name="poll_loop")

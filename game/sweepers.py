@@ -133,6 +133,32 @@ async def research_sweeper():
             log.exception("research_sweeper: %s", exc)
 
 
+async def keep_sweeper():
+    """Доводит дела крепостей братчин: исследования и стройки.
+
+    О том же деле может спросить и экран крепости (ленивая проверка):
+    заявку забирает один из двух, поэтому ступень не поднимется дважды.
+    """
+    from game.keep import done_text, research_done_text
+
+    while True:
+        try:
+            await asyncio.sleep(10)
+            now = int(time.time())
+            for clan_id, code in await db.finish_keep_researches_due(now):
+                text = research_done_text(code)
+                if text:
+                    await notify_clan_members(clan_id, text)
+            for clan_id, code, level in await db.finish_keep_builds_due(now):
+                text = done_text(code, level)
+                if text:
+                    await notify_clan_members(clan_id, text)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log.exception("keep_sweeper: %s", exc)
+
+
 async def _bg_tick_player(vk_id: int) -> None:
     """Фоновый тик одного игрока (вызывается expedition_sweeper).
 
@@ -369,6 +395,15 @@ async def spy_sweeper():
                         camp_loot(camp["power"])["gold"]))
                     await notify(vk_id, "\n".join(lines))
                     continue
+                keep = await db.get_keep_at(x, y)
+                if keep:
+                    # Крепость братчины — та же цель для лазутчиков, что чужой
+                    # город: ступень, стена, кладовая и подмога (game/keep_war).
+                    from game.keep_war import scout_lines
+                    lines = ["🕵 Лазутчики вернулись с ({},{}):".format(x, y)]
+                    lines += await scout_lines(vk_id, keep, detail=True)
+                    await notify(vk_id, "\n".join(lines))
+                    continue
                 target = await db.get_city_at(x, y)
                 if not target:
                     await notify(vk_id, "🕵 Лазутчики вернулись с ({},{}): там глушь — жилья нет.".format(x, y))
@@ -548,13 +583,25 @@ async def _process_march(march) -> None:
             # Рать дошла до точки ратного сбора: входит в дружину.
             from game.resolve import handle_rally_arrival
             await handle_rally_arrival(march)
+        elif march.get("kind") == "campaign":
+            # Рать дошла до крепости братчины: встаёт в дружину общего похода.
+            from game.campaign import handle_gather_arrival
+            await handle_gather_arrival(march)
+        elif march.get("kind") == "campaign_out":
+            # Доля дружины дошла до цели общего похода: она становится обычным
+            # ратным сбором у цели, и дальше её ведёт уже он.
+            from game.resolve import handle_rally_arrival
+            await handle_rally_arrival(march)
         elif march.get("kind") == "estate_capture":
             await handle_estate_capture_arrival(march)
-        elif march.get("kind") == "return":
+        elif march.get("kind") in ("return", "caravan_return"):
             for slot, count in march["army"].items():
                 if count:
                     await db.add_army(march["vk_id"], slot, count)
-            text = ("🏠 Рать вернулась из похода ({};{}): ".format(march["x"], march["y"]) +
+            caravan = march.get("kind") == "caravan_return"
+            head = ("📦 Обоз вернулся из каравана" if caravan
+                    else "🏠 Рать вернулась из похода")
+            text = ("{} ({};{}): ".format(head, march["x"], march["y"]) +
                     (", ".join("{} ×{}".format(UNIT_BY_CODE[c].title if UNIT_BY_CODE.get(c) else c, n)
                                for c, n in march["army"].items() if n) or "войска не было"))
             # Добыча едет с обозом: начисляется только здесь, по возвращении.
@@ -855,31 +902,111 @@ async def rally_sweeper():
                     await _refund_rally(rally)
                     await notify_clan_members(rally["clan_id"],
                                               "🏳 Сбор на Архикурган распущен из-за сбоя — войско возвращается домой.")
+            for campaign in await db.pop_due_campaigns(int(time.time())):
+                # Срок сбора у крепости вышел: дружина выступает к цели. Дальше
+                # поход ведёт ратный сбор у цели (game/campaign).
+                try:
+                    from game.campaign import strike
+
+                    await strike(campaign)
+                except Exception as exc:
+                    log.exception("campaign strike: %s", exc)
+                    await _refund_rally(campaign)
+                    await notify_clan_members(campaign["clan_id"],
+                                              "🏳 Общий поход распущен из-за сбоя — войско возвращается домой.")
         except asyncio.CancelledError:
             raise
         except Exception as exc:
             log.exception("rally_sweeper: %s", exc)
 
 
+async def _deliver_caravan(item) -> None:
+    """Дань игроку: доставляем что влезет, остаток возвращается отправителю.
+
+    Амбары получателя могут быть полны — тогда добро не пропадает, а едет
+    назад, и оба узнают, сколько дошло: раньше письмо «караван доставлен»
+    получал только отправитель, без чисел и без имени получателя, а получатель
+    не знал о караване вовсе.
+    """
+    vk_from = int(item["vk_from"])
+    res = {r: v for r, v in (item.get("res") or {}).items() if v}
+    if not res:
+        return
+    target = await db.get_city_at(int(item["x"]), int(item["y"]))
+    if not target:
+        await db.apply_loot(vk_from, res, kind="caravan",
+                            note="города нет — добро вернулось")
+        await notify(vk_from, "🐎 Города, куда шёл караван, больше нет — "
+                              "добро вернулось на склад.")
+        return
+    sender = await db.get_player(vk_from)
+    from_city = (dict(sender).get("city_name") if sender else None) or "сосед"
+    city = target["city_name"] or "город"
+    left = await db.apply_loot(target["vk_id"], res, kind="caravan",
+                               note="караван из «{}»".format(from_city))
+    came = {r: v - left.get(r, 0) for r, v in res.items() if v - left.get(r, 0) > 0}
+    # Получателю — одно письмо на караван: сколько дошло и сколько не влезло.
+    got_words = []
+    if came:
+        got_words.append("🐎 Караван из «{}» прибыл: {}.".format(from_city, res_text(came)))
+    if left:
+        got_words.append("📦 Амбары полны — {} от «{}» не уместилось и уехало назад."
+                         .format(res_text(left), from_city))
+    if got_words:
+        await notify(target["vk_id"], "\n".join(got_words))
+    if left:
+        back = await db.apply_loot(vk_from, left, kind="caravan",
+                                   note="не уместилось в «{}»".format(city))
+        words = ("🐎 Караван дошёл до «{}»: {}.".format(city, res_text(came)) if came
+                 else "🐎 Амбары «{}» полны — караван вернулся домой: {}."
+                 .format(city, res_text(left)))
+        if came:
+            words += "\nНе уместилось и вернулось на склад: {}.".format(res_text(left))
+        if back:
+            words += "\nУже и у тебя не уместилось, пропало: {}.".format(res_text(back))
+        await notify(vk_from, words)
+    elif came:
+        await notify(vk_from, "🐎 Караван дошёл до «{}»: {}.".format(city, res_text(came)))
+
+
+async def _escort_home(item) -> None:
+    """Обоз и охрана возвращаются домой обратным маршем.
+
+    Груз они уже сдали (или часть его вернулась отправителю), а сами всё ещё
+    в поле: караван идёт как поход, поэтому отряд возвращается своим ходом,
+    а не оказывается дома вместе с вестью.
+    """
+    army = {s: c for s, c in (item.get("army") or {}).items() if c}
+    if not army:
+        return
+    from game.resolve import _schedule_returns
+    await _schedule_returns([(int(item["vk_from"]), army)],
+                            int(item["x"]), int(item["y"]), kind="caravan_return")
+
+
 async def _deliver_transfer(item) -> None:
     """Доставляет один караван; при сбое груз и войско возвращаются."""
     try:
-        if item.get("kind") == "market":
+        if item.get("kind") == "keep_gift":
+            # Дар братчине: добро уходит в казну крепости, куда шёл караван.
+            from game.keep_war import deliver_gift
+            await deliver_gift(item)
+            await _escort_home(item)
+        elif item.get("kind") == "market":
             # Доставка покупки с рынка: товар и обоз с охраной вернулись.
-            await db.apply_loot(item["vk_from"], item["res"])
+            left = await db.apply_loot(item["vk_from"], item["res"], kind="market",
+                                       note="обоз с покупкой прибыл")
             for slot, count in (item.get("army") or {}).items():
                 if count:
                     await db.add_army(item["vk_from"], slot, count)
-            got = ", ".join("{} +{}".format(
-                {"wood": "дерево", "grain": "еда", "stone": "камень",
-                 "iron": "железо", "gold": "золото", "silver": "серебро"}.get(r, r), v)
-                for r, v in item["res"].items())
-            await notify(item["vk_from"], "🛒 Обоз с покупкой прибыл — товар сдан на склад: {}.".format(got))
+            words = "🛒 Обоз с покупкой прибыл — товар сдан на склад: {}.".format(
+                res_text(item["res"]))
+            if left:
+                words += "\nВ амбары не влезло и пропало: {}.".format(res_text(left))
+            await notify(item["vk_from"], words)
         else:
-            target = await db.get_city_at(item["x"], item["y"])
-            if target:
-                await db.apply_loot(target["vk_id"], item["res"])
-                await notify(item["vk_from"], "🐎 Караван доставлен.")
+            await _deliver_caravan(item)
+            await _escort_home(item)
     except Exception as exc:
         log.exception("transfer_sweeper: %s", exc)
         # Караван уже снят с доставки — возвращаем отправителю всё, что везли.
