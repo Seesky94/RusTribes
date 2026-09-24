@@ -6,7 +6,7 @@ from vkbottle import Keyboard, Text
 
 import config
 import db
-from runtime import bot, log
+from runtime import bot, log, SILENT
 
 _notification_last_sent = {}
 
@@ -89,6 +89,11 @@ async def notify(vk_id, text, kind="general", keyboard=None):
     # Резать нельзя: в «Вести» лежит ровно то же, что ушло в чат, — и раньше
     # оговорка «полная версия в «Вестях»» отправляла игрока к обрезанному тексту.
     await db.add_notification(vk_id, text)
+    # Прогон молчит: тест или разбор может взять id живого игрока (разбор доставки
+    # повторяет доставку на копии базы), и весть уйдёт ему по-настоящему.
+    # Флаг — `runtime.SILENT` (`MY_RPG_SILENT`), ставит его раннер тестов.
+    if SILENT:
+        return False
     # «Вести» игрок прочитает и без чата, а в чат мы не стучимся, пока VK
     # отвечает отказом: иначе один игрок с закрытыми сообщениями забивает лог.
     if await _is_muted(int(vk_id)):

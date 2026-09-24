@@ -5,6 +5,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import db
 import main as m
 import config
+from game import messaging
 
 async def main():
     db.DB_PATH = os.path.join(tempfile.mkdtemp(), 'notify.db')
@@ -18,6 +19,10 @@ async def main():
             async def send(**kwargs): sent.append(kwargs)
     old = m.bot.api
     m.bot.api = Api()
+    # Свипер прогонов молчит в чате (`messaging.SILENT`): проверяется отправка,
+    # и VK поддельный — живому игроку ничего не грозит.
+    silent = messaging.SILENT
+    messaging.SILENT = False
     try:
         m._notification_last_sent.clear()
         assert await m.notify(vk, 'one', kind='scout') is True
@@ -28,6 +33,7 @@ async def main():
         assert await m.notify(vk, 'after pause', kind='scout') is True
         assert len(sent) == 3
     finally:
+        messaging.SILENT = silent
         m.bot.api = old
     print('notify rate limit: OK')
 

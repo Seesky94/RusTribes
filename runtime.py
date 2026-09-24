@@ -15,12 +15,25 @@ from vkbottle import Bot
 
 load_dotenv()
 os.makedirs("logs", exist_ok=True)
+OPS_DIR = Path("logs/ops")
 
 # Версия бота и момент старта (для «Технического»).
 VERSION = "0.10.0"
 STARTED_AT = time.time()
+
+# Флаг «это прогон, а не игра»: его ставит раннер тестов (`scripts/run_all_tests.py`),
+# и на нём висят две вещи — молчание вестей в VK (`game.messaging`) и свой лог.
+# Боевой `logs/bot.log` — про живую игру: в нём и вести игроков, и судьбы мира.
+# Строки прогонов (чужие игроки, волны орды на копии базы, найм 99xxx) читаются
+# там как события мира, а сам лог от них растёт — да и пару «двух волн орды»
+# видно было только из-за них. Прогоны и разборы пишут в `logs/ops/tests.log`,
+# а уборщик (`game/janitor`) уносит его по общему сроку разовых выгрузок.
+SILENT = os.environ.get("MY_RPG_SILENT") == "1"
+if SILENT:
+    OPS_DIR.mkdir(parents=True, exist_ok=True)
+LOG_PATH = OPS_DIR / "tests.log" if SILENT else Path("logs/bot.log")
 # Ротация лога: 5 МБ × 3 файла — чтобы logs/bot.log не рос бесконечно на сервере.
-_handler = RotatingFileHandler("logs/bot.log", maxBytes=5 * 1024 * 1024,
+_handler = RotatingFileHandler(str(LOG_PATH), maxBytes=5 * 1024 * 1024,
                                backupCount=3, encoding="utf-8")
 _handler.setFormatter(logging.Formatter(
     "%(asctime)s %(levelname)s %(name)s: %(message)s"))
@@ -42,7 +55,6 @@ INSTANCE_LOCK_PATH = Path("logs/my_rpg.lock")
 BOT_PID_PATH = Path("logs/bot.pid")
 BOT_HEARTBEAT_PATH = Path("logs/bot.heartbeat")
 BOT_VK_PATH = Path("logs/bot.vk")
-OPS_DIR = Path("logs/ops")
 WATCHDOG_PID_PATH = OPS_DIR / "watchdog.pid"
 WATCHDOG_HEARTBEAT_PATH = OPS_DIR / "watchdog.heartbeat"
 WATCHDOG_LOG_PATH = OPS_DIR / "watchdog.log"

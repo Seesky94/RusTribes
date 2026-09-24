@@ -26,6 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import db  # noqa: E402
 import main as m  # noqa: E402
+from game import messaging  # noqa: E402
 
 
 class VkRefusal(Exception):
@@ -72,8 +73,12 @@ async def main() -> int:
 
     api = FakeApi()
     old_api = m.bot.api
+    # Свипер прогонов молчит в чате (`messaging.SILENT`): здесь проверяется
+    # именно отправка, и VK поддельный — живому игроку ничего не грозит.
+    silent = messaging.SILENT
 
     try:
+        messaging.SILENT = False
         # Чистим кэши ИМЕННО те словари, что живут в game.messaging: присвоить
         # новый словарь в main — значит оставить модуль со старым кэшем.
         m._notification_last_sent.clear()
@@ -132,6 +137,7 @@ async def main() -> int:
             "истёкшее молчание осталось в таблице"
         print("6. свипер убирает истёкшее молчание: OK")
     finally:
+        messaging.SILENT = silent
         m.bot.api = old_api
         m._notification_last_sent.clear()
         m._notify_muted.clear()

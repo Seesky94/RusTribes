@@ -271,6 +271,10 @@ async def check_notify_parts():
     real = messaging.bot
     fake = Bot()
     messaging.bot = fake
+    # Свипер прогонов молчит в чате (`messaging.SILENT`): здесь мы проверяем
+    # именно отправку, но через поддельный VK — настоящий игрок не при делах.
+    silent = messaging.SILENT
+    messaging.SILENT = False
     try:
         long_text = "\n".join("📜 строка {} — {}".format(i, "слово " * 8) for i in range(200))
         await messaging.notify(999950, long_text, kind="limits_test")
@@ -283,6 +287,7 @@ async def check_notify_parts():
             "в «Вести» должен лечь весь текст, а не обрезок", len(stored[0]["text"]))
     finally:
         messaging.bot = real
+        messaging.SILENT = silent
     print("3. уведомление в {} знаков: {} частями, в «Вести» целиком: OK".format(
         len(long_text), len(fake.api.messages.sent)))
 
