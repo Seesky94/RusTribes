@@ -342,6 +342,9 @@ async def _show_friendly_card(message, player, target, x, y, rel, clan_name,
     if lines:
         sub += "\n" + "\n".join(lines)
     kb.row().add(Text("🛡 Подмога {} {}".format(x, y)))
+    if not own:
+        # Караван к соседу: груз несут обозники, при них можно послать охрану.
+        kb.row().add(Text("📦 Караван {} {}".format(x, y)))
     if own_garrison:
         kb.row().add(Text("🏠 Вернуть мою подмогу {} {}".format(x, y)))
     kb.row().add(Text("Назад"))
@@ -400,6 +403,7 @@ async def show_city_card(message, player, x, y):
     kb.row().add(Text("⚔ Атаковать {} {}".format(x, y)))
     kb.row().add(Text("👁 Разведать {} {}".format(x, y)))
     kb.row().add(Text("🛡 Подмога {} {}".format(x, y)))
+    kb.row().add(Text("📦 Караван {} {}".format(x, y)))
     kb.row().add(Text("Назад"))
     await message.answer(text, keyboard=kb.get_json())
     vp = _menu_map_viewport(player)

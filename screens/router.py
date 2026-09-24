@@ -39,6 +39,7 @@ from screens.tops import (
 from screens.market import send_market_menu
 from screens.science import send_science_menu, send_science_group_menu
 from screens.caravan import handle_caravan_raid
+from screens.caravan_send import try_caravan
 from screens.tasks import send_tasks_menu
 from screens.scrolls import send_scrolls_menu, try_buy_scroll
 from screens.construction import (
@@ -212,6 +213,16 @@ async def handle_navigation_command(message, player, command):
             # Состав подмоги: назад к карточке города.
             _m = menu.split(":")
             await show_city_card(message, player, int(_m[1]), int(_m[2]))
+        elif menu.startswith("caravan:"):
+            # Сбор каравана: назад к карточке, с которой его открыли.
+            _m = menu.split(":")
+            _x, _y = int(_m[1]), int(_m[2])
+            if await db.get_city_at(_x, _y):
+                await show_city_card(message, player, _x, _y)
+            else:
+                from screens.keep_foreign import send_foreign_keep
+
+                await send_foreign_keep(message, player, _x, _y)
         elif menu == "kurgans" or menu.startswith("kurgans:"):
             # Список курганов: возвращаемся на тот кадр карты, откуда открыли.
             if menu.startswith("kurgans:"):
@@ -735,6 +746,20 @@ async def route_message(message):
     if command == "караван разграбить":
         if player:
             await handle_caravan_raid(message, player)
+        return
+    # Караван другому игроку: «караван X Y дерево 500 обозники 6 пехота 20».
+    # Груз несут обозники, при них идёт охрана; кнопка карточки несёт одни
+    # координаты — тогда открывается экран сбора.
+    if command.startswith("караван ") or command == "караван" \
+            or command.startswith("📦 караван"):
+        # Метка кнопки идёт перед словом («📦 караван 34 34»), команда —
+        # после («караван 34 34 дерево 500»): координаты стоят сразу за ним.
+        words = command.split()
+        rest = words[words.index("караван") + 1:]
+        if len(rest) >= 2 and rest[0].isdigit() and rest[1].isdigit():
+            await try_caravan(message, player, int(rest[0]), int(rest[1]), rest[2:])
+        else:
+            await message.answer("Формат: «караван X Y дерево 500 обозники 6».")
         return
     # Очистка известий («Вести»).
     if command == "очистить вести":

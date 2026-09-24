@@ -1672,19 +1672,22 @@ async def start_march(vk_id: int, x: int, y: int, army: dict, ready_at: int,
 
 
 async def schedule_return(vk_id: int, x: int, y: int, army: dict, ready_at: int,
-                          loot: dict | None = None) -> None:
+                          loot: dict | None = None, kind: str = "return") -> None:
     """Обратный марш: войско возвращается из (x,y) домой через время пути.
 
     Добыча (loot) едет вместе с обозом и начисляется только по прибытии —
     в `_process_march` для kind='return'. Раньше трофеи падали на склад
     мгновенно, ещё когда рать шла домой.
+
+    kind отличает обоз каравана («caravan_return», game/caravan) от рати из
+    похода — весть о возвращении у них разная.
     """
     async with aiosqlite.connect(_path()) as db:
         await db.execute(
             "INSERT INTO marches (vk_id, x, y, army_json, ready_at, kind, loot_json)"
-            " VALUES (?, ?, ?, ?, ?, 'return', ?)",
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
             (vk_id, x, y, json.dumps({s: c for s, c in army.items() if c}), ready_at,
-             json.dumps({r: v for r, v in (loot or {}).items() if v})),
+             kind, json.dumps({r: v for r, v in (loot or {}).items() if v})),
         )
         await db.commit()
 
@@ -1848,15 +1851,33 @@ async def apply_losses(vk_id: int, losses: dict) -> None:
             await add_army(vk_id, slot, -min(lost, army[slot]))
 
 
-async def schedule_transfer(vk_from: int, x: int, y: int, res: dict, ready_at: int) -> int:
+async def schedule_transfer(vk_from: int, x: int, y: int, res: dict, ready_at: int,
+                            kind: str = "transfer", army: dict | None = None) -> int:
+    """Обоз в путь: доставка по прибытии смотрит на kind (`sweepers`).
+
+    kind различает, кому добро: «transfer» — город на клетке, «keep_gift» —
+    казна братчины, что держит крепость (game/keep_war), «caravan» — караван
+    игроку с обозом и охраной (game/caravan). army — тот самый отряд: он
+    ушёл из города и едет с грузом, а в пути им обороняется обоз.
+    """
     async with aiosqlite.connect(_path()) as db:
         cur = await db.execute(
-            "INSERT INTO transfers (vk_from, x, y, res_json, ready_at, created_at, kind)"
-            " VALUES (?, ?, ?, ?, ?, ?, 'transfer')",
-            (vk_from, x, y, json.dumps(res), ready_at, int(time.time())),
+            "INSERT INTO transfers (vk_from, x, y, res_json, ready_at, created_at,"
+            " kind, army_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (vk_from, x, y, json.dumps(res), ready_at, int(time.time()), kind,
+             json.dumps({s: c for s, c in (army or {}).items() if c})),
         )
         await db.commit()
         return cur.lastrowid
+
+
+async def set_transfer_army(tid: int, army: dict) -> None:
+    """Записывает уцелевший отряд каравана: охрана поредела в бою."""
+    async with aiosqlite.connect(_path()) as db:
+        await db.execute("UPDATE transfers SET army_json = ? WHERE id = ?",
+                         (json.dumps({s: c for s, c in (army or {}).items() if c}),
+                          int(tid)))
+        await db.commit()
 
 
 async def schedule_market_transport(vk_from: int, x: int, y: int, res: dict,

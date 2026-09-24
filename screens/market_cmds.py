@@ -146,45 +146,32 @@ async def try_sell_dump(message, player, args):
         await message.answer("По бросовой цене скупают дерево, еду, камень и железо.")
         return
     gain = int(gain * sell_gain_multiplier(learned))
-    if not await db.spend_resources(player["vk_id"], {resource: amount}):
+    if not await db.spend_resources(player["vk_id"], {resource: amount},
+                                    kind="market",
+                                    note="бросовый сбыт: {} ×{}".format(
+                                        RES_TITLES.get(resource, resource).lower(), amount)):
         await message.answer("Не хватает {}.".format(RES_TITLES.get(resource, resource).lower()))
         return
-    await db.add_gold(player["vk_id"], gain)
+    await db.add_gold(player["vk_id"], gain, kind="market", note="бросовый сбыт")
     await message.answer("🛒 Продано {} {} за {} золота.".format(
         amount, RES_TITLES.get(resource, resource).lower(), gain))
 
 
 async def try_transfer(message, player, parts):
-    """«дань X Y ресурс N» — отправить караван игроку на координатах."""
-    from game.market import RESOURCE_NAMES
-    aliases = {v: k for k, v in RESOURCE_NAMES.items()}
+    """«дань X Y дерево 100» — короткий караван игроку или в чужую крепость.
+
+    Путь один — тот, что у кнопки «📦 Караван»: груз несут обозники, и если
+    игрок их не назвал, движок берёт нужное число из города сам.
+    """
+    from game import caravan
     if len(parts) < 5 or not parts[1].isdigit() or not parts[2].isdigit():
-        await message.answer("Формат: «дань X Y ресурс N», например: дань 30 111 дерево 100.")
+        await message.answer("Формат: «дань X Y дерево 100».")
         return
-    x, y = int(parts[1]), int(parts[2])
-    resource = aliases.get(parts[3], parts[3])
-    if resource not in RES_TITLES or not parts[4].isdigit():
-        await message.answer("Формат: «дань X Y ресурс N», например: дань 30 111 дерево 100.")
+    cargo, army = caravan.split_pairs(parts[3:])
+    if not cargo:
+        # Опечатка или серебро: груза нет — говорим форму и что караваном возят.
+        await message.answer("Формат: «дань X Y дерево 100» — возят золото,"
+                             " дерево, еду, камень и железо.")
         return
-    amount = int(parts[4])
-    if amount <= 0:
-        await message.answer("Количество должно быть положительным.")
-        return
-    if await db.count_recent_transfers(player["vk_id"]) >= config.TRANSFER_MAX_PER_DAY:
-        await message.answer("Много караванов за сутки (максимум {}). Повтори позже.".format(config.TRANSFER_MAX_PER_DAY))
-        return
-    target = await db.get_city_at(x, y)
-    if not target:
-        await message.answer("На ({},{}) нет города — каравану некому доставить дань.".format(x, y))
-        return
-    if int(target["vk_id"]) == int(player["vk_id"]):
-        await message.answer("Самому себе караван не шлют.")
-        return
-    if not await db.spend_resources(player["vk_id"], {resource: amount}):
-        await message.answer("Не хватает {}.".format(RES_TITLES.get(resource, resource).lower()))
-        return
-    dur = worldmap.travel_seconds(player["map_x"], player["map_y"], x, y,
-                                  config.MARCH_BASE_REINFORCE, config.MARCH_PER_DIST_REINFORCE)
-    await db.schedule_transfer(player["vk_id"], x, y, {resource: amount}, int(time.time()) + dur)
-    await message.answer("🐎 Караван отправлен: {} {} → «{}» ({},{}). В пути {}.".format(
-        amount, RES_TITLES.get(resource, resource).lower(), target["city_name"], x, y, fmt_duration(dur)))
+    _ok, answer = await caravan.send(player, int(parts[1]), int(parts[2]), cargo, army)
+    await message.answer(answer)

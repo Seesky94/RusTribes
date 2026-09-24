@@ -100,13 +100,15 @@ async def _hero_kwargs(vk_id: int, busy_ref: str | None, army: dict | None, side
     return hero_mod.def_kwargs(heroes)
 
 
-async def _schedule_returns(owner_armies, x: int, y: int, loot_by_owner: dict | None = None) -> None:
+async def _schedule_returns(owner_armies, x: int, y: int, loot_by_owner: dict | None = None,
+                            kind: str = "return") -> None:
     """Войско возвращается из (x,y) домой через время пути.
 
     owner_armies — список (vk_id, army). Вместо мгновенного возврата
     назначается обратный марш, чтобы рать была в поле всё время пути.
     loot_by_owner — {vk_id: {ресурс: кол-во}}: добыча едет в обозе участника
     и сдаётся на склад только по возвращении (см. kind='return' в задачнике).
+    kind='caravan_return' — домой идёт обоз каравана (game/caravan).
     """
     from game import worldmap as _wm
     for vk_id, army in owner_armies:
@@ -121,14 +123,22 @@ async def _schedule_returns(owner_armies, x: int, y: int, loot_by_owner: dict | 
         dur = _wm.travel_seconds(x, y, px, py,
                                  config.MARCH_BASE_ATTACK, config.MARCH_PER_DIST_ATTACK)
         loot = (loot_by_owner or {}).get(vk_id)
-        await db.schedule_return(vk_id, x, y, clean, int(time.time()) + dur, loot=loot)
+        await db.schedule_return(vk_id, x, y, clean, int(time.time()) + dur, loot=loot,
+                                 kind=kind)
 
 
 async def station_garrison(march):
+    """Рать встаёт гарнизоном: в городе или в крепости братчины.
+
+    Гарнизон живёт по клетке, поэтому и в крепости он тот же самый: именно
+    эти рати и держат её в бою (game/keep_war).
+    """
     city = await db.get_city_at(march["x"], march["y"])
-    if city:
+    keep = None if city else await db.get_keep_at(march["x"], march["y"])
+    if city or keep:
         gid = await db.add_garrison(march["vk_id"], march["x"], march["y"], march["army"])
-        await notify(march["vk_id"], "🛡 Подмога прибыла в город.")
+        await notify(march["vk_id"], "🛡 Подмога прибыла в город." if city else
+                     "🛡 Подмога прибыла в крепость «{}».".format(keep["name"]))
         # Витязи, ушедшие с подмогой, переезжают на гарнизон (не телепортятся
         # домой, пока рать стоит в чужом городе).
         march_ref = "march:{}".format(march.get("id")) if march.get("id") else None

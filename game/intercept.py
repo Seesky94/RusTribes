@@ -19,12 +19,53 @@ RES_TITLES_RU = {"gold": "золото", "wood": "дерево", "grain": "ед�
 
 
 async def _caravan_defense(item: dict) -> dict:
-    """Оборона каравана: охрана покупки или возчики у «дани»."""
-    army = dict(item.get("army") or {})
-    if item.get("kind") == "market":
+    """Оборона каравана: своя охрана, если она идёт, иначе возчики.
+
+    У каравана игроку и у покупки с рынка в дороге идёт настоящий отряд
+    (обозники и охрана) — он и дерётся. «Дань» без войска охраны не имеет,
+    и её место держат возчики: один обозник на `INTERCEPT_ESCORT_PER` единиц
+    груза.
+    """
+    army = {s: c for s, c in (item.get("army") or {}).items() if c}
+    if army:
         return army
     total = sum((item.get("res") or {}).values())
     return {"carrier": max(1, min(500, total // config.INTERCEPT_ESCORT_PER))}
+
+
+async def _caravan_holds(target: dict, report: dict) -> None:
+    """Караван отбился: охрана поредела, но обоз идёт своим путём.
+
+    Проигранный конницей бой цель не разоряет — она живёт дальше, и потери
+    её охраны записываются в саму дорогу, а не пропадают вместе с неудачей
+    нападавшего. Возчики, которых бой придумал для «дани» без войска, в дорогу
+    не записываются: их в отряде нет, и домой они бы вернулись чудом.
+    """
+    army = {s: c for s, c in (target.get("escort") or {}).items() if c}
+    if not army:
+        return
+    await outcome.apply_battle_outcome(report.get("losses_d"), field=army)
+    await db.set_transfer_army(int(target["item"]["id"]), army)
+
+
+async def _caravan_retreat(target: dict, report: dict, loot: dict,
+                           x: int, y: int) -> None:
+    """Разграбленный караван: уцелевшие везут домой то, что не взяла конница.
+
+    Конница уносит свою долю, а остаток груза не пропадает в дороге: обоз
+    разворачивается и идёт домой тем же порядком, что и рать из похода.
+    """
+    army = {s: c for s, c in (target.get("escort") or {}).items() if c}
+    if not army:
+        return
+    from game.resolve import _schedule_returns
+    await outcome.apply_battle_outcome(report.get("losses_d"), field=army)
+    left = {r: max(0, int(v) - int((loot or {}).get(r, 0)))
+            for r, v in (target["res"] or {}).items()}
+    left = {r: v for r, v in left.items() if v > 0}
+    await _schedule_returns([(target["owner_vk"], army)], x, y,
+                            loot_by_owner={target["owner_vk"]: left} if left else None,
+                            kind="caravan_return")
 
 
 async def _loot_for(res: dict, cavalry: int) -> dict:
@@ -62,7 +103,11 @@ async def resolve_intercept(march) -> None:
     if kind == "caravan":
         for tr in await _enrich(await db.get_active_transfers(now)):
             if tr["id"] == tid:
+                # army — то, что дерётся (у «дани» без войска это возчики),
+                # escort — настоящий отряд в дороге: только он теряет людей и
+                # возвращается домой.
                 target = {"type": "caravan", "item": tr, "army": await _caravan_defense(tr),
+                          "escort": {s: c for s, c in (tr.get("army") or {}).items() if c},
                           "owner_vk": tr["vk_from"], "res": tr.get("res") or {}}
                 break
     elif kind == "march":
@@ -166,10 +211,13 @@ async def resolve_intercept(march) -> None:
     # только в одном случае — бой мы выиграли, а строку у нас уже забрал кто-то
     # другой: тогда весть была бы про бой, которого в базе нет.
     d_id, d_card = 0, ""
-    if target["type"] == "march" and (claimed or not report.get("won")):
+    # Жертва узнаёт о бое, что её касался: рать в поле и караван с охраной.
+    if (target["type"] == "march" or target.get("escort")) \
+            and (claimed or not report.get("won")):
         d_id, _d_full, d_card = await field_report(
             target["owner_vk"], report, label, False, "intercept",
-            "Набег на рать у ({},{}): {}".format(
+            ("Набег на рать у ({},{}): {}" if target["type"] == "march"
+             else "Набег на караван у ({},{}): {}").format(
                 x, y, "отбит" if report.get("won") else "удача"))
     if report.get("won"):
         # Добыча считается отдельно: только конница, 30%, потолок на всадника.
@@ -182,11 +230,13 @@ async def resolve_intercept(march) -> None:
                                     target["item"].get("x", x), target["item"].get("y", y))
             await _heroes_outcome_after_battle(target["owner_vk"], "march:{}".format(tid),
                                                target["army"], False, release=True)
+        elif claimed and target["type"] == "caravan":
+            await _caravan_retreat(target, report, loot, x, y)
         await db.add_win(vk_id)
         if march_ref:
             await _heroes_outcome_after_battle(vk_id, march_ref, march["army"], True, release=True)
-        if loot:
-            await db.apply_loot(vk_id, loot)
+        # Остаток — то, что не влезло в амбары: о нём говорит весть ниже.
+        left = await db.apply_loot(vk_id, loot) if loot else {}
         if not claimed:
             # Строку у нас забрал кто-то другой: ни добычи, ни остатков — иначе
             # и то и другое выпало бы дважды, а жертва получила бы весть о бое,
@@ -239,14 +289,20 @@ async def resolve_intercept(march) -> None:
             victim = await db.get_player(target["owner_vk"])
             if victim:
                 await _heroes_outcome_home(target["owner_vk"], target["army"], True)
+        elif target["type"] == "caravan":
+            await _caravan_holds(target, report)
         await notify(vk_id, "🐎 Цель отбилась у ({},{}): набег не удался. Конница возвращается.\n{}"
                             .format(x, y, a_card),
                      kind="battle", keyboard=kb_battle_detail(a_id))
         if d_id:
             # Жертва отбилась — об этом она раньше не узнавала вовсе: приходил
             # только разбойник с известием о набеге, а бой он проиграл.
+            words = ("⚔ Набег отбит в поле у ({},{}). Разбойник: «{}».\n{}"
+                     if target["type"] == "march" else
+                     "🐎 Набег на твой караван отбит у ({},{}): охрана отстояла "
+                     "груз. Разбойник: «{}».\n{}")
             await notify(target["owner_vk"],
-                         "⚔ Набег отбит в поле у ({},{}). Разбойник: «{}».\n{}".format(
-                             x, y, player.get("name", "Игрок") if player else "Игрок", d_card),
+                         words.format(x, y, player.get("name", "Игрок") if player else "Игрок",
+                                      d_card),
                          kind="battle", keyboard=kb_battle_detail(d_id))
     await _schedule_returns([(vk_id, march["army"])], x, y)

@@ -1063,7 +1063,8 @@ async def _deliver_transfer(item) -> None:
             if count:
                 await db.add_army(item["vk_from"], slot, count)
         try:
-            await db.apply_loot(item["vk_from"], item["res"])
+            await db.apply_loot(item["vk_from"], item["res"], kind="caravan",
+                                note="караван прервался — груз вернулся")
         except Exception:
             log.exception("transfer refund failed")
         await notify(item["vk_from"], "🐎 Караван прервался из-за сбоя — груз и войско возвращены.")
