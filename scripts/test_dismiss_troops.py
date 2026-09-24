@@ -168,12 +168,13 @@ async def main():
     print("10. «распустить стрелки 5» без стрелков — понятный ответ — ок")
 
     # 10. Справка: рода перечислены так, как их понимают команды.
-    from screens.commands import INFO_TEXT
+    from screens.commands import INFO_SECTIONS
     from game.units import command_names, resolve_unit
-    assert "Как писать рода войск" in INFO_TEXT, INFO_TEXT
+    unit_block = next(t for k, _l, t in INFO_SECTIONS if k == "рода")
+    assert "Рода войск" in unit_block, unit_block
     for u in m.UNITS:
         names = command_names(u.code)
-        assert names[0] in INFO_TEXT, names
+        assert names[0] in unit_block, names
         for n in names:
             if n != names[0]:
                 assert resolve_unit(n) and resolve_unit(n).code == u.code, n

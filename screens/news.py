@@ -4,6 +4,7 @@
 """
 from vkbottle import Keyboard, Text
 
+import config
 import db
 
 # Виды записей, у которых полный текст — разбор сечи. У курганов, набегов
@@ -11,6 +12,16 @@ import db
 # о кургане ни строя, ни потерь врага.
 _BATTLE_KINDS = ("attack", "meet", "intercept",
                  "rally", "camp_destroy", "archkurgan")
+
+
+def _report_hidden(kind: str) -> bool:
+    """Спрятан ли разбор этой записи.
+
+    Разбор сечи собирается и лежит в летописи, но игроку показывается только
+    карточка боя — пока разбор не станет понятнее (`config.SHOW_FULL_REPORT`).
+    У курганов, набегов и захвата владений свой короткий текст, и он на месте.
+    """
+    return kind in _BATTLE_KINDS and not config.SHOW_FULL_REPORT
 
 
 def _full_head(kind: str) -> str:
@@ -25,8 +36,10 @@ async def send_notifications_menu(message, player):
     unread = await db.unread_notifications_count(player["vk_id"])
     lines = ["📜 Вести — летопись и известия"]
     if history:
-        # Последнее дело показываем целиком, остальное — кратко.
-        latest = next((h for h in history if h.get("full_text")), None)
+        # Последнее дело показываем целиком, остальное — кратко. Разбор сечи
+        # целиком не показываем вовсе — он ждёт своей переработки.
+        latest = next((h for h in history
+                       if h.get("full_text") and not _report_hidden(h.get("kind") or "")), None)
         if latest:
             lines.append("\n" + _full_head(latest.get("kind") or ""))
             lines.append("{} {}".format(latest.get("icon", "•"), latest["title"]))
@@ -63,7 +76,7 @@ async def send_history_entry(message, player, entry_id):
         await message.answer("Запись не найдена в летописи.")
         return
     lines = ["📜 {} {}".format(h.get("icon", "•"), h["title"])]
-    if h.get("full_text"):
+    if h.get("full_text") and not _report_hidden(h.get("kind") or ""):
         lines.append(h["full_text"])
     elif h.get("result"):
         lines.append(h["result"])

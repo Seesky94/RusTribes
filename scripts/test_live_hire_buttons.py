@@ -84,7 +84,9 @@ async def main():
     msg1 = Msg(vk, "⚔ Найм")
     await m.route_message(msg1)
     last1 = msg1.answers[-1]
-    assert "⚔ Найм —" in last1 and "Коснись рода кнопкой" in last1, last1
+    assert "⚔ Найм —" in last1 and "📋 Очереди найма" in last1, last1
+    # Роспуск живёт командой (кнопок роспуска на экране нет).
+    assert "распустить" in last1, last1
     hire_kb = _kb_labels(msg1.keyboards)
     for title in ("Обозники", "Пехота", "Конница", "Стрелки", "Ловчие птицы",
                   "Целители", "Жрецы", "Наёмники"):

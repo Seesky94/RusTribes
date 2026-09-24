@@ -5,7 +5,7 @@ import db
 QUESTS = [
     {
         "title": "Построй Двор дровосека",
-        "hint": "Открой «Строительство» и выбери Двор дровосека.",
+        "hint": "Двор дровосека даст лес — с него начинается стройка.",
         "check": lambda lv, ar, sc, es, exp, scouted: lv["dvor_drovoseka"]["level"] >= 1,
         "reward": {"gold": 100},
     },
@@ -32,7 +32,7 @@ QUESTS = [
     },
     {
         "title": "Проведи первую разведку",
-        "hint": "Открой «Карта» и отправь разведку («исследовать» или «разведка X Y»).",
+        "hint": "Разведай окрестности города.",
         "check": lambda lv, ar, sc, es, exp, scouted: scouted >= 1,
         "reward": {"stone": 150},
     },
@@ -56,7 +56,7 @@ QUESTS = [
     },
     {
         "title": "Захвати первое внешнее владение",
-        "hint": "Подними Городище до ур. 2 и открой «Владения».",
+        "hint": "Владения откроются со вторым уровнем Городища.",
         "check": lambda lv, ar, sc, es, exp, scouted: es >= 1,
         "reward": {"iron": 150},
     },
@@ -106,20 +106,13 @@ async def _read_step(vk_id: int) -> int:
 
 
 async def grant_reward(vk_id: int, reward: dict) -> None:
-    if "silver" in reward:
-        async with aiosqlite.connect(db.DB_PATH) as d:
-            # Счётчик добытого серебра — вместе с остатком: за него даёт славу рейтинг.
-            await d.execute(
-                "UPDATE players SET silver = silver + ?, "
-                "silver_earned = silver_earned + ? WHERE vk_id = ?",
-                (reward["silver"], reward["silver"], vk_id),
-            )
-            await d.commit()
-        rest = {k: v for k, v in reward.items() if k != "silver"}
-        if rest:
-            await db.apply_loot(vk_id, rest)
-    else:
-        await db.apply_loot(vk_id, reward)
+    """Награда за поручение идёт тем же путём, что всякая находка — с журналом.
+
+    Серебро раньше писалось здесь отдельным запросом («вместе со счётчиком
+    добытого»), а остальное — через `apply_loot`. Это была та же самая запись
+    вторым хозяином: в журнале награда за поручение и осталась бы без следа.
+    """
+    await db.apply_loot(vk_id, reward, kind="quest", note="награда за поручение")
 
 
 def current_task(step: int):

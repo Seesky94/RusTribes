@@ -227,8 +227,7 @@ async def handle_estate_garrison(message, player, x, y, full=False, selected=Non
         kb = Keyboard().row().add(Text("🛡 Гарнизон всей армией {} {}".format(x, y)))
         kb.row().add(Text("Назад"))
         await message.answer(
-            "🛡 Выбери состав гарнизона командой:\n«гарнизон {} {} пехота 10 обозники 2»\n"
-            "или нажми «гарнизон всей армией {} {}».".format(x, y, x, y),
+            "🛡 Выбери состав гарнизона командой:\n«гарнизон {} {} пехота 10 обозники 2»".format(x, y),
             keyboard=kb.get_json())
         vp = _menu_map_viewport(player)
         await db.set_menu(player["vk_id"], "estate_garrison:{}:{}{}".format(x, y, ":map={}:{}".format(*vp) if vp else ""))

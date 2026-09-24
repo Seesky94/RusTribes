@@ -113,7 +113,6 @@ async def send_hero_detail(message, player, code):
         _fast, _slow = await _ransoms(player)
         lines.append("💀 Витязь пал в бою.")
         lines.append("«витязь выкупить {}» — {} серебра сразу, или {} и 24 часа.".format(cfg["title"], _fast, _slow))
-        lines.append("Нажми «💫 Выкупить ({} 💠)», чтобы вернуть его в строй мгновенно.".format(_fast))
     elif row.get("wounded_until") and row["wounded_until"] > now:
         lines.append("🤕 Ранен — вернётся в строй через {}.".format(fmt_duration(row["wounded_until"] - now)))
     elif row["state"] != "home":

@@ -63,7 +63,6 @@ async def show_camp_compose(message, player, x, y):
         if count:
             lines.append("• {}: {}".format(UNIT_BY_CODE.get(slot).title if UNIT_BY_CODE.get(slot) else slot, count))
     lines.append("\nКоманда: «лагерь поход {} {} пехота 10 обозники 5»".format(x, y))
-    lines.append("Или отправь всю армию кнопкой ниже.")
     kb = Keyboard().row().add(Text("⚔ Вся армия: лагерь {} {}".format(x, y))).row().add(Text("Назад"))
     await message.answer("\n".join(lines), keyboard=kb.get_json())
     vp = _menu_map_viewport(player)

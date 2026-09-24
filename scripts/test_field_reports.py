@@ -235,18 +235,16 @@ async def test_live_meet_reports():
         assert "Встречный бой" in text.splitlines()[0], (vk, text)
         assert not SIEGE_WORDS.search(text), (vk, SIEGE_WORDS.search(text).group(0))
         assert "🧭 Расстановка рати:" in text, (vk, text)
-        # Короткое извещение несёт кнопку на полный отчёт — и кнопка рабочая:
-        # её номер совпадает с записью в летописи.
         my = [(t, kb_labels(kb)) for v, t, kb in sent if v == vk]
         assert my, (vk, sent)
         # В коротком извещении — карточка боя со своим вердиктом и силами
         # своей стороны: в поле это «рать врага» у одной и «наша рать» у второй.
         assert "Встречный бой" in my[-1][0], my
+        assert "🧭 Расстановка" not in my[-1][0], my
+        # Разбор спрятан — кнопки на него нет, и текст разбора в весть не идёт.
         labels = [lab for _, labs in my for lab in labs]
-        assert any("Разбор боя" in lab for lab in labels), my
-        assert any(lab.endswith(str(meet["id"])) for lab in labels if "Разбор боя" in lab), my
-        assert "Встречный бой" in my[-1][0], my
-    print("6. встречный бой: полный отчёт и кнопка у обеих сторон: OK")
+        assert not any("Разбор боя" in lab for lab in labels), my
+    print("6. встречный бой: карточки обеим сторонам, разбор спрятан: OK")
 
 
 RAIDER, TRADER = 700301, 700302
@@ -294,7 +292,7 @@ async def test_live_intercept_reports():
         assert not SIEGE_WORDS.search(text), (vk, SIEGE_WORDS.search(text).group(0))
         my = [(t, labs) for v, t, labs in sent if v == vk]
         assert my, (vk, sent)
-        assert any("Разбор боя" in lab for _, labs in my for lab in labs), my
+        assert not any("Разбор боя" in lab for _, labs in my for lab in labs), my
     # Жертва узнаёт о бое: раньше набег не удавался — и ей не писали вовсе.
     victim_notes = [t for v, t, _ in sent if v == TRADER]
     assert any("Набег отбит" in t or "разбита" in t for t in victim_notes), victim_notes

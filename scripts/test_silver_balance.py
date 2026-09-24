@@ -174,7 +174,9 @@ async def main() -> int:
     from screens import army as army_screen
     assert not hasattr(army_screen, "handle_speed_up_hire"), "найм всё ещё ускоряется за серебро"
     from screens import commands as commands_screen
-    assert "ускорить найм" not in commands_screen.INFO_TEXT, "справка всё ещё обещает ускорение найма"
+    help_text = commands_screen.INFO_HEAD + "".join(
+        text for _key, _label, text in commands_screen.INFO_SECTIONS)
+    assert "ускорить найм" not in help_text, "справка всё ещё обещает ускорение найма"
     print("8. «достроить»: работа встаёт сейчас и закрывается сама; ускорения найма нет ни в коде, ни в справке")
 
     print("\nТЕСТЫ БАЛАНСА СЕРЕБРА ПРОЙДЕНЫ")

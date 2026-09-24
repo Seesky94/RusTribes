@@ -86,7 +86,7 @@ async def main():
     assert "⚔ Армия —" in msg.answers[-1], msg.answers[-1]
     msg_hire = Msg(vk, "⚔ Найм")
     await m.route_message(msg_hire)
-    assert "Коснись рода кнопкой" in msg_hire.answers[-1], msg_hire.answers[-1]
+    assert "Очереди найма" in msg_hire.answers[-1], msg_hire.answers[-1]
     print("1. кнопка «армия» -> «Найм» открыла список родов — ок")
 
     # 2. Кнопка «2» (Пехота) -> карточка, затем «Нанять 2».

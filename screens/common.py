@@ -159,6 +159,23 @@ def kb_tops():
         .add(Text("Назад")).get_json())
 
 
+def kb_info():
+    """«ℹ Инфо»: кнопка на каждый раздел справки.
+
+    Подписи берутся из самих разделов (`screens.commands.INFO_SECTIONS`),
+    и там же из них собираются алиасы кнопок — иначе кнопка и команда
+    рано или поздно разъехались бы.
+    """
+    from screens.commands import INFO_SECTIONS
+    kb = Keyboard()
+    for i, (_key, label, _text) in enumerate(INFO_SECTIONS):
+        if i and i % 2 == 0:
+            kb.row()
+        kb.add(Text(label))
+    return (kb.row().add(Text("◀ Все разделы"))
+            .row().add(Text("Назад")).get_json())
+
+
 def kb_map_nav():
     return (Keyboard()
         .add(Text("⬅ влево")).add(Text("⬆ вверх")).add(Text("➡ вправо")).row()

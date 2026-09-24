@@ -118,7 +118,6 @@ async def main():
     assert "Пехота ×40" in text, text
     # Экран подсказывает и командный отзыв конкретного гарнизона.
     assert "«вернуть гарнизон X Y»" in text, text
-    assert "«вернуть все гарнизоны»" in text, text
     labels = kb_labels(last_keyboard(msg))
     assert "🏠 Вернуть гарнизон 22 22" in labels, labels
     print("2a. «Гарнизоны» показывают (22, 22), город братчины, кнопку и команду возврата: OK")

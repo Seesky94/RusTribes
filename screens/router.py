@@ -19,10 +19,12 @@ from game.messaging import clear_notify_mute
 from game.buildings import BUILDING_BY_CODE, BUILDING_BY_TITLE, CATEGORIES
 from game.sciences import SCIENCES, SCIENCE_GROUPS
 from game.units import UNIT_BY_CODE, UNITS
-from screens.commands import norm, MENU_ALIASES, TOP_LEVEL_COMMANDS, INFO_TEXT
+from screens.commands import (
+    norm, MENU_ALIASES, TOP_LEVEL_COMMANDS, INFO_HEAD, info_section,
+)
 from screens.common import (
-    RES_TITLES, _as_dict, city_of, fmt_cost, kb_dismiss, kb_main, kb_menu,
-    kb_numbers, kb_settings,
+    RES_TITLES, _as_dict, city_of, fmt_cost, kb_dismiss, kb_info, kb_main,
+    kb_menu, kb_numbers, kb_settings,
 )
 from screens.profile import send_profile
 from screens.map import (
@@ -352,7 +354,7 @@ async def handle_navigation_command(message, player, command):
         menu = player.get("menu", "")
         parts = menu.split(":") if menu.startswith("map:") else []
         if len(parts) != 3:
-            await message.answer("Сначала открой «Карту».")
+            await message.answer("Карта не открыта.")
             return True
         _, xs, ys = parts
         x, y = int(xs), int(ys)
@@ -442,8 +444,11 @@ async def handle_navigation_command(message, player, command):
     if command == "списки подвиги":
         await send_top_deeds(message, player)
         return True
-    if command == "инфо":
-        await message.answer(INFO_TEXT, keyboard=kb_menu())
+    if command == "инфо" or command.startswith("инфо "):
+        # Справка — шапка и десять разделов: всё в одном сообщении не читалось.
+        key = command.split(" ", 1)[1].strip() if " " in command else ""
+        await message.answer(info_section(key) or INFO_HEAD, keyboard=kb_info())
+        await db.set_menu(player["vk_id"], "main")
         return True
     if command == "настройки":
         await message.answer(settings_text(player), keyboard=kb_settings())
@@ -519,7 +524,7 @@ async def menu_select(message, player, n):
             await message.answer("Выбери количество: 1, 5 или 10.")
         return
     if menu == "research":
-        await message.answer("Выбери раздел кнопкой внизу или командой «исследования <раздел>».")
+        await message.answer("Выбери раздел.")
         return
     if menu.startswith("research:"):
         group = menu.split(":", 1)[1]
@@ -551,9 +556,9 @@ async def _welcome_start(message, player):
     fresh = await db.get_player(vk)
     await message.answer(
         ("🏰 Ты основал городище в ({};{}).\n\n"
-         "Открой «Строительство» — поставь мельницу.\n"
-         "Затем «Карта» — исследуй округу и найди первые курганы.\n"
-         "«Меню» откроет все разделы игры. Удачи!")
+         "Стройка начинается с Двора дровосека.\n"
+         "Вокруг — дикие племена и курганы.\n"
+         "Удачи!")
         .format(fresh["map_x"], fresh["map_y"]),
         keyboard=kb_main())
     await db.set_menu(vk, "main")
@@ -647,7 +652,16 @@ async def route_message(message):
         await message.answer("Распустить войско можно командой «распустить <род> <число>» — "
                              "например, «распустить пехота 20»; весь род разом — «распустить все пехота».")
         return
-    if command in TOP_LEVEL_COMMANDS or command in MENU_ALIASES or command.startswith("⛏ ") or command in ("исследовать", "курганы"):
+    low = command.lower()
+    if (command in TOP_LEVEL_COMMANDS or command in MENU_ALIASES
+            or command.startswith("инфо ")  # «инфо карта» — раздел справки
+            or command.startswith("журнал")  # «журнал вернуть 12», «журнал Игрок»
+            or command.startswith("⛏ ") or command.startswith(worldmap.KEEP_MARK)
+            or low.startswith("📜 изучить")
+            or low.startswith("🎁") or low.startswith("дар ")
+            or low.startswith("✉")
+            or low.startswith("крепость ")
+            or command in ("исследовать", "курганы")):
         if player and await handle_navigation_command(message, player, raw):
             return
     # Листание списка владений: кнопка несёт номер страницы в своей подписи.
@@ -857,7 +871,7 @@ async def route_message(message):
             bx, by = (int(v.strip("(;")) for v in coords.split(";"))
             await show_kurgan_card(message, player, bx, by, back="kurgans")
         except (ValueError, IndexError):
-            await message.answer("Формат кнопки кургана не распознан.")
+            await message.answer("Не понял, о каком кургане речь.")
         return
     parts = command.split()
     # Первое слово команды. У пустого ввода (пробелы, перевод строки, невидимые
@@ -889,13 +903,13 @@ async def route_message(message):
             x, y = (int(v.strip("(;")) for v in coord.split(";"))
             await show_kurgan_card(message, player, x, y, back="kurgans" if player.get("menu", "").startswith("kurgans") else "map")
         except (ValueError, IndexError):
-            await message.answer("Формат кнопки кургана не распознан.")
+            await message.answer("Не понял, о каком кургане речь.")
         return
     elif raw.startswith("🏞 "):
         try:
             await handle_estate_card(message, player, int(parts[-2]), int(parts[-1]))
         except (ValueError, IndexError):
-            await message.answer("Формат владения не распознан.")
+            await message.answer("Не понял, о каком владении речь.")
         return
     if parts and parts[0] == "👁":
         try:
@@ -926,7 +940,7 @@ async def route_message(message):
             x, y = (int(v.strip("(;")) for v in coord.split(";"))
             await show_city_card(message, player, x, y)
         except (ValueError, IndexError):
-            await message.answer("Формат кнопки города не распознан.")
+            await message.answer("Не понял, о каком городе речь.")
         return
     if command.startswith("🔥 лагерь "):
         try:
@@ -956,7 +970,7 @@ async def route_message(message):
         try:
             await try_destroy_camp(message, player, int(parts[-2]), int(parts[-1]), full=True)
         except (ValueError, IndexError):
-            await message.answer("Формат команды похода не распознан.")
+            await message.answer("Не понял, о каком походе речь.")
         return
     if command.startswith("разорить лагерь ") or command.startswith("⚔ разорить лагерь "):
         try:
@@ -970,14 +984,14 @@ async def route_message(message):
             try:
                 await try_attack(message, player, int(parts[-2]), int(parts[-1]), march_kind=kind, full=True)
             except (ValueError, IndexError):
-                await message.answer("Формат не распознан.")
+                await message.answer("Не понял, куда идёт рать.")
             return
     for prefix, kind in (("⚔ поход ", "attack"), ("💰 грабёж ", "rob"), ("⛓ рабы ", "slaves")):
         if command.startswith(prefix):
             try:
                 await show_attack_compose(message, player, int(parts[-2]), int(parts[-1]), kind)
             except (ValueError, IndexError):
-                await message.answer("Формат не распознан.")
+                await message.answer("Не понял, куда идёт рать.")
             return
     if command.startswith("⚔ захватить владение ") or command.startswith("⚔ атаковать владение "):
         try:
@@ -1025,7 +1039,7 @@ async def route_message(message):
                 return
             await try_expedition(message, player, int(d["tier"]), int(parts[-2]), int(parts[-1]), discovery_id=d["id"], selected=await db.get_army(player["vk_id"]))
         except (ValueError, IndexError):
-            await message.answer("Формат армии не распознан.")
+            await message.answer("Не понял, куда идёт отряд.")
         return
     # Стоки серебра: продлить обычное владение, достроить здание. Найм не
     # ускоряем — очередь найма идёт своим ходом.
@@ -1100,7 +1114,7 @@ async def route_message(message):
         if code:
             await try_build(message, player, code)
         else:
-            await message.answer("Не знаю такого здания. Открой «Строительство».")
+            await message.answer("Не знаю такого здания.")
         return
     if head in ("нанять", "найм") and len(parts) >= 2:
         from game.units import resolve_unit
@@ -1115,7 +1129,7 @@ async def route_message(message):
         if u:
             await try_hire(message, player, u, count)
         else:
-            await message.answer("Кого нанять? Открой «Армию».")
+            await message.answer("Кого нанять? Назови род войск.")
         return
     # Роспуск — только командой: «распустить пехота 10» / «распустить все пехота».
     # Кнопок роспуска на экране «Найм» больше нет.
@@ -1394,7 +1408,7 @@ async def route_message(message):
         if _unit:
             await send_unit_card(message, player, _unit.code)
             return
-    await message.answer("Не понял команду. Открой «Меню» или напиши «инфо».")
+    await message.answer("Не понял команду.")
 
 
 class _SplitAnswers:

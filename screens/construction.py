@@ -208,7 +208,7 @@ async def send_buildings_list(message, player):
                     building_parameter_text(b, data["level"], player["nation"],
                                             levels=levels, learned=learned,
                                             population=population)))
-    await message.answer("\n".join(lines) if len(lines) > 1 else "Пока ничего не построено. Открой «Строительство».", keyboard=kb_main())
+    await message.answer("\n".join(lines) if len(lines) > 1 else "Пока ничего не построено.", keyboard=kb_main())
 
 
 def _deficit(player, costs: dict) -> dict:

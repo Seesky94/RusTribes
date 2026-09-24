@@ -42,7 +42,6 @@ async def send_hunts_screen(message, player):
     else:
         lines.append("🔍 Гильдии разведчиков нет.")
         lines.append("   видны только разведанные тракты: {}".format(scouted))
-    lines.append("Набег: караван — «перехват X Y» (конница); чужая рать — «перехват X Y всей армией» или «перехват X Y пехота 10 обозники 2».")
     lines.append("")
     targets = await visible_movements(vk_id, dict(player), now)
     if not targets:
@@ -99,8 +98,7 @@ async def send_hunts_screen(message, player):
             lines.append("   прибудет через {}".format(fmt_duration(t["eta"])))
             lines.append("   в зоне ещё {}".format(fmt_duration(t["in_zone_left"])))
         if t["kind"] == "march" and int(t["id"]) in incoming:
-            lines.append("   🏰 Идёт на «{}» — можно выйти навстречу: кнопка «⚔ Встретить {}»".format(
-                city_of(player), t["id"]))
+            lines.append("   🏰 Идёт на «{}»".format(city_of(player)))
         if t["reachable"]:
             if t["kind"] == "caravan":
                 # Конный рейд: скорость даёт конница (0.6) через состав отряда.

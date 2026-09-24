@@ -83,7 +83,9 @@ async def main():
     # --- C. Планировщик → состав похода → «Назад» → планировщик → город → карта.
     out = await send(vk, "⚔ Атаковать 62 62")
     out = await send(vk, "💰 Грабёж 62 62")
-    assert "всей армией" in out, out
+    # Экран состава подписывает, как набрать отряд текстом (23.09); сама
+    # подсказка про кнопку «всей армией» из текстов убрана.
+    assert "Состав текстом" in out, out
     assert (await menu_of(vk)).startswith("attackcompose:62:62:rob"), await menu_of(vk)
     out = await send(vk, "Назад")
     assert "Выбери вид похода" in out, out

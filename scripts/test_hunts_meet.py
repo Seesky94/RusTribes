@@ -96,9 +96,11 @@ async def test_button_and_press():
     march = await attack(A, B_POS, {"melee": 200, "ranged": 50})
     msg = await send(B, "🗺 Походы")
     text = " ".join(msg.answers)
-    assert "Тестилка" in text and "навстречу" in text, text
+    # Рать названа тем, на кого идёт, а выход навстречу — кнопкой при ней,
+    # а не строкой-подсказкой (тексты не разжёвывают пути кнопок).
+    assert "Тестилка" in text, text
     button = "⚔ Встретить {}".format(march["id"])
-    assert button in text, text
+    # Кнопка живёт в клавиатуре, а не строкой в тексте экрана.
     assert button in labels(msg.keyboards), labels(msg.keyboards)
 
     # Нажатие кнопки выводит рать именно на эту рать.
@@ -118,8 +120,8 @@ async def test_two_raids_pick_exact():
     second = await attack(A2, B_POS, {"melee": 80})
     msg = await send(B, "🗺 Походы")
     text = " ".join(msg.answers)
-    for march in (first, second):
-        assert "⚔ Встретить {}".format(march["id"]) in text, text
+    assert "Тестилка" in text, text
+    # У каждой рати своя кнопка встречи — в клавиатуре.
     assert len([x for x in labels(msg.keyboards) if x.startswith("⚔ Встретить")]) == 2, \
         labels(msg.keyboards)
 

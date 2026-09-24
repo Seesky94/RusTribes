@@ -240,9 +240,8 @@ async def send_hire_menu(message, player):
     lines.extend([
         "",
         "📋 Очереди найма: {} из {}".format(len(trainings), limit),
-        "Коснись рода кнопкой (или цифрой) — откроется карточка с наймом.",
-        "💸 Роспуск командой: «распустить <род> <число>» — вернёт 20% затрат.",
-        "   Весь род разом: «распустить все <род>».",
+        "💸 Роспуск — «распустить <род> <число>» (весь род — «распустить все <род>»), "
+        "вернёт 20% затрат.",
     ])
     # Найм ждут своим ходом: серебра в ускорении нет, оно уходит в походы и владения.
     await message.answer("\n".join(lines), keyboard=kb_hire_menu())
@@ -262,9 +261,8 @@ async def send_garrisons_menu(message, player):
             lines.append("  • 📍 ({}, {}) — {}\n    {}".format(g["x"], g["y"], place, comp))
         if len(garrisons) > 12:
             lines.append("  … и ещё {} гарнизон(ов).".format(len(garrisons) - 12))
-        lines.append("  🏠 Отозвать домой — кнопками ниже.")
-        lines.append("     Точечно: «вернуть гарнизон X Y».")
-        lines.append("     Все разом: «вернуть все гарнизоны».")
+        # Командой отзывают один гарнизон — на большее числа кнопок в игре нет.
+        lines.append("  🏠 По одному — «вернуть гарнизон X Y».")
     else:
         lines.append("\n🔸 Гарнизонов вне города нет.")
     incoming = [m for m in await db.get_marches(player["vk_id"])

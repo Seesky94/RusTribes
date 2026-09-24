@@ -70,11 +70,20 @@ async def main():
     await db.start_construction(vk, "kapishche", 1, int(time.time()) - 1)
     await db.finish_constructions(vk, int(time.time()))
 
-    # 1. Инфо — полный текст помощи.
+    # 1. Инфо — шапка с разделами, а в разделах — команды.
     out = await press(vk, "ℹ Инфо")
     no_break(out, "инфо")
-    assert "карта X Y" in out and "нанять" in out and "сбор X Y" in out, out[:300]
-    print("1. Инфо открывается с командами: OK")
+    assert "инфо карта" in out and "инфо война" in out, out[:300]
+    out = await press(vk, "🗺 Карта и разведка")
+    no_break(out, "инфо карта")
+    assert "карта X Y" in out, out[:300]
+    out = await press(vk, "🏗 Город и найм")
+    no_break(out, "инфо город")
+    assert "нанять" in out, out[:300]
+    out = await press(vk, "📣 Сборы братчины")
+    no_break(out, "инфо сборы")
+    assert "сбор X Y" in out, out[:300]
+    print("1. Инфо: шапка с разделами, в разделах — команды: OK")
 
     # 2. Списки — подраздел, а в нём рейтинг городов.
     out = await press(vk, "🏆 Списки")
