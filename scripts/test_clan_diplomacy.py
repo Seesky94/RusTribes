@@ -157,17 +157,17 @@ async def main():
     expected = round(attack_measure({"melee": 100}, set()) * config.WAR_ATTACK_BONUS)
     assert f"Наши силы: {expected}" in texts, texts
     assert config.WAR_ATTACK_BONUS == 1.15
-    print(f"4. война: поход идёт, атака усилена на 15% (сила {expected}): OK")
+    print(f"4. война: поход идёт, боевой множитель на месте (сила {expected}): OK")
 
-    # 4a. Карточка города врага показывает войну и бонус атаки.
-    m = Msg(va, "")
-    await game_main.show_city_card(m, game_main._as_dict(await db.get_player(va)), 22, 22)
-    text = " ".join(m.answers)
-    assert "🔥 Война с братчиной «Волки» — атака усилена на +15%!" in text, text
-    m = Msg(va, "")
-    await game_main.show_attack_planner(m, game_main._as_dict(await db.get_player(va)), 22, 22)
-    text = " ".join(m.answers)
-    assert "🔥 Война с братчиной: сила атаки ×1.15" in text, text
+    # 4a. Карточка города врага и планировщик говорят факт войны — без цифр:
+    # множитель живёт в движке, а игроку в карточке нужно знать, что он на войне.
+    for screen, call in (("карточка города", game_main.show_city_card),
+                         ("планировщик", game_main.show_attack_planner)):
+        m = Msg(va, "")
+        await call(m, game_main._as_dict(await db.get_player(va)), 22, 22)
+        text = " ".join(m.answers)
+        assert "🔥 Война с братчиной «Волки»" in text, (screen, text)
+        assert "×1.15" not in text and "+15%" not in text, (screen, text)
     # 4b. Во время войны захват владения вражеской братчины разрешён.
     # Рать вернулась из похода (обратный марш) — освобождаем войско.
     for rm in await db.finish_marches_due(int(time.time()) + 10 ** 9):
@@ -181,7 +181,7 @@ async def main():
     assert await db.get_march(va) is not None, "во время войны захват владения должен идти"
     print("4b. во время войны захват владения врага разрешён: OK")
 
-    print("4a. карточка врага показывает войну и бонус: OK")
+    print("4a. карточка врага говорит о войне без цифр: OK")
 
     # 5. Мир снимает отношения.
     out = await send(va, "братчина мир Волки")

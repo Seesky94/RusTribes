@@ -105,7 +105,7 @@ async def run():
         out = await send(a, "🏰 Город (52;52)")
         assert "Выбери действие" in out and "Войско на глаз" in out, out
         out = await send(a, "⚔ Атаковать 52 52")
-        assert "Выбери вид похода" in out, out
+        assert "⚔ Цель:" in out, out
         out = await send(a, "⚔ Поход 52 52")
         assert "Состав текстом" in out, out
         out = await send(a, "⚔ поход всей армией 52 52")

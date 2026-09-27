@@ -28,8 +28,6 @@ def card(u, nation="polyane") -> list[str]:
         lines.append(carry)
     if u.role:
         lines.append(u.role)
-    if u.code == "mercenary":
-        lines.append("⚠️ Наёмники — войско одного удара.")
     lines.append("Цена: {}".format(fmt_cost(unit_cost(u, nation))))
     lines.append("Жалование: {}".format(fmt_cost(u.salary)))
     return lines

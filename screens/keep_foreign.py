@@ -108,9 +108,8 @@ async def send_foreign_keep(message, player, x, y):
     if travel:
         lines.append(travel)
     if await keep_relation(player, keep) == "war":
-        lines.append("🔥 Война с братчиной «{}» — атака усилена на +{}%!".format(
-            keep.get("clan_name") or "без имени",
-            round((config.WAR_ATTACK_BONUS - 1) * 100)))
+        lines.append("🔥 Война с братчиной «{}»".format(
+            keep.get("clan_name") or "без имени"))
     lines.append("{} {}".format(KEEP_MARK, level_short(keep["level"])))
     # Стена — живой оценкой, как в докладе дозора: точные числа о чужой стене
     # в игре не называет никто.

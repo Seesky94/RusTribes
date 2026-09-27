@@ -666,7 +666,10 @@ async def main():
     # заранее — как город узнаёт о рати из game/meet.
     await db.set_army(vd, {"melee": 400, "carrier": 50})
     out = await send(vd, "атака {} {}".format(keep_now["x"], keep_now["y"]))
-    assert "Цель: крепость" in out and "Поход" in out, out
+    # Планировщик крепости — только факты: цель и войско, что стоит дома.
+    # Вид похода стоит кнопкой, и он же проверяется следующим шагом.
+    assert "Цель: крепость" in out and "Доступно войска" in out, out
+    assert "несёт" not in out, out
     out = await send(vd, "⚔ поход всей армией {} {}".format(keep_now["x"], keep_now["y"]))
     assert "Поход на крепость" in out, out
     siege = await last_march(vd, "attack")

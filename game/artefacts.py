@@ -39,24 +39,27 @@ ARTEFACT_CAPS = {
 }
 
 
-def _desc(per_item: float, what: str, cap: int) -> str:
-    """Подпись эффекта: числа берутся из бонуса, чтобы текст не разъезжался."""
-    return "+{:.0f}% {} за штуку (больше {} не считается)".format(
-        per_item * 100, what, cap)
+def _desc(per_item: float, what: str) -> str:
+    """Подпись эффекта: числа берутся из бонуса, чтобы текст не разъезжался.
+
+    Потолок полезных штук игроку не называют: это механика находки, а не её
+    свойство — сколько штук считается, видно по самой коллекции.
+    """
+    return "+{:.0f}% {} за штуку".format(per_item * 100, what)
 
 
 ARTEFACTS = [
     Artefact("obereg_rod", "Оберег рода",
-             _desc(0.02, "ко всей добыче", 3),
+             _desc(0.02, "ко всей добыче"),
              prod_bonus=0.02, max_useful=3),
     Artefact("obereg_okhoty", "Оберег охотника",
-             _desc(0.10, "к вместимости обоза", 3),
+             _desc(0.10, "к вместимости обоза"),
              carry_bonus=0.10, max_useful=3),
     Artefact("mech_askolda", "Меч Аскольда",
-             _desc(0.03, "к атаке войска", 5),
+             _desc(0.03, "к атаке войска"),
              attack_bonus=0.03, max_useful=5),
     Artefact("kolchuga_ratibora", "Кольчуга Ратибора",
-             _desc(0.03, "к обороне", 5),
+             _desc(0.03, "к обороне"),
              defense_bonus=0.03, max_useful=5),
 ]
 

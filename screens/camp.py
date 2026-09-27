@@ -58,7 +58,10 @@ async def show_camp_compose(message, player, x, y):
     if not army:
         await message.answer("Нет войска для похода.", keyboard=kb_map_nav())
         return
-    lines = ["⚔ Поход на лагерь ({},{}): выбери состав".format(x, y), "Укажи положительное количество бойцов и обозников:", "", "📦 Казну увозит рать: обозник несёт 120, конный 20, пеший 10."]
+    # Числа про ношу по родам здесь не называют: сколько увозит рать, видно
+    # в карточке лагеря («унесёшь по грузоподъёмности рати»), а по родам это
+    # механика, а не факт о походе.
+    lines = ["⚔ Поход на лагерь ({},{}): выбери состав".format(x, y), "Укажи положительное количество бойцов и обозников:"]
     for slot, count in army.items():
         if count:
             lines.append("• {}: {}".format(UNIT_BY_CODE.get(slot).title if UNIT_BY_CODE.get(slot) else slot, count))

@@ -73,7 +73,7 @@ async def main():
     # --- B. Карточка города → планировщик атаки → «Назад» → карточка города.
     out = await send(vk, "🏰 Город (62;62)")
     out = await send(vk, "⚔ Атаковать 62 62")
-    assert "Выбери вид похода" in out, out
+    assert "⚔ Цель:" in out, out
     assert (await menu_of(vk)) == "attackplan:62:62:map=60:60", await menu_of(vk)
     out = await send(vk, "Назад")
     assert "Выбери действие" in out, out
@@ -88,7 +88,7 @@ async def main():
     assert "Состав текстом" in out, out
     assert (await menu_of(vk)).startswith("attackcompose:62:62:rob"), await menu_of(vk)
     out = await send(vk, "Назад")
-    assert "Выбери вид похода" in out, out
+    assert "⚔ Цель:" in out, out
     out = await send(vk, "Назад")
     assert "Выбери действие" in out, out
     out = await send(vk, "Назад")

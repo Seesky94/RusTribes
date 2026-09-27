@@ -5,7 +5,6 @@ import time
 
 from vkbottle import Keyboard, Text
 
-import config
 import db
 from runtime import log
 from game.messaging import notify, notify_clan_members
@@ -342,8 +341,7 @@ async def send_clan_diplomacy(message, player, clan):
         lines.append("Пока нет ни союзов, ни войн.")
     for r in rels:
         if r["kind"] == "war":
-            lines.append("⚔ Война с «{}» — атака против неё +{}%".format(
-                r["name"], int((config.WAR_ATTACK_BONUS - 1) * 100)))
+            lines.append("⚔ Война с «{}»".format(r["name"]))
         elif r["kind"] == "alliance":
             lines.append("🤝 Союз с «{}» — нападать друг на друга нельзя".format(r["name"]))
         else:
@@ -450,8 +448,8 @@ async def handle_clan_war(message, player, clan, sub):
         await message.answer("С «{}» уже идёт война.".format(target["name"]))
         return
     await db.set_diplomacy(clan["id"], tid, "war")
-    await notify_clan_members(clan["id"], "⚔ Война с братчиной «{}» объявлена! Атака против неё +{}%.".format(
-        target["name"], int((config.WAR_ATTACK_BONUS - 1) * 100)))
+    await notify_clan_members(clan["id"],
+                              "⚔ Война с братчиной «{}» объявлена!".format(target["name"]))
     await notify_clan_members(tid, "🔥 Братчина «{}» объявила вам войну!".format(clan["name"]))
     await send_clan_diplomacy(message, player, clan)
 

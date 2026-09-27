@@ -306,9 +306,6 @@ async def send_unit_card(message, player, code):
         lines.append(carry_note(u))
     if u.role:
         lines.append(u.role)
-    if code == "mercenary":
-        # Без разбора правил: игроку достаточно знать, что войско одноразовое.
-        lines.append("⚠️ Наёмники — войско одного удара.")
     lines.append("Цена: {}".format(fmt_cost(cost)))
     lines.append("Жалование: {}".format(fmt_cost(u.salary)))
     if pocket:

@@ -387,7 +387,7 @@ async def show_city_card(message, player, x, y):
     tier = "богато" if wealth >= 6000 else ("средне" if wealth >= 1500 else "бедно")
     rel_line = ""
     if rel == "war":
-        rel_line = "\n🔥 Война с братчиной «{}» — атака усилена на +{}%!".format(clan_name, round((config.WAR_ATTACK_BONUS - 1) * 100))
+        rel_line = "\n🔥 Война с братчиной «{}»".format(clan_name)
     # Донесение — живой оценкой, а точность несёт короткое слово в скобках.
     seen = "{} ({})".format(intel.living_total(approx, spread),
                             intel.intel_note(spread)) if approx else "не видно"
@@ -424,26 +424,25 @@ async def show_attack_planner(message, player, x, y):
             return
         await show_keep_plan(message, player, keep, keep_rel)
         return
-    rel, _ = await _clan_relation(player, target)
+    rel, cname = await _clan_relation(player, target)
     if rel in ("same", "alliance"):
         # Дружественная цель: планировщик атаки не открываем — сразу мирная карточка.
         await show_city_card(message, player, x, y)
         return
     war_hint = ""
     if rel == "war":
-        war_hint = "\n🔥 Война с братчиной: сила атаки ×{}".format(config.WAR_ATTACK_BONUS)
+        # Война — это факт, а не множитель: насколько сильнее бьёшь, игрок
+        # видит в бою, а в карточке ему нужно знать только, что он на войне.
+        war_hint = "\n🔥 Война с братчиной «{}»".format(cname or "сосед")
     army = await db.get_army(player["vk_id"])
     army_line = headed("⚔ Доступно войска:", army_lines(army)) if any(army.values()) else "⚠ Доступного войска нет — всё в походах и гарнизонах."
+    # Только факты: цель, отношения с братчиной и войско, что стоит дома.
+    # Виды похода — кнопками ниже, и чем они друг от друга отличаются, игрок
+    # узнаёт делом, а не из лекции в карточке.
     text = (
         "⚔ Цель: «{}» ({},{}){}\n"
-        "{}\n"
-        "Выбери вид похода:\n"
-        "• ⚔ Поход — обычная атака (20% добычи)\n"
-        "• 💰 Грабёж — до 50% казны, не чаще 2 раз в день\n"
-        "• ⛓ Захват рабов — до 30% жителей в полон (золото по возвращении)\n"
-        "📦 Добычу увозит рать: обозник несёт 120, конный 20, пеший 10.\n"
-        "После выбора вида укажешь состав: «поход {} {} пехота 10 обозники 2» или всей армией."
-    ).format(target["city_name"], x, y, war_hint, army_line, x, y)
+        "{}"
+    ).format(target["city_name"], x, y, war_hint, army_line)
     kb = Keyboard()
     kb.row().add(Text("⚔ Поход {} {}".format(x, y)))
     kb.row().add(Text("💰 Грабёж {} {}".format(x, y)))
@@ -476,12 +475,6 @@ async def show_keep_plan(message, player, keep, rel):
     if facts["wall"]:
         lines.append(scout_line(facts["wall"]))
     lines.append(army_line)
-    lines.append("")
-    lines.append("Выбери вид похода:")
-    lines.append("• ⚔ Поход — штурм крепости: с ним идут обоз и таран")
-    lines.append("📦 Добычу увозит обоз: обозник несёт 120, конный 20, пеший 10.")
-    lines.append("После выбора укажешь состав: «поход {} {} пехота 10 обозники 2» или всей армией."
-                 .format(x, y))
     kb = Keyboard()
     kb.row().add(Text("⚔ Поход {} {}".format(x, y)))
     kb.row().add(Text("👁 Разведать {} {}".format(x, y)))
