@@ -17,6 +17,25 @@ from screens.map import _menu_map_viewport
 from screens.expeditions import select_army
 
 
+# Стандартный выход на захват владения — десяток пехоты: тем же одним тапом,
+# что «🚩 Отправить отряд» у кургана. Ничейное владение без гарнизона держит
+# только дикая ватага слабого тира, и десятка пехоты ей хватает; большее
+# войско игрок шлёт кнопкой «всей армией» или называет состав сам.
+STANDARD_CAPTURE = {"melee": 10}
+
+
+def _guard_line(tier, owner, total_g):
+    """Строка об охране владения: за гарнизоном — счёт, у дикой ватаги — слово.
+
+    Точного числа ватаги не называем никому (см. `game/intel`): её сила —
+    жребий боя, и дозор видит её на глаз.
+    """
+    if total_g or owner:
+        return "🛡 Гарнизон: {} воинов".format(total_g)
+    from game.estates import wild_guard_word
+    return "🛡 Охрана: дикая ватага ({})".format(wild_guard_word(tier))
+
+
 async def handle_estate_card(message, player, x, y):
     estate = await db.get_estate_at(int(x), int(y))
     if not estate:
@@ -30,7 +49,7 @@ async def handle_estate_card(message, player, x, y):
     garrisons = await db.get_garrisons_at(int(x), int(y))
     total_g = sum(sum(g.get("army", {}).values()) for g in garrisons)
     owner = estate.get("vk_id")
-    guard_txt = "🛡 Охрана: дикая ватага ({} воинов)".format(total_g) if not owner else "🛡 Гарнизон: {} воинов".format(total_g)
+    guard_txt = _guard_line(estate.get("tier", 1), owner, total_g)
     # Уровень владения игроку не показываем — владения различают по добыче.
     lines = ["🏞 {}".format(typ.title), "📍 Координаты: ({}, {})".format(x, y), typ.desc, "💰 Доход: {} +{}/ч".format(RES_TITLES.get(typ.resource, typ.resource), estate_tier_income(typ, estate.get("tier", 1))), guard_txt]
     if typ.resource == "silver":
@@ -50,9 +69,7 @@ async def handle_estate_card(message, player, x, y):
     else:
         lines.append("👑 Владелец: никто")
     kb = Keyboard()
-    if owner is None:
-        kb.row().add(Text("⚔ Захватить владение {} {}".format(x, y)))
-    elif int(owner) == int(player["vk_id"]):
+    if owner and int(owner) == int(player["vk_id"]):
         kb.row().add(Text("🛡 Отправить гарнизон {} {}".format(x, y)))
         own_g = sum(sum(g.get("army", {}).values()) for g in garrisons if g["owner_vk_id"] == player["vk_id"])
         if own_g:
@@ -62,6 +79,11 @@ async def handle_estate_card(message, player, x, y):
         # промысел живёт своим сроком.
         if typ.resource != "silver":
             kb.row().add(Text("⏳ Продлить владение {} {}".format(x, y)))
+    elif total_g < 1:
+        # Владение без гарнизона берут малым отрядом в один тап, как курган;
+        # за стеной гарнизона нужен выбор состава — там открывается планировщик.
+        kb.row().add(Text("⚔ Захватить отрядом {} {}".format(x, y)))
+        kb.row().add(Text("⚔ Захватить всей армией {} {}".format(x, y)))
     else:
         kb.row().add(Text("⚔ Атаковать владение {} {}".format(x, y)))
     kb.row().add(Text("Назад"))
@@ -96,23 +118,23 @@ async def show_estate_capture_planner(message, player, x, y):
         "⚔ Захват владения — {}".format(typ.title),
         "📍 Координаты: ({}, {})".format(x, y),
         "💰 Доход: {} +{}/ч".format(RES_TITLES.get(typ.resource, typ.resource), estate_tier_income(typ, estate.get("tier", 1))),
-        "🛡 Гарнизон: {} воинов".format(total_g),
+        _guard_line(estate.get("tier", 1), owner, total_g),
         "👑 Владелец: {}".format(owner_txt),
         army_line,
-    ]
-    lines += [
         "",
-        "Выбери состав похода:",
-        "• «владение захват {} {} пехота 10 обозники 2» — выбранный отряд".format(x, y),
-        "• «владение захват {} {} всей армией» — вся армия".format(x, y),
+        "Состав текстом:\n«владение захват {} {} пехота 10 обозники 2»".format(x, y),
     ]
-    kb = Keyboard().row().add(Text("⚔ Захватить всей армией {} {}".format(x, y))).row().add(Text("Назад"))
+    kb = Keyboard()
+    if total_g < 1:
+        kb.row().add(Text("⚔ Захватить отрядом {} {}".format(x, y)))
+    kb.row().add(Text("⚔ Захватить всей армией {} {}".format(x, y)))
+    kb.row().add(Text("Назад"))
     await message.answer("\n".join(lines), keyboard=kb.get_json())
     vp = _menu_map_viewport(player)
     await db.set_menu(player["vk_id"], "estatecap:{}:{}{}".format(x, y, ":map={}:{}".format(*vp) if vp else ""))
 
 
-async def handle_estate_capture(message, player, x, y, full=False, selected=None):
+async def handle_estate_capture(message, player, x, y, full=False, selected=None, quick=False):
     estate = await db.get_estate_at(int(x), int(y))
     if not estate:
         await message.answer("Владение исчезло или уже захвачено.")
@@ -130,6 +152,14 @@ async def handle_estate_capture(message, player, x, y, full=False, selected=None
         if rel == "alliance":
             await message.answer("🤝 Это владение союзной братчины — захватывать нельзя.")
             return
+    if quick:
+        # Кнопка «отрядом»: малый отряд идёт на владение без гарнизона. Если
+        # гарнизон успел встать, пока экран был открыт, — открываем выбор
+        # состава, а не бросаем десяток пехоты под стену.
+        if sum(sum(g.get("army", {}).values()) for g in await db.get_garrisons_at(int(x), int(y))):
+            await show_estate_capture_planner(message, player, x, y)
+            return
+        selected = dict(STANDARD_CAPTURE)
     if not full and selected is None:
         await show_estate_capture_planner(message, player, x, y)
         return

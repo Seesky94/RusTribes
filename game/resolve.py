@@ -726,7 +726,8 @@ async def handle_estate_capture_arrival(march):
     if not estate or not player:
         await _schedule_returns([(march["vk_id"], march["army"])], march["x"], march["y"])
         return
-    from game.estates import CAPTURE_TIERS, resolve_player_capture, TYPE_BY_CODE, format_capture
+    from game.estates import (CAPTURE_TIERS, resolve_player_capture, TYPE_BY_CODE,
+                              format_capture, wild_guard_power)
     tier = CAPTURE_TIERS[min(2, max(0, estate.get("tier", 1) - 1))]
     defender = {}
     for g in await db.get_garrisons_at(march["x"], march["y"]):
@@ -770,6 +771,9 @@ async def handle_estate_capture_arrival(march):
     # решение, не пропуск.
     _d_art = _art_bonus(await db.get_artefacts(owner)) if owner else {"defense": 1.0}
     _d_banner = _banner_eff(await db.get_banners(owner)) if owner else {"defense": 1.0}
+    # Ничейное владение держит дикая ватага: её сила — жребий тира, и
+    # в базу она не пишется (гарнизон — это рать хозяина).
+    extra_guard = 0 if owner else wild_guard_power(tier)
     report = resolve_player_capture(
         tier, march["army"], defender, artefact_attack=_a_art["attack"],
         buff_mult=(1 + _a_vol["attack"]) * (1 + _a_vol["health"]) * _a_banner["attack"],
@@ -780,6 +784,7 @@ async def handle_estate_capture_arrival(march):
         def_armor=_d_vol["armor"],
         hero_attack=hero_mod.attack_mult(atk_heroes),
         hero_defense=hero_mod.defense_mult(def_heroes),
+        extra_guard=extra_guard,
     )
     # Исход для витязей: атакующий по маршу; защитник-владелец по обороне
     # (домашние — через _heroes_outcome_home, гарнизонные — отдельно, их

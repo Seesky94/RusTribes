@@ -80,9 +80,9 @@ async def _scenario(mode: str) -> dict:
     async def quiet_notify(vk_id, text, **kw):
         sent.append((int(vk_id), text))
 
-    async def spy_return(vk_id, x, y, army, ready_at, loot=None):
+    async def spy_return(vk_id, x, y, army, ready_at, loot=None, kind=None):
         seen["returns"][int(vk_id)].append(dict(army or {}))
-        return await real_return(vk_id, x, y, army, ready_at, loot=loot)
+        return await real_return(vk_id, x, y, army, ready_at, loot=loot, kind=kind)
 
     async def spy_apply(losses, **kw):
         seen["losses"].append({s: c for s, c in (losses or {}).items() if c})

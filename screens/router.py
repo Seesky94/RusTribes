@@ -1005,6 +1005,13 @@ async def route_message(message):
         except (ValueError, IndexError):
             await message.answer("Формат: «владение захват X Y всей армией».")
         return
+    if command.startswith("⚔ захватить отрядом "):
+        # Кнопка карточки: стандартный отряд на владение без гарнизона.
+        try:
+            await handle_estate_capture(message, player, int(parts[-2]), int(parts[-1]), quick=True)
+        except (ValueError, IndexError):
+            await message.answer("Не понял, на какое владение идёт отряд.")
+        return
     if command.startswith("🛡 подмога "):
         try:
             await try_reinforce(message, player, int(parts[-2]), int(parts[-1]))

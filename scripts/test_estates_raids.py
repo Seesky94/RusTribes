@@ -18,7 +18,8 @@ from game.estates import (
     attack_power,
     estate_income,
     max_estates,
-    resolve_capture,
+    resolve_player_capture,
+    wild_guard_power,
 )
 from game.raids import defense_power, resolve_raid, roll_raid_power
 
@@ -46,15 +47,23 @@ async def main():
     print(f"1. атака войска: {power}")
     assert power > 30
 
+    # Дикая ватага на ничейном владении — тот же бой, что и с гарнизоном,
+    # только сила её приходит жребием тира (`extra_guard`).
     t1 = CAPTURE_TIERS[0]
+    squad = {"melee": 10}
     random.seed(7)
-    wins = sum(resolve_capture(t1, army)["won"] for _ in range(300))
+    wins = sum(
+        resolve_player_capture(t1, squad, {}, extra_guard=wild_guard_power(t1))["won"]
+        for _ in range(300))
     rate = wins / 300
-    print(f"2. захват тира 1 при силе {power}: побед {rate:.0%}")
-    assert rate > 0.6
+    print(f"2. десяток пехоты против ватаги тира 1: побед {rate:.0%}")
+    assert rate == 1.0
 
     weak = {"melee": 1}
-    fails = sum(not resolve_capture(CAPTURE_TIERS[2], weak)["won"] for _ in range(100))
+    fails = sum(
+        not resolve_player_capture(CAPTURE_TIERS[2], weak, {},
+                                   extra_guard=wild_guard_power(CAPTURE_TIERS[2]))["won"]
+        for _ in range(100))
     assert fails == 100
     print("3. слабое войско против гнезда: 0% побед")
 

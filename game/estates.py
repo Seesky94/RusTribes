@@ -69,11 +69,28 @@ class CaptureTier:
     fail_loss: tuple
 
 
+# Ничейное владение держит дикая ватага: её сила — тот же жребий `guard`,
+# а не рать из базы. Пороги поставлены под малый отряд: слабое становище
+# берёт десяток пехоты (25 силы), острог и гнездо — настоящая рать.
 CAPTURE_TIERS = [
-    CaptureTier(1, "Дикое становище", 240, 4, (15, 35), (1, 2), (2, 3)),
+    CaptureTier(1, "Дикое становище", 240, 4, (10, 24), (1, 2), (2, 3)),
     CaptureTier(2, "Племенной острог", 420, 8, (40, 70), (1, 3), (3, 5)),
     CaptureTier(3, "Разбойничье гнездо", 600, 14, (70, 140), (2, 4), (4, 7)),
 ]
+
+# Как ватага зовётся в дозоре: точного числа не называем никому (см. `game/intel`),
+# а сила её растёт с тиром — слово это и говорит.
+WILD_GUARD_WORDS = {1: "небольшая", 2: "крепкая", 3: "несметная"}
+
+
+def wild_guard_power(tier: CaptureTier) -> int:
+    """Сила дикой ватаги на ничейном владении — жребий в порогах тира."""
+    return random.randint(*tier.guard)
+
+
+def wild_guard_word(tier) -> str:
+    """Слово о ватаге для карточки владения: точного числа игрок не видит."""
+    return WILD_GUARD_WORDS[max(1, min(3, int(tier or 1)))]
 
 
 def attack_power(army: dict, learned: set | None = None, artefact_attack: float = 1.0,
@@ -145,33 +162,6 @@ def max_estates(gorodishe_level: int) -> int:
     return max(0, gorodishe_level - 1)
 
 
-def resolve_capture(tier: CaptureTier, army: dict, learned: set | None = None) -> dict:
-    """Жребий боя за владение."""
-    power = attack_power(army, learned)
-    guard = random.randint(*tier.guard)
-    won = power >= guard
-
-    report = {
-        "tier": tier.tier,
-        "title": tier.title,
-        "won": won,
-        "power": power,
-        "guard": guard,
-        "losses": {},
-    }
-    budget = random.randint(*(tier.win_loss if won else tier.fail_loss))
-    combat = [c for c, n in army.items() if n > 0 and c in UNIT_BY_CODE and UNIT_BY_CODE[c].attack]
-    random.shuffle(combat)
-    for code in combat:
-        take = min(army[code], budget)
-        if take > 0:
-            report["losses"][code] = take
-            budget -= take
-        if budget <= 0:
-            break
-    return report
-
-
 def resolve_player_capture(tier: CaptureTier, army: dict, defender: dict, learned: set | None = None,
                            artefact_attack: float = 1.0, buff_mult: float = 1.0,
                            def_health_mult: float = 1.0, def_armor: int = 0,
@@ -179,18 +169,22 @@ def resolve_player_capture(tier: CaptureTier, army: dict, defender: dict, learne
                            hero_defense: dict | None = None,
                            def_learned: set | None = None,
                            def_art_defense: float = 1.0,
-                           def_banner_mult: float = 1.0) -> dict:
+                           def_banner_mult: float = 1.0,
+                           extra_guard: float = 0.0) -> dict:
     """Рассчитывает бой атакующего с гарнизоном/владельцем.
 
     Обе стороны считаются одинаково: у защитника тоже учитываются его науки,
     кольчуги и оборонное знамя. Раньше он входил в расчёт голым — только с
     бафами волхвов, — и усиленный атакующий брал владения легче, чем должен.
+    ``extra_guard`` — сила, которой нет в базе: дикая ватага на ничейном
+    владении (`wild_guard_power`). Гарнизон хозяина идёт в `defender`.
     """
     power = attack_power(army, learned, artefact_attack=artefact_attack,
                          hero_mult=hero_attack) * buff_mult
     guard = (attack_power(defender, def_learned, artefact_attack=def_art_defense,
                           banner_attack=def_banner_mult, hero_mult=hero_defense)
              * def_health_mult + def_armor * max(0, sum(defender.values())))
+    guard += extra_guard
     won = power >= max(1, guard)
     loss_range = tier.win_loss if won else tier.fail_loss
     budget = random.randint(*loss_range)
@@ -206,13 +200,16 @@ def resolve_player_capture(tier: CaptureTier, army: dict, defender: dict, learne
 
 
 def format_capture(report: dict, estate_title: str | None, is_wild: bool = True) -> str:
+    """Итог боя за владение — словами: с ватагой дерутся, гарнизон ломают."""
     title = estate_title or "владение"
+    guard, power = ceil(report["guard"]), ceil(report["power"])
     if report["won"]:
-        verdict = f"⚔ Ватага разбита! «{title}» теперь работает на тебя."
+        who = "Ватага разбита" if is_wild else "Гарнизон сломлен"
+        verdict = f"⚔ {who}! «{title}» теперь работает на тебя."
     elif is_wild:
-        verdict = f"⚔ Дикое племя отбилось (их сила {ceil(report['guard'])} против твоих {ceil(report['power'])}). Отряд отступил."
+        verdict = f"⚔ Дикая ватага отбилась (их сила {guard} против твоих {power}). Отряд отступил."
     else:
-        verdict = f"⚔ Владелец отбил атаку (его сила {ceil(report['guard'])} против твоих {ceil(report['power'])}). Отряд отступил."
+        verdict = f"⚔ Владелец отбил атаку (его сила {guard} против твоих {power}). Отряд отступил."
     lines = [f"Поход на «{title}»:", f"  {verdict}"]
     if report["losses"]:
         from game.units import ru_name
