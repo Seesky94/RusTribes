@@ -104,13 +104,13 @@ async def resolve_keep_assault(march) -> None:
     pclan = await db.get_member_clan(vk_id)
     if pclan and int(pclan["id"]) == int(keep["clan_id"]):
         await _send_home(march, "🛡 Пока рать шла, братчина поставила крепость на этой "
-                                "клетке — это своё. Войско вернулось домой.")
+                                "клетке. Войско вернулось домой.")
         return
     if pclan:
         rel = await db.get_diplomacy(int(pclan["id"]), int(keep["clan_id"]))
         if rel and rel["kind"] == "alliance":
-            await _send_home(march, "🤝 Пока рать шла, с братчиной «{}» заключён мир: на "
-                                    "крепость союзника не идут. Войско вернулось домой."
+            await _send_home(march, "🤝 Пока рать шла, с братчиной «{}» заключён мир. "
+                                    "Войско вернулось домой."
                              .format(clan_name))
             return
 

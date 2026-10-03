@@ -332,7 +332,7 @@ async def _fight_meet(meet: dict, atk: dict, x: int, y: int, now: int,
         # Строку у нас перехватили: поход разрешён своим ходом. Весть об этом
         # честнее выдуманной задержки — в базе уже другой расклад.
         d_tail = "Неприятель ушёл своим ходом — бой на его поход уже не повлиял."
-        a_tail = "Твой поход разрешён раньше — этот бой его уже не меняет."
+        a_tail = "Твой поход разрешён раньше."
     elif attacker_won and keep_going:
         d_tail = ("Неприятель потерял {} и идёт дальше на «{}»; рать его "
                   "задержалась на поле.".format(a_loss_txt, city_name))
@@ -478,7 +478,7 @@ async def try_meet(message, player, x: int | None = None, y: int | None = None,
             return
     if not targets:
         await message.answer(
-            "🐎 На твой город сейчас никто не идёт — либо враг ещё вне дозора.")
+            "🐎 На твой город сейчас никто не идёт.")
         return
     if x is not None and y is not None and march_id is None:
         targets = [t for t in targets

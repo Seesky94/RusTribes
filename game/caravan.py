@@ -172,7 +172,7 @@ async def send(player, x, y, cargo, army) -> tuple:
     if problem:
         return False, problem
     if not await db.take_army(player["vk_id"], army):
-        return False, "Войско уже ушло — попробуй ещё раз."
+        return False, "Войско уже ушло."
 
     async def give_back():
         for slot, cnt in army.items():
@@ -205,7 +205,7 @@ async def send(player, x, y, cargo, army) -> tuple:
                      .format(who, on_road))
     else:
         await notify_clan_members(int(target["clan_id"]),
-                                  "🐎 К вашей крепости «{}» идёт караван от «{}»: {}."
+                                  "🐎 К крепости «{}» идёт караван от «{}»: {}."
                                   .format(target["name"], who, on_road))
     body = "📦 Караван {} ({},{}): {}.".format(heading, int(x), int(y),
                                                res_text(cargo))

@@ -98,7 +98,7 @@ async def try_destroy_camp(message, player, x, y, selected=None, full=False):
         return
     # Заявка на войско: два нажатия подряд не должны вывести одну рать дважды.
     if not await db.take_army(player["vk_id"], sent):
-        await message.answer("Войско уже ушло — попробуй ещё раз.")
+        await message.answer("Войско уже ушло.")
         return
     dist = worldmap.distance(player["map_x"], player["map_y"], x, y)
     from game import march

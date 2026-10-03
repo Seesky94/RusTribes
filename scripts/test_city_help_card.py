@@ -122,7 +122,7 @@ async def main():
     m2 = Msg(me, "")
     await game_main.show_city_card(m2, game_main._as_dict(await db.get_player(me)), 30, 30)
     text2 = "\n".join(m2.answers)
-    assert "это городище твоей братчины" in text2, text2
+    assert "городище твоей братчины" in text2, text2
     assert "🛡 Стоит подмога от «Ходок»" in text2 and "Пехота ×120" in text2, text2
     assert "🛡 Оборона: около" in text2 and "подмога: около" in text2, text2
     print("3. карточка города своей братчины тоже водит подмогу: OK")

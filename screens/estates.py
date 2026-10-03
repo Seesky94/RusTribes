@@ -206,7 +206,7 @@ async def handle_estate_capture(message, player, x, y, full=False, selected=None
         return
     # Заявка на войско: два нажатия подряд не должны вывести одну рать дважды.
     if not await db.take_army(player["vk_id"], sent):
-        await message.answer("Войско уже ушло — попробуй ещё раз.")
+        await message.answer("Войско уже ушло.")
         return
     from game.worldmap import distance, travel_seconds
     from game import march
@@ -289,7 +289,7 @@ async def handle_estate_garrison(message, player, x, y, full=False, selected=Non
         return
     # Заявка на войско: два нажатия подряд не должны вывести одну рать дважды.
     if not await db.take_army(player["vk_id"], sent):
-        await message.answer("Войско уже ушло — попробуй ещё раз.")
+        await message.answer("Войско уже ушло.")
         return
     from game.worldmap import distance, travel_seconds
     from game import march
@@ -428,7 +428,7 @@ async def send_estates_menu(message, player, page=1):
     if not estates:
         lines.append("Пока никаких внешних владений нет.")
     else:
-        lines.append("\nОткрой владение на карте, чтобы отправить или вернуть гарнизон.")
+        lines.append("\nГарнизон владения — с карты.")
     await message.answer("\n".join(lines),
                          keyboard=_estates_pager(page, pages) if pages > 1 else kb_main())
     await db.set_menu(player["vk_id"], "estates")

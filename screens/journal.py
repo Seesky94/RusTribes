@@ -159,7 +159,7 @@ async def try_refund(message, player, entry_id):
         await message.answer("📒 Возврат по журналу — дело владельца игры.")
         return
     if not str(entry_id).strip().isdigit():
-        await message.answer("📒 Назови номер записи — он стоит в строке журнала.")
+        await message.answer("📒 Назови номер записи.")
         return
     res = await db.refund_res_log(int(entry_id))
     if not res.get("ok"):
@@ -193,6 +193,6 @@ async def handle_refund_input(message, player, raw):
     """Ответ на вопрос о номере записи: пусто — вернуться в журнал."""
     text = (raw or "").strip()
     if not text.isdigit():
-        await message.answer("📒 Нужен номер записи — он стоит в строке журнала.")
+        await message.answer("📒 Назови номер записи.")
         return
     await try_refund(message, player, text)

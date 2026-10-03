@@ -24,7 +24,7 @@ async def send_market_menu(message, player):
     if not orders:
         lines.append("  Пока пусто.")
     for row in orders[:20]:
-        own = " (твой, снять: рынок снять {})".format(row["id"]) if int(row.get("seller_vk_id", -1)) == int(player["vk_id"]) else ""
+        own = " — твой" if int(row.get("seller_vk_id", -1)) == int(player["vk_id"]) else ""
         lines.append("  #{} {}: {} шт. — {} зол./шт.{}".format(
             row["id"], RES_TITLES.get(row["resource"], row["resource"]),
             row["remaining"], row["price"], own))

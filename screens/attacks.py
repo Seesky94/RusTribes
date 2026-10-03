@@ -115,7 +115,7 @@ async def try_attack(message, player, x, y, requested=None, march_kind="attack",
         return
     # Заявка на войско: два нажатия подряд не должны вывести одну рать дважды.
     if not await db.take_army(player["vk_id"], sent):
-        await message.answer("Войско уже ушло — попробуй ещё раз.")
+        await message.answer("Войско уже ушло.")
         return
     tx = int(keep["x"]) if keep else int(target["map_x"])
     ty = int(keep["y"]) if keep else int(target["map_y"])
@@ -334,7 +334,7 @@ async def _show_friendly_card(message, player, target, x, y, rel, clan_name,
             target["city_name"], x, y, clan_name or "союзник")
         sub = "С союзниками не воюют."
     else:
-        head = "🏰 «{}» ({},{}) — это городище твоей братчины.".format(target["city_name"], x, y)
+        head = "🏰 «{}» ({},{}) — городище твоей братчины.".format(target["city_name"], x, y)
         sub = "Своим не воюют и в полон не берут."
     lines = list(defense_lines)
     lines.extend(await _wall_block(target["vk_id"]))
@@ -575,7 +575,7 @@ async def try_spy(message, player, x, y):
     if target:
         rel, _ = await _clan_relation(player, target)
         if rel in ("same", "alliance"):
-            await message.answer("🤝 Лазутчиков к своим не посылают — зайди с 🛡 подмогой или спроси напрямую.")
+            await message.answer("🤝 Лазутчиков к своим не посылают.")
             return
     levels = await db.get_levels(player["vk_id"])
     if levels.get("spy_guild", {}).get("level", 0) < 1:

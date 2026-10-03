@@ -176,7 +176,7 @@ async def try_intercept(message, player, x, y, count=None, selected=None, full=F
         speed_mult = await march_speed_mult(player)
     # Заявка на войско: два нажатия подряд не должны вывести одну рать дважды.
     if not await db.take_army(vk_id, sent):
-        await message.answer("Войско уже ушло — попробуй ещё раз.")
+        await message.answer("Войско уже ушло.")
         return
     dur = worldmap.travel_seconds(player["map_x"], player["map_y"], x, y,
                                   config.MARCH_BASE_ATTACK, config.MARCH_PER_DIST_ATTACK,
