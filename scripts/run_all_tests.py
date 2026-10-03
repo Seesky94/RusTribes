@@ -7,6 +7,7 @@
     python scripts/run_all_tests.py battle --changed   # то же, но с фильтром по имени
     python scripts/run_all_tests.py --only game/units.py screens/army.py   # только то, что правил сейчас
     python scripts/run_all_tests.py --changed --list   # показать выборку и не гонять
+    python scripts/run_all_tests.py --jobs 4           # по четыре теста одновременно
 
 Почему есть --only. В рабочей копии обычно лежит несколько тем сразу, и `--changed`
 честно видит их все: после мелкой правки он берёт почти весь набор, а если выборка
@@ -34,6 +35,11 @@
 Перед коммитом и перезапуском бота стоит прогнать полный набор: выборочный режим
 экономит время в работе, но не заменяет финальную проверку.
 
+Про --jobs. Каждый тест — отдельный процесс со своей копией живой базы, поэтому
+мешать тесты между собой нечего и их можно гонять одновременно. Порядок вывода
+меняется на порядок завершения — так и видно, что прогон идёт, а не завис;
+провал печатается целиком, как и при одном потоке.
+
 В любом режиме первым идёт `scripts/test_lint.py` — дозор по коду
 (`scripts/lint.py`): он читает весь проект целиком за секунду и ловит то, чего
 узкая выборка тестов не увидит. Подробнее — в описании самого дозора.
@@ -48,6 +54,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from concurrent import futures
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -186,8 +193,26 @@ def _only_argument(argv: list) -> list:
     """
     if "--only" not in argv:
         return []
-    rest = argv[argv.index("--only") + 1:]
-    return [a for a in rest if not a.startswith("--")]
+    rest = []
+    for arg in argv[argv.index("--only") + 1:]:
+        if arg.startswith("--"):
+            break
+        rest.append(arg)
+    return rest
+
+
+def _jobs_argument(argv: list) -> tuple:
+    """(сколько тестов сразу, токен значения). `--jobs N` — параллельный прогон.
+
+    Возвращается и сам токен: его нужно вычеркнуть из фильтра по имени, иначе
+    «--jobs 4» отберёт тесты, в названии которых есть четвёрка.
+    """
+    if "--jobs" not in argv:
+        return 1, None
+    for value in argv[argv.index("--jobs") + 1:]:
+        if value.isdigit():
+            return max(1, int(value)), value
+    return 1, None
 
 
 def _changed_files(explicit: list | None = None) -> set:
@@ -441,17 +466,35 @@ def _run_one(path: Path) -> tuple:
         shutil.rmtree(tmpdir, ignore_errors=True)
 
 
+def _print_result(path: Path, ok: bool, output: str, elapsed: float, failed: list) -> None:
+    """Отчёт по одному тесту. Провал печатается целиком, успех — молча."""
+    if ok:
+        # У прошедшего со второго захода в output лежит пометка о срыве —
+        # показываем её, чтобы «⚑» не прятался за обычным OK.
+        note = "  " + output.strip() if output.strip() else ""
+        print("[OK]   {:<48} {:5.1f} с{}".format(path.name, elapsed, note))
+        return
+    print("[FAIL] {:<48} {:5.1f} с".format(path.name, elapsed))
+    failed.append((path, output))
+    tail = [ln for ln in output.strip().splitlines() if ln.strip()][-TAIL_LINES:]
+    if tail:
+        print("   " + "\n   ".join(tail))
+
+
 def main() -> int:
     _force_utf8_environment()
     raw_args = sys.argv[1:]
     only_changed = "--changed" in raw_args or "--only" in raw_args
     explicit = _only_argument(raw_args)
+    jobs, jobs_value = _jobs_argument(raw_args)
     # --list: показать выборку и выйти — чтобы «--changed» не превращался в гадание.
     list_only = "--list" in raw_args
     # Фильтр по имени теста — слова без флагов, кроме путей из --only.
     explicit_set = set(explicit)
     filter_text = " ".join(a for a in raw_args
-                           if not a.startswith("--") and a not in explicit_set).strip()
+                           if not a.startswith("--")
+                           and a not in explicit_set
+                           and a != jobs_value).strip()
 
     if only_changed:
         modules = _project_modules()
@@ -498,22 +541,22 @@ def main() -> int:
 
     _sweep_stale_dbs()
     mode = "затронутые правкой" if only_changed else "все"
-    print("Прогон тестов ({}): {} шт.".format(mode, len(tests)))
+    print("Прогон тестов ({}): {} шт.{}".format(
+        mode, len(tests), ", по {} сразу".format(jobs) if jobs > 1 else ""))
     failed = []
     total_time = time.perf_counter()
-    for path in tests:
-        ok, output, elapsed = _run_one(path)
-        if ok:
-            # У прошедшего со второго захода в output лежит пометка о срыве —
-            # показываем её, чтобы «⚑» не прятался за обычным OK.
-            note = "  " + output.strip() if output.strip() else ""
-            print("[OK]   {:<48} {:5.1f} с{}".format(path.name, elapsed, note))
-            continue
-        print("[FAIL] {:<48} {:5.1f} с".format(path.name, elapsed))
-        failed.append((path, output))
-        tail = [ln for ln in output.strip().splitlines() if ln.strip()][-TAIL_LINES:]
-        if tail:
-            print("   " + "\n   ".join(tail))
+    if jobs > 1:
+        # Тесты независимы (у каждого своя копия базы), а сборка вывода блокирует
+        # поток — так что потоки раннера тут безопасны и работают как надо.
+        with futures.ThreadPoolExecutor(max_workers=jobs) as pool:
+            running = {pool.submit(_run_one, path): path for path in tests}
+            for finished in futures.as_completed(running):
+                ok, output, elapsed = finished.result()
+                _print_result(running[finished], ok, output, elapsed, failed)
+    else:
+        for path in tests:
+            ok, output, elapsed = _run_one(path)
+            _print_result(path, ok, output, elapsed, failed)
 
     total_time = time.perf_counter() - total_time
     print("-" * 60)

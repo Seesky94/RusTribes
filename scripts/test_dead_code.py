@@ -25,6 +25,7 @@ import ast
 import os
 import re
 import sys
+from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -91,27 +92,40 @@ def _field_names(path, text):
     return found
 
 
-def _mentions(name, blob):
-    return len(re.findall(r"\b{}\b".format(re.escape(name)), blob))
+_WORD = re.compile(r"\w+")
+
+
+def _word_counts(text):
+    """Сколько раз встречается каждое слово текста.
+
+    Раньше на каждое имя гонялась регулярка по всему корпусу сразу, и проверка
+    вырастала квадратично: один этот файл тянул полный набор минуту с лишним.
+    Разбор идёт по словам — смысл тот же, что у `\\bимя\\b`, только один проход.
+    """
+    return Counter(_WORD.findall(text))
+
+
+def _mentions(counts, name):
+    return counts.get(name, 0)
 
 
 def _dead_module_names():
     source = _sources()
-    blob = "\n".join(source.values())
+    counts = _word_counts("\n".join(source.values()))
     dead = []
     for path in _production(source):
         text = source[path]
         for name in _module_names(path, text):
             if name in KEEP:
                 continue
-            if _mentions(name, blob) <= 1:
+            if _mentions(counts, name) <= 1:
                 dead.append("{}: {}".format(_rel(path), name))
     return sorted(dead)
 
 
 def _dead_fields():
     source = _sources()
-    blob = "\n".join(source.values())
+    counts = _word_counts("\n".join(source.values()))
     dead = []
     for path in _production(source):
         text = source[path]
@@ -119,7 +133,7 @@ def _dead_fields():
             short = field.split(".", 1)[1]
             if short in KEEP:
                 continue
-            if _mentions(short, blob) <= 1:
+            if _mentions(counts, short) <= 1:
                 dead.append("{}: {}".format(_rel(path), field))
     return sorted(dead)
 
@@ -131,6 +145,7 @@ def _dead_imports():
         text = source[path]
         code = "\n".join(line for line in text.splitlines()
                          if not re.match(r"\s*(import|from)\s", line))
+        counts = _word_counts(code)
         for node in ast.walk(ast.parse(text)):
             if isinstance(node, ast.Import):
                 aliases = [(a.asname or a.name.split(".")[0], "import " + a.name) for a in node.names]
@@ -144,7 +159,7 @@ def _dead_imports():
             for name, line in aliases:
                 if name in KEEP:
                     continue
-                if _mentions(name, code) == 0:
+                if _mentions(counts, name) == 0:
                     dead.append("{}: {}".format(_rel(path), line))
     return sorted(dead)
 
