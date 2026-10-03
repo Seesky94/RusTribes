@@ -14,7 +14,9 @@
 2. по всему проекту нет и заметок — лишние импорты и двойные имена наведены;
 3. сам дозор умеет находить поломки: на подложном файле видит импорт в никуда,
    голый `except:` и изменяемое значение по умолчанию;
-4. чистый файл дозор не трогает — иначе он был бы шумом, а не проверкой.
+4. чистый файл дозор не трогает — иначе он был бы шумом, а не проверкой;
+5. новых назидательных строк нет: помечено только то, что перечислено в
+   `text_voice_audit.ALLOWED` с причиной, и список не протух.
 """
 import sys
 import tempfile
@@ -23,6 +25,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from lint import ERROR, NOTE, format_report, project_files, run_lint  # noqa: E402
+from text_voice_audit import new_findings, stale_allowed  # noqa: E402
 
 
 def _write(path: Path, text: str) -> Path:
@@ -84,6 +87,26 @@ def main() -> int:
             print("4. чистый файл: дозор нашёл лишнее — {}".format(quiet))
             return 1
         print("4. чистый файл дозор не трогает: OK")
+
+    # Вычитка текстов держится на глазах, а на глазах она и разъезжается:
+    # список из девятнадцати помеченных строк перечитывали каждый раз вручную.
+    # Теперь сторож спрашивает прямо: помечено что-то, чего нет в ALLOWED?
+    fresh = new_findings()
+    if fresh:
+        print("5. назидательные строки: новых {} — их надо переписать".format(len(fresh)))
+        for rel, lineno, label, text in fresh:
+            print("   {}:{} [{}]".format(rel, lineno, label))
+            print("      {}".format(text))
+        print("   Список известных — scripts/text_voice_audit.py, ALLOWED")
+        return 1
+    stale = stale_allowed()
+    if stale:
+        print("5. список ALLOWED протух: {} записей не нашли своего места".format(len(stale)))
+        for rel, text in stale:
+            print("   {}: {}".format(rel, text))
+        print("   Убери их из ALLOWED — зачем держать мёртвое исключение.")
+        return 1
+    print("5. назидательных строк нет: все помеченные — из известных, список свеж: OK")
 
     print("Дозор по коду пройден.")
     return 0
