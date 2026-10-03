@@ -109,6 +109,11 @@ async def send_hero_detail(message, player, code):
     if bonus_txt:
         # Усиления витязя — столбиком: одной строкой перечень уезжает вправо.
         lines.append(headed("Баф:", bonus_txt))
+    if cfg["slot"] in ("healer", "caster", "carrier"):
+        # Тыл не дерётся и в схватке не гибнет, но при отходе рати его топят и
+        # рубат (это считает battle.support_losses). В карточке витязя про это
+        # не было сказано нигде, а риск стоит рядом с самим обозом.
+        lines.append("Тыл: жрецы, лекари и обоз теряются, когда рать дрогнула.")
     if row["dead"]:
         _fast, _slow = await _ransoms(player)
         lines.append("💀 Витязь пал в бою.")
