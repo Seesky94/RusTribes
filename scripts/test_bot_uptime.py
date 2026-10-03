@@ -10,6 +10,10 @@
 2. Пульс для сторожа не зависит от ВК. Если бы `bot.heartbeat` писался только
    после успешного запроса к ВК, сторож во время отключённого интернета принимал
    бы живого бота за зависшего и устраивал бы перезапуск за перезапуском.
+3. Обрывы самого опроса не теряются. VKBottle ловит их сам и переподключается
+   молча, а пульс ходит на другой хост (api.vk.com против lp.vk.com), так что
+   сбой связи был виден только в консоли: 39 строк за два дня, ноль в bot.log.
+   Теперь серия сбоев считается и попадает в bot.log.
 """
 import asyncio
 import sys
@@ -116,6 +120,62 @@ def check_heartbeat_without_vk():
     print("2. Пульс: «жив» стучит при мёртвой сети, ложной отметки ВК нет: OK")
 
 
+def check_vk_poll_counter():
+    """Сбои опроса ВК, которые VKBottle глотает сам, попадают в bot.log."""
+    import logging
+    import runtime
+
+    notes = []
+
+    class Collect:
+        def __getattr__(self, _name):
+            return lambda fmt, *a: notes.append(fmt % a if a else fmt)
+
+    counter = runtime.install_vk_poll_counter()
+    old_log = runtime.log
+    runtime.log = Collect()
+    vk_logger = logging.getLogger("vkbottle")
+    try:
+        counter.streak = 0
+        counter._first_at = 0.0
+        counter._last_at = 0.0
+
+        def fail(times, text="Unable to make request to BotPolling, retrying..."):
+            for _ in range(times):
+                vk_logger.error(text)
+
+        # Пара сбоев — обычное дело, молчим.
+        fail(runtime.VK_POLL_FAIL_WARN - 1)
+        assert counter.streak == runtime.VK_POLL_FAIL_WARN - 1, counter.streak
+        assert not notes, notes
+        assert runtime.vk_poll_failures() == counter.streak
+
+        # Пятый — уже сбой связи, а не моргание: об этом должна быть строка.
+        fail(1)
+        assert any("сбоев подряд" in n for n in notes), notes
+
+        # Чужое сообщение того же логгера счётчиком не считается.
+        before = counter.streak
+        vk_logger.error("какая-то другая ошибка vkbottle")
+        assert counter.streak == before, counter.streak
+
+        # Тишина длиннее порога означает, что связь вернулась: следующий сбой
+        # начинает новую серию и сначала говорит, что связь была.
+        notes.clear()
+        counter._last_at = time.time() - runtime.VK_POLL_RECOVER_SEC - 1
+        fail(1)
+        assert any("связь вернулась" in n for n in notes), notes
+        assert counter.streak == 1, counter.streak
+    finally:
+        runtime.log = old_log
+        vk_logger.removeHandler(counter)
+
+    # Счётчик заведён в бота: иначе о нём никто не узнает.
+    main_text = Path("main.py").read_text(encoding="utf-8")
+    assert "install_vk_poll_counter()" in main_text, main_text
+    print("3. Счётчик сбоев опроса ВК: пишет в bot.log и считает серию: OK")
+
+
 def check_stop_flag():
     """Флаг от сторожа сворачивает игру; без флага игра не выходит сама."""
     import runtime
@@ -141,7 +201,7 @@ def check_stop_flag():
             assert not flag.exists(), "старый флаг должен быть снят"
         finally:
             runtime.BOT_STOP_FLAG, M.STOP_CHECK_SEC = old_flag, old_pause
-    print("3. Флаг сторожа: игра сворачивается сама, старый флаг снимается: OK")
+    print("4. Флаг сторожа: игра сворачивается сама, старый флаг снимается: OK")
 
 
 def check_wiring():
@@ -158,12 +218,13 @@ def check_wiring():
     assert "BOT_HEARTBEAT_PATH" in sweepers_text and "BOT_VK_PATH" in sweepers_text
     installer = Path("scripts/install_autostart.py").read_text(encoding="utf-8")
     assert "Startup" in installer or "Автозагрузка" in installer
-    print("4. Проводка: пульс в задачах бота, ретраи поллинга, автозагрузка: OK")
+    print("5. Проводка: пульс в задачах бота, ретраи поллинга, автозагрузка: OK")
 
 
 def main() -> int:
     check_poll_retries()
     check_heartbeat_without_vk()
+    check_vk_poll_counter()
     check_stop_flag()
     check_wiring()
     print("Живучесть бота: все проверки пройдены. OK")

@@ -79,6 +79,82 @@ def stop_requested() -> bool:
     """Сторож просит игру остановиться прямо сейчас?"""
     return BOT_STOP_FLAG.exists()
 
+
+# --- Счётчик сбоев опроса ВК ---
+#
+# Зачем он. Симптом жил только в `logs/console.log`: VKBottle ловит обрыв
+# лонг-полла сам, пишет «Unable to make request to BotPolling, retrying...» и
+# молча переподключается — до `poll_loop` в main.py ошибка не доходит, тот её
+# не видит и не пишет. Пулс (`groups.getLongPollServer`) тоже не помогает: он
+# ходит на api.vk.com, а поллинг — на lp.vk.com, и один может лежать, а другой
+# отвечать. За два дня набралось 39 таких строк, и в bot.log не было ни одной.
+#
+# Ловить больше нечего: единственное место, где сбой виден, — запись в логере
+# vkbottle. Считаем их подряд и говорим в bot.log, когда это уже не «домашка
+# моргнула», и когда связь вернулась.
+VK_POLL_FAIL_MARK = "Unable to make request"
+VK_POLL_FAIL_WARN = 5        # столько подряд — уже не моргнуло, а сбой связи
+VK_POLL_FAIL_REMIND = 100    # дальше напоминаем раз в столько же, а не на каждый
+VK_POLL_RECOVER_SEC = 300    # столько тишины после сбоя — считаем связь живой
+
+
+class _VkPollFailureCounter(logging.Handler):
+    """Считает сбои опроса ВК подряд и пишет о них в bot.log.
+
+    Отдельный обработчик, а не правка чужого кода: логгер vkbottle — чужой,
+    и ловить его записи честнее, чем подменять методы библиотеки.
+    """
+
+    def __init__(self):
+        super().__init__(level=logging.WARNING)
+        self.streak = 0        # сбоев подряд
+        self._first_at = 0.0   # когда началась текущая серия
+        self._last_at = 0.0    # когда был последний сбой
+
+    def emit(self, record):
+        # Обработчик не имеет права ронять поллинг: любая ошибка здесь
+        # съедается молча, как и любая ошибка в счётчике.
+        try:
+            self._account(record)
+        except Exception:
+            pass
+
+    def _account(self, record):
+        message = record.getMessage()
+        if VK_POLL_FAIL_MARK not in message:
+            return
+        now = time.time()
+        if self.streak and now - self._last_at > VK_POLL_RECOVER_SEC:
+            # Серия прервалась тишиной: связи как будто и не было.
+            log.info("опрос ВК: связь вернулась (сбоев подряд было %d)", self.streak)
+            self.streak = 0
+        if not self.streak:
+            self._first_at = now
+        self.streak += 1
+        self._last_at = now
+        if self.streak == VK_POLL_FAIL_WARN:
+            log.warning("опрос ВК: сбоев подряд %d (%.0f с) — %s",
+                        self.streak, now - self._first_at, message)
+        elif self.streak > VK_POLL_FAIL_WARN and self.streak % VK_POLL_FAIL_REMIND == 0:
+            log.warning("опрос ВК: сбоев подряд уже %d за %.1f мин — %s",
+                        self.streak, (now - self._first_at) / 60, message)
+
+
+_vk_poll_failures = _VkPollFailureCounter()
+
+
+def install_vk_poll_counter() -> _VkPollFailureCounter:
+    """Включить счётчик сбоев опроса ВК. Зовется один раз, на старте игры."""
+    vk_logger = logging.getLogger("vkbottle")
+    if _vk_poll_failures not in vk_logger.handlers:
+        vk_logger.addHandler(_vk_poll_failures)
+    return _vk_poll_failures
+
+
+def vk_poll_failures() -> int:
+    """Сколько сбоев опроса ВК шло подряд на момент вопроса (0 — связи нет)."""
+    return _vk_poll_failures.streak
+
 _processed_event_ids = set()
 _MAX_PROCESSED = 500
 

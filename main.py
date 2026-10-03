@@ -22,6 +22,7 @@ from runtime import (
     bot, log, GROUP_ID,
     INSTANCE_LOCK_PATH, BOT_PID_PATH, BOT_STOP_FLAG, stop_requested,
     check_project_modules, remember_event, _processed_event_ids,
+    install_vk_poll_counter,
 )
 from game import tick
 from game.buildings import (
@@ -296,6 +297,9 @@ async def main():
     # Сломанный модуль виден здесь, а не игроку на кнопке: часть движка
     # подтягивается лениво, и бот поднялся бы с работоспособной половиной экранов.
     check_project_modules()
+    # Сбои опроса ВК пишутся в лог vkbottle, мимо bot.log: считаем их подряд,
+    # чтобы обрыв связи был виден в своём логе, а не только в консоли.
+    install_vk_poll_counter()
     tasks = []
     try:
         await db.init_db()
@@ -316,6 +320,9 @@ async def main():
             task.cancel()
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
+        # Соединения с БД лежат в пуле (db_queries._session): закрываем их, пока
+        # цикл событий жив — после его остановки закрывать уже нечем.
+        await db.close_sessions()
         BOT_PID_PATH.unlink(missing_ok=True)
         release_instance_lock()
         log.info("бот остановлен: замок снят, PID убран")
