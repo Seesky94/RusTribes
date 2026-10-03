@@ -19,6 +19,9 @@ async def main():
         for i in range(3):
             assert await db.create_wild_estate(i, 0, "vyrubka", 1, 9999999999)
         assert await db.create_wild_estate(3, 0, "vyrubka", 1, 9999999999) is None
+        # Соединения переиспользуются и лежат в пуле — на Windows папку с базой
+        # нельзя удалить, пока файл держит открытым хвост.
+        await db.close_sessions()
     db.DB_PATH = old
     print("estate location limit: OK")
 

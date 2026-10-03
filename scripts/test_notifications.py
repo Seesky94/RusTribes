@@ -29,6 +29,9 @@ async def main():
         print("notifications tests passed")
     finally:
         db.DB_PATH = old_path
+        # Соединения переиспользуются и лежат в пуле — на Windows файл нельзя
+        # удалить, пока его держит открытым хвост.
+        await db.close_sessions()
         os.unlink(path)
 
 
