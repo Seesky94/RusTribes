@@ -57,6 +57,11 @@ async def send_profile(message, player):
         biome_y=map_y,
         estates=estate_income(await db.get_estates(player["vk_id"]), garrison_cells=own_cells))
     expense = tick.upkeep_per_hour(army, learned)
+    # Рать вне города тоже ест и получает жалование — половину: профиль должен
+    # показывать тот же расход, что уходит из казны в тике (game/tick.py).
+    for res_code, per_hour in tick.outside_upkeep_per_hour(
+            await db.get_army_busy(player["vk_id"]), learned).items():
+        expense[res_code] = round(expense.get(res_code, 0) + per_hour, 2)
     # Налог с населения — часть прихода золота: в казну он капает одним
     # потоком с добычей, значит и на экране должен быть в плюсе золота.
     tax_show = tick.tax_gold_per_hour(levels, player.get("population_debt", 0) or 0)

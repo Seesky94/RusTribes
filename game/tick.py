@@ -129,6 +129,19 @@ def upkeep_per_hour(army: dict, learned: set | None = None) -> dict:
     return out
 
 
+def outside_upkeep_per_hour(army: dict, learned: set | None = None) -> dict:
+    """Жалование рати вне города: половина — и золота, и еды.
+
+    Рать в походе, гарнизоне или караване стоит вне города, но не даром: она
+    ест и получает половину того, что стоила бы дома (`game/balance`). Считается
+    тем же счётом, что и домашнее жалование, — вместе они и есть расход игрока.
+    """
+    from game.balance import OUTSIDE_UPKEEP_SHARE
+
+    return {r: round(v * OUTSIDE_UPKEEP_SHARE, 2)
+            for r, v in upkeep_per_hour(army, learned).items()}
+
+
 async def collect(player):
     """Ленивый тик: стройки, добыча, жалование. Возвращает (игрок, события dict)."""
     vk_id = player["vk_id"]
@@ -169,6 +182,10 @@ async def collect(player):
         population_now = population(levels, player["population_debt"] or 0)
         army = await db.get_army(vk_id)
         salary = upkeep_per_hour(army, learned)
+        # Рать вне города — походы, экспедиции, гарнизоны, караваны и сборы —
+        # тоже ест и получает жалование, только половину: она стоит вне города.
+        outside_salary = outside_upkeep_per_hour(await db.get_army_busy(vk_id),
+                                                 learned)
         amult = await artefact_prod_mult(vk_id)
         smult = await harvest_mult(vk_id)
         estates = await db.get_estates(vk_id)
@@ -268,6 +285,9 @@ async def collect(player):
                 await db.add_population_debt(vk_id, -back)
 
         for r, v in salary.items():
+            res[r] = res.get(r, 0) - v * delta_h
+        # Вне города — половина того же: и еда, и золото (game/balance).
+        for r, v in outside_salary.items():
             res[r] = res.get(r, 0) - v * delta_h
 
         # Жалование и прочие расходы не уходят в минус — войско не дезертирует.

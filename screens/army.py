@@ -100,9 +100,17 @@ def home_units(army: dict, combat: bool = True) -> list:
             for c in codes if army.get(c)]
 
 
-def salary_lines(army: dict, learned=None) -> list:
-    """Жалование рати — по строке на ресурс (с наукой «Урочное дело»)."""
-    salary = tick.upkeep_per_hour(army, learned) or {}
+def salary_lines(army: dict, learned=None, outside: dict | None = None) -> list:
+    """Жалование рати — по строке на ресурс (с наукой «Урочное дело»).
+
+    Дома рать стоит полного жалования, а в походе и гарнизоне — половины
+    (`game.tick.outside_upkeep_per_hour`), поэтому экран называет тот же расход,
+    что уходит из казны, а не одну половину правды.
+    """
+    salary = dict(tick.upkeep_per_hour(army, learned) or {})
+    if outside:
+        for r, v in tick.outside_upkeep_per_hour(outside, learned).items():
+            salary[r] = round(salary.get(r, 0) + v, 2)
     return ["{} -{}/ч".format(RES_TITLES[r], round(v, 1)) for r, v in salary.items()]
 
 
@@ -210,7 +218,28 @@ async def send_army_menu(message, player):
         lines.append(headed("🚩 В походах, экспедициях и гарнизонах:",
                             ["{} ×{}".format(ru_name(s).capitalize(), n)
                              for s, n in sorted(busy.items()) if n]))
-    salary = salary_lines(army, await db.get_sciences(player["vk_id"]))
+    # Рати в пути: куда идут и когда придут. Без этого в сводке была только
+    # сумма войск вне города, и идущий поход было не отличить от гарнизона.
+    now = int(time.time())
+    # Обоз каравана идёт своим ходом и ратью не считается — его путь виден
+    # в караванных делах, а не в сводке войска.
+    on_road = [m for m in await db.get_marches(player["vk_id"])
+               if int(m.get("ready_at") or 0) > now
+               and m.get("kind") != "caravan_return"]
+    if on_road:
+        from game.military import march_type as _mt
+        rows = []
+        for m in on_road:
+            left = fmt_duration(max(0, int(m["ready_at"]) - now))
+            x, y = m.get("x", "?"), m.get("y", "?")
+            if m.get("kind") == "return":
+                head = "🏠 Возвращение из похода ({}, {}) — домой через {}".format(x, y, left)
+            else:
+                head = "{} ({}, {}) — придёт через {}".format(
+                    _mt(m.get("kind")).title, x, y, left)
+            rows.append("{}\n     {}".format(head, fmt_army(m.get("army") or {}) or "—"))
+        lines.append(headed("🚩 Рати в пути:", rows))
+    salary = salary_lines(army, await db.get_sciences(player["vk_id"]), outside=busy)
     if salary:
         lines.append(headed("💰 Жалование:", salary))
     lines.append("\nВыбери раздел:")
@@ -230,7 +259,8 @@ async def send_hire_menu(message, player):
             # Ненанятые — одной строкой без счёта; статы, цена и преимущества
             # против родов живут в карточке юнита (тап по строке).
             lines.append("{}. {}".format(i, u.title))
-    salary = salary_lines(army, await db.get_sciences(player["vk_id"]))
+    salary = salary_lines(army, await db.get_sciences(player["vk_id"]),
+                          outside=await db.get_army_busy(player["vk_id"]))
     if salary:
         lines.append("\n" + headed("💰 Жалование:", salary))
     trainings = await db.get_trainings(player["vk_id"])
@@ -240,8 +270,8 @@ async def send_hire_menu(message, player):
     lines.extend([
         "",
         "📋 Очереди найма: {} из {}".format(len(trainings), limit),
-        "💸 Роспуск — «распустить <род> <число>» (весь род — «распустить все <род>»), "
-        "вернёт 20% затрат.",
+        "💸 Роспуск — «распустить <род> <число>» или «распустить все <род>». "
+        "Вернётся 20% затрат.",
     ])
     # Найм ждут своим ходом: серебра в ускорении нет, оно уходит в походы и владения.
     await message.answer("\n".join(lines), keyboard=kb_hire_menu())
