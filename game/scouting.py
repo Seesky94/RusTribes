@@ -23,7 +23,9 @@ VISIBLE_KINDS = {"attack", "rob", "slaves", "reinforce",
                  "camp_destroy", "return",
                  # Рать, идущая к точке ратного сбора: её тоже видно в «Походах»
                  # и можно перехватить, как любую чужую рать в поле.
-                 "rally"}
+                 "rally",
+                 # Одиночный штурм Архикургана — тоже настоящий поход.
+                 "arch_attack"}
 
 
 def position_of(item: dict, now: int) -> tuple:

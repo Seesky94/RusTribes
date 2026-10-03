@@ -208,7 +208,7 @@ async def handle_rally(message, player, command):
         await launch_rally_now(message, player, clan)
         return
     if args[0] == "создать":
-        await message.answer("Напиши: «сбор X Y» — точка ратного сбора (можно «сбор X Y 20» — окно 20 минут).")
+        await message.answer("Напиши: «сбор X Y» или «сбор X Y 20» — окно 20 минут.")
         return
     if args[0] in ("крепость", "поход", "кампания"):
         if len(args) >= 3 and args[1].isdigit() and args[2].isdigit():
@@ -262,7 +262,7 @@ async def create_rally_cmd(message, player, clan, x, y, minutes=None):
     now = int(time.time())
     eta = await _start_rally_march(player, clan, x, y, chosen)
     if eta is None:
-        await message.answer("Войско уже ушло — попробуй ещё раз.")
+        await message.answer("Войско уже ушло.")
         return
     # Окно сбора не может захлопнуться раньше, чем дойдёт своя же рать.
     window = now + _minutes(minutes) * 60
@@ -328,7 +328,7 @@ async def create_campaign_cmd(message, player, clan, x, y, minutes=None):
     eta = await _start_rally_march(player, clan, int(keep["x"]), int(keep["y"]), chosen,
                                    target_kind=campaign_mod.GATHER_KIND)
     if eta is None:
-        await message.answer("Войско уже ушло — попробуй ещё раз.")
+        await message.answer("Войско уже ушло.")
         return
     window = now + _minutes(minutes) * 60
     arrive_at = max(window, eta)
@@ -385,15 +385,15 @@ async def create_arch_rally_cmd(message, player, clan):
     толпой без строя, а рать игрока дерётся по правилам — целители лечат,
     жрецы воодушевляют, обоз везёт добычу (см. game.archkurgan).
     """
-    from game.archkurgan import ArchkurganState
+    from game.archkurgan import state_from_raw
 
     if not may(clan, "marches"):
         await message.answer(deny_text("marches"))
         return
     raw = await db.get_arch_kurgan_state()
-    state = ArchkurganState(**raw) if raw else ArchkurganState()
+    state = state_from_raw(raw)
     if not state.alive or not state.spawn_time or time.time() < (state.grace_end or 0):
-        await message.answer("🛡 Архикурган сейчас не готов к бою (покой или повержен) — сбор объявить нельзя.")
+        await message.answer("🛡 Архикурган сейчас не готов к бою — сбор объявить нельзя.")
         return
     if await db.get_arch_rally(clan["id"]):
         await message.answer("У братчины уже есть ратный сбор против Архикургана.")
@@ -498,7 +498,7 @@ async def _join_rally_march(message, player, clan, rally, target_kind, x, y, res
                                        target_kind=target_kind,
                                        with_heroes=(target_kind in ("rally", campaign_mod.GATHER_KIND)))
     if started is None:
-        await message.answer("Войско уже ушло — попробуй ещё раз.")
+        await message.answer("Войско уже ушло.")
         return
     if target_kind == "arch_rally":
         await db.set_arch_rally_arrive_at(clan["id"], eta, only_extend=True)

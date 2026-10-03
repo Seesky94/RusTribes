@@ -1,11 +1,11 @@
 """Архикурган — фиксированное место (100;100) с ордой диких племен.
 
-Минимальная реализация: спавн, grace week, эскалация, атаки.
-Полные механики (урон армии, города, награды) интегрируются через
-resolve_pvp и battlle движок.
+Спавн, неделя покоя, эскалация, сокровищница и бой.
+Полные механики (урон армии, награды) интегрируются через
+resolve_pvp и battle движок.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from typing import Dict, Optional, Tuple
 import random
 import time
@@ -17,7 +17,7 @@ from game.balance import (
     ARCHKURGAN_X, ARCHKURGAN_Y, ARCHKURGAN_ATTACK_CD, ARCHKURGAN_REWARD_TOP,
     ARCHKURGAN_GRACE_DAYS, ARCHKURGAN_RESPAWN_MAX_DAYS, ARCHKURGAN_RESPAWN_MIN_DAYS,
     ARCH_DAMAGE_COEF,
-    ARCH_POOL_CAP_PER_RES, ARCH_POOL_TAKE, HORDE_DISCIPLINE,
+    ARCH_POOL_CAP_PER_RES, ARCH_POOL_PER_HOUR, HORDE_DISCIPLINE,
     HORDE_UNDISCIPLINED,
 )
 
@@ -70,13 +70,27 @@ class ArchkurganState:
     escalation: float = 1.0               # множитель урона с течением дней
     last_escalation_update: float = field(default_factory=time.time)
     alive: bool = True
-    last_attack_cycle: float = 0
-    hit_cities_this_wave: set = field(default_factory=set)
     player_attack_cd: Dict[str, float] = field(default_factory=dict)  # vk_id -> время последнего удара
     player_damage: Dict[str, int] = field(default_factory=dict)  # vk_id -> всего урона орде (воинов)
-    # Сокровищница орды: ресурсы, утащенные у городов волнами атак. Копятся,
-    # пока орда жива, и достаются тем, кто её сокрушит.
+    # Сокровищница орды: дань степей, копится сама, покуда орда жива
+    # (см. accrue_pool), и достаётся тем, кто её сокрушит.
     pool: Dict[str, int] = field(default_factory=dict)
+    last_pool_update: float = field(default_factory=time.time)  # с какого часа копится пул
+
+
+_STATE_FIELDS = {f.name for f in fields(ArchkurganState)}
+
+
+def state_from_raw(raw: Optional[dict]) -> "ArchkurganState":
+    """Состояние из записи БД.
+
+    Записи старых версий несут поля снятых механик (счёт волн и их ключи),
+    поэтому берём только то, что есть у нынешнего состояния: без этого
+    `ArchkurganState(**raw)` падал бы у каждого читателя на первой же записи
+    старого образца.
+    """
+    return ArchkurganState(**{k: v for k, v in (raw or {}).items()
+                              if k in _STATE_FIELDS})
 
 
 def generate_army_from_proportions(total_count: int) -> Dict[str, int]:
@@ -143,11 +157,6 @@ def horde_size_for_power(arch_power: int) -> int:
     return max(2000, int(arch_power) // 5)
 
 
-def compute_city_attack_power(arch_power: int, escalation: float) -> int:
-    """Мощь атаки на один город: int(arch_power × 0.05) × escalation."""
-    return int(arch_power * 0.05) * escalation
-
-
 def random_reward_artefact() -> str:
     """Случайный артефакт для награды за урон орде (всегда что-то выпадает)."""
     pool = ["obereg_rod"] * 3 + ["obereg_okhoty"] * 2 + ["mech_askolda"] * 2 + ["kolchuga_ratibora"] * 2
@@ -194,7 +203,6 @@ def mark_fallen(state: "ArchkurganState", now: float) -> None:
     state.fallen_time = now
     state.respawn_at = roll_respawn_at(now)
     state.remaining_army = {}
-    state.last_attack_cycle = now
 
 
 def player_attack_remaining(state: "ArchkurganState", vk_id: int, now: float = None) -> float:
@@ -309,25 +317,29 @@ def archkurgan_loot(state: "ArchkurganState") -> Dict[str, int]:
     return {"gold": max(100, int(state.arch_power * 0.03 * mult))}
 
 
-def siphon_to_pool(pool: Dict[str, int], player: dict,
-                   damage_mult: float = 1.0) -> Dict[str, int]:
-    """Утаскивает в сокровищницу орды долю запасов города.
+def accrue_pool(state: "ArchkurganState", now: float) -> None:
+    """Дань степей копится в становище сама, покуда орда жива.
 
-    Возвращает только то, что и правда ушло: больше потолка орда не берёт,
-    а у нищего города брать нечего. Серебро не трогается — оно не грабится.
+    Норма — почасовая (`ARCH_POOL_PER_HOUR`), а срок считается целыми часами:
+    если брать долю каждого прохода задачника, дробный остаток на пятиминутных
+    шагах терялся бы и пул рос бы не по норме. Потолок — `ARCH_POOL_CAP_PER_RES`
+    на ресурс. Серебро не копится: оно не грабится.
     """
-    taken: Dict[str, int] = {}
-    for res, share in ARCH_POOL_TAKE.items():
-        have = int(player.get(res) or 0)
-        room = ARCH_POOL_CAP_PER_RES - int(pool.get(res) or 0)
-        if have <= 0 or room <= 0:
-            continue
-        amount = min(room, int(have * share * damage_mult))
-        if amount <= 0:
-            continue
-        pool[res] = int(pool.get(res) or 0) + amount
-        taken[res] = amount
-    return taken
+    pool = state.pool if state.pool is not None else {}
+    if not state.last_pool_update:
+        state.last_pool_update = now
+        state.pool = pool
+        return
+    hours = int((now - state.last_pool_update) // 3600)
+    if hours <= 0:
+        state.pool = pool
+        return
+    for res, rate in ARCH_POOL_PER_HOUR.items():
+        got = int(pool.get(res) or 0) + rate * hours
+        if got > 0:
+            pool[res] = min(ARCH_POOL_CAP_PER_RES, got)
+    state.pool = pool
+    state.last_pool_update += hours * 3600
 
 
 def split_pool(pool: Dict[str, int], ids: list) -> Dict[int, Dict[str, int]]:
@@ -371,7 +383,7 @@ def archkurgan_banner_winner(state: "ArchkurganState") -> Optional[int]:
 
 
 def resolve_archkurgan_battle(state: "ArchkurganState", army: Dict[str, int], my_power: int) -> dict:
-    """Мгновенный штурм Архикургана всей свободной ратью.
+    """Штурм Архикургана пришедшей ратью: бой с ордой до исхода.
 
     Рать ведёт бой по правилам: строй дерётся, а тыл (лекари, жрецы, обоз)
     стоит за строем — целители вытаскивают раненых, волхвы усиливают рать,
@@ -448,7 +460,7 @@ def resolve_archkurgan_battle(state: "ArchkurganState", army: Dict[str, int], my
 
 
 def tick_archkurgan(state: ArchkurganState, now: float, server_arch_power: Optional[float] = None) -> ArchkurganState:
-    """Ежечасовой тик: обновление эскалации, grace week, спавн.
+    """Тик Архикургана: спавн, неделя покоя, эскалация и сокровищница.
 
     server_arch_power — готовая мощность орды (compute_arch_power: 40%
     суммарной атаки сервера, минимум 5000); используется при возрождении,
@@ -484,10 +496,10 @@ def tick_archkurgan(state: ArchkurganState, now: float, server_arch_power: Optio
                 horde_size_for_power(state.arch_power))
             state.escalation = 1.0
             state.last_escalation_update = now
-            state.hit_cities_this_wave = set()
             state.player_attack_cd = {}
             state.player_damage = {}
             state.pool = {}
+            state.last_pool_update = now
         return state
 
     if not state.alive:
@@ -505,11 +517,8 @@ def tick_archkurgan(state: ArchkurganState, now: float, server_arch_power: Optio
         state.escalation *= 1.06
         state.last_escalation_update = now
 
-    # Проверяем, ended ли grace week
-    grace_ended = now >= state.grace_end
-
-    # После grace week — можно наносить удары (2 раза в день в 12:00 и 20:00 МСК)
-    # Для реализации проверки времени attacks происходит через внешние команды/планировщик.
-    # Здесь мы просто помечаем, что grace ended, чтобы бот мог инициаровать атаки.
+    # Дань степей копится в становище, покуда орда жива, — и в неделю покоя
+    # тоже: к первому удару после неё сокровищница уже не пуста.
+    accrue_pool(state, now)
 
     return state

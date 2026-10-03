@@ -13,10 +13,9 @@
   4. экспедиция после паузы разрешается одна, рать возвращается один раз;
   5. догон добычи ограничен 12 часами и не уводит казну в минус;
   6. события после паузы приходят по одному на игрока — пачки нет;
-  7. предупреждение Архикургана за полчаса не проскакивает между проходами.
+  7. сокровищница Архикургана догоняет простой, но не копит дважды.
 """
 import asyncio
-import datetime
 import os
 import sys
 import tempfile
@@ -213,10 +212,11 @@ async def check_events():
     print("6. после простоя по одному событию на игрока, пачки нет: OK")
 
 
-# --- 7. Окно предупреждения Архикургана -----------------------------------
-async def check_archkurgan_windows():
+# --- 7. Сокровищница Архикургана после простоя ---------------------------
+async def check_archkurgan_pool():
+    """Простой не теряет дань орды: пул догоняет срок и второй раз не копит."""
     from dataclasses import asdict
-    from game.archkurgan import ArchkurganState
+    from game.archkurgan import ARCH_POOL_PER_HOUR, ArchkurganState
 
     state = ArchkurganState()
     state.spawn_time = NOW - 30 * 86400
@@ -226,41 +226,30 @@ async def check_archkurgan_windows():
     state.escalation = 1.0
     state.remaining_army = {"melee": 100}
     state.last_escalation_update = NOW
+    state.pool = {}
+    state.last_pool_update = NOW - 6 * HOUR
+    await db.set_arch_kurgan_state(asdict(state))
 
-    players = [p for p in await db.get_all_players() if p.get("map_x") is not None]
-
-    async def run_hour(phase_min):
-        """Проходы задачника (каждые 5 мин) за час до волны: 8:00–9:05 UTC."""
-        await db.set_arch_kurgan_state(asdict(state))
-        start = datetime.datetime(2026, 9, 20, 8, 0, tzinfo=datetime.timezone.utc)
-        warned = 0
-        real_time = time.time
-        try:
-            for step in range(13):
-                moment = (start + datetime.timedelta(minutes=phase_min + step * 5)).timestamp()
-                time.time = lambda m=moment: m
-                SENT.clear()
-                await sw._arch_kurgan_tick()
-                warned += len([t for _v, t in SENT if "30 минут" in t])
-        finally:
-            time.time = real_time
-        return warned
-
-    # Проходы не обязаны попадать ровно в :30 — предупреждение должно дойти
-    # до всех ровно один раз при любой фазе проходов.
-    for phase in (1, 3):
-        warned = await run_hour(phase)
-        assert warned == len(players), (
-            "предупреждение за полчаса при фазе %d мин: дошло до %d из %d" % (
-                phase, warned, len(players)))
-    print("7. предупреждение Архикургана доходит при любой фазе проходов: OK")
+    real_time = time.time
+    try:
+        time.time = lambda: NOW
+        await sw._arch_kurgan_tick()
+        raw = await db.get_arch_kurgan_state()
+        assert raw["pool"].get("grain") == ARCH_POOL_PER_HOUR["grain"] * 6, raw["pool"]
+        # Второй проход ничего не добавляет: срок уже отработан.
+        await sw._arch_kurgan_tick()
+        raw2 = await db.get_arch_kurgan_state()
+        assert raw2["pool"] == raw["pool"], (raw["pool"], raw2["pool"])
+    finally:
+        time.time = real_time
+    print("7. сокровищница орды догоняет часы простоя один раз: OK")
 
 
 async def main():
     db.DB_PATH = os.path.join(tempfile.mkdtemp(), "test_downtime.db")
     await db.init_db()
     # Часть вестей уходит через `sw.notify`, часть — импортом внутри функций
-    # (`_arch_kurgan_notify_wave`), поэтому перехватываем оба входа.
+    # (весть о пробуждении орды), поэтому перехватываем оба входа.
     sw.notify = _notify
     messaging.notify = _notify
 
@@ -270,7 +259,7 @@ async def main():
     await check_expedition()
     await check_production_catchup()
     await check_events()
-    await check_archkurgan_windows()
+    await check_archkurgan_pool()
     print("\nПростой бота: созревшее разрешается ровно один раз, пачки нет.")
 
 

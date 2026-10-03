@@ -11,8 +11,46 @@ from game.kurgans import TIERS, carry_capacity, recommend_expedition_army
 from game.units import UNIT_BY_CODE
 
 
+def _march_cell(march, home, now):
+    """Клетка, где идёт своя рать: точка пути по времени выхода и сроку прихода.
+
+    Тем же счётом, что у чужой рати в «Походах» (game.scouting.position_of):
+    рать видна там, где она шагает, а не только по прибытии. У обратного
+    похода времени выхода нет (created_at = 0), а у общего похода дружина
+    выходит из крепости: их место на карте не угадываем — о них говорит
+    строка под картой, без выдуманной клетки.
+    """
+    if march.get("kind") in ("return", "campaign_out"):
+        return None
+    if not int(march.get("created_at") or 0):
+        return None
+    from game.scouting import position_of
+    return position_of(dict(march, from_x=home[0], from_y=home[1]), now)
+
+
+def _march_watch_lines(marches, home, now) -> list:
+    """Строки о своих ратях в пути: куда идут, где сейчас и когда придут."""
+    from game.military import march_type as _mt
+    from screens.common import fmt_duration
+
+    lines = []
+    for m in marches:
+        left = fmt_duration(max(0, int(m["ready_at"]) - now))
+        x, y = m.get("x", "?"), m.get("y", "?")
+        if m.get("kind") == "return":
+            lines.append("🏠 Рать идёт домой из ({}, {}) — осталось {}".format(x, y, left))
+            continue
+        cell = _march_cell(m, home, now)
+        where = ", рать у ({}, {})".format(*cell) if cell else ""
+        lines.append("🚩 {} ({}, {}){} — придёт через {}".format(
+            _mt(m.get("kind")).title, x, y, where, left))
+    return lines
+
+
 async def send_map(message, player, cx=None, cy=None):
-    from game.worldmap import frame_bounds, render_viewport, biome_name, biome_square
+    from game.worldmap import (
+        MARCH_MARK, biome_name, biome_square, frame_bounds, render_viewport,
+    )
     from game.archkurgan import ARCHKURGAN_X, ARCHKURGAN_Y
     px = player.get('map_x')
     py = player.get('map_y')
@@ -44,7 +82,17 @@ async def send_map(message, player, cx=None, cy=None):
     keeps = {(k['x'], k['y']): True for k in all_keeps
              if bx0 <= k['x'] <= bx1 and by0 <= k['y'] <= by1}
     arch_xy = (ARCHKURGAN_X, ARCHKURGAN_Y) if bx0 <= ARCHKURGAN_X <= bx1 and by0 <= ARCHKURGAN_Y <= by1 else None
-    viewport = render_viewport(bx0 + 5, by0 + 5, cities, home_xy=(my_x, my_y), kurgans=kurgans, estates=estate_marks, camps=camp_marks, archkurgan_xy=arch_xy, keeps=keeps)
+    # Своя рать в пути видна на самом поле: точка хода считается по времени
+    # выхода и сроку прихода.
+    now = int(time.time())
+    my_marches = [m for m in await db.get_marches(player["vk_id"])
+                  if int(m.get("ready_at") or 0) > now]
+    armies = {}
+    for m in my_marches:
+        cell = _march_cell(m, (my_x, my_y), now)
+        if cell and bx0 <= cell[0] <= bx1 and by0 <= cell[1] <= by1:
+            armies[cell] = MARCH_MARK
+    viewport = render_viewport(bx0 + 5, by0 + 5, cities, home_xy=(my_x, my_y), kurgans=kurgans, estates=estate_marks, camps=camp_marks, archkurgan_xy=arch_xy, keeps=keeps, armies=armies)
     visible_discoveries = [d for d in discoveries if bx0 <= d['x'] <= bx1 and by0 <= d['y'] <= by1]
     visible_estates = [e for e in estates if bx0 <= e['x'] <= bx1 and by0 <= e['y'] <= by1]
     area_keeps = await db.get_keeps_in_area(bx0, by0, bx1, by1)
@@ -53,7 +101,11 @@ async def send_map(message, player, cx=None, cy=None):
     header = '🗺 Карта мира — участок {}–{} × {}–{}\n'.format(bx0, bx1, by0, by1)
 
     coords = '📍 Центр: ({};{})\n🌍 Биом: {} {}\n\n'.format(my_x, my_y, biome_name(my_y), biome_square(my_y))
-    await message.answer(header + coords + viewport, keyboard=kb)
+    # Под картой — что делают свои рати в пути: по ней видно, куда и когда они
+    # придут, а не только то, что войско «куда-то ушло».
+    watch = _march_watch_lines(my_marches, (my_x, my_y), now)
+    note = "\n".join(watch) + "\n\n" if watch else ""
+    await message.answer(header + coords + note + viewport, keyboard=kb)
     await db.set_menu(player["vk_id"], 'map:{}:{}'.format(bx0, by0))
 
 
@@ -172,13 +224,13 @@ async def _back_to_map(message, player, menu, prefix):
 async def show_archkurgan_card(message, player):
     """Карточка Архикургана на карте."""
     from game.archkurgan import (
-        ARCHKURGAN_X, ARCHKURGAN_Y, ArchkurganState, horde_power,
-        player_attack_remaining, respawn_at_of,
+        ARCHKURGAN_X, ARCHKURGAN_Y, horde_power, player_attack_remaining,
+        respawn_at_of, state_from_raw,
     )
     from screens.common import RES_TITLES, _as_dict, fmt_duration, fmt_wait
 
     raw = await db.get_arch_kurgan_state()
-    state = ArchkurganState(**raw) if raw else ArchkurganState()
+    state = state_from_raw(raw)
     now = time.time()
 
     lines = ["💀 Архикурган — ({};{})".format(ARCHKURGAN_X, ARCHKURGAN_Y)]
@@ -197,7 +249,7 @@ async def show_archkurgan_card(message, player):
     elif state.spawn_time and now < (state.grace_end or 0):
         left = int((state.grace_end or 0) - now)
         lines.append("🛡 Неделя покоя — осталось {}".format(fmt_wait(left)))
-        lines.append("⚔ Атаки начнутся после окончания покоя")
+        lines.append("⚔ Орду можно бить после покоя")
     else:
         lines.append("⚔ Активен! Эскалация: ×{:.1f}".format(state.escalation))
         horde_power_now = horde_power(state)
@@ -212,8 +264,6 @@ async def show_archkurgan_card(message, player):
         if pool:
             lines.append("💰 Сокровищница орды: {}".format(", ".join(
                 "{} {}".format(RES_TITLES.get(r, r), v) for r, v in pool.items())))
-            lines.append("   Падёт орда — эти запасы достанутся победителям.")
-        lines.append("⏰ Атаки: 12:00 и 20:00 МСК")
 
     cd_left = player_attack_remaining(state, player["vk_id"], now)
     if state.alive and state.spawn_time and now >= (state.grace_end or 0) and cd_left > 0:
@@ -240,6 +290,15 @@ async def show_archkurgan_card(message, player):
     lines.append("")
     lines.append("⚔ Твоя сила: {}".format(round(my_power)))
 
+    # Рать в пути к орде: штурм идёт настоящим походом, и путь виден здесь.
+    march_left = 0
+    for m in await db.get_marches(player["vk_id"]):
+        if m.get("kind") == "arch_attack":
+            march_left = max(0, int(m.get("ready_at") or 0) - int(now))
+            break
+    if march_left > 0:
+        lines.append("⚔ Рать идёт на штурм — придёт через {}".format(fmt_duration(march_left)))
+
     # Ратный сбор братчины против Архикургана: статус + кнопки.
     clan = await db.get_member_clan(player["vk_id"])
     arch_rally = await db.get_arch_rally(clan["id"]) if clan else None
@@ -262,7 +321,8 @@ async def show_archkurgan_card(message, player):
         lines.append("   выступление через {}".format(fmt_duration(rally_left)))
 
     kb = Keyboard().row()
-    if state.alive and state.spawn_time and now >= (state.grace_end or 0) and cd_left <= 0:
+    if (state.alive and state.spawn_time and now >= (state.grace_end or 0)
+            and cd_left <= 0 and march_left <= 0):
         kb.add(Text("⚔ Атаковать Архикурган"))
     kb.add(Text("Назад"))
     horde_ready = state.alive and state.spawn_time and now >= (state.grace_end or 0)
@@ -293,23 +353,20 @@ def _bullets(head: str, data: dict, sign: str) -> list:
 
 
 async def try_archkurgan_attack(message, player):
-    """Штурм Архикургана всей свободной ратью (мгновенный бой)."""
-    from dataclasses import asdict
+    """Выступить на штурм Архикургана: рать идёт к орде настоящим походом.
+
+    Бой идёт по приходе рати (см. `resolve_archkurgan_attack`): кнопка лишь
+    выводит войско из города, и его видно в «Походах», как любую чужую рать.
+    """
+    from game import march
     from game.archkurgan import (
-        ARCHKURGAN_ATTACK_CD, ARCHKURGAN_X, ARCHKURGAN_Y, ArchkurganState,
-        mark_fallen,
-        apply_horde_losses, arch_attack_power, archkurgan_banner_winner,
-        archkurgan_fall_rewards, archkurgan_loot, player_attack_remaining,
-        resolve_archkurgan_battle,
+        ARCHKURGAN_ATTACK_CD, ARCHKURGAN_X, ARCHKURGAN_Y,
+        player_attack_remaining, state_from_raw,
     )
-    from game.artefacts import ARTEFACT_BY_CODE, artefact_bonuses
-    from game.banners import banner_effects
-    from game.buildings import volkhvy_buffs
-    from game.messaging import notify
-    from screens.common import RES_TITLES, _as_dict, fmt_duration
+    from screens.common import fmt_duration
 
     raw = await db.get_arch_kurgan_state()
-    state = ArchkurganState(**raw) if raw else ArchkurganState()
+    state = state_from_raw(raw)
     now = time.time()
     if not state.alive:
         await message.answer("💀 Архикурган уже повержен. Орда возродится через несколько дней.")
@@ -334,6 +391,51 @@ async def try_archkurgan_attack(message, player):
     if not free:
         await message.answer("Нет свободного войска для удара по Архикургану: всё уже в походе.")
         return
+    fx = player["map_x"] if player.get("map_x") is not None else 100
+    fy = player["map_y"] if player.get("map_y") is not None else 100
+    eta = await march.travel_eta(vk_id, fx, fy, ARCHKURGAN_X, ARCHKURGAN_Y, free)
+    # Заявка на рать: два нажатия подряд не выведут её дважды.
+    if not await db.take_army(vk_id, free):
+        await message.answer("Войско уже ушло.")
+        return
+    await db.start_march(vk_id, ARCHKURGAN_X, ARCHKURGAN_Y, free, eta,
+                         kind="arch_attack", target_kind="archkurgan")
+    # Кулдаун пишется по бою, а не по выступлению: пока рать в пути, орда цела.
+    await message.answer("⚔ Рать выступила к Архикургану — придёт через {}.".format(
+        fmt_duration(max(0, eta - int(now)))))
+
+
+async def resolve_archkurgan_attack(march):
+    """Рать дошла до Архикургана: одиночный штурм орды.
+
+    Зовёт задачник походов (`game.sweepers._process_march`) в срок прихода:
+    рать дерётся на месте, а уцелевшие идут домой обратным маршем.
+    """
+    from dataclasses import asdict
+    from game.archkurgan import (
+        ARCHKURGAN_X, ARCHKURGAN_Y, mark_fallen, state_from_raw,
+        apply_horde_losses, arch_attack_power, archkurgan_banner_winner,
+        archkurgan_fall_rewards, archkurgan_loot, resolve_archkurgan_battle,
+    )
+    from game.artefacts import ARTEFACT_BY_CODE, artefact_bonuses
+    from game.banners import banner_effects
+    from game.buildings import volkhvy_buffs
+    from game.messaging import notify
+    from game.resolve import _schedule_returns
+    from screens.common import RES_TITLES, _as_dict
+
+    vk_id = int(march["vk_id"])
+    free = {s: c for s, c in (march.get("army") or {}).items() if c > 0}
+    if not free:
+        return
+    now = time.time()
+    raw = await db.get_arch_kurgan_state()
+    state = state_from_raw(raw)
+    # Орды нет или она в покое — рать поворачивает домой, как и сбор братчины.
+    if not state.alive or not state.spawn_time or now < (state.grace_end or 0):
+        await _schedule_returns([(vk_id, free)], ARCHKURGAN_X, ARCHKURGAN_Y)
+        await notify(vk_id, "🏳 Рать дошла до Архикургана, а орды нет или она в покое — рать повернула домой.")
+        return
 
     learned = await db.get_sciences(vk_id)
     levels = await db.get_levels(vk_id)
@@ -348,9 +450,9 @@ async def try_archkurgan_attack(message, player):
 
     report = resolve_archkurgan_battle(state, free, my_power)
 
-    # Потери рати списываются из свободного войска; лекари вернули раненых.
-    for slot, loss in report["losses_a"].items():
-        await db.add_army(vk_id, slot, -loss)
+    # Потери — с рати в походе; лекари вернули раненых. Уцелевшие пойдут
+    # домой обратным маршем, а не окажутся в городе телепортом.
+    survivors = {s: c - report["losses_a"].get(s, 0) for s, c in free.items()}
 
     # Потери орды списываются с остатка; урон игрока — реально истреблённые
     # воины орды. Записываем до проверки на падение, чтобы финальный удар
@@ -464,4 +566,6 @@ async def try_archkurgan_attack(message, player):
         for c, n in report["losses_a"].items()) if report["losses_a"] else ""
     await db.add_history(vk_id, "archkurgan", "💀", "Штурм Архикургана",
                          result, full=full)
-    await message.answer(full)
+    # Уцелевшие идут домой, а весть о штурме ждёт игрока в «Вестях».
+    await _schedule_returns([(vk_id, survivors)], ARCHKURGAN_X, ARCHKURGAN_Y)
+    await notify(vk_id, full, kind="battle")

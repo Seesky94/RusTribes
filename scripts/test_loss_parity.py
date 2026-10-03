@@ -65,8 +65,12 @@ async def mk(vk, name, x=40, y=40, army=None):
     return await db.get_player(vk)
 
 
-async def force(vk_ids, clan_id=None):
-    """Всё войско участников: город, походы, гарнизоны, караваны, сборы."""
+async def force(vk_ids):
+    """Всё войско участников: город, походы, гарнизоны, караваны, сборы.
+
+    Сборы (ратный, Архикурган, общий поход) считает `get_army_busy`: рать
+    дошла до точки сбора и живёт вкладом в его записи, а не в городе.
+    """
     total = {}
 
     def add(army):
@@ -76,13 +80,6 @@ async def force(vk_ids, clan_id=None):
     for vk in vk_ids:
         add(await db.get_army(vk))
         add(await db.get_army_busy(vk))
-    if clan_id:
-        for getter in (getattr(db, "get_rally", None), getattr(db, "get_arch_rally", None)):
-            if getter is None:
-                continue
-            row = await getter(clan_id)
-            for c in (row or {}).get("contributions", []):
-                add(c.get("army"))
     return {s: c for s, c in total.items() if c}
 
 
@@ -181,7 +178,7 @@ async def path_rally():
     await db.create_rally(clan_id, lead, 25, 25, int(time.time()) - 1, {"melee": 400})
     await db.join_rally(clan_id, mate, {"melee": 400})
     # Войско сбора — в самой строке сбора: считаем до того, как её заберут.
-    before_a = await force([lead, mate], clan_id)
+    before_a = await force([lead, mate])
     before_d = await force([city, ally])
     due = await db.pop_due_rallies(int(time.time()))
 
@@ -380,7 +377,7 @@ async def path_archkurgan():
     await db.create_arch_rally(clan_id, lead, int(time.time()) - 1, {"melee": 800, "carrier": 20})
     await db.join_arch_rally(clan_id, mate, {"melee": 800, "carrier": 20})
     horde_before = total(dict(await db.get_arch_kurgan_state())["remaining_army"])
-    before = await force([lead, mate], clan_id)
+    before = await force([lead, mate])
     due = await db.pop_due_arch_rallies(int(time.time()))
     from game import sweepers, archkurgan
     with capture(archkurgan, "resolve_archkurgan_battle") as box:

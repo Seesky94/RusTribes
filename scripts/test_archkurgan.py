@@ -75,10 +75,16 @@ async def _spawns():
     assert raw and raw["spawn_time"], raw
     assert raw["grace_end"] > raw["spawn_time"]
     assert sum((raw.get("remaining_army") or {}).values()) > 0
-    # Состояние переживает JSON-круг (set → list → set) без падений.
+    # Состояние переживает JSON-круг без падений, а запись старого образца
+    # (с полями снятых волн) читается без ошибок — их отсекает state_from_raw.
     await _arch_kurgan_tick()
     raw2 = await db.get_arch_kurgan_state()
-    assert isinstance(raw2["hit_cities_this_wave"], set), raw2["hit_cities_this_wave"]
+    assert isinstance(raw2["pool"], dict), raw2["pool"]
+    assert raw2["last_pool_update"] >= raw["spawn_time"], raw2["last_pool_update"]
+    from game.archkurgan import state_from_raw
+    legacy = state_from_raw(dict(raw2, hit_cities_this_wave=["2026-10-02-9"],
+                                 last_attack_cycle=1.0))
+    assert legacy.alive is True and legacy.pool == raw2["pool"]
 
 
 def test_archkurgan_attack_button_works():
@@ -91,14 +97,53 @@ async def _attack_button():
     vk = 999900
     await setup_player(vk, {"melee": 500, "ranged": 200, "carrier": 100})
     await set_arch_active()
+    horde_before = sum((await db.get_arch_kurgan_state())["remaining_army"].values())
     out = await send(vk, "⚔ Атаковать Архикурган")
-    assert "Штурм Архикургана" in out, out
+    # Кнопка лишь выводит рать походом: бой идёт по приходе к орде.
+    assert "Рать выступила к Архикургану" in out, out
+    assert await db.get_army(vk) == {}, "войско ушло из города"
+    marches = await db.get_marches(vk)
+    assert len(marches) == 1 and marches[0]["kind"] == "arch_attack", marches
+    # Поход виден в «Походах» — его можно перехватить, как любую чужую рать.
+    from game.scouting import VISIBLE_KINDS
+    assert "arch_attack" in VISIBLE_KINDS
+    raw = await db.get_arch_kurgan_state()
+    assert sum((raw.get("remaining_army") or {}).values()) == horde_before, "орда ещё не тронута"
+    # Карточка говорит о рати в пути и прячет кнопку, покуда она не дошла.
+    card = await send(vk, "💀 Архикурган")
+    assert "Рать идёт на штурм" in card, card
+    assert "⚔ Атаковать Архикурган" not in card, card
+    # Карта и «Армия» знают о походе: под картой — строка со сроком, а в
+    # «Армии» — место, куда рать идёт, и когда придёт.
+    road = await send(vk, "карта 50 50")
+    assert "🚩 Штурм Архикургана (100, 100)" in road, road
+    assert "придёт через" in road, road
+    army_screen = await send(vk, "армия")
+    assert "🚩 Рати в пути:" in army_screen, army_screen
+    assert "Штурм Архикургана (100, 100) — придёт через " in army_screen, army_screen
+    # Полпути: рать видна на клетке хода, а не только у города.
+    async with aiosqlite.connect(db.DB_PATH) as conn:
+        half = int(time.time())
+        await conn.execute(
+            "UPDATE marches SET created_at = ?, ready_at = ? WHERE vk_id = ?",
+            (half - 1800, half + 1800, vk))
+        await conn.commit()
+    from game.worldmap import MARCH_MARK
+    mid = await send(vk, "карта 75 75")
+    assert MARCH_MARK in mid and "рать у (75, 75)" in mid, mid
+    # Рать дошла до (100;100) — штурм.
+    from game.sweepers import _process_march
+    for m in await db.finish_marches_due(int(time.time()) + 10 ** 9):
+        await _process_march(m)
+    joined = " ".join(n["text"] for n in await db.get_notifications(vk))
+    assert "Штурм Архикургана" in joined, joined
     raw = await db.get_arch_kurgan_state()
     assert raw and raw["alive"] is True
-    assert "hit_cities_this_wave" in raw
-    # Войско после боя осталось целым числом (потери списаны корректно).
-    army = await db.get_army(vk)
-    assert sum(army.values()) >= 0
+    assert "pool" in raw
+    # Уцелевшие идут домой обратным маршем, а не появляются в городе.
+    road_home = [m for m in await db.get_marches(vk) if m["kind"] == "return"]
+    assert road_home, await db.get_marches(vk)
+    assert sum(sum(m["army"].values()) for m in road_home) > 0, road_home
 
 
 def test_archkurgan_grace_blocks_attack():
@@ -126,7 +171,11 @@ async def _cooldown_blocks():
     await setup_player(vk, {"melee": 500})
     await set_arch_active()
     out1 = await send(vk, "⚔ Атаковать Архикурган")
-    assert "Штурм Архикургана" in out1, out1
+    assert "Рать выступила" in out1, out1
+    # Рать дошла и ударила: срок отдыха ставит бой, а не выступление.
+    from game.sweepers import _process_march
+    for m in await db.finish_marches_due(int(time.time()) + 10 ** 9):
+        await _process_march(m)
     # Второй удар сразу — заблокирован кулдауном (30 минут).
     out2 = await send(vk, "⚔ Атаковать Архикурган")
     assert "Следующий штурм через" in out2, out2
@@ -148,12 +197,17 @@ async def _cooldown_expires():
     vk = 999905
     await setup_player(vk, {"melee": 500})
     await set_arch_active()
-    # Последний удар был 31 минуту назад — кулдаун истёк, атака снова доступна.
+    # Последний удар был 31 минуту назад — кулдаун истёк, штурм снова доступен.
     raw = await db.get_arch_kurgan_state()
     raw["player_attack_cd"] = {str(vk): time.time() - 31 * 60}
     await db.set_arch_kurgan_state(raw)
     out = await send(vk, "⚔ Атаковать Архикурган")
-    assert "Штурм Архикургана" in out, out
+    assert "Рать выступила" in out, out
+    from game.sweepers import _process_march
+    for m in await db.finish_marches_due(int(time.time()) + 10 ** 9):
+        await _process_march(m)
+    raw = await db.get_arch_kurgan_state()
+    assert str(vk) in (raw.get("player_damage") or {}), raw.get("player_damage")
 
 
 def test_archkurgan_leaderboard_on_card():
@@ -166,12 +220,22 @@ async def _leaderboard():
     vk = 999907
     await setup_player(vk, {"melee": 500, "ranged": 200})
     await set_arch_active()
+    # Сокровищница уже не пуста: карточка должна говорить о ней сама.
+    raw0 = await db.get_arch_kurgan_state()
+    raw0["pool"] = {"grain": 1234, "gold": 77}
+    await db.set_arch_kurgan_state(raw0)
     out1 = await send(vk, "⚔ Атаковать Архикурган")
-    assert "Штурм Архикургана" in out1, out1
+    assert "Рать выступила" in out1, out1
+    from game.sweepers import _process_march
+    for m in await db.finish_marches_due(int(time.time()) + 10 ** 9):
+        await _process_march(m)
     # Карточка показывает таблицу рекордов и личный вклад игрока.
     out2 = await send(vk, "💀 Архикурган")
     assert "Рекорды штурма" in out2, out2
     assert "Твой вклад" in out2, out2
+    assert "Сокровищница орды: Еда 1234" in out2, out2
+    # Снятые строки про атаки орды и пояснение о добыче в карточку не вернулись.
+    assert "Атаки" not in out2 and "достанутся победителям" not in out2, out2
     raw = await db.get_arch_kurgan_state()
     assert raw["player_damage"].get(str(vk), 0) > 0, raw["player_damage"]
 
@@ -191,7 +255,10 @@ async def _fall_rewards():
                           arch_power=5000, escalation=1.0)
     silver_a = (await db.get_player(va))["silver"]
     out_a = await send(va, "⚔ Атаковать Архикурган")
-    assert "Штурм Архикургана" in out_a, out_a
+    assert "Рать выступила" in out_a, out_a
+    from game.sweepers import _process_march
+    for m in await db.finish_marches_due(int(time.time()) + 10 ** 9):
+        await _process_march(m)
     raw = await db.get_arch_kurgan_state()
     assert raw["alive"] is True  # А лишь ранил орду
     # Орда на последнем издыхании: добивающий удар убивает её целиком.
@@ -199,8 +266,12 @@ async def _fall_rewards():
     await db.set_arch_kurgan_state(raw)
     # Второй игрок добивает орду — топ-3 получают серебро и артефакт.
     out_b = await send(vb, "⚔ Атаковать Архикурган")
-    assert "ПАЛ" in out_b, out_b
-    assert "Награды за урон орде" in out_b, out_b
+    assert "Рать выступила" in out_b, out_b
+    for m in await db.finish_marches_due(int(time.time()) + 10 ** 9):
+        await _process_march(m)
+    joined = " ".join(n["text"] for n in await db.get_notifications(vb))
+    assert "ПАЛ" in joined, joined
+    assert "Награды за урон орде" in joined, joined
     silver_after = (await db.get_player(va))["silver"]
     assert silver_after > silver_a, (silver_a, silver_after)
     arts = await db.get_artefacts(va)
@@ -330,9 +401,14 @@ async def _slain():
     raw["pool"] = {"grain": 500, "iron": 300}
     await db.set_arch_kurgan_state(raw)
     out = await send(vk, "⚔ Атаковать Архикурган")
-    assert "ПАЛ" in out, out
-    assert "Знамя Орды" in out, out
-    assert "Сокровищница орды взята" in out, out
+    assert "Рать выступила" in out, out
+    from game.sweepers import _process_march
+    for m in await db.finish_marches_due(int(time.time()) + 10 ** 9):
+        await _process_march(m)
+    joined = " ".join(n["text"] for n in await db.get_notifications(vk))
+    assert "ПАЛ" in joined, joined
+    assert "Знамя Орды" in joined, joined
+    assert "Сокровищница орды взята" in joined, joined
     banners = await db.get_banners(vk)
     assert "ordy" in banners, banners
     raw = await db.get_arch_kurgan_state()
@@ -454,57 +530,66 @@ def test_pool_math():
 
 
 async def _pool_math():
-    """Сокровищница орды: что утаскивается, сколько её можно взять и как делить."""
-    from game.archkurgan import ARCH_POOL_CAP_PER_RES, siphon_to_pool, split_pool
+    """Сокровищница орды: копится сама по часам, держит потолок и делится поровну."""
+    from game.archkurgan import (ARCH_POOL_CAP_PER_RES, ARCH_POOL_PER_HOUR,
+                                 ArchkurganState, accrue_pool, split_pool)
 
-    pool = {}
-    taken = siphon_to_pool(pool, {"grain": 1000, "wood": 1000, "stone": 1000,
-                                  "iron": 1000, "gold": 1000, "silver": 1000}, 1.0)
-    assert "silver" not in taken, taken  # серебро не грабится
-    assert taken["grain"] == 50 and pool["grain"] == 50, (taken, pool)
-    assert taken["wood"] == 30 and taken["gold"] == 20, taken
-    # Потолок: больше него орда не берёт, даже у богатого города.
-    pool2 = {"grain": ARCH_POOL_CAP_PER_RES - 3}
-    taken2 = siphon_to_pool(pool2, {"grain": 10 ** 9}, 1.0)
-    assert taken2["grain"] == 3 and pool2["grain"] == ARCH_POOL_CAP_PER_RES, (taken2, pool2)
-    # Нищий город: брать нечего.
-    assert siphon_to_pool({}, {"grain": 0}, 1.0) == {}
+    now = time.time()
+    # За пять часов пул набирает норму за пять часов — и только целыми часами.
+    state = ArchkurganState(pool={}, last_pool_update=now - 5 * 3600)
+    accrue_pool(state, now)
+    for res, rate in ARCH_POOL_PER_HOUR.items():
+        assert state.pool[res] == rate * 5, (res, state.pool)
+    # Неполный час не тратится и не теряется: срок остаётся на месте.
+    short = ArchkurganState(pool={}, last_pool_update=now - 60)
+    accrue_pool(short, now)
+    assert short.pool == {}, short.pool
+    assert short.last_pool_update == now - 60, short.last_pool_update
+    # Потолок: больше него не копится.
+    capped = ArchkurganState(pool={"grain": ARCH_POOL_CAP_PER_RES - 3},
+                             last_pool_update=now - 3600)
+    accrue_pool(capped, now)
+    assert capped.pool["grain"] == ARCH_POOL_CAP_PER_RES, capped.pool
     # Дележ сокровищницы: поровну на всех, остаток — по одному первым в списке.
     shares = split_pool({"gold": 10, "grain": 7}, [1, 2, 3])
     assert sum(s["gold"] for s in shares.values()) == 10
     assert sum(s["grain"] for s in shares.values()) == 7
     assert shares[1]["gold"] == 4 and shares[2]["gold"] == 3 and shares[3]["gold"] == 3, shares
     assert split_pool({}, [1, 2]) == {}
-    print("  pool: утаскивание с потолком, без серебра, делёж поровну — OK")
+    print("  сокровищница копится сама, держит потолок и делится — OK")
 
 
-def test_archkurgan_wave_fills_pool():
-    asyncio.run(_wave_pool())
+def test_archkurgan_pool_grows_by_itself():
+    asyncio.run(_pool_by_itself())
 
 
-async def _wave_pool():
-    """Волна атак утаскивает ресурсы города в становище орды, но не серебро."""
-    db.DB_PATH = os.path.join(tempfile.mkdtemp(), "test_arch_wave.db")
+async def _pool_by_itself():
+    """Тик копит сокровищницу сам, а запасы городов не трогает: волн нет."""
+    from dataclasses import asdict
+    from game.archkurgan import ARCH_POOL_PER_HOUR
+
+    db.DB_PATH = os.path.join(tempfile.mkdtemp(), "test_arch_pool.db")
     await db.init_db()
     vk = 999920
     await setup_player(vk, {"melee": 10})
     await db.save_resources(vk, {"gold": 1000, "wood": 1000, "grain": 1000,
                                  "stone": 1000, "iron": 1000, "silver": 777})
-    state = ArchkurganState(spawn_time=time.time() - 10 * 86400,
-                            grace_end=time.time() - 100,
-                            arch_power=1_000_000, escalation=1.0)
-    from game.sweepers import _arch_kurgan_attack_wave
-    await _arch_kurgan_attack_wave(state)
-    pool = state.pool or {}
-    assert pool.get("grain", 0) > 0, pool
-    assert "silver" not in pool, pool
-    # Серебро игрока не тронуто, а запасы убавились.
+    now = time.time()
+    state = ArchkurganState(spawn_time=now - 10 * 86400, grace_end=now - 100,
+                            arch_power=1_000_000, escalation=1.0,
+                            pool={}, last_pool_update=now - 3 * 3600)
+    await db.set_arch_kurgan_state(asdict(state))
+    from game.sweepers import _arch_kurgan_tick
+    await _arch_kurgan_tick()
+    raw = await db.get_arch_kurgan_state()
+    assert raw["pool"].get("grain") == ARCH_POOL_PER_HOUR["grain"] * 3, raw["pool"]
+    assert "silver" not in raw["pool"], raw["pool"]
+    # Запасы города целы: волн больше нет.
     player = await db.get_player(vk)
-    assert player["silver"] == 777, player["silver"]
-    assert player["grain"] < 1000, player["grain"]
+    assert player["grain"] == 1000 and player["silver"] == 777, dict(player)
     notifs = await db.get_notifications(vk)
-    assert any("становище" in n["text"] for n in notifs), [n["text"] for n in notifs]
-    print("  волна копит пул орды, серебро не трогает — OK")
+    assert not any("волну" in n["text"] for n in notifs), [n["text"] for n in notifs]
+    print("  сокровищница копится сама, запасы городов целы — OK")
 
 
 def test_horde_fights_without_formation():
@@ -627,7 +712,7 @@ def test_revival_is_announced_once():
 
 
 async def _revival_announced():
-    """О возвращении орды игрок узнаёт вестью, а не первой волной — и весть одна."""
+    """О возвращении орды игрок узнаёт вестью — и весть одна."""
     db.DB_PATH = os.path.join(tempfile.mkdtemp(), "test_arch_revival.db")
     await db.init_db()
     vk = 999912

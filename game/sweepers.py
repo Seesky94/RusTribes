@@ -199,7 +199,7 @@ async def _bg_tick_player(vk_id: int) -> None:
             await db.add_notification(vk_id, "🏳 Получено знамя: «{}»!".format(title))
     if ev.get("heroes"):
         for title in ev["heroes"]:
-            await db.add_notification(vk_id, "⚔ К тебе пришёл витязь: «{}»! Смотри раздел «витязи».".format(title))
+            await db.add_notification(vk_id, "⚔ К тебе пришёл витязь: «{}»!".format(title))
     if ev.get("expedition"):
         _exp = ev["expedition"]
         # В уведомление идёт короткая весть (исход, добыча и потери), а полная
@@ -612,6 +612,11 @@ async def _process_march(march) -> None:
             # ратным сбором у цели, и дальше её ведёт уже он.
             from game.resolve import handle_rally_arrival
             await handle_rally_arrival(march)
+        elif march.get("kind") == "arch_attack":
+            # Одиночная рать дошла до Архикургана: штурм орды на месте
+            # (сбор братчины ведёт своё дело: game.sweepers._resolve_arch_rally).
+            from screens.map import resolve_archkurgan_attack
+            await resolve_archkurgan_attack(march)
         elif march.get("kind") == "estate_capture":
             await handle_estate_capture_arrival(march)
         elif march.get("kind") in ("return", "caravan_return"):
@@ -710,10 +715,10 @@ async def _resolve_arch_rally(rally):
     """Дружина дошла до Архикургана: общий штурм орды всей братчиной."""
     from dataclasses import asdict
     from game.archkurgan import (
-        ARCHKURGAN_X, ARCHKURGAN_Y, ArchkurganState, apply_horde_losses,
+        ARCHKURGAN_X, ARCHKURGAN_Y, apply_horde_losses,
         arch_attack_power, archkurgan_banner_winner, archkurgan_fall_rewards,
         archkurgan_loot, mark_fallen, resolve_archkurgan_battle, split_pool,
-        split_rally_losses,
+        split_rally_losses, state_from_raw,
     )
     from game.artefacts import ARTEFACT_BY_CODE, artefact_bonuses
     from game.banners import banner_effects
@@ -724,7 +729,7 @@ async def _resolve_arch_rally(rally):
     contribs = rally["contributions"]
     now = time.time()
     raw = await db.get_arch_kurgan_state()
-    state = ArchkurganState(**raw) if raw else ArchkurganState()
+    state = state_from_raw(raw)
 
     # Орды нет или она в покое — дружина возвращается домой.
     if not state.alive or not state.spawn_time or now < (state.grace_end or 0):
@@ -1401,22 +1406,22 @@ async def compute_server_arch_power() -> int:
 
 
 async def _arch_kurgan_tick():
-    """Ежечасовой тик Архикургана: спавн, эскалация, grace week, атаки 2×/день."""
+    """Тик Архикургана: спавн, неделя покоя, эскалация и сокровищница."""
     import time as _time
     from game.archkurgan import (
-        ArchkurganState, generate_army_from_proportions,
-        horde_size_for_power, tick_archkurgan,
+        generate_army_from_proportions, horde_size_for_power, state_from_raw,
+        tick_archkurgan,
     )
     from game.balance import ARCHKURGAN_GRACE_DAYS
     now = _time.time()
     raw = await db.get_arch_kurgan_state()
-    state = ArchkurganState(**raw) if raw else ArchkurganState()
+    state = state_from_raw(raw)
     was_alive = state.alive
 
     # Первый тик после запуска бота: Архикурган пробуждается на 10-й день
-    # с неделей покоя (все волны атак начинаются только после grace_end).
-    # Мощь орды = 40% суммарной атаки сервера (compute_arch_power), а размер
-    # армии масштабируется от мощи, чтобы штурм был по-настоящему тяжёлым.
+    # с неделей покоя. Мощь орды = 40% суммарной атаки сервера
+    # (compute_arch_power), а размер армии масштабируется от мощи, чтобы
+    # штурм был по-настоящему тяжёлым.
     if state.spawn_time is None:
         state.spawn_time = now
         state.grace_end = now + ARCHKURGAN_GRACE_DAYS * 86400
@@ -1424,117 +1429,29 @@ async def _arch_kurgan_tick():
         state.remaining_army = generate_army_from_proportions(
             horde_size_for_power(state.arch_power))
         state.last_escalation_update = now
-        state.hit_cities_this_wave = set()
         state.pool = {}
+        state.last_pool_update = now
 
     state = tick_archkurgan(state, now, server_arch_power=await compute_server_arch_power())
 
     # Орда встала после падения — об этом знает весь мир: орда уходит в степь
-    # молча, и без вести игроки узнают о её возвращении только по первой волне.
+    # молча, и без вести игроки узнают о её возвращении только по карточке.
     if state.alive and not was_alive:
         await _arch_kurgan_notify_revival(state)
-
-    if state.alive and state.spawn_time and now >= (state.grace_end or 0):
-        import datetime
-        utc_now = datetime.datetime.utcfromtimestamp(now)
-        hour = utc_now.hour
-        minute = utc_now.minute
-
-        # Окно шире периода задачника (5 мин) — иначе проход может ни разу в него
-        # не попасть: предупреждение за полчаса шло только в одну минуту из пяти
-        # и доставалось игрокам через раз. От повторов стережёт ключ волны.
-        attack_hours = {9, 17}
-        notify_hours = {8, 16}
-        attack_window = 10
-        notify_window = range(30, 40)
-        # Ключи старше сегодняшнего дня не нужны: день прошёл — волна своё отыграла.
-        state.hit_cities_this_wave = {k for k in state.hit_cities_this_wave
-                                      if str(utc_now.date()) in k}
-
-        if hour in attack_hours and minute < attack_window:
-            wave_key = "{}-{}".format(utc_now.date(), hour)
-            if wave_key not in state.hit_cities_this_wave:
-                state.hit_cities_this_wave.add(wave_key)
-                await _arch_kurgan_attack_wave(state)
-
-        if hour in notify_hours and minute in notify_window:
-            notify_key = "notify-{}-{}".format(utc_now.date(), hour)
-            if notify_key not in state.hit_cities_this_wave:
-                state.hit_cities_this_wave.add(notify_key)
-                await _arch_kurgan_notify_wave(state)
 
     from dataclasses import asdict
     await db.set_arch_kurgan_state(asdict(state))
 
 
-async def _arch_kurgan_attack_wave(state):
-    """Волна атак Архикургана на ~30% городов.
-
-    Орда не просто жжёт чужое добро: часть запасов она свозит в своё
-    становище — в сокровищницу, которая копится, пока орда жива, и достаётся
-    тем, кто её сокрушит (state.pool). Серебро не трогается: оно не грабится.
-    """
-    from game.archkurgan import compute_city_attack_power, siphon_to_pool
-    import random
-
-    players = await db.get_all_players()
-    targets = [p for p in players if p.get("map_x") is not None and p.get("map_y") is not None]
-    if not targets:
-        return
-
-    num_targets = max(1, int(len(targets) * 0.3))
-    hit_players = random.sample(targets, min(num_targets, len(targets)))
-
-    city_power = compute_city_attack_power(state.arch_power, state.escalation)
-    state.pool = state.pool or {}
-
-    log.info("Archkurgan wave: %d cities hit, power=%d", len(hit_players), city_power)
-
-    for p in hit_players:
-        vk_id = p["vk_id"]
-        levels = await db.get_levels(vk_id)
-        from game.raids import defense_power
-        army = await db.get_army(vk_id)
-        def_power = defense_power(army, levels.get("chastokol", {}).get("level", 0))
-
-        damage_mult = max(0.2, 1.0 - def_power / max(1, city_power))
-        taken = siphon_to_pool(state.pool, p, damage_mult)
-        for res, amount in taken.items():
-            await db.execute_update(
-                "UPDATE players SET {} = MAX(0, {} - ?) WHERE vk_id = ?".format(res, res),
-                (amount, vk_id))
-
-        from game.messaging import notify
-        msg = "💀 Архикурган обрушил волну на твой город!"
-        if taken:
-            msg += "\nОрда увезла в своё становище: {}".format(", ".join(
-                "{} −{}".format(RES_TITLES.get(r, r), v) for r, v in taken.items()))
-        else:
-            msg += "\nПоживиться орде было нечем — дворы пусты."
-        msg += "\nСила орды: {} · Твоя оборона: {}".format(city_power, round(def_power))
-        msg += "\nПобить орду — и её сокровищница твоя."
-        await notify(vk_id, msg)
-
-
-async def _arch_kurgan_notify_wave(state):
-    """Уведомление за 30 мин до волны атак."""
-    from game.messaging import notify
-
-    players = await db.get_all_players()
-    for p in players:
-        if p.get("map_x") is not None:
-            await notify(p["vk_id"], "💀 Через 30 минут Архикурган обрушит волну атак! Укрепляй оборону.")
-
-
 async def _arch_kurgan_notify_revival(state):
-    """Вести о пробуждении орды: игроку важен день, когда пойдут волны."""
+    """Вести о пробуждении орды: игроку важен день, когда можно бить."""
     import datetime
     from game.messaging import notify
 
     msg = "💀 Архикурган пробудился! Орда вернулась в степь."
     if state.grace_end:
         when = datetime.datetime.fromtimestamp(state.grace_end)
-        msg += "\n🛡 Неделя покоя до {:%d.%m} — потом волны на города.".format(when)
+        msg += "\n🛡 Неделя покоя до {:%d.%m} — потом орда примет бой.".format(when)
     players = await db.get_all_players()
     for p in players:
         if p.get("map_x") is not None:
@@ -1542,7 +1459,7 @@ async def _arch_kurgan_notify_revival(state):
 
 
 async def arch_kurgan_sweeper():
-    """Фоновая задача Архикургана: тик каждые 5 минут (атаки 2×/день)."""
+    """Фоновая задача Архикургана: тик каждые 5 минут."""
     while True:
         try:
             await asyncio.sleep(300)

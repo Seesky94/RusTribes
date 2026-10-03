@@ -72,6 +72,9 @@ ARCHKURGAN_MARK = "💀"
 # Крепость братчины — свой знак на всю игру: он стоит и на кнопках крепости,
 # и в её карточках. Город носит «🏰», крепость — «🏯».
 KEEP_MARK = "🏯"
+# Своя рать в пути: тот же знак, что и у походов в «Армии» и «Текущих делах»,
+# — поход читается одним словом на всех экранах.
+MARCH_MARK = "🚩"
 
 VIEW_RADIUS = 5
 LOCATION_SIZE = 10
@@ -133,8 +136,13 @@ def render_viewport(
     camps: dict | None = None,
     archkurgan_xy: tuple | None = None,
     keeps: dict | None = None,
+    armies: dict | None = None,
 ) -> str:
-    """Рисует область 10×10 вокруг центра (cx-5..cx+4) в рамке."""
+    """Рисует область 10×10 вокруг центра (cx-5..cx+4) в рамке.
+
+    armies — свои рати в пути: {(x, y): знак}. Идут поверх дома и городов:
+    игрок ищет на карте именно их, а не вывеску клетки, где рать шагает.
+    """
     xs = [x for x in range(cx - 5, cx + 5) if 0 <= x < SIZE] or [cx]
     ys = [y for y in range(cy - 5, cy + 5) if 0 <= y < SIZE] or [cy]
 
@@ -151,6 +159,8 @@ def render_viewport(
                 ch = ARCHKURGAN_MARK
             elif marker_xy == (i, j):
                 ch = TARGET_MARK
+            elif armies and armies.get((i, j)):
+                ch = armies[(i, j)]
             elif home_xy == (i, j):
                 ch = HOME_MARK
             elif cities.get((i, j)):
