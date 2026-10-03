@@ -232,7 +232,7 @@ async def main():
     # 2. Ставит только глава, крепость одна на братчину.
     found_spot = free_cell(46, 46)
     out = await send(vb, f"крепость основать Чужая {found_spot[0]} {found_spot[1]}")
-    assert "дело главы" in out, out
+    assert "ещё не поставила крепость" in out, out
     out = await send(va, "{} Основать Заставу".format(KEEP_MARK))
     assert "клетку" in out, out  # кнопка спрашивает имя и клетку
     out = await send(va, f"крепость основать Преславль {found_spot[0]} {found_spot[1]}")
@@ -352,12 +352,16 @@ async def main():
     assert "Нужна ступень" in out, out
     out = await send(vb, "крепость изучить Острог")
     assert "Начато исследование" in out, out
+    # Весть — только факт: ни второго счёта, ни приписки про стройку за казну.
+    assert "\n" not in out and "стройк" not in out.lower(), out
     keep = await db.get_keep(clan["id"])
     assert keep["tech_code"] == "keep2", dict(keep)
     assert int(keep["science_points"]) == 2000, dict(keep)  # 8000 − 6000
     # До конца исследования ставить нечего: изученного дела ещё нет.
     out = await send(vb, "крепость поставить Острог")
     assert "не изучено" in out, out
+    # Отказ говорит факт, а не дорогу к Скрижали: она рядом кнопкой.
+    assert "Скрижал" not in out, out
     out = await send(vb, "крепость изучить Острог")
     assert "уже идёт" in out, out
     print("11. исследование ведут глава и старшина, цена списана: OK")
@@ -670,6 +674,11 @@ async def main():
     # Вид похода стоит кнопкой, и он же проверяется следующим шагом.
     assert "Цель: крепость" in out and "Доступно войска" in out, out
     assert "несёт" not in out, out
+    # «Назад» с планировщика ведёт к карточке крепости, а не в пустоту:
+    # города на этой клетке нет, и раньше прилетало «больше нет города».
+    out = await send(vd, "Назад")
+    assert "больше нет города" not in out, out
+    assert keep_now["name"] in out and "Кладовая" in out, out
     out = await send(vd, "⚔ поход всей армией {} {}".format(keep_now["x"], keep_now["y"]))
     assert "Поход на крепость" in out, out
     siege = await last_march(vd, "attack")
@@ -693,6 +702,11 @@ async def main():
     await db.add_army(vc, "melee", 300)
     compose = await send(vc, "🛡 Подмога {} {}".format(keep_now["x"], keep_now["y"]))
     assert "крепость «{}".format(keep_now["name"]) in compose, compose
+    # «Назад» с состава подмоги ведёт на экран крепости (для её братчины —
+    # свой): на клетке крепости города нет, и «больше нет города» — ошибка.
+    out = await send(vc, "Назад")
+    assert "больше нет города" not in out, out
+    assert keep_now["name"] in out and "Вместимость Скрижали" in out, out
     await send(vc, "🛡 подмога всей армией {} {}".format(keep_now["x"], keep_now["y"]))
     aid = await last_march(vc, "reinforce")
     assert aid is not None, "подмоги нет"
@@ -839,7 +853,7 @@ async def main():
     # остаётся добытчику, а дар караваном возвращается дарителю.
     await set_treasury(clan["id"], gold=cap_with_sklad)
     out = await send(va, "братчина казна")
-    assert "Кладовая держит до {}".format(cap_with_sklad) in out, out
+    assert "Вместимость кладовой: {}".format(cap_with_sklad) in out, out
     out = await send(va, "братчина взнос золото 100")
     assert "полна" in out, out
     assert int((await treasury(clan["id"]))["gold"]) == cap_with_sklad
@@ -860,6 +874,37 @@ async def main():
     assert int((await treasury(clan["id"]))["gold"]) == cap_with_sklad
     assert int((await db.get_player(va))["gold"]) == 99
     print("36. взнос сверх потолка принят частью: OK")
+
+    # 37. Гарнизон крепости: кнопка называет стоящие рати и их хозяев, а
+    # «Отправить гарнизон» шлёт своих маршем подмоги — он и встаёт в крепости.
+    keep_now = await db.get_keep(clan["id"])
+    kx, ky = int(keep_now["x"]), int(keep_now["y"])
+    out = await send(va, "🛡 Гарнизон")
+    assert "Гарнизон крепости" in out and "Гарнизона в крепости нет" in out, out
+    await db.add_garrison(vb, kx, ky, {"melee": 7})
+    out = await send(va, "🛡 Гарнизон")
+    assert "Стоит подмога от «Старшина»" in out, out
+    assert "Пехота ×7" in out, out
+    assert "Твой гарнизон здесь" not in out, out      # это рать старшины
+    # Свою рать каждый видит своей — та же клетка, другой глаз.
+    out = await send(vb, "🛡 Гарнизон")
+    assert "Твой гарнизон здесь" in out and "Пехота ×7" in out, out
+    # «Отправить гарнизон» открывает тот же выбор состава, что и подмога.
+    await db.set_army(vb, {"melee": 10})
+    out = await send(vb, "🛡 Отправить гарнизон")
+    assert "Подмога" in out and "Доступно войска" in out, out
+    out = await send(vb, "подмога {} {} пехота 10".format(kx, ky))
+    assert "Подмога" in out, out
+    sent_march = await last_march(vb, "reinforce")
+    assert sent_march and (int(sent_march["x"]), int(sent_march["y"])) == (kx, ky), \
+        sent_march
+    await arrive_march(sent_march["id"])
+    standing = [g for g in await db.get_garrisons_at(kx, ky)
+                if int(g["owner_vk_id"]) == vb]
+    assert any(int(g["army"].get("melee", 0)) == 10 for g in standing), standing
+    out = await send(va, "🛡 Гарнизон")
+    assert "Пехота ×17" in out, out                     # 7 стояло + 10 пришло
+    print("37. гарнизон крепости виден и пополняется кнопками: OK")
 
     # 11. Роспуск братчины уносит крепость с карты.
     await send(va, "братчина распустить подтвердить")

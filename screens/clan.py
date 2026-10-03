@@ -119,7 +119,7 @@ async def handle_clan_post(message, player, clan, sub):
             ", ".join(POSTS.values()), target))
         return
     if not await db.assign_clan_post(clan["id"], target, code):
-        await message.answer("Не вышло назначить — попробуй ещё раз.")
+        await message.answer("Не вышло назначить.")
         return
     if code:
         await notify(target, "🧭 Твой чин в братчине: {}.".format(POSTS[code]))
@@ -192,7 +192,7 @@ async def send_clan_treasury(message, player, clan):
 
     cap = clan_store_cap(await db.get_keep_built(int(clan["id"])))
     lines = ["💰 Казна братчины «{}»".format(clan["name"]),
-             "📦 Кладовая держит до {} каждого".format(cap)]
+             "📦 Вместимость кладовой: {} каждого".format(cap)]
     treas = {r: int(clan[r] or 0) for r in RES_ORDER}
     if not any(treas.values()):
         lines.append("Казна пуста — пополни её взносом.")

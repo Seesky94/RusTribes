@@ -11,7 +11,7 @@ QUESTS = [
     },
     {
         "title": "Возведи Клети-амбары",
-        "hint": "Амбары поднимут предел казны.",
+        "hint": "Амбары поднимут вместимость.",
         "check": lambda lv, ar, sc, es, exp, scouted: lv["kleti"]["level"] >= 1,
         "reward": {"wood": 150},
     },

@@ -121,10 +121,11 @@ _STENA_WORK = (
 )
 
 
-# Казна братчины не бездонна: её держит «Склад». Без него в кладовую влезает
-# 20 000 каждого ресурса — меньше, чем стоит первая же ступень в 6000 очков,
-# поэтому склад и стоит первым делом Заставы. Поднятый до конца, он держит
-# больше амбаров города (там максимум 90 000, с «Житницей» — 108 000):
+# Казна братчины не бездонна: её потолок задаёт «Склад». Без него в кладовую
+# влезает 20 000 каждого ресурса — меньше, чем стоит первая же ступень в 6000
+# очков, поэтому склад и стоит первым делом Заставы. Поднятый до конца, он
+# вмещает больше, чем амбары города (там максимум 90 000, с «Житницей» —
+# 108 000):
 # братчина копит на общий город, а не на один двор.
 CLAN_STORE_BASE = 20_000
 CLAN_STORE_PER_LEVEL = 12_000
@@ -132,8 +133,8 @@ SKLAD_LEVELS = 10
 
 
 def store_line(cap) -> str:
-    """Что говорит о себе кладовая: «кладовая держит 32000»."""
-    return "кладовая держит {}".format(int(cap))
+    """Вместимость кладовой строкой уровня: «Склад 3 ур. — вместимость 56000»."""
+    return "вместимость {}".format(int(cap))
 
 
 def _sklad_levels() -> tuple:
@@ -187,7 +188,7 @@ KEEP_TECHS = [
              _stena_levels()),
     # Склад — то, из-за чего у казны вообще есть потолок, и первое дело
     # Заставы: исследование стоит 1000 очков, ячейку он не занимает (сундуки
-    # стоят у тына, а не в тереме), а без него кладовая держит 20 000 каждого.
+    # стоят у тына, а не в тереме), а без него вместимость кладовой 20 000 каждого.
     KeepTech("sklad", "Склад", "вместимость казны братчины",
              1000, 3600, 1, 0, False, {}, 0, _sklad_levels()),
     KeepTech("knizhnaya_palata", "Книжная палата", "наука братчины",
@@ -265,7 +266,7 @@ async def place_problem(x: int, y: int, leader_x, leader_y):
     if leader_x is not None and leader_y is not None:
         dist = worldmap.distance(int(leader_x), int(leader_y), x, y)
         if dist > MAX_DIST_FROM_LEADER:
-            return "Далеко от твоего города ({} кл., а можно не дальше {}). Братчина держит общий город под рукой.".format(
+            return "Далеко от твоего города: {} кл., можно не дальше {}.".format(
                 dist, MAX_DIST_FROM_LEADER)
     city = await db.get_city_at(x, y)
     if city:
@@ -277,7 +278,7 @@ async def place_problem(x: int, y: int, leader_x, leader_y):
             return "Здесь уже стоит крепость братчины «{}».".format(keep["name"])
         dist = worldmap.distance(int(keep["x"]), int(keep["y"]), x, y)
         if dist < MIN_KEEP_DIST:
-            return "Слишком близко к крепости «{}» ({} кл., нужно не меньше {}).".format(
+            return "Слишком близко к крепости «{}»: {} кл., нужно не меньше {}.".format(
                 keep["name"], dist, MIN_KEEP_DIST)
     return None
 
@@ -376,7 +377,7 @@ def treasury_glance(clan) -> str:
 # --- бонусы: наука, дозор и тракт ------------------------------------------
 
 def clan_store_cap(built) -> int:
-    """Сколько каждого ресурса держит казна братчины — со «Складом».
+    """Вместимость казны братчины на каждый ресурс — со «Складом».
 
     Один и тот же счёт и на показе, и на письме в казну: пока потолок считался
     только на экране, казна копила без предела, и в живой братчине лежало
@@ -422,7 +423,7 @@ def tech_problem(tech: KeepTech, keep, techs) -> str:
     elif level < tech.need_level:
         return "Нужна ступень «{}».".format(level_of(tech.need_level).name)
     if tech.cell and cells_busy(techs) >= level_of(level).cells:
-        return "В крепости нет свободной ячейки: подними ступень."
+        return "В крепости нет свободной ячейки."
     if float(keep["science_points"] or 0) < tech.sp:
         return "В Скрижали {} из {} очков — братчина ещё не собрала.".format(
             int(keep["science_points"] or 0), tech.sp)
@@ -434,7 +435,7 @@ def build_problem(tech: KeepTech, keep, techs, clan, built) -> str:
     techs = set(techs or ())
     level = int(keep["level"] or 1)
     if tech.code not in techs:
-        return "«{}» ещё не изучено — сначала в Скрижали.".format(tech.title)
+        return "«{}» ещё не изучено.".format(tech.title)
     if tech.raises and tech.raises <= level:
         return "Эта ступень уже стоит."
     if not tech.raises and tech_level(tech, built) >= max_level_of(tech):
@@ -442,7 +443,7 @@ def build_problem(tech: KeepTech, keep, techs, clan, built) -> str:
     if keep["build_code"]:
         return "Стройка уже идёт — дождись её конца."
     if tech.cell and cells_busy(techs) > level_of(level).cells:
-        return "В крепости нет свободной ячейки: подними ступень."
+        return "В крепости нет свободной ячейки."
     cost = level_cost(tech, next_level(tech, built))
     if clan is not None and not enough_resources(clan, cost):
         return "Казна не потянет: не хватает {}.".format(lack_text(clan, cost))
@@ -480,5 +481,5 @@ def level_gives(level) -> list:
     rows = []
     if info.cells:
         rows.append("Ячеек под здания: {}".format(info.cells))
-    rows.append("Скрижаль держит до {} очков".format(info.vault))
+    rows.append("Вместимость Скрижали: {} очков".format(info.vault))
     return rows
