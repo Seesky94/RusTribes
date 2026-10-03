@@ -116,6 +116,25 @@ def settings_text(player) -> str:
     return SETTINGS_TEXT.format(player.get("name") or "Игрок", city_of(player))
 
 
+async def _back_to_target(message, player, x, y):
+    """«Назад» к цели на карте: у города и крепости свои карточки.
+
+    На клетке стоит либо город, либо крепость братчины, а экраны состава и
+    планировщика у них общие — по состоянию меню не видно, что там. Пустая
+    клетка (цель сняли, пока экран висел) возвращает на карту.
+    """
+    x, y = int(x), int(y)
+    if await db.get_city_at(x, y):
+        await show_city_card(message, player, x, y)
+        return
+    if await db.get_keep_at(x, y):
+        from screens.keep_foreign import send_foreign_keep
+
+        await send_foreign_keep(message, player, x, y)
+        return
+    await send_map(message, player)
+
+
 async def handle_navigation_command(message, player, command):
     # Сырой текст нужен крепости: имя города и подписи кнопок нельзя
     # пропускать через norm — он опускает регистр («Преславль» → «преславль»).
@@ -208,23 +227,17 @@ async def handle_navigation_command(message, player, command):
             _m = menu.split(":")
             await show_attack_planner(message, player, int(_m[1]), int(_m[2]))
         elif menu.startswith("attackplan:"):
-            # Выбор вида похода: назад к карточке города.
+            # Выбор вида похода: назад к карточке города или крепости.
             _m = menu.split(":")
-            await show_city_card(message, player, int(_m[1]), int(_m[2]))
+            await _back_to_target(message, player, int(_m[1]), int(_m[2]))
         elif menu.startswith("reinforce:"):
-            # Состав подмоги: назад к карточке города.
+            # Состав подмоги: назад к карточке города или крепости.
             _m = menu.split(":")
-            await show_city_card(message, player, int(_m[1]), int(_m[2]))
+            await _back_to_target(message, player, int(_m[1]), int(_m[2]))
         elif menu.startswith("caravan:"):
             # Сбор каравана: назад к карточке, с которой его открыли.
             _m = menu.split(":")
-            _x, _y = int(_m[1]), int(_m[2])
-            if await db.get_city_at(_x, _y):
-                await show_city_card(message, player, _x, _y)
-            else:
-                from screens.keep_foreign import send_foreign_keep
-
-                await send_foreign_keep(message, player, _x, _y)
+            await _back_to_target(message, player, int(_m[1]), int(_m[2]))
         elif menu == "kurgans" or menu.startswith("kurgans:"):
             # Список курганов: возвращаемся на тот кадр карты, откуда открыли.
             if menu.startswith("kurgans:"):
@@ -460,7 +473,7 @@ async def handle_navigation_command(message, player, command):
         uptime = fmt_duration(max(0, int(__import__("time").time() - STARTED_AT)))
         await message.answer(
             "🛠 Техническое\n\n"
-            "Ваш ID: {}\n"
+            "Твой ID: {}\n"
             "Версия: {}\n"
             "Аптайм бота: {}\n\n"
             "Глава братчины приглашает тебя по этому ID:\n"
@@ -812,7 +825,7 @@ async def route_message(message):
         return
     if player.get("menu") == "input:city_name":
         if not raw:
-            await message.answer("Напиши название городища (или «дальше» — оставлю «Новое городище»).")
+            await message.answer("Напиши название городища. Или «дальше» — оставлю «Новое городище».")
             return
         if command == "дальше":
             name = "Новое городище"

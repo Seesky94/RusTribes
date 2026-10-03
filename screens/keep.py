@@ -7,11 +7,12 @@
 разница в том, что здание растёт уровнями: каждая ступенька — своя стройка,
 свой срок и свой перк.
 
-Экранов три, и они не повторяют друг друга:
+Экранов четыре, и они не повторяют друг друга:
 
 * главный — что это за крепость и что в ней есть;
 * «📜 Скрижаль» — вклад очков и **исследования** (что братчина может открыть);
-* «🏯 Стройка» — только то, что можно поставить **сейчас**, шаг за шагом.
+* «🏯 Стройка» — только то, что можно поставить **сейчас**, шаг за шагом;
+* «🛡 Гарнизон» — кто в крепости сейчас и что туда отправляют.
 
 Чужая крепость — это `screens/keep_foreign`, общий поход дружины от крепости —
 `screens/rally` и `game.campaign`. Числа и правила — в `game.keep`.
@@ -47,6 +48,12 @@ MIN_DONATE = 100
 # Поход из крепости: дружина сходится в ней, а удар идёт оттуда (game.campaign).
 CAMPAIGN_BUTTON = "⚔ Поход из крепости"
 
+# Гарнизон крепости: им она и держится в бою (game/keep_war). Гарнизоны живут по
+# клетке, поэтому у крепости тот же отбор, что у города и владения: подмога
+# приходит маршем `reinforce` и встаёт в `garrisons` (`game/resolve`).
+GARRISON_BUTTON = "🛡 Гарнизон"
+GARRISON_SEND_BUTTON = "🛡 Отправить гарнизон"
+
 
 def can_build(clan) -> bool:
     """Умы и добро братчины — дело казначея (см. game/clan_rights.py).
@@ -75,13 +82,14 @@ def found_button() -> str:
 
 
 def kb_keep():
-    """Кнопки главного экрана крепости: Скрижаль, стройка и общий поход.
+    """Кнопки главного экрана крепости: Скрижаль, стройка, гарнизон и поход.
 
     «🏯 Стройка», а не «🏗 Строительство»: та кнопка в игре занята городскими
     постройками, и две почти одинаковые подписи только путали бы игрока.
     """
     kb = Keyboard(inline=True)
     kb.row().add(Text("📜 Скрижаль")).add(Text("{} Стройка".format(KEEP_MARK)))
+    kb.row().add(Text(GARRISON_BUTTON)).add(Text(GARRISON_SEND_BUTTON))
     kb.row().add(Text(CAMPAIGN_BUTTON))
     kb.row().add(Text("Назад"))
     return kb
@@ -201,7 +209,7 @@ def _research_lines(keep, techs) -> list:
                 tech.sp, fmt_wait(tech.sec), max_level_of(tech)))
             lines.extend(_lack_lines(tech.sp, have))
     if not lines:
-        lines.append("Открыто всё — дальше только стройка за казну.")
+        lines.append("Открыто всё.")
     return lines
 
 
@@ -317,6 +325,32 @@ async def _keep_help_lines(player, keep) -> list:
     return lines
 
 
+async def send_keep_garrison(message, player, clan, keep):
+    """Кто в крепости: стоящие рати и идущая подмога, от кого и сколько.
+
+    Гарнизон у крепости тот же, что у города: рати стоят по клетке
+    (`garrisons`), поэтому строки собирает общий помощник — им же живёт и
+    главный экран крепости. Свою рать отсюда же можно вернуть домой.
+    """
+    from screens.attacks import _city_help_block
+
+    x, y = int(keep["x"]), int(keep["y"])
+    lines = ["🛡 Гарнизон крепости «{}» ({}, {})".format(keep["name"], x, y)]
+    help_lines, own = await _city_help_block(player, x, y)
+    if help_lines:
+        lines.extend(help_lines)
+    else:
+        lines.append("🔸 Гарнизона в крепости нет.")
+    kb = Keyboard(inline=True)
+    kb.row().add(Text(GARRISON_SEND_BUTTON))
+    if own:
+        # Свою рать из крепости возвращают тем же путём, что из владения.
+        kb.row().add(Text("🏠 Вернуть гарнизон {} {}".format(x, y)))
+    kb.row().add(Text("Назад"))
+    await message.answer("\n".join(lines), keyboard=kb.get_json())
+    await db.set_menu(player["vk_id"], "keep:garrison")
+
+
 async def send_no_keep(message, player, clan):
     """Крепости ещё нет: главе — кнопка основания, остальным — факт."""
     founder = can_found_keep(clan)
@@ -325,11 +359,9 @@ async def send_no_keep(message, player, clan):
         kb.row().add(Text(found_button()))
     kb.row().add(Text("Назад"))
     if founder:
-        txt = ("{} У братчины «{}» крепости ещё нет.\n"
-               "Застава ставится сразу — с именем и клеткой.".format(
-                   KEEP_MARK, clan["name"]))
+        txt = "{} У братчины «{}» крепости ещё нет.".format(KEEP_MARK, clan["name"])
     else:
-        txt = "{} Братчина «{}» ещё не поставила крепость — это дело главы.".format(
+        txt = "{} Братчина «{}» ещё не поставила крепость.".format(
             KEEP_MARK, clan["name"])
     await message.answer(txt, keyboard=kb.get_json())
     await db.set_menu(player["vk_id"], "keep")
@@ -477,7 +509,7 @@ async def _donate(message, player, clan, keep, arg):
         # Скрижаль полна: лишнее возвращаем владельцу, очки не сгорают.
         await db.add_science_points(player["vk_id"], amount - taken)
     if taken <= 0:
-        await message.answer("📜 Скрижаль полна ({} очков). Пусть братчина сперва строит.".format(cap))
+        await message.answer("📜 Скрижаль полна ({} очков).".format(cap))
         return
     line = "📜 В Скрижаль ушло {:.0f} очков — всего {} из {}.".format(
         taken, int(keep["science_points"] or 0) + int(taken), cap)
@@ -511,8 +543,7 @@ async def _research(message, player, clan, keep, tech):
         await message.answer("📜 Исследование уже идёт или в Скрижали не хватило очков.")
         return
     await message.answer(
-        "📜 Начато исследование: «{}» — {} очков из Скрижали, готово через {}.\n"
-        "   Сама постройка — потом, за ресурсы казны.".format(
+        "📜 Начато исследование: «{}» — {} очков из Скрижали, готово через {}.".format(
             tech.title, tech.sp, fmt_wait(tech.sec)))
     await notify_clan_members(
         clan["id"],
@@ -593,7 +624,7 @@ async def handle_keep(message, player, raw):
         return
     clan = await db.get_member_clan(player["vk_id"])
     if not clan:
-        await message.answer("{} Крепость ставит братчина — ты пока не в ней."
+        await message.answer("{} Крепость ставит братчина."
                              .format(KEEP_MARK))
         return
     keep = await db.get_keep(clan["id"])
@@ -610,6 +641,11 @@ async def handle_keep(message, player, raw):
             return
         await send_no_keep(message, player, clan)
         return
+    # Подпись кнопки несёт метку впереди («🛡 Отправить гарнизон»), а команда —
+    # слово «крепость ...»: разбираем оба порядка, иначе дело уйдёт в главный
+    # экран крепости.
+    if sub.startswith("отправ") and rest.strip().lower().startswith("гарнизон"):
+        sub, rest = "гарнизон", "отправить"
     if sub in ("", "меню"):
         await send_keep(message, player, clan, keep)
     elif sub.startswith("скрижаль") or sub.startswith("вклад"):
@@ -628,6 +664,17 @@ async def handle_keep(message, player, raw):
             await _build(message, player, clan, keep, resolve_tech(tail))
     elif sub.startswith("внести") or sub.startswith("жертв"):
         await _donate(message, player, clan, keep, rest.strip().lower())
+    elif sub.startswith("гарнизон"):
+        # Гарнизон крепости: кто её держит и как послать своих (game/keep_war).
+        if rest.strip().lower().startswith(("отправ", "посл")):
+            # Состав тот же, что у подмоги городу: рать идёт маршем `reinforce`
+            # и встаёт в крепости гарнизоном (game/resolve.station_garrison).
+            from screens.attacks import show_reinforce_compose
+
+            await show_reinforce_compose(message, player, int(keep["x"]),
+                                         int(keep["y"]))
+        else:
+            await send_keep_garrison(message, player, clan, keep)
     elif sub.startswith("поход"):
         # Общий поход: цель похода дружина берёт от крепости (game.campaign).
         from screens.rally import start_campaign_input
