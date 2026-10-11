@@ -815,12 +815,11 @@ async def _resolve_arch_rally(rally):
         state.player_attack_cd[str(c["vk"])] = now
     await db.set_arch_kurgan_state(asdict(state))
 
-    # Добыча по долям войска; 10% каждой доли — в казну братчины.
-    total_tithe = {}
+    # Добыча по долям войска едет домой в обозе каждого участника: на склад
+    # и в казну братчины она попадёт по возвращении (обратный марш в
+    # `_process_march`), а не стоит на месте, пока рать ещё в дороге.
     loot = {}
-    # Кому амбары не приняли долю — отчёт называет по имени: весть читает вся
-    # дружина, и безымянное «не уместилось» выглядело бы общей бедой.
-    overflow_by = {}
+    loot_by_owner = {}
     if report["won"]:
         loot = archkurgan_loot(state)
         for res, amount in loot.items():
@@ -829,28 +828,23 @@ async def _resolve_arch_rally(rally):
                 part = remaining if i == len(shares) - 1 else int(amount * share / total_units)
                 remaining -= part
                 if part > 0:
-                    t, kept = await db.apply_robbery_loot(vk, {res: part}, kind="archkurgan",
-                                                          note="добыча из Архикургана")
-                    for r, v in t.items():
-                        total_tithe[r] = total_tithe.get(r, 0) + v
-                    for r, v in (kept or {}).items():
-                        mine = overflow_by.setdefault(vk, {})
-                        mine[r] = mine.get(r, 0) + v
-    # Сокровищница орды — сверх обычной добычи, равными долями на всю дружину.
-    pool_over = {}
+                    mine = loot_by_owner.setdefault(vk, {})
+                    mine[res] = mine.get(res, 0) + part
+    # Сокровищница орды — сверх обычной добычи, равными долями на всю дружину;
+    # едет она тем же обозом, что и добыча.
     for pid, share in pool_shares.items():
-        if share:
-            t, kept = await db.apply_robbery_loot(pid, share, kind="archkurgan",
-                                                  note="сокровищница Архикургана")
-            for r, v in t.items():
-                total_tithe[r] = total_tithe.get(r, 0) + v
-            for r, v in (kept or {}).items():
-                mine = pool_over.setdefault(pid, {})
-                mine[r] = mine.get(r, 0) + v
+        for res, amount in (share or {}).items():
+            mine = loot_by_owner.setdefault(pid, {})
+            mine[res] = mine.get(res, 0) + amount
+    carried = {}
+    for part in loot_by_owner.values():
+        for res, amount in part.items():
+            carried[res] = carried.get(res, 0) + amount
 
     # Выжившие возвращаются домой.
     await _schedule_returns([(c["vk"], dict(c["army"])) for c in contribs],
-                            ARCHKURGAN_X, ARCHKURGAN_Y)
+                            ARCHKURGAN_X, ARCHKURGAN_Y,
+                            loot_by_owner=loot_by_owner or None)
 
     # Отчёт.
     # Карточка боя — тот же экран, что и у остальных сражений (см. battle_card),
@@ -861,15 +855,10 @@ async def _resolve_arch_rally(rally):
              battle_card(report, True, "Архикурган", "орда")]
     if report["won"]:
         lines.append("  👹 Орды осталось: {} воинов".format(sum(state.remaining_army.values())))
-        if loot:
-            lines.append("  📦 Добыча сдана на склад: {}".format(", ".join(
-                "{} +{}".format(RES_TITLES.get(r, r), v) for r, v in loot.items())))
-        if total_tithe:
-            lines.append("  💰 В казну братчины: {}".format(", ".join(
-                "{} ×{}".format(RES_TITLES.get(r, r), v) for r, v in total_tithe.items())))
-        for pid, ov in overflow_by.items():
-            who = _as_dict(await db.get_player(pid)) or {}
-            lines.append("  " + overflow_line(ov, who.get("name") or "воина"))
+        if carried:
+            lines.append("  📦 Обоз везёт добычу — сдаст по возвращении рати: {}".format(
+                ", ".join("{} +{}".format(RES_TITLES.get(r, r), v)
+                          for r, v in carried.items() if v > 0)))
     if slain:
         lines.append("🏴 Архикурган ПАЛ! Орда рассеяна по степям — до её возрождения.")
     if banner_granted:
@@ -877,7 +866,7 @@ async def _resolve_arch_rally(rally):
         lines.append("🏳 Знамя Орды досталось {} — наибольший урон орде! (+10% к атаке)".format(
             who.get("name") or "воину"))
     if pool_shares:
-        lines.append("💰 Сокровищница орды разделена между дружиной:")
+        lines.append("💰 Сокровищница орды разделена между дружиной и едет в обозе:")
         for pid, share in pool_shares.items():
             if not share:
                 continue
@@ -918,12 +907,11 @@ async def _resolve_arch_rally(rally):
     for pid, share in pool_shares.items():
         if not share:
             continue
-        words = "💰 Архикурган пал — сокровищница орды твоя доля:\n{}".format(
+        # Доля едет в обозе и сдастся на склад по возвращении рати — об этом
+        # и говорит весть: на складе её ещё нет.
+        words = "💰 Архикурган пал — сокровищница орды едет в твоём обозе:\n{}".format(
             ", ".join("{} +{}".format(RES_TITLES.get(r, r), v)
                       for r, v in share.items()))
-        over = overflow_line(pool_over.get(pid) or {})
-        if over:
-            words += "\n" + over
         await notify(pid, words, kind="arch_pool")
 
 

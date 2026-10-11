@@ -28,15 +28,34 @@ class Msg:
         self.from_id = str(vk_id)
         self.text = text
         self.answers = []
+        # Клавиатуры ответов: по ним видно, какие кнопки бот повесил на экран.
+        self.keyboards = []
 
     async def answer(self, text, **kwargs):
         self.answers.append(text)
+        self.keyboards.append(kwargs.get("keyboard"))
 
 
 async def send(vk, text):
     msg = Msg(vk, text)
     await m.route_message(msg)
     return " ".join(msg.answers)
+
+
+async def send_with_buttons(vk, text):
+    """Ответ вместе с подписями кнопок последнего экрана."""
+    msg = Msg(vk, text)
+    await m.route_message(msg)
+    kb = msg.keyboards[-1] if msg.keyboards else None
+    if isinstance(kb, str):
+        import json
+        try:
+            kb = json.loads(kb)
+        except ValueError:
+            kb = {}
+    labels = [btn.get("action", {}).get("label", "")
+              for row in (kb or {}).get("buttons", []) for btn in row]
+    return " ".join(msg.answers), labels
 
 
 async def setup_player(vk, army=None):
@@ -284,6 +303,83 @@ async def _fall_rewards():
     assert any("Архикурган ПАЛ" in n["text"] for n in notifs), notifs
 
 
+def test_archkurgan_army_selection():
+    asyncio.run(_army_selection())
+
+
+async def _army_selection():
+    """Состав рати на штурм выбирается: ушла часть войска, остальное — дома."""
+    db.DB_PATH = os.path.join(tempfile.mkdtemp(), "test_arch_select.db")
+    await db.init_db()
+    vk = 999913
+    await setup_player(vk, {"melee": 400, "ranged": 120, "carrier": 30})
+    await set_arch_active()
+    # Карточка предлагает и всю рать, и подбор состава.
+    _card, buttons = await send_with_buttons(vk, "💀 Архикурган")
+    assert "⚔ Атаковать Архикурган" in buttons, buttons
+    assert "⚔ Выбрать войско" in buttons, buttons
+    # Кнопка подбора открывает экран состава — и сама рать не трогается.
+    compose, compose_buttons = await send_with_buttons(vk, "⚔ Выбрать войско")
+    assert "выбери состав" in compose, compose
+    assert "Команда: «штурм пехота 10" in compose, compose
+    assert "⚔ Вся армия: архикурган" in compose_buttons, compose_buttons
+    assert await db.get_army(vk) == {"melee": 400, "ranged": 120, "carrier": 30}
+    # Состав текстом: уходит только то, что назвали.
+    out = await send(vk, "штурм пехота 150")
+    assert "Рать выступила к Архикургану" in out, out
+    assert "В городе осталось" in out and "Конница" not in out, out
+    home = await db.get_army(vk)
+    assert home == {"melee": 250, "ranged": 120, "carrier": 30}, home
+    marches = await db.get_marches(vk)
+    assert [m["kind"] for m in marches] == ["arch_attack"], marches
+    assert marches[0]["army"] == {"melee": 150}, marches[0]["army"]
+    print("  состав рати на штурм выбирается, остальное остаётся в городе — OK")
+
+
+def test_archkurgan_loot_travels_home():
+    asyncio.run(_loot_home())
+
+
+async def _loot_home():
+    """Добыча за штурм едет домой на обозе, как из чужого города."""
+    db.DB_PATH = os.path.join(tempfile.mkdtemp(), "test_arch_loot.db")
+    await db.init_db()
+    vk = 999914
+    await setup_player(vk, {"melee": 3000, "ranged": 1200})
+    await send(vk, "братчина создать Дружина")
+    clan = await db.get_member_clan(vk)
+    assert clan is not None
+    await set_arch_active(remaining={"arch_inf": 4000, "arch_rid": 2000,
+                                     "arch_ber": 1500, "arch_sha": 600,
+                                     "arch_chf": 300})
+    gold_before = (await db.get_player(vk))["gold"]
+    out = await send(vk, "⚔ Атаковать Архикурган")
+    assert "Рать выступила" in out, out
+    from game.sweepers import _process_march
+    for m in await db.finish_marches_due(int(time.time()) + 10 ** 9):
+        await _process_march(m)
+    joined = " ".join(n["text"] for n in await db.get_notifications(vk))
+    # В вести — обоз, а не готовый склад.
+    assert "Обоз везёт добычу" in joined and "сдаст по возвращении рати" in joined, joined
+    assert "Добыча сдана на склад" not in joined, joined
+    assert "Десятина" not in joined, joined
+    # Пока рать в дороге, склад и казна братчины не тронуты.
+    assert (await db.get_player(vk))["gold"] == gold_before, "добыча упала на склад сразу"
+    treas_before = (await db.get_clan(clan["id"]))["gold"]
+    back = [m for m in await db.get_marches(vk) if m["kind"] == "return"]
+    assert back and back[0]["loot"], back
+    for m in await db.finish_marches_due(int(time.time()) + 10 ** 9):
+        await _process_march(m)
+    gold_after = (await db.get_player(vk))["gold"]
+    assert gold_after > gold_before, (gold_before, gold_after)
+    treas_after = (await db.get_clan(clan["id"]))["gold"]
+    assert treas_after > treas_before, (treas_before, treas_after)
+    home = " ".join(n["text"] for n in await db.get_notifications(vk))
+    assert "Обоз сдал на склад" in home, home
+    assert "В казну братчины" in home, home
+    print("  добыча и десятина приезжают домой с обозом, а не падают сразу — OK")
+
+
 def test_archkurgan_rally_hits_horde():
     asyncio.run(_rally_hits())
 
@@ -353,6 +449,7 @@ async def _rally_slays():
     await set_arch_active()
     await send(va, "сбор архикурган")
     await send(vb, "сбор в бой")
+    gold_before = {vk: (await db.get_player(vk))["gold"] for vk in (va, vb)}
     from game.sweepers import _process_march
     for march in await db.finish_marches_due(int(time.time()) + 10 ** 9):
         await _process_march(march)
@@ -371,6 +468,12 @@ async def _rally_slays():
     await _resolve_arch_rally(due[0])
     st = await db.get_arch_kurgan_state()
     assert st["alive"] is False
+    # Добыча дружины едет домой обозом, как из чужого города: склад и казна
+    # братчины тронутся только по возвращении ратей.
+    for vk in (va, vb):
+        back = [m for m in await db.get_marches(vk) if m["kind"] == "return"]
+        assert back and back[0]["loot"], (vk, back)
+        assert (await db.get_player(vk))["gold"] == gold_before[vk], vk
     # Знамя Орды — не инициатору, а тому, кто нанёс орде больше всех урона.
     assert "ordy" in await db.get_banners(vb), await db.get_banners(vb)
     assert "ordy" not in await db.get_banners(va), await db.get_banners(va)

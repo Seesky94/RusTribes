@@ -9,6 +9,8 @@ import db
 from game.buildings import city_storage_cap
 from game.kurgans import TIERS, carry_capacity, recommend_expedition_army
 from game.units import UNIT_BY_CODE
+from screens.common import split_army_local
+from screens.expeditions import select_army
 
 
 def _march_cell(march, home, now):
@@ -320,11 +322,14 @@ async def show_archkurgan_card(message, player):
         lines.append("💀 Сбор братчины: {} воинов{}".format(total + on_road, tail))
         lines.append("   выступление через {}".format(fmt_duration(rally_left)))
 
-    kb = Keyboard().row()
-    if (state.alive and state.spawn_time and now >= (state.grace_end or 0)
-            and cd_left <= 0 and march_left <= 0):
-        kb.add(Text("⚔ Атаковать Архикурган"))
-    kb.add(Text("Назад"))
+    kb = Keyboard()
+    # Две кнопки, как у города и лагеря: «Атаковать» отправляет всю свободную
+    # рать, «Выбрать войско» открывает подбор состава.
+    can_attack = (state.alive and state.spawn_time and now >= (state.grace_end or 0)
+                  and cd_left <= 0 and march_left <= 0)
+    if can_attack:
+        kb.row().add(Text("⚔ Атаковать Архикурган")).add(Text("⚔ Выбрать войско"))
+    kb.row().add(Text("Назад"))
     horde_ready = state.alive and state.spawn_time and now >= (state.grace_end or 0)
     if horde_ready and can_rally and not arch_rally:
         kb.row().add(Text("⚔ Сбор на Архикурган"))
@@ -349,14 +354,52 @@ def _bullets(head: str, data: dict, sign: str) -> list:
 
     items = ["{} {}{}".format(RES_NAMES.get(c) or ru_name(c), sign, n)
              for c, n in data.items() if n]
-    return headed(head, items).splitlines()
+    return headed((head.strip().rstrip(": ") or "Добыча") + ":", items).splitlines()
 
 
-async def try_archkurgan_attack(message, player):
+async def show_archkurgan_compose(message, player):
+    """Выбор состава рати на штурм Архикургана.
+
+    Тот же путь, что у похода на город или лагерь: либо состав текстом
+    («штурм пехота 10 обозники 5»), либо кнопкой вся свободная рать. На карточке
+    обе кнопки рядом — «Атаковать» отправляет всё, «Выбрать войско» открывает
+    этот экран.
+    """
+    from game.archkurgan import state_from_raw
+    from screens.common import army_lines
+    from game.textfmt import headed
+
+    raw = await db.get_arch_kurgan_state()
+    state = state_from_raw(raw)
+    now = time.time()
+    if not state.alive:
+        await message.answer("💀 Архикурган уже повержен. Орда возродится через несколько дней.")
+        return
+    if not state.spawn_time or now < (state.grace_end or 0):
+        await message.answer("🛡 Архикурган ещё в неделе покоя — атаковать нельзя.")
+        return
+    army = await db.get_army(player["vk_id"])
+    free = {s: c for s, c in army.items() if c > 0}
+    if not free:
+        await message.answer("Нет свободного войска для удара по Архикургану: всё уже в походе.")
+        return
+    lines = ["⚔ Штурм Архикургана — выбери состав",
+             headed("⚔ Доступно войска:", army_lines(free)),
+             "Команда: «штурм пехота 10 обозники 5»"]
+    kb = Keyboard().row().add(Text("⚔ Вся армия: архикурган")).row().add(Text("Назад"))
+    await message.answer("\n".join(lines), keyboard=kb.get_json())
+    vp = _menu_map_viewport(player)
+    await db.set_menu(player["vk_id"], "archcompose{}".format(
+        ":map={}:{}".format(*vp) if vp else ""))
+
+
+async def try_archkurgan_attack(message, player, requested=None, full=False):
     """Выступить на штурм Архикургана: рать идёт к орде настоящим походом.
 
     Бой идёт по приходе рати (см. `resolve_archkurgan_attack`): кнопка лишь
     выводит войско из города, и его видно в «Походах», как любую чужую рать.
+    Состав — вся свободная рать (`full`) или выбранные роды (`requested`);
+    без выбора открывается экран подбора, как у похода на город.
     """
     from game import march
     from game.archkurgan import (
@@ -391,18 +434,33 @@ async def try_archkurgan_attack(message, player):
     if not free:
         await message.answer("Нет свободного войска для удара по Архикургану: всё уже в походе.")
         return
+    if requested is None and not full:
+        await show_archkurgan_compose(message, player)
+        return
+    # Выбранных родов может не оказаться (уже ушли в поход) — тогда ведём
+    # боевой строй, как у похода на город, и не берём лишнего.
+    sent = dict(free) if full else select_army(free, requested or split_army_local(free)[0], True)
+    if not sent:
+        await message.answer("Выбери хотя бы одного бойца положительным числом.")
+        return
     fx = player["map_x"] if player.get("map_x") is not None else 100
     fy = player["map_y"] if player.get("map_y") is not None else 100
-    eta = await march.travel_eta(vk_id, fx, fy, ARCHKURGAN_X, ARCHKURGAN_Y, free)
+    eta = await march.travel_eta(vk_id, fx, fy, ARCHKURGAN_X, ARCHKURGAN_Y, sent)
     # Заявка на рать: два нажатия подряд не выведут её дважды.
-    if not await db.take_army(vk_id, free):
+    if not await db.take_army(vk_id, sent):
         await message.answer("Войско уже ушло.")
         return
-    await db.start_march(vk_id, ARCHKURGAN_X, ARCHKURGAN_Y, free, eta,
+    await db.start_march(vk_id, ARCHKURGAN_X, ARCHKURGAN_Y, sent, eta,
                          kind="arch_attack", target_kind="archkurgan")
     # Кулдаун пишется по бою, а не по выступлению: пока рать в пути, орда цела.
-    await message.answer("⚔ Рать выступила к Архикургану — придёт через {}.".format(
-        fmt_duration(max(0, eta - int(now)))))
+    remain = {s: free.get(s, 0) - sent.get(s, 0) for s in free}
+    home = ", ".join("{} ×{}".format(UNIT_BY_CODE[s].title, n)
+                     for s, n in remain.items() if n > 0)
+    await message.answer("⚔ Рать выступила к Архикургану — придёт через {}.{}{}".format(
+        fmt_duration(max(0, eta - int(now))),
+        "\n🚩 Состав: " + ", ".join(
+            "{} ×{}".format(UNIT_BY_CODE[s].title, n) for s, n in sent.items()) if sent else "",
+        "\n🏠 В городе осталось: {}.".format(home) if home else "\n🏠 В городе войска не осталось."))
 
 
 async def resolve_archkurgan_attack(march):
@@ -481,13 +539,12 @@ async def resolve_archkurgan_attack(march):
         loot = ({"gold": max(500, int(state.arch_power * 0.12)),
                  "silver": max(10, int(state.arch_power * 0.012))}
                 if slain else archkurgan_loot(state))
-        if pool_loot:
-            loot = dict(loot)
-            loot.update(pool_loot)
-        tithe, left = await db.apply_robbery_loot(vk_id, loot, kind="archkurgan",
-                                                  note="удар по Архикургану")
     else:
-        loot, tithe, left = {}, {}, {}
+        loot = {}
+    # Весь захваченный добр едет домой в одном обозе; в вести добыча и
+    # сокровищница названы отдельно, а неуместный ещё раз считать не нужно.
+    carried = dict(loot)
+    carried.update(pool_loot)
 
     # Знамя Орды — не братчине, а воину: его берёт тот, кто нанёс орде
     # наибольший урон за всю её жизнь.
@@ -519,16 +576,14 @@ async def resolve_archkurgan_attack(march):
         lines += _bullets("💚 Лекари вернули в строй:", report["saved_a"], "+")
     if report["won"]:
         lines.append("👹 Орды осталось: {} воинов".format(sum(state.remaining_army.values())))
-        if loot:
-            lines += _bullets("📦 Добыча сдана на склад:", loot, "+")
-            from game.messaging import overflow_line
-            over = overflow_line(left)
-            if over:
-                lines.append(over)
+        # Добыча едет домой на обозе, как из чужого города: на склад она
+        # попадёт по возвращении рати, и десятина уйдёт там же (game/sweepers,
+        # обратный марш). Здесь ни склада, ни десятины — они ещё впереди.
+        if carried:
+            lines += _bullets("📦 Обоз везёт добычу — сдаст по возвращении рати",
+                              carried, "+")
         if pool_loot:
-            lines += _bullets("💰 Сокровищница орды взята:", pool_loot, "+")
-        if tithe:
-            lines += _bullets("💰 Десятина в казну братчины:", tithe, "×")
+            lines += _bullets("💰 Сокровищница орды взята", pool_loot, "+")
     if slain:
         lines.append("🏴 Архикурган ПАЛ! Орда рассеяна по степям — до её возрождения.")
     if banner_granted:
@@ -566,6 +621,8 @@ async def resolve_archkurgan_attack(march):
         for c, n in report["losses_a"].items()) if report["losses_a"] else ""
     await db.add_history(vk_id, "archkurgan", "💀", "Штурм Архикургана",
                          result, full=full)
-    # Уцелевшие идут домой, а весть о штурме ждёт игрока в «Вестях».
-    await _schedule_returns([(vk_id, survivors)], ARCHKURGAN_X, ARCHKURGAN_Y)
+    # Уцелевшие идут домой, а весть о штурме ждёт игрока в «Вестях». Добыча
+    # едет с ними же и сдаётся на склад по прибытии.
+    await _schedule_returns([(vk_id, survivors)], ARCHKURGAN_X, ARCHKURGAN_Y,
+                            loot_by_owner={vk_id: carried} if carried else None)
     await notify(vk_id, full, kind="battle")

@@ -30,7 +30,7 @@ from screens.common import (
 from screens.profile import send_profile
 from screens.map import (
     send_map, send_kurgans_menu, show_kurgan_card, _menu_map_viewport, _back_to_map,
-    show_archkurgan_card,
+    show_archkurgan_card, show_archkurgan_compose,
 )
 from screens.quests import send_quests_menu
 from screens.news import send_notifications_menu, send_history_entry
@@ -196,6 +196,9 @@ async def handle_navigation_command(message, player, command):
                 await send_map(message, player, int(mpart[0]) + 5, int(mpart[1]) + 5)
             else:
                 await send_map(message, player)
+        elif menu.startswith("archcompose"):
+            # Состав штурма: назад к карточке Архикургана.
+            await show_archkurgan_card(message, player)
         elif menu.startswith("archkurgan"):
             # Карточка Архикургана: назад на карту (тот же кадр).
             await _back_to_map(message, player, menu, prefix="archkurgan")
@@ -973,7 +976,30 @@ async def _route_message(message):
         return
     if command in ("⚔ атаковать архикурган", "атаковать архикурган"):
         from screens.map import try_archkurgan_attack
-        await try_archkurgan_attack(message, player)
+        await try_archkurgan_attack(message, player, full=True)
+        return
+    # Состав штурма Архикургана: экран подбора, вся рать или роды текстом —
+    # тем же путём, что у похода на город и на лагерь.
+    if command in ("⚔ выбрать войско", "выбрать войско", "⚔ выбрать отряд", "выбрать отряд"):
+        await show_archkurgan_compose(message, player)
+        return
+    if command.startswith(("⚔ вся армия: архикурган", "вся армия: архикурган",
+                           "⚔ атаковать архикурган всей армией", "атаковать архикурган всей армией")):
+        from screens.map import try_archkurgan_attack
+        await try_archkurgan_attack(message, player, full=True)
+        return
+    if head in ("штурм", "⚔ штурм") or (parts and parts[0] == "штурм"):
+        rest = parts[1:]
+        requested = {}
+        for i in range(0, len(rest) - 1, 2):
+            unit = __import__("game.units", fromlist=["resolve_unit"]).resolve_unit(rest[i])
+            if unit and rest[i + 1].isdigit():
+                requested[unit.code] = int(rest[i + 1])
+        from screens.map import try_archkurgan_attack
+        if not requested:
+            await message.answer("Формат: «штурм пехота 10 обозники 5».")
+            return
+        await try_archkurgan_attack(message, player, requested=requested)
         return
     if command.startswith(("⚔ атака ", "⚔ атаковать город ", "⚔ атаковать ")) and not command.startswith("⚔ атаковать владение "):
         if len(parts) < 3 or not parts[-2].isdigit() or not parts[-1].isdigit():
