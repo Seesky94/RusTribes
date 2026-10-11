@@ -86,6 +86,10 @@ def main() -> int:
         _make(ops / "task_out.log", age=90 * DAY),
         _make(ops / "bot.stop", age=90 * DAY),
         _make(ops / "bot.hold", age=90 * DAY),
+        # «Хозяин дома» лежит ровно столько, сколько хозяин дома: уборщику он
+        # не «выгрузка прогона», иначе флаг исчез бы тихо и сторож вернулся бы
+        # в окно часов, когда хозяин как раз под рукой.
+        _make(ops / "bot.home", age=90 * DAY),
     ]
     ops_old = _make(ops / "full_run_silver3.log", size=200, age=3 * DAY)
     ops_new = _make(ops / "race_verify.log", size=200, age=1800)

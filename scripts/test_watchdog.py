@@ -51,6 +51,58 @@ def check_decisions():
     print("1. Решение сторожа: запуск / перезапуск / ждём сеть / ничего: OK")
 
 
+def check_memory_and_stuck_notice():
+    """Память — причина для перезапуска сама по себе; зависание вне окна видно.
+
+    Машина у игры своя, та же, что у хозяина, поэтому съевший лимит процесс
+    вреднее зависшего: зависший хоть тишина, а этот отнимает у человека его
+    компьютер. Решение принимается сразу и без окна.
+    """
+    # Живой бот в нынешних 110 МБ при пульсе в 10 с — не трогать.
+    assert W.decide(True, 10, 10, mem_mb=110) == "ok"
+    # Порог пересечён при свежем пульсе — всё равно перезапуск.
+    assert W.decide(True, 10, 10, mem_mb=W.MEM_LIMIT_MB + 1) == "restart"
+    assert W.decide(True, 10, 10, mem_mb=W.MEM_LIMIT_MB) == "ok"
+    # Не узнали память — не выдумываем причину.
+    assert W.decide(True, 10, 10, mem_mb=None) == "ok"
+    # Проверка выключена порогом 0.
+    assert W.decide(True, 10, 10, mem_mb=99999, mem_limit=0) == "ok"
+    # Мёртвый процесс остаётся «поднять»: память мёртвого не измеряется,
+    # и никакой порог не должен превращать подъём в перезапуск.
+    assert W.decide(False, None, None, mem_mb=None) == "start"
+    # Без PID спросить нечего — и PowerShell звать незачем.
+    assert W.process_memory_mb(None) is None
+    assert W.process_memory_mb(0) is None
+    assert W.parse_args(["--ensure"]).mem_limit == W.MEM_LIMIT_MB
+    assert W.parse_args(["--ensure", "--mem-limit", "0"]).mem_limit == 0
+
+    # Зависание вне окна видно, но руками не трогается: одна строка в полчаса
+    # простоя, чтобы про него узнали, а не обнаружили утром.
+    assert not W.stuck_notice_due(None)      # пульса нет — это «нет пульса»
+    assert not W.stuck_notice_due(10)        # свежий пульс
+    assert not W.stuck_notice_due(W.STALE_SEC)
+    assert not W.stuck_notice_due(600)       # десять минут простоя — рано
+    assert W.stuck_notice_due(W.STUCK_NOTICE_SEC + 1)
+    assert W.stuck_notice_due(W.STUCK_NOTICE_SEC * 3 + 1)
+
+    # И живая проверка: снаружи окна простоявший бот всё равно не трогают —
+    # но про зависание пишут, иначе до утра это нигде не видно.
+    with tempfile.TemporaryDirectory() as tmp:
+        log = run_once(tmp, pid=os.getpid(),
+                       heartbeat_age=W.STUCK_NOTICE_SEC + 60,
+                       window=closed_window(), extra=["--ensure"],
+                       pid_started_age=PID_LONG_AGE)
+    assert "игра зависла" in log, log
+    assert "сделал бы" not in log, log
+    # Десяти минут простоя для такой строки мало — молчим.
+    with tempfile.TemporaryDirectory() as tmp:
+        log = run_once(tmp, pid=os.getpid(), heartbeat_age=600,
+                       window=closed_window(), extra=["--ensure"],
+                       pid_started_age=PID_LONG_AGE)
+    assert "игра зависла" not in log, log
+    print("21. Память решает сразу, зависание вне окна видно, но не трогается: OK")
+
+
 def check_window():
     """Окно считается по Москве, а не по часам машины."""
     window = W.parse_window("08:00-17:00")
@@ -467,6 +519,7 @@ def run_once(tmp, pid=None, heartbeat_age=None, vk_age=None, window=None, extra=
                "--heartbeat", str(heartbeat), "--vk-pulse", str(vk_pulse),
                "--stop-flag", str(tmp / "bot.stop"),
                "--hold-flag", str(tmp / "bot.hold"),
+               "--home-flag", str(tmp / "bot.home"),
                "--own-pid", str(tmp / "watchdog.pid"),
                "--own-heartbeat", str(tmp / "watchdog.heartbeat"),
                "--log", str(log)]
@@ -596,6 +649,11 @@ def check_supervisor_writes_pid():
                    "--pid-file", str(tmp / "bot.pid"),
                    "--heartbeat", str(tmp / "bot.heartbeat"),
                    "--vk-pulse", str(tmp / "bot.vk"),
+                   # Флаг «хозяин дома» — тоже свой: боевой `logs/ops/bot.home`
+                   # на живой машине сторож немедленно убирает свой PID и
+                   # выходит, и проверка ловила это гонкой (то проходит, то
+                   # нет). Здесь пути сторожа изолированы все.
+                   "--home-flag", str(tmp / "bot.home"),
                    "--hold-flag", str(hold), "--log", str(tmp / "watchdog.log")]
         process = subprocess.Popen(command, cwd=str(ROOT),
                                    stdout=subprocess.DEVNULL,
@@ -701,8 +759,72 @@ def check_task_launcher():
     print("17. Безоконный пуск задания: работы, доводы, журнал: OK")
 
 
+def check_home_mode():
+    """«Хозяин дома» сильнее часов: окно открыто, а обслуживание молчит.
+
+    Окно по расписанию — это «хозяин на работе». Но он возвращается с работы и уходит
+    пораньше, и в обоих случаях в рабочие часы ему сторож не нужен, а время о том
+    не знает: в два часа дня он уже дома. Поэтому флаг «хозяин дома» отключает всю
+    обслугу независимо от часов — как вне окна: живую игру не трогают, лежащую
+    поднимают. И переключение обязано быть мгновенным: иначе сторож, стоящий с утра,
+    продолжал бы работать до следующего пуска задания, а задание — поднимать нового.
+    """
+    live_pid = os.getpid()
+    # Окно открыто, а протухшая (или просто живая) игра не трогается и сторож не нужен.
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        (tmp / "bot.home").write_text("1", encoding="ascii")
+        log = run_once(tmp, pid=live_pid, heartbeat_age=600, window=open_window(),
+                       extra=["--ensure"], pid_started_age=PID_LONG_AGE)
+    assert "сделал бы" not in log, log
+    assert "поднял бы сторожа" not in log, log
+    # Лежащая игра при «хозяин дома» поднимается — как вне окна.
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        (tmp / "bot.home").write_text("1", encoding="ascii")
+        log = run_once(tmp, pid=None, window=open_window(), extra=["--ensure"])
+    assert "поднимаю" in log and "сделал бы: запуск" in log, log
+
+    # Одной командой: флаг встал и состояние приведено сразу — лишнего сторожа
+    # сняли, живую игру не тронули.
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        log = run_once(tmp, pid=live_pid, heartbeat_age=600, window=open_window(),
+                       extra=["--home", "--ensure"], pid_started_age=PID_LONG_AGE)
+        assert "хозяин дома" in log, log
+        assert (tmp / "bot.home").exists(), "флаг «хозяин дома» не встал"
+        assert "сделал бы" not in log, log
+
+    # Обратно: флаг снят, и в окне сторож снова нужен.
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        (tmp / "bot.home").write_text("1", encoding="ascii")
+        log = run_once(tmp, pid=live_pid, heartbeat_age=600, window=open_window(),
+                       extra=["--work", "--ensure"], pid_started_age=PID_LONG_AGE)
+        assert "хозяин за работой" in log, log
+        assert not (tmp / "bot.home").exists(), "флаг «хозяин дома» не снят"
+        assert "поднял бы сторожа" in log, log
+
+    # Придержка — тоже про «не трогать»: задание не должно поднимать сторожа,
+    # которого всё равно нечем слушаться.
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        (tmp / "bot.hold").write_text("1", encoding="ascii")
+        log = run_once(tmp, pid=None, window=open_window(), extra=["--ensure"])
+    assert "поднял бы сторожа" not in log, log
+
+    args = W.parse_args(["--home"])
+    assert args.home is True and args.work is False, args
+    assert W.parse_args(["--work"]).work is True
+    assert W.parse_args([]).home is False and W.parse_args([]).work is False
+    assert Path(args.home_flag).name == "bot.home", args.home_flag
+    print("22. Хозяин дома: обслуживание молчит и в окне, придержка сторожа не ждёт: OK")
+
+
 def main() -> int:
     check_decisions()
+    check_memory_and_stuck_notice()
+    check_home_mode()
     check_window()
     check_window_gates_watchdog()
     check_process_identity()

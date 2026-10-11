@@ -28,6 +28,11 @@
 перезапуск длится секунды и под это правило не попадает.
   * **`--hold`** — «идёт работа, игру не трогать»: нужен, если мы правим что-то
     серьёзное и не хотим, чтобы игру подняли посреди миграции. Снимается `--release`.
+  * **`--home` / `--work`** — «хозяин дома», даже когда часы в рабочем окне. Часы
+    для этого не главное: окно означает «хозяин на работе», а он вернулся с работы
+    или ушёл пораньше — по времени это не узнать. Пока флаг стоит, всё обслуживание
+    молчит (как вне окна): сторож уходит, задание лишь поднимает лежащую игру.
+    Вернуть — `--work`.
 
 Как понять, что игра жива. По двум пульсам, которые она обновляет сама
 (`heartbeat_sweeper` в `game/sweepers.py`):
@@ -58,6 +63,7 @@
     python scripts/watchdog.py --restart-now          # перезапустить игру сейчас (после правок)
     python scripts/watchdog.py --stop-now             # погасить игру сейчас
     python scripts/watchdog.py --hold / --release     # «идёт работа, игру не трогать»
+    python scripts/watchdog.py --home / --work       # «хозяин дома»: обслуживание молчит
 """
 import argparse
 import os
@@ -74,7 +80,8 @@ sys.path.insert(0, str(ROOT))
 
 # Пути берём из runtime: игра и сторож должны смотреть на одни и те же файлы.
 from runtime import (  # noqa: E402  (путь проекта добавляется выше)
-    BOT_HEARTBEAT_PATH, BOT_HOLD_FLAG, BOT_PID_PATH, BOT_STOP_FLAG, BOT_VK_PATH,
+    BOT_HEARTBEAT_PATH, BOT_HOLD_FLAG, BOT_HOME_FLAG, BOT_PID_PATH, BOT_STOP_FLAG,
+    BOT_VK_PATH,
     TASK_OUT_PATH, TASK_TRACE_PATH,
     WATCHDOG_HEARTBEAT_PATH, WATCHDOG_LOG_PATH, WATCHDOG_PID_PATH,
 )
@@ -84,6 +91,19 @@ CONSOLE_LOG = ROOT / "logs" / "console.log"
 CHECK_INTERVAL_SEC = 20
 STALE_SEC = 180               # пульс старше этого — игра зависла
 VK_OFFLINE_NOTICE_SEC = 300   # столько молчащий ВК уже стоит записать в лог
+# Сколько памяти можно есть игре (МБ). Живой бот занимает около 110 МБ, тяжёлый
+# бой с отчётом — втрое больше, то есть 1 ГБ — это девять нынешних объёмов и
+# заведомо не «прыжок на минуту». Машина у игры своя, та же, что и у хозяина:
+# медленная утечка со временем начинает мешать его работе, и заметить это
+# можно только по тому, что компьютер подтормаживает. Порог выбран поэтому так,
+# чтобы обычный всплеск его не пересекал, а перезапуск срабатывал сразу, без
+# ожидания окна: выигрыш в памяти важнее потерянных пары минут переписки.
+MEM_LIMIT_MB = 1024
+# Как часто писать про зависшую игру вне окна. Самого вмешательства не будет
+# (живого вне окна не трогаем — см. `duties`), но молчать о зависании тоже
+# нельзя: до утра бот не отвечает, и это нигде не видно. Полчаса — достаточно
+# редко, чтобы не забить лог, и достаточно ясно, чтобы заметить.
+STUCK_NOTICE_SEC = 1800
 START_WAIT_SEC = 45           # сколько ждать появления PID и пульса после запуска
 STOP_WAIT_SEC = 60            # сколько ждать мягкой остановки перед убийством
 HOT_CYCLE_WINDOW_SEC = 600
@@ -93,6 +113,7 @@ HOT_CYCLE_PAUSE_SEC = 300
 ERROR_ACCESS_DENIED = 5
 LOG_MAX_BYTES = 2 * 1024 * 1024
 TRACE_MAX_BYTES = 64 * 1024
+CONSOLE_MAX_BYTES = 8 * 1024 * 1024   # консольный лог: один сосед, не стопка
 # Куда обёртка задания уводит свой вывод: у `pythonw` консоли нет, и без этого
 # падение проверки было не видно вообще — задание просто возвращало код 1, а причина
 # нигде не записывалась (так оно и молчало пять суток).
@@ -292,6 +313,28 @@ def process_owner(pid):
     return text
 
 
+def process_memory_mb(pid):
+    """Сколько памяти ест процесс, МБ. None — узнать не вышло (или не Windows).
+
+    Тот же Windows-CIM, что и для командной строки: `WorkingSetSize` лежит в
+    одном запросе с ней, а лишней зависимости (psutil) в проект не тянем.
+    """
+    if not pid or os.name != "nt":
+        return None
+    script = ('Get-CimInstance Win32_Process -Filter "ProcessId={}" | '
+              "Select-Object -ExpandProperty WorkingSetSize").format(int(pid))
+    try:
+        result = subprocess.run(["powershell", "-NoProfile", "-Command", script],
+                                capture_output=True, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    text = (result.stdout or b"").decode("utf-8", "replace").strip()
+    try:
+        return int(int(text) / (1024 * 1024))
+    except ValueError:
+        return None      # процесса нет или ответ пустой — это не «ноль мегабайт»
+
+
 def is_game_bot(pid):
     """Тот ли это процесс, которого мы растим: True / False / None (не проверить).
 
@@ -361,7 +404,7 @@ def hot_cycle_stop(starts, now, window=HOT_CYCLE_WINDOW_SEC, limit=HOT_CYCLE_LIM
 
 
 def decide(pid_live, heartbeat_age, vk_age, stale=STALE_SEC,
-           vk_offline=VK_OFFLINE_NOTICE_SEC) -> str:
+           vk_offline=VK_OFFLINE_NOTICE_SEC, mem_mb=None, mem_limit=MEM_LIMIT_MB) -> str:
     """Что делать с игрой: «start» / «restart» / «offline» / «ok».
 
     Отдельной функцией — потому что решение здесь самое спорное место сторожа, и
@@ -369,14 +412,32 @@ def decide(pid_live, heartbeat_age, vk_age, stale=STALE_SEC,
 
     Расписание в решении не участвует: игру не гасят никогда, окно решает только,
     работает ли сам сторож.
+
+    Память проверяется раньше пульса и без окна: съевший лимит процесс вреднее
+    зависшего (зависший хоть тишина, а этот отнимает у хозяина его машину), а
+    ждать утра тут незачем — терять минуты переписки дешевле. `mem_limit=0`
+    выключает проверку вовсе.
     """
     if not pid_live:
         return "start"
+    if mem_limit and mem_mb is not None and mem_mb > mem_limit:
+        return "restart"
     if heartbeat_age is None or heartbeat_age > stale:
         return "restart"
     if vk_age is not None and vk_age > vk_offline:
         return "offline"
     return "ok"
+
+
+def stuck_notice_due(age, notice=STUCK_NOTICE_SEC) -> bool:
+    """Пора ли написать про зависшую игру (раз в `notice` секунд её простоя).
+
+    Считается от возраста пульса, а не от «когда последний раз писали»: `--ensure`
+    живёт пять минут и уходит, память между запусками не переживает. Получается
+    ровно одна строка на полчаса непрерывного зависания — и ни одной, если бот
+    просто переписывался.
+    """
+    return age is not None and age > STALE_SEC and int(age // notice) > 0
 
 
 def kill_bot(pid, log_line) -> bool:
@@ -447,6 +508,12 @@ def pythonw():
 def launch_bot(launch_cmd, log_line):
     """Запустить игру отдельным процессом, как это делает `scripts/run_my_rpg.py`."""
     CONSOLE_LOG.parent.mkdir(parents=True, exist_ok=True)
+    # Консольный лог никто не крутит, а туда падает всё, что бот печатает мимо
+    # bot.log (ошибки vkbottle в том числе). За месяц-другой он съест место на
+    # машине, которая и так не резиновая. Старый уезжает в console.1.log;
+    # уже запущенный бот продолжает писать в переименованный файл — это
+    # ровно то, что нужно: его вывод не теряется и новый лог не растёт.
+    rotate_if_big(CONSOLE_LOG, CONSOLE_MAX_BYTES)
     console = CONSOLE_LOG.open("a", encoding="utf-8")
     try:
         process = subprocess.Popen(
@@ -537,6 +604,8 @@ def _launch_from(args):
 
 def run_manual(args, log_line) -> int:
     """Ручные команды: поднять, погасить, перезапустить игру или отложить её."""
+    if args.home or args.work:
+        return switch_home(args, log_line, home=args.home)
     if args.hold:
         Path(args.hold_flag).parent.mkdir(parents=True, exist_ok=True)
         Path(args.hold_flag).write_text(str(int(_now())), encoding="ascii")
@@ -572,6 +641,29 @@ def _hold_requested(args) -> bool:
     return Path(args.hold_flag).exists()
 
 
+def _home_requested(args) -> bool:
+    return Path(args.home_flag).exists()
+
+
+def switch_home(args, log_line, home: bool) -> int:
+    """Переключить «хозяин дома» и сразу привести всё в порядок.
+
+    Одного флага мало: сторож к этому моменту может уже стоять, а задание
+    планировщика продолжит его поднимать. Поэтому после переключения идёт обычный
+    `--ensure` — он лишнего сторожа уберёт, а лежащую игру (буди она упала в эту
+    секунду) поднимет.
+    """
+    flag = Path(args.home_flag)
+    if home:
+        flag.parent.mkdir(parents=True, exist_ok=True)
+        flag.write_text(str(int(_now())), encoding="ascii")
+        log_line("хозяин дома: сторож уходит, игру не трогаю (вернуть: --work)")
+    else:
+        flag.unlink(missing_ok=True)
+        log_line("хозяин за работой: снова стережу игру")
+    return run_ensure(args, log_line)
+
+
 def duties(args, log_line, starts, offline_noted, pause_until, quiet=False):
     """Один проход заботы об игре. Возвращает (новые starts, offline_noted, пауза).
 
@@ -596,13 +688,23 @@ def duties(args, log_line, starts, offline_noted, pause_until, quiet=False):
             # Живая игра дома неприкосновенна: ни перезапуска по протухшему пульсу,
             # ни починки «зависания» — под нашими правками бот и сам выглядит
             # притихшим, и лезть в него в это время нечем.
+            #
+            # Но и не молчим: зависший бот до утра не отвечает, а снаружи это
+            # нигде не видно — процесс-то жив. Одна строка в полчаса простоя
+            # стоит того, чтобы про зависание узнали, а не обнаружили утром.
+            if stuck_notice_due(age):
+                log_line("вне окна: пульс старше {} с ({} с) — игра зависла, "
+                         "но её не трогаю (вне окна)".format(args.stale, int(age)))
             return starts, offline_noted, pause_until
         log_line("вне окна: игра лежала — поднимаю")
         action = "start"
         vk_age = None
+        mem_mb = None
     else:
         vk_age = pulse_age(args.vk_pulse)
-        action = decide(alive, age, vk_age, stale=args.stale)
+        mem_mb = process_memory_mb(pid) if alive else None
+        action = decide(alive, age, vk_age, stale=args.stale,
+                        mem_mb=mem_mb, mem_limit=args.mem_limit)
         if action == "ok":
             return starts, False, pause_until
         if action == "offline":
@@ -628,7 +730,10 @@ def duties(args, log_line, starts, offline_noted, pause_until, quiet=False):
             "нет" if age is None else "{} с".format(int(age))))
         return starts, offline_noted, pause_until
     if action == "restart":
-        if age is None:
+        if mem_mb is not None and mem_mb > args.mem_limit:
+            log_line("игра ест {} МБ при пороге {} — перезапускаю, машина хозяина не резиновая".format(
+                mem_mb, args.mem_limit))
+        elif age is None:
             log_line("пульса нет вовсе — считаю игру зависшей")
         else:
             log_line("пульс старше {} с ({} с) — игра зависла".format(
@@ -650,7 +755,11 @@ def run_ensure(args, log_line) -> int:
     чат-бот, вся обслуга при нём стоит.
     """
     window = None if args.no_window else parse_window(args.window)
-    opened = in_window(window=window)
+    home = _home_requested(args)
+    # Часы — не единственный повод молчать. Хозяин возвращается с работы и уходит
+    # пораньше, и в обоих случаях обслуживание ему сейчас не нужно, а время
+    # владельца о том не знает: «хозяин дома» сильнее окна.
+    opened = in_window(window=window) and not home
     was_alive = pid_alive(read_pid(args.pid_file))
     hold = _hold_requested(args)
     # Вне окна забота ровно одна и она про главное: поднять лежащую игру. Ни гасить,
@@ -662,13 +771,17 @@ def run_ensure(args, log_line) -> int:
     if not opened:
         running = watchdog_alive(args.own_pid, args.own_heartbeat)
         if running:
-            log_line("вне окна, а сторож ещё жив (PID {}) — прошу его уйти".format(running))
+            log_line("{}: сторож ещё жив (PID {}) — прошу его уйти".format(
+                "хозяин дома" if home else "вне окна", running))
             if not args.dry_run:
                 _retire(running, args, log_line)
     else:
         running = watchdog_alive(args.own_pid, args.own_heartbeat,
                                  stale=max(3 * args.interval, WATCHDOG_FRESH_SEC))
-        if not running:
+        # Под придержкой сторож не нужен: он всё равно ничего не делает, только
+        # живёт и строчит в лог. Поднимать его — значит через пять минут получить
+        # ровно то, от чего придержка и отгораживала.
+        if not running and not hold:
             if args.dry_run:
                 log_line("(сухой прогон) поднял бы сторожа на окно {}".format(args.window))
             else:
@@ -679,7 +792,7 @@ def run_ensure(args, log_line) -> int:
     if args.trace and not args.dry_run:
         trace_line("{}: {} · игра {} · сторож {}".format(
             args.trace_tag,
-            "в окне" if opened else "вне окна",
+            "дома" if home else ("в окне" if opened else "вне окна"),
             "держит придержка" if hold else ("не трогана" if was_alive else "поднята"),
             "поднят" if started_watchdog else ("работал" if running else "не нужен")))
     return 0
@@ -746,11 +859,14 @@ def watch(args) -> int:
     pause_until = 0.0
     first = True
     while True:
-        if not first and not in_window(window=window):
-            # Окно закрылось: уходим, но не раньше, чем убедимся, что игра на ногах —
-            # она-то работает круглосуточно.
-            duties(args, log_line, [], False, 0.0)
-            log_line("окно закрылось — сторож уходит, игра остаётся {}".format(
+        if not first and (not in_window(window=window) or _home_requested(args)):
+            # Окно закрылось или хозяин дома: уходим, но не раньше, чем убедимся,
+            # что игра на ногах — она-то работает круглосуточно. Дома последнюю
+            # проверку делаем бережно: поднимаем лежащую и больше ничего.
+            home = _home_requested(args)
+            duties(args, log_line, [], False, 0.0, quiet=home)
+            log_line("{} — сторож уходит, игра остаётся {}".format(
+                "хозяин дома" if home else "окно закрылось",
                 "работать" if pid_alive(read_pid(args.pid_file)) else "лежать"))
             Path(args.own_pid).unlink(missing_ok=True)
             Path(args.own_heartbeat).unlink(missing_ok=True)
@@ -778,6 +894,9 @@ def parse_args(argv=None):
                         help="имя задания в следе пуска: по нему видно, кто пускал")
     parser.add_argument("--interval", type=float, default=CHECK_INTERVAL_SEC,
                         help="пауза между проверками, с")
+    parser.add_argument("--mem-limit", type=int, default=MEM_LIMIT_MB,
+                        help="сколько МБ может есть игра; 0 — не следить "
+                             "(перезапуск сразу при превышении, в любое время)")
     parser.add_argument("--stale", type=float, default=STALE_SEC,
                         help="пульс старше этого — игра зависла, с")
     parser.add_argument("--wait", type=float, default=START_WAIT_SEC,
@@ -793,6 +912,11 @@ def parse_args(argv=None):
                         help="погасить игру сейчас (для правок)")
     parser.add_argument("--hold", action="store_true",
                         help="идёт работа: игру не поднимать и не чинить")
+    parser.add_argument("--home", action="store_true",
+                        help="хозяин дома: сторож уходит даже в рабочем окне "
+                             "(страховка лишь поднимает лежащую игру)")
+    parser.add_argument("--work", action="store_true",
+                        help="хозяин за работой: сторож возвращается")
     parser.add_argument("--release", action="store_true",
                         help="работа закончена: снова стеречь игру")
     parser.add_argument("--launch", default=None, help="команда запуска игры")
@@ -801,6 +925,7 @@ def parse_args(argv=None):
     parser.add_argument("--vk-pulse", default=str(BOT_VK_PATH))
     parser.add_argument("--stop-flag", default=str(BOT_STOP_FLAG))
     parser.add_argument("--hold-flag", default=str(BOT_HOLD_FLAG))
+    parser.add_argument("--home-flag", default=str(BOT_HOME_FLAG))
     parser.add_argument("--own-pid", default=str(WATCHDOG_PID_PATH))
     parser.add_argument("--own-heartbeat", default=str(WATCHDOG_HEARTBEAT_PATH))
     parser.add_argument("--log", default=str(WATCHDOG_LOG_PATH))
