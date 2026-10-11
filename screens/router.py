@@ -5,6 +5,7 @@
 только db/game/screens.
 """
 
+import asyncio
 import re
 
 from vkbottle import Keyboard, Text
@@ -597,7 +598,40 @@ async def do_restart(message, player, confirm=False):
     await _welcome_start(message, player)
 
 
+_PLAYER_LOCKS: dict = {}
+
+
+def _player_lock(vk_id: int):
+    """Замок: одно сообщение игрока за раз.
+
+    Зачем. Каждое сообщение ВК приходит своей задачей (`asyncio.create_task`
+    в vkbottle), а обработчик работает по снимку состояния: ленивый тик
+    (`game.tick.collect`) читает казну в начале сообщения и сдаёт её в конце
+    абсолютными числами. Два сообщения одного игрока, сошедшиеся на одном
+    городе, значили «прочитал — решил — записал» дважды: тик второго возвращал
+    на склад только что списанное первым, и стройка или найм оставались без
+    оплаты (гналось `scripts/test_double_action_race.py`: «списано не ровно
+    один раз», 0 вместо 100). Замок делает два нажатия подряд
+    последовательными — ровно так они и приходят в чате.
+
+    Чего он не касается: фоновых задачников (набеги, обучение, марши,
+    стройки). Они пишут своими заявками, и там, где запись идёт абсолютными
+    числами по снимку, общая с замком серая зона остаётся.
+    """
+    lock = _PLAYER_LOCKS.get(vk_id)
+    if lock is None:
+        lock = _PLAYER_LOCKS[vk_id] = asyncio.Lock()
+    return lock
+
+
 async def route_message(message):
+    """Обработать сообщение под замком игрока (см. `_player_lock`)."""
+    vk_id = int(message.from_id)
+    async with _player_lock(vk_id):
+        return await _route_message(message)
+
+
+async def _route_message(message):
     raw = (message.text or "").strip()
     command = norm(raw)
     vk_id = int(message.from_id)
