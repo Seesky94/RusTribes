@@ -114,6 +114,48 @@ async def old_degrade_random_building(vk_id):
     return code, new_levels[code]["level"]
 
 
+async def old_claim_city_coords(vk_id, x, y, silver_cost=0):
+    """Так перенос города и работал: проверки отдельно, запись — после.
+
+    Между проверкой и записью проходило несколько `await`, поэтому два игрока
+    успевали оба прочитать «клетка свободна» и стать на одну клетку.
+    """
+    if await db.get_city_at(x, y):
+        return "city"
+    if await db.get_estate_at(x, y):
+        return "estate"
+    if await db.get_camp_at(x, y):
+        return "camp"
+    if silver_cost and not await db.spend_resources(
+            vk_id, {"silver": silver_cost}, kind="city", note="перенос городища"):
+        return "poor"
+    await db.set_coords(vk_id, x, y)
+    return "ok"
+
+
+async def old_ransom_hero(vk_id, code, cost):
+    """Так выкуп и работал: серебро списывалось до того, пал ли витязь.
+
+    Условие «пал ли» стояло в экране, а не в заявке, поэтому два нажатия
+    подряд платили за одного витязя дважды.
+    """
+    async with aiosqlite.connect(db.DB_PATH) as d:
+        cur = await d.execute(
+            "UPDATE players SET silver = silver - ? WHERE vk_id = ? AND silver >= ?",
+            (cost, vk_id, cost),
+        )
+        if cur.rowcount == 0:
+            await d.rollback()
+            return "poor"
+        await d.execute(
+            "UPDATE heroes SET dead = 0, wounded_until = NULL, state = 'home', busy_ref = NULL"
+            " WHERE vk_id = ? AND code = ?",
+            (vk_id, code),
+        )
+        await d.commit()
+    return "ok"
+
+
 async def old_buy_buff(vk_id, code, cost, hours, now, max_hours=None):
     """Так лавка свитков и считала: проверка — списание — выдача.
 
@@ -130,6 +172,28 @@ async def old_buy_buff(vk_id, code, cost, hours, now, max_hours=None):
     return "ok"
 
 
+async def old_begin_research(vk_id, code, sp, cost=None, ready_at=0):
+    """Так исследование и начиналось: проверка в экране, оплата, запись.
+
+    Очередь читали отдельным запросом и решали по нему, а `ON CONFLICT … DO UPDATE`
+    переписывал уже идущую науку: два нажатия разом платили дважды, а
+    изучение получалось одно.
+    """
+    if sp and not await db.spend_science_points(vk_id, sp):
+        return "poor_points"
+    if cost and not await db.spend_resources(vk_id, cost, kind="science"):
+        await db.add_science_points(vk_id, sp)
+        return "poor_resources"
+    async with aiosqlite.connect(db.DB_PATH) as d:
+        await d.execute(
+            "INSERT INTO researches (vk_id, code, ready_at) VALUES (?, ?, ?)"
+            " ON CONFLICT(vk_id) DO UPDATE SET code = ?, ready_at = ?",
+            (vk_id, code, int(ready_at), code, int(ready_at)),
+        )
+        await d.commit()
+    return "ok"
+
+
 OLD = {
     "buy_buff": old_buy_buff,
     "start_construction": old_start_construction,
@@ -139,6 +203,9 @@ OLD = {
     "leave_clan": old_leave_clan,
     "add_clan_pending": old_add_clan_pending,
     "degrade_random_building": old_degrade_random_building,
+    "ransom_hero": old_ransom_hero,
+    "begin_research": old_begin_research,
+    "claim_city_coords": old_claim_city_coords,
 }
 
 # Где старый код справлялся и сам: тут сторож держит уже взятое, а не ловит починку.
@@ -161,6 +228,9 @@ MUST_FAIL_BEFORE = {
     "два «создать» разом",
     "членство в братчине",
     "снос зданий в гонке",
+    "занятие клетки города в гонке",
+    "выкуп витязя дважды",
+    "исследование в гонке",
 }
 
 # Места, где старому коду ловить нечего: он либо не умеет возвращать исход

@@ -56,7 +56,9 @@ async def main():
     p_earned = await db.get_player(vk)
     rating3 = ranks.compute_rating(p_earned, levels, learned)
     assert rating3 == rating2 + 40, f"добыча 40 серебра дала {rating3 - rating2} очков"
-    await db.ransom_hero(vk, "mikula", 30)
+    # Трата — через настоящий сток: выкуп требует павшего витязя, а здесь
+    # проверяется только то, что потраченное серебро славу не срезает.
+    assert await db.spend_resources(vk, {"silver": 30}, kind="hero", note="выкуп витязя")
     p_spent = await db.get_player(vk)
     rating4 = ranks.compute_rating(p_spent, levels, learned)
     assert p_spent["silver"] == 15 and rating4 == rating3, "трата серебра срезала славу"

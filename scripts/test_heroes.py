@@ -131,15 +131,18 @@ async def _check_wound_death_ransom():
     row = await db.get_hero(404, "torvald")
     assert row["dead"] == 1, row
     # Выкуп без серебра — отказ, с серебром — оживление.
-    assert not await db.ransom_hero(404, "torvald", 12)
+    assert await db.ransom_hero(404, "torvald", 12) == "poor"
     async with aiosqlite.connect(db.DB_PATH) as d:
         await d.execute("UPDATE players SET silver = 50 WHERE vk_id=404")
         await d.commit()
-    assert await db.ransom_hero(404, "torvald", 12)
+    assert await db.ransom_hero(404, "torvald", 12) == "ok"
     row = await db.get_hero(404, "torvald")
     assert row["dead"] == 0 and not row["wounded_until"] and row["state"] == "home", row
     p = await db.get_player(404)
     assert p["silver"] == 50 - 12, p["silver"]
+    # Выкупленный витязь в строю: повторное нажатие серебра не берёт.
+    assert await db.ransom_hero(404, "torvald", 12) == "alive"
+    assert (await db.get_player(404))["silver"] == 50 - 12
     print("5. ранение 8 ч → победа лечит вдвое → повторное падение → выкуп: OK")
 
 

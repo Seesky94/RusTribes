@@ -32,6 +32,7 @@ import db
 
 VK = 961001
 VK2 = 961002
+VK3 = 961003
 
 
 async def _fresh(name: str):
@@ -174,6 +175,69 @@ async def race_clan_pending():
     assert len(await db.get_clan_pending(clan_id, "apply")) == 1
 
 
+async def race_city_cell():
+    """Одна клетка, два игрока: город и серебро получает ровно один."""
+    await _fresh("race_city_cell.db")
+    await _mk(VK, "Первый")
+    await _mk(VK2, "Второй")
+    await db.save_resources(VK, {"silver": 100})
+    await db.save_resources(VK2, {"silver": 100})
+
+    results = await asyncio.gather(
+        db.claim_city_coords(VK, 35, 35, silver_cost=15),
+        db.claim_city_coords(VK2, 35, 35, silver_cost=15),
+    )
+    assert sorted(results) == ["city", "ok"], results
+    owners = [vk for vk in (VK, VK2)
+              if (await db.get_player(vk))["map_x"] == 35]
+    assert len(owners) == 1, owners
+    balances = [(await db.get_player(vk))["silver"] for vk in (VK, VK2)]
+    assert sorted(balances) == [85, 100], balances
+
+    # Создание с уже занятой клеткой не оставляет полусозданного игрока.
+    assert not await db.create_player(970099, "Третий", "polyane", x=35, y=35)
+    assert await db.get_player(970099) is None
+    # Условный уникальный индекс держит запись, если он установлен.
+    async with aiosqlite.connect(db.DB_PATH) as conn:
+        await conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_players_unique_coords"
+            " ON players(map_x, map_y)"
+            " WHERE map_x IS NOT NULL AND map_y IS NOT NULL")
+        await conn.commit()
+    assert await db.claim_city_coords(owners[0], 35, 35) == "ok"
+    assert await db.claim_city_coords(owners[0], 35, 36) == "ok"
+    assert await db.claim_city_coords(owners[0], 35, 35) == "ok"
+
+
+async def race_ransom():
+    """Выкуп павшего витязя дважды: серебро уходит за одного витязя один раз."""
+    await _fresh("race_ransom.db")
+    await _mk(VK, "Выкупщик")
+    await db.save_resources(VK, {"silver": 120})
+    await db.unlock_hero(VK, "mikula")
+    await db.execute_update(
+        "UPDATE heroes SET dead = 1 WHERE vk_id = ? AND code = 'mikula'", (VK,))
+
+    results = await asyncio.gather(
+        db.ransom_hero(VK, "mikula", 60),
+        db.ransom_hero(VK, "mikula", 60),
+    )
+    assert sorted(results) == ["alive", "ok"], results
+    assert (await db.get_player(VK))["silver"] == 60, "за выкуп взяли дважды"
+    hero = await db.get_hero(VK, "mikula")
+    assert hero["dead"] == 0 and hero["state"] == "home", dict(hero)
+
+    # Витязь в строю — выкуп не берёт серебро.
+    assert await db.ransom_hero(VK, "mikula", 60) == "alive"
+    assert (await db.get_player(VK))["silver"] == 60
+    # Серебра не хватает — витязь остаётся павшим, а серебро на месте.
+    await db.execute_update(
+        "UPDATE heroes SET dead = 1 WHERE vk_id = ? AND code = 'mikula'", (VK,))
+    assert await db.ransom_hero(VK, "mikula", 500) == "poor"
+    assert (await db.get_hero(VK, "mikula"))["dead"] == 1
+    assert (await db.get_player(VK))["silver"] == 60
+
+
 async def race_degrade():
     """Снос здания: запущенные разом события не уводят уровень в минус."""
     await _fresh("race_degrade.db")
@@ -231,6 +295,60 @@ async def race_scroll_buy():
                              max_hours=7 * 24) == "poor"
 
 
+async def race_research():
+    """Исследование: два нажатия разом не оплачивают две науки за одну."""
+    from game.sciences import SCIENCE_BY_CODE
+
+    a = SCIENCE_BY_CODE["voysko1"]   # 200 очков и 800 золота
+    b = SCIENCE_BY_CODE["voysko2"]   # 300 очков и 1500 золота
+    await _fresh("race_research.db")
+    for vk in (VK, VK2, VK3):
+        await _mk(vk, "Книжник {}".format(vk % 1000))
+        await db.save_resources(vk, {"gold": 3000, "wood": 1000})
+        await db.execute_update(
+            "UPDATE players SET science_points = 1000 WHERE vk_id = ?", (vk,))
+
+    now = int(time.time()) + 600
+    got = await asyncio.gather(
+        db.begin_research(VK, a.code, a.sp, a.cost, now),
+        db.begin_research(VK, b.code, b.sp, b.cost, now),
+    )
+    assert sorted(got) == ["busy", "ok"], ("две науки оплатили разом", got)
+    winner = a if got[0] == "ok" else b
+    row = await db.get_research(VK)
+    assert row["code"] == winner.code, row
+    p = await db.get_player(VK)
+    assert round(p["science_points"], 1) == 1000 - winner.sp, p["science_points"]
+    for res, need in winner.cost.items():
+        assert p[res] == 3000 - need, (res, p[res])
+
+    # Та же наука дважды: очередь занимает один, платит тоже один.
+    same = await asyncio.gather(
+        db.begin_research(VK2, a.code, a.sp, a.cost, now),
+        db.begin_research(VK2, a.code, a.sp, a.cost, now),
+    )
+    assert sorted(same) == ["busy", "ok"], ("одну науку оплатили дважды", same)
+    p2 = await db.get_player(VK2)
+    assert round(p2["science_points"], 1) == 1000 - a.sp, p2["science_points"]
+    assert p2["gold"] == 3000 - a.cost.get("gold", 0), p2["gold"]
+
+    # Не хватило добра — очки возвращаются, очередь свободна.
+    assert await db.begin_research(VK3, a.code, a.sp, {"gold": 10 ** 7}, now) == "poor_resources"
+    assert await db.get_research(VK3) is None, "заявка осталась в очереди"
+    p3 = await db.get_player(VK3)
+    assert round(p3["science_points"], 1) == 1000, "очки не вернулись"
+    assert p3["gold"] == 3000, p3["gold"]
+    # Не хватило очков — очередь тоже не занимается.
+    assert await db.begin_research(VK3, a.code, 10 ** 6, None, now) == "poor_points"
+    assert await db.get_research(VK3) is None
+    # Изученную науку заново не берут.
+    await db.learn_science(VK3, a.code)
+    assert await db.begin_research(VK3, a.code, a.sp, None, now) == "learned"
+    assert await db.get_research(VK3) is None
+    # После отказов очередь свободна — наука берётся.
+    assert await db.begin_research(VK3, b.code, b.sp, b.cost, now) == "ok"
+
+
 SCENARIOS = [
     ("лимит очередей найма", race_hire),
     ("покупка свитка дважды", race_scroll_buy),
@@ -241,6 +359,9 @@ SCENARIOS = [
     ("членство в братчине", race_clan_join),
     ("выход из братчины дважды", race_clan_leave),
     ("заявка в братчину дважды", race_clan_pending),
+    ("занятие клетки города в гонке", race_city_cell),
+    ("выкуп витязя дважды", race_ransom),
+    ("исследование в гонке", race_research),
     ("снос зданий в гонке", race_degrade),
 ]
 

@@ -180,7 +180,7 @@ async def handle_hero_ransom(message, player, code):
         await message.answer("Нет такого витязя.")
         return
     if not row["dead"]:
-        await message.answer("«{}» не пал — выкупать нечего.".format(cfg["title"]))
+        await message.answer("«{}» не пал.".format(cfg["title"]))
         return
     silver = dict(player).get("silver", 0) or 0
     _fast, _slow = await _ransoms(player)
@@ -188,8 +188,14 @@ async def handle_hero_ransom(message, player, code):
         await message.answer("Не хватает серебра: мгновенный выкуп — {} (у тебя {}), долгий — {} и 24 часа.".format(
             _fast, silver, _slow))
         return
-    if await db.ransom_hero(vk_id, code, _fast):
+    result = await db.ransom_hero(vk_id, code, _fast)
+    if result == "ok":
         await message.answer("💫 Витязь «{}» возвращён в строй за {} серебра.".format(cfg["title"], _fast), keyboard=kb_heroes())
+    elif result == "poor":
+        await message.answer("Не хватает серебра: мгновенный выкуп — {} (у тебя {}), долгий — {} и 24 часа.".format(
+            _fast, silver, _slow))
+    elif result == "alive":
+        await message.answer("«{}» не пал.".format(cfg["title"]))
     else:
-        await message.answer("Не удалось выкупить: не хватает серебра.", keyboard=kb_heroes())
+        await message.answer("Нет такого витязя.")
     await db.set_menu(vk_id, "heroes")

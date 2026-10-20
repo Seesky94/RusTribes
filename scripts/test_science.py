@@ -12,7 +12,7 @@ import aiosqlite
 import db
 from game import tick
 from game.buildings import cost_for
-from game.sciences import SCIENCES, prod_multiplier
+from game.sciences import SCIENCES, SCIENCE_BY_CODE, prod_multiplier
 
 db.DB_PATH = os.path.join(tempfile.mkdtemp(), "test_science.db")
 
@@ -73,6 +73,60 @@ async def main():
     p3 = await db.get_player(vk)
     assert p3["menu"] == "unit:melee"
     print("5. состояние меню сохраняется")
+
+    # 6. Экран начала исследования: отказ называет дело и не глотает оплату.
+    import screens.research as research
+
+    class _Msg:
+        def __init__(self):
+            self.answers = []
+
+        async def answer(self, text, keyboard=None):
+            self.answers.append(text)
+
+    async def say(vk_id, code):
+        m = _Msg()
+        await research.try_research(m, dict(await db.get_player(vk_id)), code)
+        return " ".join(m.answers)
+
+    first = SCIENCE_BY_CODE["voysko1"]
+    other = SCIENCE_BY_CODE["voysko2"]
+    await db.execute_update(
+        "UPDATE players SET science_points = 1000, gold = 3000 WHERE vk_id = ?", (vk,))
+    text = await say(vk, first.code)
+    assert "Начато исследование «{}»".format(first.title) in text, text
+    p = await db.get_player(vk)
+    assert round(p["science_points"], 1) == 1000 - first.sp, p["science_points"]
+    assert p["gold"] == 3000 - first.cost["gold"], p["gold"]
+    assert (await db.get_research(vk))["code"] == first.code
+
+    # Второе нажатие — ответ называет идущее изучение, а не запрошенное.
+    text = await say(vk, other.code)
+    assert text == "📜 Уже изучается «{}».".format(first.title), text
+    p = await db.get_player(vk)
+    assert round(p["science_points"], 1) == 1000 - first.sp, p["science_points"]
+    assert p["gold"] == 3000 - first.cost["gold"], p["gold"]
+
+    await db.finish_researches_due(int(time.time()) + first.sec + 1, vk)
+    # Очков не хватает — очередь не занимается и ничего не списывается.
+    await db.execute_update(
+        "UPDATE players SET science_points = 0 WHERE vk_id = ?", (vk,))
+    text = await say(vk, other.code)
+    assert text == "Не хватает очков науки.", text
+    assert await db.get_research(vk) is None, "заявка осталась в очереди"
+    # Добра не хватает — ответ говорит сколько, а очки возвращаются.
+    await db.execute_update(
+        "UPDATE players SET science_points = 1000, gold = 100 WHERE vk_id = ?", (vk,))
+    text = await say(vk, other.code)
+    assert text == "Не хватает ресурсов: 1400 золото.", text
+    p = await db.get_player(vk)
+    assert round(p["science_points"], 1) == 1000, p["science_points"]
+    assert p["gold"] == 100, p["gold"]
+    assert await db.get_research(vk) is None, "заявка осталась в очереди"
+    # Изученную науку заново не берут — тот же ответ, что и раньше.
+    text = await say(vk, SCIENCES[0].code)
+    assert text == "«{}» уже изучено.".format(SCIENCES[0].title), text
+    print("6. экран исследования: занятая очередь, нехватка очков и добра: OK")
 
     await reset(vk)
     print("\nТЕСТЫ НАУК И НАСТРОЕК ПРОЙДЕНЫ")

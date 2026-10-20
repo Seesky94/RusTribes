@@ -16,6 +16,7 @@ from runtime import log
 from game import worldmap
 from game import tick
 from game import quests
+from game.loyalty import loyalty_news
 from game.messaging import clear_notify_mute
 from game.buildings import BUILDING_BY_CODE, BUILDING_BY_TITLE, CATEGORIES
 from game.sciences import SCIENCES, SCIENCE_GROUPS
@@ -24,7 +25,7 @@ from screens.commands import (
     norm, MENU_ALIASES, TOP_LEVEL_COMMANDS, INFO_HEAD, info_section,
 )
 from screens.common import (
-    RES_TITLES, _as_dict, city_of, fmt_cost, kb_dismiss, kb_info, kb_main,
+    _as_dict, city_of, fmt_cost, kb_dismiss, kb_info, kb_main,
     kb_menu, kb_numbers, kb_settings,
 )
 from screens.profile import send_profile
@@ -87,11 +88,16 @@ async def _pick_free_city_spot():
 async def ensure_coords(player):
     if player.get("map_x") is not None:
         return player
-    x, y = await _pick_free_city_spot()
-    await db.set_coords(player["vk_id"], x, y)
-    player["map_x"] = x
-    player["map_y"] = y
-    return player
+    for _ in range(20):
+        x, y = await _pick_free_city_spot()
+        result = await db.claim_city_coords(player["vk_id"], x, y)
+        if result == "ok":
+            player["map_x"] = x
+            player["map_y"] = y
+            return player
+        if result not in ("city", "estate", "camp", "keep"):
+            break
+    raise RuntimeError("не удалось занять свободную клетку для города")
 
 
 async def show_main_menu(message, player):
@@ -595,10 +601,12 @@ async def do_restart(message, player, confirm=False):
         await db.set_menu(vk, "restart:confirm")
         return
     await db.reset_player(vk)
-    await db.create_player(vk, "Игрок", "polyane")
-    x, y = await _pick_free_city_spot()
-    await db.set_coords(vk, x, y)
-    await _welcome_start(message, player)
+    for _ in range(20):
+        x, y = await _pick_free_city_spot()
+        if await db.create_player(vk, "Игрок", "polyane", x=x, y=y):
+            await _welcome_start(message, player)
+            return
+    await message.answer("Свободная клетка не найдена.")
 
 
 _PLAYER_LOCKS: dict = {}
@@ -651,9 +659,13 @@ async def _route_message(message):
     # Новый игрок: стартует по ЛЮБОМУ сообщению, даже стикеру без текста.
     # Координаты назначаем сразу, имя городища — следующим сообщением.
     if player is None:
-        x, y = await _pick_free_city_spot()
-        await db.create_player(vk_id, "Игрок", "polyane")
-        await db.set_coords(vk_id, x, y)
+        for _ in range(20):
+            x, y = await _pick_free_city_spot()
+            if await db.create_player(vk_id, "Игрок", "polyane", x=x, y=y):
+                break
+        else:
+            await message.answer("Свободная клетка не найдена.")
+            return
         await message.answer(
             ("🏰 Добро пожаловать в «Племена Руси»!\n\n"
              "Ты основал городище в ({};{}). Казна и войско уже ждут тебя.\n\n"
@@ -672,16 +684,30 @@ async def _route_message(message):
             command = match.group(1)
     fresh, ev = await tick.collect(_as_dict(player))
     player = _as_dict(fresh)
-    # Квесты засчитываются в tick.collect; здесь только уведомляем.
+    # Квесты засчитываются в tick.collect; здесь только уведомляем. Текст
+    # один на все пути вести (`quests.completed_text`): если амбары полны, он
+    # говорит, сколько награды не уместилось.
     for q in ev.get("quests", []):
-        reward_str = ", ".join("{} +{}".format(RES_TITLES.get(k, k), v) for k, v in q["reward"].items())
-        await message.answer("📜 Поручение выполнено: {}!\n🎁 Награда: {}".format(q["title"], reward_str))
+        await message.answer(quests.completed_text(q))
     if ev.get("quests"):
         nxt = quests.current_task(player.get("quest_step") or 0)
         if nxt:
             await message.answer("📋 Следующее поручение: {}\n💡 {}".format(nxt["title"], nxt["hint"]))
         else:
             await message.answer("📜 Все поручения выполнены! Ты — опытный воевода.")
+    # Рать, которой не заплатили, расходится прямо в тике; здесь — весть о ней
+    # (текст один с фоновым задачником — `tick.desertion_text`), с мерой
+    # недоплаты — верностью рати.
+    loyalty_step = ev.get("loyalty") or {}
+    if ev.get("deserted"):
+        await message.answer(tick.desertion_text(ev["deserted"],
+                                                ev.get("deserted_gold") or 0,
+                                                ev.get("deserted_loyalty")))
+    # Верность сменила ступень — об этом говорится один раз, а не на каждом
+    # очке (текст — `game.loyalty.loyalty_news`).
+    news = loyalty_news(loyalty_step.get("old", 0), loyalty_step.get("new", 0))
+    if news:
+        await message.answer(news)
     # Знамёна засчитываются в tick.collect; здесь только объявляем новые.
     for btitle in ev.get("banners", []):
         await message.answer("🏳 Получено знамя: «{}»!".format(btitle))
@@ -1390,9 +1416,15 @@ async def _route_message(message):
         await send_market_menu(message, player)
         return
     if head == "дальше":
-        x, y = await _pick_free_city_spot()
-        await db.set_coords(vk_id, x, y)
-        await message.answer("📍 Место подобрано: ({}, {})".format(x, y), keyboard=kb_main())
+        for _ in range(20):
+            x, y = await _pick_free_city_spot()
+            result = await db.claim_city_coords(vk_id, x, y)
+            if result == "ok":
+                await message.answer("📍 Место подобрано: ({}, {})".format(x, y), keyboard=kb_main())
+                return
+            if result not in ("city", "estate", "camp", "keep"):
+                break
+        await message.answer("Свободная клетка не найдена.")
         return
     if parts and parts[0] in ("грабёж", "рабы", "налёт") and len(parts) >= 3 and parts[1].isdigit() and parts[2].isdigit():
         kind = {"грабёж": "rob", "рабы": "slaves", "налёт": "raid"}[parts[0]]
@@ -1463,20 +1495,28 @@ async def _route_message(message):
         if x == ARCHKURGAN_X and y == ARCHKURGAN_Y:
             await message.answer("Там Архикурган — выбери другую точку.")
             return
-        if await db.get_city_at(x, y):
-            await message.answer("Там уже чужое городище — выбери другую точку.")
+        result = await db.claim_city_coords(vk_id, x, y, silver_cost=15)
+        if result == "city":
+            await message.answer("Там уже занятая клетка — выбери другую точку.")
             return
-        if await db.get_estate_at(x, y):
+        if result == "estate":
             await message.answer("Там владение — выбери другую точку.")
             return
-        if await db.get_camp_at(x, y):
+        if result == "camp":
             await message.answer("Там лагерь ватаги — выбери другую точку.")
             return
-        if not await db.spend_resources(vk_id, {"silver": 15}, kind="city",
-                                        note="перенос городища"):
+        if result == "keep":
+            await message.answer("Там крепость братчины — выбери другую точку.")
+            return
+        if result == "invalid":
+            await message.answer("На эту клетку нельзя перенести городище.")
+            return
+        if result == "poor":
             await message.answer("Не хватает серебра: перенос стоит 15.")
             return
-        await db.set_coords(vk_id, x, y)
+        if result != "ok":
+            await message.answer("Городище не перенесено.")
+            return
         await message.answer("🏰 Городище перенесено на ({}, {}).".format(x, y), keyboard=kb_main())
         return
     # Кнопки экрана «Найм» подписаны родами войск: тап по «Пехоте», равно как

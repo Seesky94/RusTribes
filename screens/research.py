@@ -20,16 +20,29 @@ async def try_research(message, player, code):
     if levels.get("kapishche", {}).get("level", 0) < 1:
         await message.answer("Сначала построй Капище.")
         return
-    if await db.get_research(player["vk_id"]):
-        await message.answer("Исследование уже идёт.")
+    # Исследование занимается заявкой ДО оплаты: два нажатия разом не оплатят
+    # две науки за одну и не перепишут уже идущее изучение.
+    outcome = await db.begin_research(player["vk_id"], code, sci.sp, sci.cost,
+                                      int(time.time()) + sci.sec)
+    if outcome == "busy":
+        cur = await db.get_research(player["vk_id"])
+        other = SCIENCE_BY_CODE.get((cur or {}).get("code") or "")
+        title = (other.title if other else (cur or {}).get("code")) or sci.title
+        await message.answer("📜 Уже изучается «{}».".format(title))
         return
-    if not await db.spend_science_points(player["vk_id"], sci.sp):
+    if outcome == "learned":
+        await message.answer("«{}» уже изучено.".format(sci.title))
+        return
+    if outcome == "poor_points":
         await message.answer("Не хватает очков науки.")
         return
-    if sci.cost and not await db.spend_resources(player["vk_id"], sci.cost, kind="science",
-                                                note="изучение «{}»".format(sci.title)):
-        await db.add_science_points(player["vk_id"], sci.sp)
-        await message.answer("Не хватает ресурсов: {}.".format(fmt_cost(sci.cost)))
+    if outcome == "poor_resources":
+        fresh = dict(await db.get_player(player["vk_id"]) or {})
+        lack = {res: need - int(fresh.get(res, 0) or 0)
+                for res, need in sci.cost.items()
+                if int(fresh.get(res, 0) or 0) < need}
+        await message.answer("Не хватает ресурсов: {}.".format(fmt_cost(lack)))
         return
-    await db.start_research(player["vk_id"], code, int(time.time()) + sci.sec)
-    await message.answer("📜 Начато исследование «{}». Завершится через {}.".format(sci.title, fmt_duration(sci.sec)))
+    await message.answer("📜 Начато исследование «{}». Завершится через {}.".format(
+        sci.title, fmt_duration(sci.sec)))
+

@@ -62,7 +62,9 @@ async def main():
     print(f"2. тик владений (серебро 5 → 45): добыто {earned}, слава {tick_rating}")
 
     # 3. Трата серебра славу не срезает — это и было главной бедой.
-    await db.ransom_hero(vk, "mikula", 30)
+    # Выкуп витязя теперь заявка на самого павшего (без него не списывает),
+    # поэтому трату делаем настоящим стоком — проверяется всё равно расход.
+    assert await db.spend_resources(vk, {"silver": 30}, kind="hero", note="выкуп витязя")
     after_spend = ranks.compute_rating(await db.get_player(vk), levels, learned, [])
     assert after_spend == tick_rating, "трата серебра срезала славу"
     print(f"3. выкуп витязя за 30: в казне {dict(await db.get_player(vk))['silver']}, "

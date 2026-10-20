@@ -311,16 +311,55 @@ async def get_player(vk_id: int):
         return await cur.fetchone()
 
 
-async def create_player(vk_id: int, name: str, nation: str) -> None:
+async def _city_cell_problem(conn, vk_id: int, x: int, y: int) -> str | None:
+    """Почему клетку нельзя занять городом; вызывается под BEGIN IMMEDIATE."""
+    from game import worldmap
+
+    x, y = int(x), int(y)
+    if not (0 <= x < worldmap.SIZE and 0 <= y < worldmap.SIZE) \
+            or worldmap.is_special_cell(x, y):
+        return "invalid"
+    checks = (
+        ("city", "SELECT 1 FROM players WHERE map_x = ? AND map_y = ? AND vk_id != ? LIMIT 1",
+         (x, y, int(vk_id))),
+        ("estate", "SELECT 1 FROM estates WHERE x = ? AND y = ? "
+         "AND (expires_at IS NULL OR expires_at > ?) LIMIT 1",
+         (x, y, int(time.time()))),
+        ("camp", "SELECT 1 FROM camps WHERE x = ? AND y = ? LIMIT 1", (x, y)),
+        ("keep", "SELECT 1 FROM clan_keeps WHERE x = ? AND y = ? LIMIT 1", (x, y)),
+    )
+    for reason, sql, params in checks:
+        if await (await conn.execute(sql, params)).fetchone():
+            return reason
+    return None
+
+
+async def create_player(vk_id: int, name: str, nation: str,
+                        x: int | None = None, y: int | None = None) -> bool:
+    """Создаёт игрока; координаты при передаче занимают клетку атомарно.
+
+    False означает, что клетка уже занята/недопустима. Игрок и его стартовые
+    данные тогда не создаются, чтобы повторный выбор места не оставил пол-аккаунта.
+    """
+    if (x is None) != (y is None):
+        raise ValueError("x и y нужно передавать вместе")
     res = START_RESOURCES
     now = int(time.time())
     async with _session() as db:
+        if x is not None:
+            await db.execute("BEGIN IMMEDIATE")
+            problem = await _city_cell_problem(db, vk_id, x, y)
+            if problem:
+                await db.rollback()
+                return False
         await db.execute(
             "INSERT INTO players (vk_id, name, nation, gold, wood, grain, stone, iron, silver,"
-            " last_tick, city_name, menu, science_points) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " last_tick, city_name, menu, science_points, map_x, map_y)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (vk_id, name, nation, res["gold"], res["wood"], res["grain"],
              res["stone"], res["iron"], res["silver"], now, "Новое городище", "main",
-             __import__("game.nations", fromlist=["START_SCIENCE"]).START_SCIENCE),
+             __import__("game.nations", fromlist=["START_SCIENCE"]).START_SCIENCE,
+             x, y),
         )
         # Первое случайное событие — через 30–60 минут после старта.
         await db.execute(
@@ -339,6 +378,50 @@ async def create_player(vk_id: int, name: str, nation: str) -> None:
                 (vk_id, slot, cnt),
             )
         await db.commit()
+    return True
+
+
+async def claim_city_coords(vk_id: int, x: int, y: int,
+                            silver_cost: int = 0) -> str:
+    """Атомарно занимает свободную клетку и при необходимости списывает серебро.
+
+    Результат: ``ok``, ``city``, ``estate``, ``camp``, ``keep``, ``invalid``,
+    ``poor`` или ``missing``.
+    Проверка и запись идут под одной SQLite write-lock, так что два игрока,
+    выбравшие клетку одновременно, не могут оба получить её.
+    """
+    x, y = int(x), int(y)
+    silver_cost = max(0, int(silver_cost))
+    async with _session() as db:
+        await db.execute("BEGIN IMMEDIATE")
+        try:
+            problem = await _city_cell_problem(db, vk_id, x, y)
+            if problem:
+                await db.rollback()
+                return problem
+            if silver_cost:
+                cur = await db.execute(
+                    "UPDATE players SET silver = silver - ?"
+                    " WHERE vk_id = ? AND silver >= ?",
+                    (silver_cost, int(vk_id), silver_cost),
+                )
+                if cur.rowcount == 0:
+                    await db.rollback()
+                    return "poor"
+            cur = await db.execute(
+                "UPDATE players SET map_x = ?, map_y = ? WHERE vk_id = ?",
+                (x, y, int(vk_id)),
+            )
+            if cur.rowcount == 0:
+                await db.rollback()
+                return "missing"
+            await db.commit()
+        except Exception:
+            await db.rollback()
+            raise
+    if silver_cost:
+        await log_res(int(vk_id), "city", {"silver": -silver_cost}, "перенос городища")
+    return "ok"
 
 
 async def get_levels(vk_id: int) -> dict:
@@ -831,14 +914,84 @@ async def get_research(vk_id: int):
         return dict(row) if row else None
 
 
-async def start_research(vk_id: int, code: str, ready_at: int) -> None:
+# Очередь исследования одна на игрока: заявка её занимает, но не переписывает.
+_TAKE_RESEARCH = (
+    "INSERT INTO researches (vk_id, code, ready_at) VALUES (?, ?, ?)"
+    " ON CONFLICT(vk_id) DO NOTHING RETURNING vk_id"
+)
+
+
+async def start_research(vk_id: int, code: str, ready_at: int) -> bool:
+    """Ставит исследование напрямую, мимо оплаты (пересев базы, тесты).
+
+    Вернулось False — очередь у игрока уже занята: заявка не переписывает
+    идущее исследование. Боевой путь — `begin_research`, там же и оплата.
+    """
     async with _session() as db:
-        await db.execute(
-            "INSERT INTO researches (vk_id, code, ready_at) VALUES (?, ?, ?)"
-            " ON CONFLICT(vk_id) DO UPDATE SET code = ?, ready_at = ?",
-            (vk_id, code, ready_at, code, ready_at),
-        )
+        cur = await db.execute(_TAKE_RESEARCH, (int(vk_id), code, int(ready_at)))
+        taken = await cur.fetchone() is not None
         await db.commit()
+    return taken
+
+
+async def begin_research(vk_id: int, code: str, sp: int, cost: dict | None,
+                         ready_at: int) -> str:
+    """Начало исследования одной заявкой: место в очереди, очки, добро.
+
+    Исход: ``ok``, ``busy`` (очередь занята), ``learned`` (наука уже изучена),
+    ``poor_points`` (не хватает очков науки), ``poor_resources`` (не хватает
+    добра — очки возвращаются вместе с заявкой).
+
+    Раньше экран сперва читал очередь, потом платил и только затем писал:
+    два нажатия разом оплачивали две науки, а запись оставалась одна — очки
+    и добро за вторую пропадали. Теперь платит тот, кто взял очередь,
+    а проигравший гонку не платит вовсе.
+    """
+    from game.sciences import SCIENCE_BY_CODE
+
+    vk_id = int(vk_id)
+    sp = max(0, int(sp))
+    cost = {res: int(v) for res, v in (cost or {}).items() if int(v)}
+    async with _session() as db:
+        await db.execute("BEGIN IMMEDIATE")
+        try:
+            cur = await db.execute(
+                "SELECT 1 FROM sciences WHERE vk_id = ? AND code = ?", (vk_id, code))
+            if await cur.fetchone() is not None:
+                await db.rollback()
+                return "learned"
+            cur = await db.execute(_TAKE_RESEARCH, (vk_id, code, int(ready_at)))
+            if await cur.fetchone() is None:
+                await db.rollback()
+                return "busy"
+            if sp:
+                cur = await db.execute(
+                    "UPDATE players SET science_points = science_points - ?"
+                    " WHERE vk_id = ? AND science_points >= ?",
+                    (sp, vk_id, sp),
+                )
+                if cur.rowcount == 0:
+                    await db.rollback()
+                    return "poor_points"
+            if cost:
+                sets = ", ".join(f"{res} = {res} - ?" for res in cost)
+                where = " AND ".join(f"{res} >= ?" for res in cost)
+                cur = await db.execute(
+                    f"UPDATE players SET {sets} WHERE vk_id = ? AND {where}",
+                    [*cost.values(), vk_id, *cost.values()],
+                )
+                if cur.rowcount == 0:
+                    await db.rollback()
+                    return "poor_resources"
+            await db.commit()
+        except Exception:
+            await db.rollback()
+            raise
+    if cost:
+        sci = SCIENCE_BY_CODE.get(code)
+        note = "изучение «{}»".format(sci.title) if sci else "исследование"
+        await log_res(vk_id, "science", {res: -v for res, v in cost.items()}, note)
+    return "ok"
 
 
 async def finish_researches_due(now: int, vk_id: int | None = None) -> list:
@@ -1667,6 +1820,11 @@ async def apply_raid_result(vk_id: int, report: dict) -> dict:
 
 
 async def set_coords(vk_id: int, x: int, y: int) -> None:
+    """Низкоуровневая запись координат для миграций и тестовых фикстур.
+
+    Игровые действия должны пользоваться ``claim_city_coords``: он проверяет
+    клетку и сохраняет координаты в одной транзакции.
+    """
     async with _session() as db:
         await db.execute(
             "UPDATE players SET map_x = ?, map_y = ? WHERE vk_id = ?", (x, y, vk_id)
@@ -3806,27 +3964,49 @@ async def heal_heroes_by_win(vk_id: int, codes: list) -> list:
     return healed
 
 
-async def ransom_hero(vk_id: int, code: str, cost: int) -> bool:
-    """Выкуп павшего витязя: серебро → 0, dead → 0, домой здоровым.
+async def ransom_hero(vk_id: int, code: str, cost: int) -> str:
+    """Выкуп павшего витязя одной заявкой: сперва сам витязь, потом серебро.
 
-    Серебро списывается заявкой (`WHERE silver >= ?`): два выкупа разом не
-    уйдут в минус и не выкупят витязя за половину цены.
+    Результат: ``ok``, ``alive`` (витязь и так в строю), ``missing`` (нет такого
+    витязя), ``poor`` (серебра не хватает — витязь остаётся павшим).
+
+    Раньше серебро списывалось до того, как смотрели, пал ли витязь: второе
+    нажатие «выкупить» платило за уже выкупленного витязя второй раз. Теперь
+    павшего забирает `UPDATE … WHERE dead = 1 RETURNING`, а проигравший гонку
+    не платит: его заявка откатывается вместе со списанием.
     """
+    cost = max(0, int(cost))
     async with _session() as db:
-        cur = await db.execute(
-            "UPDATE players SET silver = silver - ? WHERE vk_id = ? AND silver >= ?",
-            (cost, vk_id, cost),
-        )
-        if cur.rowcount == 0:
+        await db.execute("BEGIN IMMEDIATE")
+        try:
+            cur = await db.execute(
+                "UPDATE heroes SET dead = 0, wounded_until = NULL,"
+                " state = 'home', busy_ref = NULL"
+                " WHERE vk_id = ? AND code = ? AND dead = 1 RETURNING code",
+                (int(vk_id), code),
+            )
+            if await cur.fetchone() is None:
+                check = await db.execute(
+                    "SELECT 1 FROM heroes WHERE vk_id = ? AND code = ?",
+                    (int(vk_id), code),
+                )
+                exists = await check.fetchone() is not None
+                await db.rollback()
+                return "alive" if exists else "missing"
+            if cost:
+                cur = await db.execute(
+                    "UPDATE players SET silver = silver - ?"
+                    " WHERE vk_id = ? AND silver >= ?",
+                    (cost, int(vk_id), cost),
+                )
+                if cur.rowcount == 0:
+                    await db.rollback()
+                    return "poor"
+            await db.commit()
+        except Exception:
             await db.rollback()
-            return False
-        await db.execute(
-            "UPDATE heroes SET dead = 0, wounded_until = NULL, state = 'home', busy_ref = NULL "
-            "WHERE vk_id = ? AND code = ?",
-            (vk_id, code),
-        )
-        await db.commit()
-        return True
+            raise
+    return "ok"
 
 
 DAILY_REWARDS = [
