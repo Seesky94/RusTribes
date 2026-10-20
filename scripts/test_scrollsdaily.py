@@ -114,6 +114,26 @@ async def main():
           f"серебро {p['silver']}: OK")
     assert over == "full"
     assert p["silver"] == 1000 - stock.cost * len(got)
+    # Тот же случай глазами игрока: ответ лавки — короткий факт (запас полон и
+    # до каких пор), без пояснения «это предел — больше свиток не берут», и
+    # серебро не списано. Гоняем настоящий обработчик покупки.
+    from screens.scrolls import try_buy_scroll
+
+    class _Msg:
+        def __init__(self):
+            self.sent = []
+
+        async def answer(self, text, keyboard=None):
+            self.sent.append(text)
+
+    msg = _Msg()
+    await try_buy_scroll(msg, dict(p), stock)
+    answer = "\n".join(msg.sent)
+    assert "предел" not in answer and "не берут" not in answer, answer
+    assert "впрок полон" in answer, answer
+    assert sc_mod.time_left(await db.get_buff_until(vk, stock.code)) in answer, answer
+    assert (await db.get_player(vk))["silver"] == p["silver"], "серебро списано на пределе"
+    print("9а. на пределе лавка говорит «{}»: OK".format(answer))
 
     # 10. Лавка обещает ровно столько, сколько покупка исполнит: запас считается
     # целыми сроками свитка, а не часами до потолка. Обещание проверяем живой

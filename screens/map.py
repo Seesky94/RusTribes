@@ -376,7 +376,7 @@ async def show_archkurgan_compose(message, player):
         await message.answer("💀 Архикурган уже повержен. Орда возродится через несколько дней.")
         return
     if not state.spawn_time or now < (state.grace_end or 0):
-        await message.answer("🛡 Архикурган ещё в неделе покоя — атаковать нельзя.")
+        await message.answer("🛡 Архикурган ещё в неделе покоя.")
         return
     army = await db.get_army(player["vk_id"])
     free = {s: c for s, c in army.items() if c > 0}
@@ -415,7 +415,7 @@ async def try_archkurgan_attack(message, player, requested=None, full=False):
         await message.answer("💀 Архикурган уже повержен. Орда возродится через несколько дней.")
         return
     if not state.spawn_time or now < (state.grace_end or 0):
-        await message.answer("🛡 Архикурган ещё в неделе покоя — атаковать нельзя.")
+        await message.answer("🛡 Архикурган ещё в неделе покоя.")
         return
 
     vk_id = player["vk_id"]
@@ -588,7 +588,7 @@ async def resolve_archkurgan_attack(march):
         lines.append("🏴 Архикурган ПАЛ! Орда рассеяна по степям — до её возрождения.")
     if banner_granted:
         who = (_as_dict(await db.get_player(banner_winner)) or {}) if banner_winner else {}
-        lines.append("🏳 Знамя Орды досталось {} — наибольший урон орде! (+10% к атаке)".format(
+        lines.append("🏳 Знамя Орды досталось {} — наибольший урон орде!".format(
             who.get("name") or "воину"))
     if slain and rewards:
         medals = ["🥇", "🥈", "🥉"]

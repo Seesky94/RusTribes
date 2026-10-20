@@ -147,10 +147,10 @@ async def handle_estate_capture(message, player, x, y, full=False, selected=None
         from screens.attacks import _clan_relation
         rel, _cname = await _clan_relation(player, {"vk_id": estate["vk_id"]})
         if rel == "same":
-            await message.answer("🛡 Это владение твоей братчины — своими не ходим с мечом.")
+            await message.answer("🛡 Это владение твоей братчины.")
             return
         if rel == "alliance":
-            await message.answer("🤝 Это владение союзной братчины — захватывать нельзя.")
+            await message.answer("🤝 Это владение союзной братчины.")
             return
     if quick:
         # Кнопка «отрядом»: малый отряд идёт на владение без гарнизона. Если
@@ -341,7 +341,7 @@ async def handle_estate_extend(message, player, x, y):
     from game.estates import HOLD_EXTEND_COST, HOLD_EXTEND_SEC, TYPE_BY_CODE
     estate = await db.get_estate_at(int(x), int(y))
     if not estate or int(estate.get("vk_id") or 0) != int(player["vk_id"]):
-        await message.answer("Это не твоё владение — продлевать нечего.")
+        await message.answer("Это не твоё владение.")
         return
     typ = TYPE_BY_CODE.get(estate.get("type"))
     if typ is not None and typ.resource == "silver":

@@ -511,6 +511,8 @@ async def _slain():
     joined = " ".join(n["text"] for n in await db.get_notifications(vk))
     assert "ПАЛ" in joined, joined
     assert "Знамя Орды" in joined, joined
+    # Что даёт знамя — в его карточке, а не припиской к вести (14.10).
+    assert "+10%" not in joined, joined
     assert "Сокровищница орды взята" in joined, joined
     banners = await db.get_banners(vk)
     assert "ordy" in banners, banners

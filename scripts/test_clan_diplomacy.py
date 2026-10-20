@@ -117,7 +117,9 @@ async def main():
     await game_main.show_city_card(m, game_main._as_dict(await db.get_player(va)), 22, 22)
     text = " ".join(m.answers)
     assert "союзной братчины «Волки»" in text, text
-    assert "С союзниками не воюют" in text, text
+    # Хвост-пересказ «С союзниками не воюют» снят 11.10: имя города уже сказало,
+    # чей он. Сторож держит именно отсутствие — иначе он вернётся молча.
+    assert "С союзниками не воюют" not in text, text
     kb = getattr(m, "keyboard", None) or (m.answers_kwargs[-1].get("keyboard") if m.answers_kwargs else "")
     kb_txt = str(kb)
     assert "Атаковать" not in kb_txt and "Разведать" not in kb_txt, kb_txt

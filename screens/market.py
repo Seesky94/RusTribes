@@ -10,7 +10,7 @@ from screens.common import RES_TITLES, kb_main
 async def send_market_menu(message, player):
     orders = await db.get_market_orders()
     lines = [
-        "🛒 Рынок — торжище руси",
+        "🛒 Рынок — торжище Руси",
         "══════════════════════",
         "📌 Выставить: «рынок выставить <ресурс> <кол-во> <цена>»",
         "   ▶ пример: рынок выставить дерево 100 3",

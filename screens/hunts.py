@@ -114,7 +114,7 @@ async def send_hunts_screen(message, player):
             lines.append("   ⚔ «перехват {} {}»".format(t["cx"], t["cy"]))
             lines.append("   догнать за {}".format(fmt_duration(dur)))
         else:
-            lines.append("   🤝 Это караван/рать братчины или союзника — не трогаем.")
+            lines.append("   🤝 Это караван/рать братчины или союзника.")
     order = list(incoming.values())          # ближайшие по времени подхода — первыми
     if len(order) > MEET_BUTTONS_MAX:
         lines.append("   … и ещё {} ратей на подходе.".format(

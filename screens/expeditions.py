@@ -22,7 +22,7 @@ async def try_scout(message, player, x, y):
         from screens.attacks import _clan_relation
         rel, _ = await _clan_relation(player, target)
         if rel in ("same", "alliance"):
-            await message.answer("🤝 Это городище своей или союзной братчины — вести разведку у друзей не станем.")
+            await message.answer("🤝 Это городище своей или союзной братчины.")
             return
     army = await db.get_army(player["vk_id"])
     levels = await db.get_levels(player["vk_id"])

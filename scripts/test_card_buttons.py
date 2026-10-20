@@ -88,6 +88,7 @@ async def main():
     # --- 2. Город: карточка → «🛡 Подмога X Y» → состав → всей армией → поход.
     out = await send(vk, "🏰 Город (52;52)")
     assert "Выбери действие" in out and "Амбары" in out, out
+    assert "(оценка)" not in out, out       # слово само говорит, что это дозор
     out = await send(vk, "🛡 Подмога 52 52")
     assert "Подмога «" in out and "Состав:" in out, out
     out = await send(vk, "🛡 Подмога всей армией 52 52")

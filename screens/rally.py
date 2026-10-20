@@ -241,10 +241,10 @@ async def create_rally_cmd(message, player, clan, x, y, minutes=None):
     if target:
         rel, cname = await _clan_relation(player, target)
         if rel == "alliance":
-            await message.answer("🤝 ({};{}) — город союзной братчины «{}». Нельзя собирать дружину на союзников.".format(x, y, cname))
+            await message.answer("🤝 ({};{}) — город союзной братчины «{}».".format(x, y, cname))
             return
         if rel == "same":
-            await message.answer("🛡 ({};{}) — городище твоей братчины. Дружину на своих не собирают.".format(x, y))
+            await message.answer("🛡 ({};{}) — городище твоей братчины.".format(x, y))
             return
     if await db.get_rally(clan["id"]):
         await message.answer("У братчины уже есть активный сбор.")
@@ -292,7 +292,7 @@ async def create_campaign_cmd(message, player, clan, x, y, minutes=None):
         return
     keep = await db.get_keep(clan["id"])
     if not keep:
-        await message.answer("{} У братчины нет крепости — общего похода не из чего собирать."
+        await message.answer("{} У братчины нет крепости."
                              .format(worldmap.KEEP_MARK))
         return
     if not (0 <= x < worldmap.SIZE and 0 <= y < worldmap.SIZE):
@@ -304,10 +304,10 @@ async def create_campaign_cmd(message, player, clan, x, y, minutes=None):
         return
     rel, _cname = await _clan_relation(player, target)
     if rel == "same":
-        await message.answer("🛡 ({},{}) — городище твоей братчины. Дружину на своих не собирают.".format(x, y))
+        await message.answer("🛡 ({},{}) — городище твоей братчины.".format(x, y))
         return
     if rel == "alliance":
-        await message.answer("🤝 ({},{}) — город союзной братчины. Нельзя собирать дружину на союзников.".format(x, y))
+        await message.answer("🤝 ({},{}) — город союзной братчины.".format(x, y))
         return
     # Один сбор на братчину — и ратный, и против орды, и поход из крепости.
     if await db.get_rally(clan["id"]) or await db.get_arch_rally(clan["id"]):
@@ -355,7 +355,7 @@ async def start_campaign_input(message, player, clan):
         await message.answer(deny_text("marches"))
         return
     if not await db.get_keep(clan["id"]):
-        await message.answer("{} У братчины нет крепости — общего похода не из чего собирать."
+        await message.answer("{} У братчины нет крепости."
                              .format(worldmap.KEEP_MARK))
         return
     await message.answer(
@@ -393,7 +393,7 @@ async def create_arch_rally_cmd(message, player, clan):
     raw = await db.get_arch_kurgan_state()
     state = state_from_raw(raw)
     if not state.alive or not state.spawn_time or time.time() < (state.grace_end or 0):
-        await message.answer("🛡 Архикурган сейчас не готов к бою — сбор объявить нельзя.")
+        await message.answer("🛡 Архикурган сейчас не готов к бою.")
         return
     if await db.get_arch_rally(clan["id"]):
         await message.answer("У братчины уже есть ратный сбор против Архикургана.")
@@ -463,7 +463,7 @@ async def _join_rally_march(message, player, clan, rally, target_kind, x, y, res
     from game.units import resolve_unit
     now = int(time.time())
     if int(rally["arrive_at"]) <= now:
-        await message.answer("Сбор уже выступил — вступить нельзя.")
+        await message.answer("Сбор уже выступил.")
         return
     if any(int(c["vk"]) == int(player["vk_id"]) for c in rally["contributions"]):
         await message.answer("Ты уже участвуешь в этом сборе.")

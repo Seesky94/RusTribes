@@ -36,10 +36,12 @@ async def try_buy_scroll(message, player, s):
     res = await db.buy_buff(player["vk_id"], s.code, s.cost, s.hours,
                             int(time.time()), max_hours=MAX_STOCK_HOURS)
     if res == "full":
+        # Запас впрок уже на пределе: говорим только то, что есть, — свиток
+        # лежит до конца срока, и серебро не тронуто. «Это предел — больше
+        # свиток не берут» было уточнением на ровном месте (снято 11.10).
         until = await db.get_buff_until(player["vk_id"], s.code)
-        await message.answer(
-            "📜 «{}» закуплен впрок: запас до конца {}. Это предел — больше свиток "
-            "не берут.".format(s.title, time_left(until)))
+        await message.answer("📜 Запас «{}» впрок полон — до конца {}.".format(
+            s.title, time_left(until)))
         return
     if res == "poor":
         await message.answer("Нужно {} серебра.".format(s.cost))

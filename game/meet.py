@@ -495,7 +495,7 @@ async def try_meet(message, player, x: int | None = None, y: int | None = None,
         from screens.expeditions import select_army
         sent = select_army(army, selected, True)
     if not sent or not any(sent.values()):
-        await message.answer("Всё войско в походе — выйти навстречу некем. Дождись возвращения.")
+        await message.answer("Всё войско в походе. Дождись возвращения.")
         return
 
     dur = worldmap.travel_seconds(px, py, target["cx"], target["cy"],

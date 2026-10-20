@@ -343,7 +343,7 @@ async def send_clan_diplomacy(message, player, clan):
         if r["kind"] == "war":
             lines.append("⚔ Война с «{}»".format(r["name"]))
         elif r["kind"] == "alliance":
-            lines.append("🤝 Союз с «{}» — нападать друг на друга нельзя".format(r["name"]))
+            lines.append("🤝 Союз с «{}»".format(r["name"]))
         else:
             lines.append("✉️ «{}» предлагает союз".format(r["name"]))
     if may(clan, "diplomacy"):
@@ -992,5 +992,5 @@ async def handle_clan_fix_memberships(message, player, clan=None):
     if removed:
         await message.answer("🧹 Членства починены: удалено повреждённых записей — {}.".format(removed))
     else:
-        await message.answer("🧹 Повреждённых записей о членстве не нашлось — всё в порядке.")
+        await message.answer("🧹 Повреждённых записей о членстве не нашлось.")
     await send_clan_menu(message, player, clan)
