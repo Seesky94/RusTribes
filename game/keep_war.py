@@ -29,7 +29,8 @@ import time
 
 import db
 from game import outcome
-from game.keep import KEEP_LOOT_SHARE, keep_facts, level_short, treasury_glance
+from game.keep import (KEEP_LOOT_SHARE, keep_facts, level_short, treasury_glance,
+                       zaseka_defense, zaseka_intel)
 from game.messaging import notify, notify_battle, notify_clan_members, res_text
 from screens.common import RES_ORDER, fmt_wait
 
@@ -51,7 +52,8 @@ async def warn_assault(march, keep, army) -> None:
     """Весть братчине: к крепости идёт чужая рать.
 
     Дозором братчины считается глаз её главы — своей Гильдии разведчиков у
-    крепости нет. Числа — живой оценкой, как во всяком донесении.
+    крепости нет. Числа — живой оценкой, как во всяком донесении; засека
+    считает чужую рать с вала, и с ней счёт вернее (`zaseka_intel`).
     """
     from game import intel
 
@@ -61,6 +63,8 @@ async def warn_assault(march, keep, army) -> None:
     leader = await db.get_player(clan.get("leader_vk_id")) if clan.get("leader_vk_id") else None
     viewer = await intel.viewer_intel(dict(leader)["vk_id"]) if leader else {}
     spread = intel.spread_of(viewer)
+    built = await db.get_keep_built(int(keep["clan_id"]))
+    spread = max(intel.INTEL_SPREAD_MIN, round(spread * zaseka_intel(built), 4))
     owner = await db.get_player(march["vk_id"])
     seen = intel.approx_army(army or {}, spread, rng=intel.report_rng("incoming", march.get("id")))
     total = intel.approx_total(sum((army or {}).values()), spread,
@@ -141,6 +145,8 @@ async def resolve_keep_assault(march) -> None:
         combat, support, defender,
         facts["wall"],
         atk_learned=atk_learned,
+        # Засека держит подступы: пока гарнизон стоит, оборона у него выше.
+        def_power_mult=1 + zaseka_defense(built),
         # Добыча берётся из казны братчины — тем же счётом, что из чужого города.
         def_resources={r: int(clan.get(r) or 0) for r in RES_ORDER},
         loot_share=KEEP_LOOT_SHARE,
@@ -191,12 +197,13 @@ async def resolve_keep_assault(march) -> None:
 
 
 async def scout_lines(viewer_vk_id: int, keep, *, detail: bool = False) -> list:
-    """Дозор о чужой крепости: ступень, стена, кладовая и её подмога.
+    """Дозор о чужой крепости: ступень, стена, засека, кладовая и её подмога.
 
     Точных чисел о чужой крепости не называет никто — ни птицы, ни лазутчики:
-    стена идёт живой оценкой (`game.wall.scout_line`), кладовая — словом, а
-    подмога — «около сотни воинов» (`game/intel.py`). detail=True добавляет
-    разбор по родам: его даёт только лазутчики.
+    стена идёт живой оценкой (`game.wall.scout_line`), засека — словом о
+    подступах (`game.keep.zaseka_line`), кладовая — тоже словом, а подмога —
+    «около сотни воинов» (`game/intel.py`). detail=True добавляет разбор по
+    родам: его даёт только лазутчики.
     """
     from game import intel
     from game.wall import scout_line
@@ -213,8 +220,13 @@ async def scout_lines(viewer_vk_id: int, keep, *, detail: bool = False) -> list:
         "📍 ({}, {})".format(keep["x"], keep["y"]),
         "{} {}".format(KEEP_MARK, level_short(keep["level"])),
         scout_line(facts["wall"]) if facts["wall"] else "{} Стены нет.".format(KEEP_MARK),
-        "💰 Кладовая братчины: {} (оценка)".format(treasury_glance(clan)),
     ]
+    # Засека — то же, чем крепость держится, что и стена: о ней дозор говорит
+    # словом, потому что иначе оставшийся процент обороны не видит никто, кроме
+    # своей братчины (см. `game.keep.zaseka_line`).
+    if facts["zaseka"]:
+        lines.append(facts["zaseka"])
+    lines.append("💰 Кладовая братчины: {}".format(treasury_glance(clan)))
     garrison = {}
     for row in await db.get_garrisons_at(int(keep["x"]), int(keep["y"])):
         for slot, count in (row.get("army") or {}).items():

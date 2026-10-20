@@ -232,7 +232,7 @@ async def try_build(message, player, b):
     # Стройка берётся заявкой ДО списания: второе нажатие не оплатит её дважды
     # и не сдвинет срок первой.
     if not await db.start_construction(player["vk_id"], b.code, target, ready_at):
-        await message.answer("⏳ {} уже строится — второе нажатие ничего не меняет.".format(b.title))
+        await message.answer("⏳ {} уже строится.".format(b.title))
         return
     costs = cost_for(b, target)
     if not await db.spend_resources(player["vk_id"], costs, kind="build",

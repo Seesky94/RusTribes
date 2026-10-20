@@ -24,7 +24,7 @@ import time
 from vkbottle import Keyboard, Text
 
 import db
-from game.keep import (KEEP_TECHS, TECH_BY_CODE, build_cost_text,
+from game.keep import (KEEP_TECHS, TECH_BY_CODE, build_cost_text, build_lack,
                        build_problem, cells_busy, done_text, keep_facts, level_cost,
                        level_effect, level_gives, level_of, level_sec, level_short,
                        level_title, max_level_of, next_level, place_problem,
@@ -40,10 +40,6 @@ from screens.common import fmt_wait
 # отсюда он же идёт на кнопки и в карточки. Уровень в подписи меняется,
 # поэтому роутер ведёт такие команды по префиксу, а не по списку алиасов.
 KEEP_MARK = worldmap.KEEP_MARK
-
-# Крепость — долгострой на десятки тысяч очков, поэтому и вклад начинается
-# с сотни: десять очков тут не вклад, а шум.
-MIN_DONATE = 100
 
 # Поход из крепости: дружина сходится в ней, а удар идёт оттуда (game.campaign).
 CAMPAIGN_BUTTON = "⚔ Поход из крепости"
@@ -260,8 +256,8 @@ async def send_keep(message, player, clan, keep):
     for row in level_gives(keep["level"]):
         lines.append("   {}".format(row))
     if facts["wall"]:
-        lines.append("   Стена: {} ур. · прочность {} (на вид {})".format(
-            facts["wall"], facts["hp"], facts["glance"]))
+        lines.append("   Стена: {} ур. · прочность {}".format(
+            facts["wall"], facts["hp"]))
     else:
         lines.append("   Стены нет")
     lines.append("📜 В Скрижали: {} из {} очков".format(
@@ -279,13 +275,13 @@ async def send_keep(message, player, clan, keep):
         tech = TECH_BY_CODE.get(keep["tech_code"])
         left = max(0, int(keep["tech_ready_at"]) - int(time.time()))
         if tech:
-            lines.append("📜 Исследование идёт: «{}» — осталось {}".format(
+            lines.append("📜 Исследование: «{}» — осталось {}".format(
                 tech.title, fmt_wait(left)))
     if keep["build_code"]:
         tech = TECH_BY_CODE.get(keep["build_code"])
         left = max(0, int(keep["build_ready_at"]) - int(time.time()))
         if tech:
-            lines.append("{} Стройка идёт: «{}» — осталось {}".format(
+            lines.append("{} Стройка: «{}» — осталось {}".format(
                 KEEP_MARK,
                 level_title(tech, int(keep["build_level"] or next_level(tech, built))),
                 fmt_wait(left)))
@@ -411,7 +407,7 @@ async def send_keep_vault(message, player, clan, keep):
 
 
 async def send_keep_build(message, player, clan, keep):
-    """Стройка: что братчина ставит сейчас и чего это просит из казны."""
+    """Стройка: что братчина ставит сейчас, чего это просит и чего не хватает."""
     await settle(clan["id"])
     keep = await db.get_keep(clan["id"])
     techs = await db.get_keep_techs(clan["id"])
@@ -441,6 +437,12 @@ async def send_keep_build(message, player, clan, keep):
             build_state(tech, keep, techs, built, clan), level_title(tech, level),
             build_cost_text(cost), fmt_wait(level_sec(tech, level)),
             level_effect(tech, level)))
+        # Дело под замком говорит, чего именно не хватает: цена и казна стоят
+        # рядом, но из одних замков не видно, что докупать, а отказ называет
+        # недостачу только за кнопкой, которой при нехватке нет.
+        lack = build_lack(tech, keep, techs, clan, built)
+        if lack:
+            lines.append("      {}".format(lack))
     kb = Keyboard(inline=True)
     if can_build(clan) and not keep["build_code"]:
         ready = [(t, lv) for t, lv in rows
@@ -496,11 +498,6 @@ async def _donate(message, player, clan, keep, arg):
     if amount <= 0:
         await message.answer("📜 Сколько очков нести?")
         return
-    if amount < MIN_DONATE:
-        await message.answer(
-            "📜 Меньше {} очков в Скрижаль не несут — вклад начинается с сотни."
-            .format(MIN_DONATE))
-        return
     if not await db.spend_science_points(player["vk_id"], amount):
         await message.answer("📜 У тебя столько очков нет: есть {}.".format(have))
         return
@@ -519,8 +516,15 @@ async def _donate(message, player, clan, keep, arg):
 
 
 def _sentence(text: str) -> str:
-    """Строка-итог с точкой на конце: иначе две точки рядом в одном предложении."""
+    """Строка-итог с большой буквы и точкой на конце.
+
+    Большую букву ставим сами, а не `capitalize()`: тот гасит заглавные внутри
+    строки и «Скрижаль до 20000 очков» стал бы «скрижалью» — имя общего счёта
+    пишется с большой в любой строке.
+    """
     text = (text or "").strip()
+    if text and text[0].islower():
+        text = text[0].upper() + text[1:]
     return text if text.endswith(".") else text + "."
 
 
@@ -577,7 +581,7 @@ async def _build(message, player, clan, keep, tech):
     await message.answer(
         "{} Начата стройка: «{}» — {} ушло из казны, готово через {}.\n"
         "   {}".format(KEEP_MARK, level_title(tech, level), build_cost_text(cost),
-                       fmt_wait(sec), _sentence(level_effect(tech, level)).capitalize()))
+                       fmt_wait(sec), _sentence(level_effect(tech, level))))
     await notify_clan_members(
         clan["id"],
         "{} Братчина начала стройку: «{}» — {}".format(

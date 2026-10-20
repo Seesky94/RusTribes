@@ -3204,32 +3204,37 @@ async def get_keep_built(clan_id: int) -> dict:
 async def keep_bonuses(vk_id: int) -> dict:
     """Что даёт игроку крепость его братчины — одной заявкой.
 
-    Считается на каждом тике игрока (прибавка к науке), поэтому не тремя
-    запросами, а одним: членство и крепость одним JOIN, отстроенные дела —
-    подзапросами по коду и уровню.
+    Считается на каждом тике игрока (наука братчины и пошлина торгового
+    двора), поэтому не пятью запросами, а одним: членство и крепость одним
+    JOIN, отстроенные дела — подзапросами по коду и уровню.
     """
-    from game.keep import march_bonus, recon_bonus, science_bonus
+    from game.keep import march_bonus, recon_bonus, science_bonus, trade_income
 
     async with _session() as db:
         cur = await db.execute(
-            "SELECT k.level,"
+            "SELECT k.level, k.clan_id,"
             " (SELECT level FROM clan_keep_built t WHERE t.clan_id = k.clan_id"
             "  AND t.code = 'knizhnaya_palata') AS palata,"
             " (SELECT level FROM clan_keep_built t WHERE t.clan_id = k.clan_id"
             "  AND t.code = 'storozhevaya_cherta') AS cherta,"
             " (SELECT level FROM clan_keep_built t WHERE t.clan_id = k.clan_id"
-            "  AND t.code = 'trakt') AS trakt"
+            "  AND t.code = 'trakt') AS trakt,"
+            " (SELECT level FROM clan_keep_built t WHERE t.clan_id = k.clan_id"
+            "  AND t.code = 'torgovy_dvor') AS torg"
             " FROM clan_members m JOIN clan_keeps k ON k.clan_id = m.clan_id"
             " WHERE m.vk_id = ?",
             (vk_id,))
         row = await cur.fetchone()
     if row is None:
-        return {"science": 0.0, "recon": 1.0, "march": 0.0}
-    built = {code: level for code, level in (("knizhnaya_palata", row[1]),
-                                             ("storozhevaya_cherta", row[2]),
-                                             ("trakt", row[3])) if level}
+        return {"science": 0.0, "recon": 1.0, "march": 0.0, "trade": {},
+                "clan_id": None}
+    built = {code: level for code, level in (("knizhnaya_palata", row[2]),
+                                             ("storozhevaya_cherta", row[3]),
+                                             ("trakt", row[4]),
+                                             ("torgovy_dvor", row[5])) if level}
     return {"science": science_bonus(built), "recon": recon_bonus(built),
-            "march": march_bonus(built)}
+            "march": march_bonus(built), "trade": trade_income(built),
+            "clan_id": int(row[1])}
 
 
 async def start_keep_research(clan_id: int, code: str, sp: float, ready_at: int) -> bool:

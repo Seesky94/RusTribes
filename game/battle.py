@@ -1193,6 +1193,7 @@ def resolve_pvp(atk_combat: dict, atk_support: dict, def_army: dict,
                 defender_contingents: list[dict] | None = None,
                 atk_buffs: dict | None = None, def_buffs: dict | None = None,
                 atk_banner_mult: float = 1.0, def_banner_mult: float = 1.0,
+                def_power_mult: float = 1.0,
                 atk_hero_flags: set | None = None, def_hero_flags: set | None = None,
                 atk_hero_mult: dict | None = None, def_hero_mult: dict | None = None,
                 atk_heal_mult: float = 1.0, def_heal_mult: float = 1.0,
@@ -1221,7 +1222,7 @@ def resolve_pvp(atk_combat: dict, atk_support: dict, def_army: dict,
                                   hero_mult=def_hero_mult) + def_extra_power) if defender_alive else 0
     caster_bonus_d = 0.0
     if defender_alive:
-        power_d *= def_banner_mult
+        power_d *= def_banner_mult * def_power_mult
         caster_bonus_d = caster_bonus_for(def_army.get("caster", 0), def_caster_mult)
         power_d *= 1 + caster_bonus_d
         def_buffs = def_buffs or {}

@@ -23,10 +23,13 @@ import aiosqlite
 import db
 import main as game_main
 from game import march, tick, worldmap
-from game.buildings import city_storage_cap
+from game.buildings import BUILDINGS, city_storage_cap, cost_for
 from game.keep import (CLAN_STORE_BASE, CLAN_STORE_PER_LEVEL, KEEP_TECHS,
-                       MAX_DIST_FROM_LEADER, TECH_BY_CODE, clan_store_cap,
-                       keep_facts, level_cost, level_of, science_bonus)
+                       MAX_DIST_FROM_LEADER, TECH_BY_CODE, ZASEKA_GLANCE,
+                       build_lack, clan_store_cap, keep_facts, lack_text,
+                       level_cost, level_of, max_level_of, research_done_text,
+                       science_bonus, step_effect, tech_problem, zaseka_defense,
+                       zaseka_glance, zaseka_intel, zaseka_line)
 from game.wall import wall_hp as city_wall_hp
 
 # Знак крепости — тот же, что рисует карта и зовут её кнопки.
@@ -55,6 +58,14 @@ async def send_full(vk, text):
     m = Msg(vk, text)
     await game_main.route_message(m)
     return m
+
+
+def latest_news(rows, needle):
+    """Самая свежая весть о своём: вестей о ратях за проверку много."""
+    found = [r for r in rows if needle in (r.get("text") or "")]
+    if not found:
+        return ""
+    return max(found, key=lambda r: int(r.get("id") or 0))["text"]
 
 
 def labels(m):
@@ -323,10 +334,25 @@ async def main():
     assert "не влезло" in m, m
     m = await send(vc, "крепость внести 100")
     assert "полна" in m, m
-    # Вклад начинается с сотни: десять очков в Скрижаль не несут.
+    # Потолок держит счёт, а не размер вклада: нижнего порога нет (снят 11.10),
+    # поэтому десять очков несут так же, как сотню.
+    async with aiosqlite.connect(db.DB_PATH) as d:
+        await d.execute("UPDATE clan_keeps SET science_points = 7000 WHERE clan_id = ?",
+                        (clan["id"],))
+        await d.commit()
+    before_ten = float((await db.get_player(vc))["science_points"])
     m = await send(vc, "крепость внести 10")
-    assert "с сотни" in m, m
-    print("10. потолок Скрижали держит счёт, лишнее не пропадает: OK")
+    keep = await db.get_keep(clan["id"])
+    assert int(keep["science_points"]) == 7010, dict(keep)
+    spent = before_ten - float((await db.get_player(vc))["science_points"])
+    assert abs(spent - 10) < 0.01, (before_ten, spent, m)
+    assert "ушло 10" in m, m
+    # Возвращаем Скрижаль к потолку: следующие проверки считают от 8000.
+    async with aiosqlite.connect(db.DB_PATH) as d:
+        await d.execute("UPDATE clan_keeps SET science_points = 8000 WHERE clan_id = ?",
+                        (clan["id"],))
+        await d.commit()
+    print("10. потолок Скрижали держит счёт, лишнее не пропадает; вклад без порога: OK")
 
     # 11а. Скрижаль набирают только участники: ни обмена, ни покупки очков за
     # добро в крепости нет (23.09). Старая команда переписки молчит, казна цела,
@@ -354,9 +380,24 @@ async def main():
     assert "Начато исследование" in out, out
     # Весть — только факт: ни второго счёта, ни приписки про стройку за казну.
     assert "\n" not in out and "стройк" not in out.lower(), out
+    # Ступень говорит, что игрок с неё получит, а не что это за понятие: хвост
+    # «новая ступень и первая ячейка общих дел» снят 11.10 вместе с самим
+    # словом — «общими делами» здания зовут только в коде, а игроку они «Здания».
+    assert not [t.title for t in KEEP_TECHS
+                if "общих дел" in "{} {}".format(t.title, t.effect)], \
+        "в ответах игроку снова стоит «общие дела»"
+    step_news = research_done_text("keep2")
+    assert step_news == "📜 Открыто: «Острог» — {}.".format(step_effect(2)), step_news
+    assert str(level_of(2).vault) in step_news, step_news
+    assert "ступен" not in step_news.lower(), step_news
     keep = await db.get_keep(clan["id"])
     assert keep["tech_code"] == "keep2", dict(keep)
     assert int(keep["science_points"]) == 2000, dict(keep)  # 8000 − 6000
+    # Карточка называет дело без слова «идёт» (снято 11.10): срок и так
+    # говорит, что дело идёт, а «уточнять» его в строке было лишним.
+    card = await send(va, "крепость")
+    assert "📜 Исследование: «Острог»" in card, card
+    assert "Исследование идёт" not in card, card
     # До конца исследования ставить нечего: изученного дела ещё нет.
     out = await send(vb, "крепость поставить Острог")
     assert "не изучено" in out, out
@@ -364,27 +405,59 @@ async def main():
     assert "Скрижал" not in out, out
     out = await send(vb, "крепость изучить Острог")
     assert "уже идёт" in out, out
-    print("11. исследование ведут глава и старшина, цена списана: OK")
+    print("11. исследование ведут глава и старшина, цена списана, "
+          "ступень говорит, что даёт: OK")
 
     # 7. Стройка: сперва казну проверяют, потом берут ресурсы и время.
     await make_due("tech_ready_at")
     await send(va, "крепость")
+    # Весть о ступени — тем же текстом, что и в разборе выше: то, что игрок
+    # получает, а не объяснение, что такое ступень.
+    news = await db.get_notifications(vb)
+    assert any("📜 Открыто: «Острог»" in (n.get("text") or "") for n in news), news
+    assert not any("общих дел" in (n.get("text") or "") for n in news), news
     keep = await db.get_keep(clan["id"])
     techs = await db.get_keep_techs(clan["id"])
     assert "keep2" in techs and int(keep["level"]) == 1, dict(keep)
     await set_treasury(clan["id"])  # казна пуста — стройку не начать
     out = await send(vb, "крепость поставить Острог")
     assert "Казна не потянет" in out and "дерево" in out, out
-    await set_treasury(clan["id"], wood=2000, stone=1000, iron=500)
+    # Но за кнопкой этого отказа нет — она сама не рисуется, когда ни одно дело
+    # не по карману. Поэтому недостача стоит в списке, под своим делом, и теми
+    # же словами: экран из одних замков не молчит о причине (13.10).
+    screen = await send(vb, "крепость стройка")
+    short = "Не хватает: " + lack_text(await treasury(clan["id"]),
+                                      level_cost(TECH_BY_CODE["keep2"], 2))
+    assert short in screen and "🔒 Острог" in screen, (short, screen)
+    # Цену берём у самой таблицы дел: проверяем, что стройка списывает ровно её,
+    # а не запомненные числа — они живут в game/keep и менялись 11.10.
+    await set_treasury(clan["id"], **{k: int(v) + 500
+                                       for k, v in level_cost(TECH_BY_CODE["keep2"], 2).items()})
+    # С достаточной казной недостачи у дела нет: строка появляется только там,
+    # где дело и правда не по карману.
+    built_now = await db.get_keep_built(clan["id"])
+    assert build_lack(TECH_BY_CODE["keep2"], keep, techs,
+                      await treasury(clan["id"]), built_now) == ""
     out = await send(vb, "{} поставить Острог, 2 ур".format(KEEP_MARK))
     assert "Начата стройка" in out, out
+    # Весть о начале стройки говорит, что братчина получит за добро, — и тем же
+    # словом, что и весть об открытии: одно описание у ступени на три ответа.
+    gain = "ячейки под здания и Скрижаль до {} очков".format(level_of(2).vault)
+    assert gain[0].upper() + gain[1:] + "." in out, out
+    assert "общих дел" not in out, out
+    screen = await send(vb, "крепость стройка")
+    assert "Стройка — братчина" in screen, screen
+    assert gain in screen and "общих дел" not in screen, screen
     chest = await treasury(clan["id"])
-    assert (chest["wood"], chest["stone"], chest["iron"]) == (500, 100, 100), chest
+    assert (chest["wood"], chest["stone"], chest["iron"]) == (500, 500, 500), chest
     keep = await db.get_keep(clan["id"])
     assert keep["build_code"] == "keep2", dict(keep)
+    card = await send(va, "крепость")
+    assert "🏯 Стройка: «Острог, 2 ур»" in card, card
+    assert "Стройка идёт" not in card, card
     out = await send(vb, "крепость поставить Острог")
     assert "Стройка уже идёт" in out, out
-    print("12. стройка берёт ресурсы казны и ждёт своего срока: OK")
+    print("12. стройка берёт ресурсы казны, ждёт срока и говорит, что даёт: OK")
 
     # 8. Завершение: ступень поднялась, кнопка сменилась, весть ушла братчине.
     await make_due("build_ready_at")
@@ -445,10 +518,12 @@ async def main():
     techs = await db.get_keep_techs(clan["id"])
     assert "knizhnaya_palata" in techs, techs
     assert (await db.keep_bonuses(va))["science"] == 0.0
-    await set_treasury(clan["id"], wood=1500, stone=800, gold=100, iron=0)
+    palata_cost = level_cost(TECH_BY_CODE["knizhnaya_palata"], 1)
+    await set_treasury(clan["id"], **dict(palata_cost,
+                                           gold=int(palata_cost["gold"]) - 100))
     out = await send(vb, "крепость поставить Книжная палата")
     assert "не хватает" in out and "золото" in out, out
-    await set_treasury(clan["id"], wood=1500, stone=800, gold=400, iron=0)
+    await set_treasury(clan["id"], **palata_cost)
     out = await send(vb, "крепость поставить Книжная палата")
     assert "Начата стройка" in out, out
     await make_due("build_ready_at")
@@ -462,7 +537,7 @@ async def main():
     assert abs(await clan_science_rate(clan["id"], {"knizhnaya_palata": 1})
                - plain * (1 + one)) < 0.01, plain
     # Второй уровень: своя цена, свой срок, +10%.
-    await set_treasury(clan["id"], wood=2700, stone=1440, gold=720, iron=0)
+    await set_treasury(clan["id"], **level_cost(TECH_BY_CODE["knizhnaya_palata"], 2))
     out = await send(vb, "крепость поставить Книжная палата, 2 ур")
     assert "Начата стройка" in out, out
     await make_due("build_ready_at")
@@ -471,7 +546,7 @@ async def main():
     assert abs((await db.keep_bonuses(va))["science"]
                - science_bonus({"knizhnaya_palata": 2})) < 1e-9
     # Третий дотянет до потолка — дальше строить нечего.
-    await set_treasury(clan["id"], wood=4860, stone=2592, gold=1296, iron=0)
+    await set_treasury(clan["id"], **level_cost(TECH_BY_CODE["knizhnaya_palata"], 3))
     await send(vb, "крепость поставить Книжная палата")
     await make_due("build_ready_at")
     await send(va, "крепость")
@@ -491,14 +566,14 @@ async def main():
     assert "Начато исследование" in out, out
     await make_due("tech_ready_at")
     await send(va, "крепость")
-    await set_treasury(clan["id"], wood=1800, stone=1200, iron=500)
+    await set_treasury(clan["id"], **level_cost(TECH_BY_CODE["storozhevaya_cherta"], 1))
     out = await send(vb, "крепость поставить Сторожевая черта")
     assert "Начата стройка" in out, out
     await make_due("build_ready_at")
     await send(va, "крепость")
     assert (await db.get_keep_built(clan["id"])).get("storozhevaya_cherta") == 1
     assert (await db.keep_bonuses(va))["recon"] == 1.25
-    await set_treasury(clan["id"], wood=3240, stone=2160, iron=900)
+    await set_treasury(clan["id"], **level_cost(TECH_BY_CODE["storozhevaya_cherta"], 2))
     assert "Начата стройка" in await send(vb, "крепость поставить Сторожевая черта")
     await make_due("build_ready_at")
     await send(va, "крепость")
@@ -515,7 +590,7 @@ async def main():
     assert "Начато исследование" in await send(va, "крепость изучить Тракт")
     await make_due("tech_ready_at")
     await send(va, "крепость")
-    await set_treasury(clan["id"], wood=2000, iron=600)
+    await set_treasury(clan["id"], **level_cost(TECH_BY_CODE["trakt"], 1))
     assert "Начата стройка" in await send(va, "крепость поставить Тракт")
     await make_due("build_ready_at")
     await send(va, "крепость")
@@ -555,9 +630,12 @@ async def main():
         out = await send(va, "{} поставить Стена, {} ур".format(KEEP_MARK, level))
         assert "Начата стройка" in out, (level, out)
         await make_due("build_ready_at")
-        await send(va, "крепость")
+        own = await send(va, "крепость")
         built = await db.get_keep_built(clan["id"])
         assert built.get("stena") == level, (level, built)
+        # Своя стена — числом: рядом с прочностью слово её не уточняет, а
+        # повторяет (14.10). Дозорная оценка остаётся тому, кто смотрит чужое.
+        assert "прочность" in own and "(на вид" not in own, own
         if level == 3:
             # Отстроенное видно всем: прятать дела за стену было незачем.
             card = await send(ve, spot)
@@ -572,7 +650,10 @@ async def main():
     card = await send(ve, spot)
     assert "Стена" in card and "на вид" in card, card
     assert "Кладовая" in card and "прочность" not in card.lower(), card
+    assert "(оценка)" not in card, card        # слово само оценка, приписки не надо
     assert "🏗 Здания" in card, card
+    # Засеки у крепости ещё нет — и в карточке о подступах не говорится ни слова.
+    assert "🌿" not in card, card
     m = await send_full(ve, "карта")
     assert any(l.startswith(KEEP_MARK + " ") and "(" in l for l in labels(m)), labels(m)
     async with aiosqlite.connect(db.DB_PATH) as d:
@@ -752,10 +833,134 @@ async def main():
     lines = "\n".join(await scout_lines(vd, keep_now, detail=True))
     assert "крепость братчины" in lines and "Стена" in lines, lines
     assert "Кладовая" in lines and "Подмоги нет" in lines, lines
+    assert "🌿" not in lines, lines                 # засеки нет — и слова нет
     await db.add_army(vd, "flying", 10)          # птицы есть — разведка возможна
     out = await send(vd, "разведка {} {}".format(keep_now["x"], keep_now["y"]))
     assert "Птицы взлетели" in out, out
     print("31. дозор о чужой крепости: OK")
+
+    # 31а. Засека: её открывает третья ступень, а сама она держит подступы
+    # (оборона гарнизона) и считает чужую рать с вала — весть о рати вернее.
+    early = tech_problem(TECH_BY_CODE["zaseka"],
+                         {"level": 2, "tech_code": None, "science_points": 99999}, set())
+    assert "Нужна ступень" in early, early
+    kx, ky = int(keep_now["x"]), int(keep_now["y"])
+    from game import intel
+    viewer = await intel.viewer_intel(va)
+    plain = intel.intel_phrase(intel.spread_of(viewer))
+    await db.set_army(vd, {"melee": 30})
+    out = await send(vd, "⚔ поход всей армией {} {}".format(kx, ky))
+    assert out and await last_march(vd, "attack"), out
+    assert "🌿" not in out, out                    # подступы не прикрыты — молчит
+    rough = latest_news(await db.get_notifications(va), "идёт рать")
+    assert plain in rough, (plain, rough)
+    async with aiosqlite.connect(db.DB_PATH) as d:
+        await d.execute("DELETE FROM marches WHERE vk_id = ?", (vd,))
+        await d.commit()
+    await db.add_science_points(va, 7000)
+    await send(va, "крепость внести 7000")
+    assert "Начато исследование" in await send(va, "крепость изучить Засека")
+    await make_due("tech_ready_at")
+    await send(va, "крепость")
+    for level in (1, 2, 3):
+        await set_treasury(clan["id"], **level_cost(TECH_BY_CODE["zaseka"], level))
+        out = await send(va, "{} поставить Засека, {} ур".format(KEEP_MARK, level))
+        assert "Начата стройка" in out, (level, out)
+        await make_due("build_ready_at")
+        await send(va, "крепость")
+        built = await db.get_keep_built(clan["id"])
+        assert int(built.get("zaseka", 0)) == level, (level, built)
+        # Слово о подступах растёт вместе с засекой — ступень за ступенью.
+        assert zaseka_glance(built) == ZASEKA_GLANCE[level - 1], (level, zaseka_glance(built))
+    built = await db.get_keep_built(clan["id"])
+    assert abs(zaseka_defense(built) - 0.30) < 1e-9, zaseka_defense(built)
+    assert zaseka_intel(built) == 0.25, zaseka_intel(built)
+    # О засеке говорит не только своя братчина: иначе прибавка к обороне
+    # осталась бы тайной для того, кто идёт на приступ. Слово — одно и то же на
+    # всех четырёх путях: в данных крепости, в карточке чужой, в планировщике
+    # похода и в докладе дозора.
+    assert zaseka_line(built) == "🌿 Засека 3 ур. — подступы в сплошных завалах.", \
+        zaseka_line(built)
+    assert keep_facts(keep_now, built)["zaseka"] == zaseka_line(built)
+    card = await send(ve, spot)                       # карточка чужой крепости
+    assert "🌿 Засека 3 ур." in card and "завалах" in card, card
+    plan = await send(vd, "атака {} {}".format(kx, ky))   # планировщик похода
+    assert "🌿 Засека 3 ур." in plan and "Цель: крепость" in plan, plan
+    report = "\n".join(await scout_lines(vd, keep_now, detail=True))   # дозор
+    assert "🌿 Засека 3 ур." in report and "завалах" in report, report
+    await send(vd, "Назад")
+    # Весть о той же рати теперь вернее: счёт идёт с вала, а не на глаз.
+    await db.set_army(vd, {"melee": 30})
+    out = await send(vd, "⚔ поход всей армией {} {}".format(kx, ky))
+    # Весть о выходе рати называет подступы: игрок видит, чем цель прикрыта.
+    assert "🌿 Засека 3 ур." in out, out
+    sharp = intel.intel_phrase(max(intel.INTEL_SPREAD_MIN,
+                                   round(intel.spread_of(viewer) * zaseka_intel(built), 4)))
+    assert sharp != plain, (plain, sharp)      # засека и правда меняет доклад
+    now = latest_news(await db.get_notifications(va), "идёт рать")
+    assert sharp in now, (sharp, now)
+    async with aiosqlite.connect(db.DB_PATH) as d:
+        await d.execute("DELETE FROM marches WHERE vk_id = ?", (vd,))
+        await d.commit()
+    # Оборона идёт в бой, а не только в счёт на экране: тот же бой с засекой
+    # даёт защитнику больше силы, и это видно числом движка.
+    import inspect
+    from game.battle import resolve_pvp
+    from game.keep_war import resolve_keep_assault, scout_lines
+    base = resolve_pvp({"melee": 100}, {}, {"melee": 100}, 3)
+    strong = resolve_pvp({"melee": 100}, {}, {"melee": 100}, 3,
+                         def_power_mult=1 + zaseka_defense(built))
+    assert strong["power_d"] > base["power_d"] * 1.29, (base["power_d"], strong["power_d"])
+    assert base["power_d"] * (1 + zaseka_defense(built)) == strong["power_d"], \
+        (base["power_d"], strong["power_d"])
+    # Структурный сторож (как у исходов боя): штурм обязан передавать множитель
+    # засеки в движок — иначе он останется числом на экране.
+    assert "def_power_mult=1 + zaseka_defense(built)" in inspect.getsource(resolve_keep_assault)
+    print("31а. засека: оборона в бою и верная весть о рати: OK")
+
+    # 31б. Торговый двор: пошлина с торга идёт в казну братчины — по часам и по
+    # участнику, а кладовая её держит, как всякое добро.
+    early = tech_problem(TECH_BY_CODE["torgovy_dvor"],
+                         {"level": 1, "tech_code": None, "science_points": 99999}, set())
+    assert "Нужна ступень" in early, early
+    async with aiosqlite.connect(db.DB_PATH) as d:
+        await d.execute("UPDATE clan_keeps SET level = 5 WHERE clan_id = ?", (clan["id"],))
+        await d.commit()
+    await db.add_science_points(vb, 8000)
+    await send(vb, "крепость внести 8000")
+    assert "Начато исследование" in await send(vb, "крепость изучить Торговый двор")
+    await make_due("tech_ready_at")
+    await send(va, "крепость")
+    await set_treasury(clan["id"], **level_cost(TECH_BY_CODE["torgovy_dvor"], 1))
+    assert "Начата стройка" in await send(vb, "крепость поставить Торговый двор")
+    await make_due("build_ready_at")
+    await send(va, "крепость")
+    assert (await db.get_keep_built(clan["id"])).get("torgovy_dvor") == 1
+    bonuses = await db.keep_bonuses(va)
+    assert bonuses["trade"] == {"gold": 20, "wood": 15, "stone": 10, "iron": 5}, bonuses
+    assert bonuses["clan_id"] == int(clan["id"]), bonuses
+    # Час участника — час пошлины: казна получает ровно то, что обещает уровень.
+    await set_treasury(clan["id"])
+    async with aiosqlite.connect(db.DB_PATH) as d:
+        await d.execute("UPDATE players SET last_tick = ? WHERE vk_id = ?",
+                        (int(time.time()) - 3600, va))
+        await d.commit()
+    await tick.collect(dict(await db.get_player(va)))
+    chest = await treasury(clan["id"])
+    assert (int(chest["gold"]), int(chest["wood"]), int(chest["stone"]),
+            int(chest["iron"])) == (20, 15, 10, 5), chest
+    # Нажатия пошлину не ускоряют: второй тик подряд ничего не приносит.
+    await tick.collect(dict(await db.get_player(va)))
+    assert int((await treasury(clan["id"]))["gold"]) == 20, await treasury(clan["id"])
+    # Кладовая полна — пошлине негде лежать (потолок считает db.clan_receive).
+    await set_treasury(clan["id"], gold=CLAN_STORE_BASE)
+    async with aiosqlite.connect(db.DB_PATH) as d:
+        await d.execute("UPDATE players SET last_tick = ? WHERE vk_id = ?",
+                        (int(time.time()) - 3600, va))
+        await d.commit()
+    await tick.collect(dict(await db.get_player(va)))
+    assert int((await treasury(clan["id"]))["gold"]) == CLAN_STORE_BASE, await treasury(clan["id"])
+    print("31б. торговый двор приносит пошлину в казну и знает её потолок: OK")
 
     # 32. Общий поход из крепости: дружина сходится в ней, а по сроку выходит
     # оттуда на цель одной ратью —, и бой ведёт тот же движок сбора.
@@ -829,6 +1034,20 @@ async def main():
     assert clan_store_cap({"sklad": 10}) > city_max, \
         "склад братчины не перерос амбары города: {} против {}".format(
             clan_store_cap({"sklad": 10}), city_max)
+    # Цены замка (11.10). Два правила, оба про игру, а не про числа: ни одна
+    # строка цены не выше кладовой (иначе дело просто не оплатить), а весь
+    # замок дороже трёх городов, доведённых до конца: общий долгострой
+    # братчины дороже личного хозяйства, а не наоборот.
+    city_total = sum(sum(cost_for(b, lvl).values())
+                     for b in BUILDINGS for lvl in range(1, b.max_level + 1))
+    keep_total, worst_line = 0, 0
+    for tech in KEEP_TECHS:
+        for lvl in range(1, max_level_of(tech) + 1):
+            cost = level_cost(tech, lvl)
+            keep_total += sum(cost.values())
+            worst_line = max([worst_line] + list(cost.values()))
+    assert worst_line <= clan_store_cap({"sklad": 10}), (worst_line, city_max)
+    assert keep_total > 3 * city_total, (keep_total, city_total)
     async with aiosqlite.connect(db.DB_PATH) as d:
         await d.execute("UPDATE clan_keeps SET science_points = 2000, tech_code = NULL,"
                         " build_code = NULL WHERE clan_id = ?", (clan["id"],))
