@@ -20,6 +20,16 @@
     дома работает только сам чат-бот. В окне оно ещё и следит, что сторож жив;
     вне окна, наоборот, лишнего сторожа убирает.
 
+Одно исключение из «живую не трогаем» — сам код (20.10). Python читает файлы один
+раз, при старте: до перезапуска игра держит в памяти старый код, а правка живёт
+только в редакторе — проверена тестами, но не игрой. Запоминать это владельцу
+нечем, поэтому сторож сравнивает свежесть модулей (`game/`, `screens/` и файлы в
+корне) со временем старта игры (возраст `logs/bot.pid`) и перезапускает игру
+сам — и в окне, и дома. Чтобы это не было суетой, правка должна улежаться: код
+не меняется `CODE_SETTLE_SEC` секунд, и только тогда — один перезапуск на пачку
+правок. Зависшую дома по-прежнему не трогают: перезапуск по коду — только у
+игры с живым пульсом, а придержка (`--hold`) молчит и здесь.
+
 Почему вне окна игру не гасят и не перезапускают. Дома мы работаем над проектом:
 останавливаем игру, правим, поднимаем заново — иногда по многу раз за вечер.
 Страховка, которая в это время «чинит» игру по протухшему пульсу, только мешала бы.
@@ -80,10 +90,11 @@ sys.path.insert(0, str(ROOT))
 
 # Пути берём из runtime: игра и сторож должны смотреть на одни и те же файлы.
 from runtime import (  # noqa: E402  (путь проекта добавляется выше)
-    BOT_HEARTBEAT_PATH, BOT_HOLD_FLAG, BOT_HOME_FLAG, BOT_PID_PATH, BOT_STOP_FLAG,
-    BOT_VK_PATH,
+    BOT_CODE_PATH, BOT_HEARTBEAT_PATH, BOT_HOLD_FLAG, BOT_HOME_FLAG, BOT_PID_PATH,
+    BOT_STOP_FLAG, BOT_VK_PATH,
     TASK_OUT_PATH, TASK_TRACE_PATH,
     WATCHDOG_HEARTBEAT_PATH, WATCHDOG_LOG_PATH, WATCHDOG_PID_PATH,
+    code_files, code_fingerprint, read_code_stamp,
 )
 
 CONSOLE_LOG = ROOT / "logs" / "console.log"
@@ -99,6 +110,13 @@ VK_OFFLINE_NOTICE_SEC = 300   # столько молчащий ВК уже ст
 # чтобы обычный всплеск его не пересекал, а перезапуск срабатывал сразу, без
 # ожидания окна: выигрыш в памяти важнее потерянных пары минут переписки.
 MEM_LIMIT_MB = 1024
+# Правка кода — тоже повод перезапустить игру: живой бот держит в памяти тот код,
+# что прочитал при старте, и до перезапуска играет по старому. Но не сразу:
+# правка идёт пачкой (модуль, экран, проверки), и перезапуск посреди неё — суета.
+# Столько секунд код должен не меняться, чтобы считаться улёгшимся.
+CODE_SETTLE_SEC = 180
+# Список модулей игры и их слепок живут в runtime: их пишет игра на старте
+# (`runtime.write_code_stamp`), и сторож должен видеть ровно тот же набор.
 # Как часто писать про зависшую игру вне окна. Самого вмешательства не будет
 # (живого вне окна не трогаем — см. `duties`), но молчать о зависании тоже
 # нельзя: до утра бот не отвечает, и это нигде не видно. Полчаса — достаточно
@@ -219,6 +237,98 @@ def mtime_age(path, now=None):
     except OSError:
         return None
     return max(0.0, (now if now is not None else _now()) - stamp)
+
+
+def latest_code_change(root=ROOT, now=None):
+    """Самый свежий модуль игры: `(путь, возраст в секундах)`.
+
+    Нет файлов — `(None, None)`: пустой каталог не повод перезапускать игру.
+    """
+    newest, newest_path = None, None
+    for path in code_files(root):
+        try:
+            stamp = path.stat().st_mtime
+        except OSError:
+            continue
+        if newest is None or stamp > newest:
+            newest, newest_path = stamp, path
+    if newest is None:
+        return None, None
+    return newest_path, max(0.0, (now if now is not None else _now()) - newest)
+
+
+def code_since_start(root=ROOT, stamp_path=BOT_CODE_PATH, game_age=None, now=None):
+    """Что в коде разошлось с тем, что держит игра: `(изменённые, возраст правки)`.
+
+    Сравнивается **содержимое** (sha1), а не время файла: `git checkout`, `touch`
+    и восстановление файла из резервной копии меняют время, не меняя ни одного
+    знака, и перезапускать из-за них игру незачем. Слепок пишет сама игра на
+    старте (`runtime.write_code_stamp`) — в нём ровно то, что ушло в память.
+
+    Изменённые идут от самой свежей правки к самой старой; возраст правки —
+    возраст mtime самого свежего из них (по нему решается, улежалась ли она).
+    Бывает None: остались только удалённые модули — у них времени нет.
+
+    Слепка нет (игра старше 20.10 или его унёс уборщик) — работает прежнее
+    правило: самый свежий модуль против возраста pid-файла.
+    """
+    now = now if now is not None else _now()
+    stamp = read_code_stamp(stamp_path) if stamp_path else None
+    if stamp is None:
+        path, age = latest_code_change(root, now=now)
+        if path is None or game_age is None or age is None or age >= game_age:
+            return [], None
+        return [path], age
+    current = code_fingerprint(root)
+    ages = []
+    for rel in sorted(set(stamp) | set(current)):
+        if stamp.get(rel) == current.get(rel):
+            continue
+        try:
+            ages.append((max(0.0, now - (Path(root) / rel).stat().st_mtime), rel))
+        except OSError:
+            ages.append((None, rel))       # модуль удалён — времени у него нет
+    if not ages:
+        return [], None
+    ages.sort(key=lambda item: (item[0] is None, item[0] or 0.0))
+    return [rel for _age, rel in ages], ages[0][0]
+
+
+def code_ready(changed, code_age, settle=CODE_SETTLE_SEC) -> bool:
+    """Код разошёлся с загруженным и правка уже улежалась?"""
+    if not changed:
+        return False
+    if settle and code_age is not None and code_age < settle:
+        return False
+    return True
+
+
+def ago_text(seconds) -> str:
+    """«95 с» / «12 мин» / «2.5 ч» — возраст в человеческих словах."""
+    seconds = int(seconds or 0)
+    if seconds < 120:
+        return "{} с".format(seconds)
+    if seconds < 7200:
+        return "{} мин".format(seconds // 60)
+    return "{} ч".format(round(seconds / 3600, 1))
+
+
+def code_note_text(changed, code_age, game_age, root=ROOT) -> str:
+    """Почему перезапуск: какие модули разошлись с загруженными и когда."""
+    names = []
+    for path in changed or []:
+        name = str(path)
+        try:
+            name = str(Path(path).relative_to(Path(root)))
+        except (ValueError, TypeError):
+            pass
+        names.append(name.replace("\\", "/"))
+    head = names[0] if names else "?"
+    tail = " (и ещё {})".format(len(names) - 1) if len(names) > 1 else ""
+    when = ("изменён {} назад".format(ago_text(code_age))
+            if code_age is not None else "удалён")
+    return "код разошёлся с загруженным: «{}»{} {}, игра поднята {} назад".format(
+        head, tail, when, ago_text(game_age))
 
 
 def _open_process(pid):
@@ -404,7 +514,8 @@ def hot_cycle_stop(starts, now, window=HOT_CYCLE_WINDOW_SEC, limit=HOT_CYCLE_LIM
 
 
 def decide(pid_live, heartbeat_age, vk_age, stale=STALE_SEC,
-           vk_offline=VK_OFFLINE_NOTICE_SEC, mem_mb=None, mem_limit=MEM_LIMIT_MB) -> str:
+           vk_offline=VK_OFFLINE_NOTICE_SEC, mem_mb=None, mem_limit=MEM_LIMIT_MB,
+           code_changed=(), code_age=None, code_settle=CODE_SETTLE_SEC) -> str:
     """Что делать с игрой: «start» / «restart» / «offline» / «ok».
 
     Отдельной функцией — потому что решение здесь самое спорное место сторожа, и
@@ -417,12 +528,19 @@ def decide(pid_live, heartbeat_age, vk_age, stale=STALE_SEC,
     зависшего (зависший хоть тишина, а этот отнимает у хозяина его машину), а
     ждать утра тут незачем — терять минуты переписки дешевле. `mem_limit=0`
     выключает проверку вовсе.
+
+    Устаревший код — третья причина перезапуска: модуль в проекте разошёлся с
+    тем, что игра держит в памяти. Стоит она после памяти и пульса (те беды
+    виднее) и до молчащего ВК: перезапуск сеть не лечит, а новый код без
+    перезапуска не работает вовсе. Сколько правка должна улежаться — `code_settle`.
     """
     if not pid_live:
         return "start"
     if mem_limit and mem_mb is not None and mem_mb > mem_limit:
         return "restart"
     if heartbeat_age is None or heartbeat_age > stale:
+        return "restart"
+    if code_ready(code_changed, code_age, code_settle):
         return "restart"
     if vk_age is not None and vk_age > vk_offline:
         return "offline"
@@ -675,6 +793,8 @@ def duties(args, log_line, starts, offline_noted, pause_until, quiet=False):
     надо поднять (чат-бот обязан работать круглосуточно). Всё остальное — сторожа,
     починка зависаний, перезапуски по протухшему пульсу — только в окне: дома и то,
     и другое мешало бы правкам, а разбираться с ними хозяин может и сам, он рядом.
+    Исключение — устаревший код: он и дома повод перезапустить живую игру
+    (`code_ready`), иначе правку игроки не увидят до утра.
     """
     if _hold_requested(args):
         if not quiet:
@@ -683,28 +803,47 @@ def duties(args, log_line, starts, offline_noted, pause_until, quiet=False):
     pid = read_pid(args.pid_file)
     alive = pid_alive(pid)
     age = pulse_age(args.heartbeat)
+    game_age = mtime_age(args.pid_file) if alive else None
+    code_changed, code_age = [], None
+    if args.code_check and alive:
+        code_changed, code_age = code_since_start(args.code_root, args.code_stamp,
+                                                  game_age)
     if quiet:
         if alive:
             # Живая игра дома неприкосновенна: ни перезапуска по протухшему пульсу,
             # ни починки «зависания» — под нашими правками бот и сам выглядит
             # притихшим, и лезть в него в это время нечем.
             #
-            # Но и не молчим: зависший бот до утра не отвечает, а снаружи это
-            # нигде не видно — процесс-то жив. Одна строка в полчаса простоя
-            # стоит того, чтобы про зависание узнали, а не обнаружили утром.
-            if stuck_notice_due(age):
-                log_line("вне окна: пульс старше {} с ({} с) — игра зависла, "
-                         "но её не трогаю (вне окна)".format(args.stale, int(age)))
-            return starts, offline_noted, pause_until
-        log_line("вне окна: игра лежала — поднимаю")
-        action = "start"
-        vk_age = None
-        mem_mb = None
+            # Исключение одно, и оно про сам код: пока игру не перезапустили, она
+            # играет по старому — правка проверена тестами, но не игрой. Помнить
+            # про перезапуск владельцу нечем, поэтому сторож делает его сам, но
+            # только если правка улежалась (`args.code_settle`) и игра на ногах:
+            # зависшую дома по-прежнему не трогаем.
+            if (code_ready(code_changed, code_age, args.code_settle)
+                    and not (age is not None and age > args.stale)):
+                action = "restart"
+                vk_age = None
+                mem_mb = None
+            else:
+                # Но и не молчим: зависший бот до утра не отвечает, а снаружи это
+                # нигде не видно — процесс-то жив. Одна строка в полчаса простоя
+                # стоит того, чтобы про зависание узнали, а не обнаружили утром.
+                if stuck_notice_due(age):
+                    log_line("вне окна: пульс старше {} с ({} с) — игра зависла, "
+                             "но её не трогаю (вне окна)".format(args.stale, int(age)))
+                return starts, offline_noted, pause_until
+        else:
+            log_line("вне окна: игра лежала — поднимаю")
+            action = "start"
+            vk_age = None
+            mem_mb = None
     else:
         vk_age = pulse_age(args.vk_pulse)
         mem_mb = process_memory_mb(pid) if alive else None
         action = decide(alive, age, vk_age, stale=args.stale,
-                        mem_mb=mem_mb, mem_limit=args.mem_limit)
+                        mem_mb=mem_mb, mem_limit=args.mem_limit,
+                        code_changed=code_changed, code_age=code_age,
+                        code_settle=args.code_settle)
         if action == "ok":
             return starts, False, pause_until
         if action == "offline":
@@ -724,20 +863,29 @@ def duties(args, log_line, starts, offline_noted, pause_until, quiet=False):
         log_line("игра падает снова и снова — пауза {} мин: смотрю, но не трогаю".format(
             int(HOT_CYCLE_PAUSE_SEC / 60)))
         return [], offline_noted, _now() + HOT_CYCLE_PAUSE_SEC
+    reason = ""
+    if action == "restart":
+        if mem_mb is not None and args.mem_limit and mem_mb > args.mem_limit:
+            reason = "игра ест {} МБ при пороге {} — машина хозяина не резиновая".format(
+                mem_mb, args.mem_limit)
+        elif age is None:
+            reason = "пульса нет вовсе — считаю игру зависшей"
+        elif age > args.stale:
+            reason = "пульс старше {} с ({} с) — игра зависла".format(args.stale, int(age))
+        elif code_changed:
+            reason = code_note_text(code_changed, code_age, game_age, args.code_root)
+        else:
+            reason = "решено перезапустить"
+        if quiet:
+            reason = "вне окна: " + reason
     if args.dry_run:
-        log_line("(сухой прогон) сделал бы: {} (PID {} · пульс {})".format(
+        log_line("(сухой прогон) сделал бы: {} (PID {} · пульс {}){}".format(
             "перезапуск" if action == "restart" else "запуск", pid,
-            "нет" if age is None else "{} с".format(int(age))))
+            "нет" if age is None else "{} с".format(int(age)),
+            " · " + reason if reason else ""))
         return starts, offline_noted, pause_until
     if action == "restart":
-        if mem_mb is not None and mem_mb > args.mem_limit:
-            log_line("игра ест {} МБ при пороге {} — перезапускаю, машина хозяина не резиновая".format(
-                mem_mb, args.mem_limit))
-        elif age is None:
-            log_line("пульса нет вовсе — считаю игру зависшей")
-        else:
-            log_line("пульс старше {} с ({} с) — игра зависла".format(
-                args.stale, int(age)))
+        log_line(reason + " — перезапускаю")
         stop_bot(pid, log_line, stop_flag=args.stop_flag)
     starts.append(_now())
     launch_bot(_launch_from(args), log_line)
@@ -760,7 +908,8 @@ def run_ensure(args, log_line) -> int:
     # пораньше, и в обоих случаях обслуживание ему сейчас не нужно, а время
     # владельца о том не знает: «хозяин дома» сильнее окна.
     opened = in_window(window=window) and not home
-    was_alive = pid_alive(read_pid(args.pid_file))
+    was_pid = read_pid(args.pid_file)
+    was_alive = pid_alive(was_pid)
     hold = _hold_requested(args)
     # Вне окна забота ровно одна и она про главное: поднять лежащую игру. Ни гасить,
     # ни перезапускать, ни чинить «зависшую» страховка в это время не вправе — дома
@@ -789,13 +938,29 @@ def run_ensure(args, log_line) -> int:
                 started_watchdog = True
     # Свой вывод задание пишет в тот же каталог: подрастёт — уйдёт в `.1.log`.
     rotate_if_big(TASK_OUT_PATH, TASK_OUT_MAX_BYTES)
+    now_pid = read_pid(args.pid_file)
     if args.trace and not args.dry_run:
         trace_line("{}: {} · игра {} · сторож {}".format(
             args.trace_tag,
             "дома" if home else ("в окне" if opened else "вне окна"),
-            "держит придержка" if hold else ("не трогана" if was_alive else "поднята"),
+            game_state_note(hold, was_pid, now_pid, was_alive, pid_alive(now_pid)),
             "поднят" if started_watchdog else ("работал" if running else "не нужен")))
     return 0
+
+
+def game_state_note(hold, was_pid, now_pid, was_alive, now_alive) -> str:
+    """Что стало с игрой за проход — для следа пуска.
+
+    «не трогана» — жива и та же; «перезапущена» — номер сменился (правка кода,
+    память, зависание); «поднята» — лежала и встала; «лежит» — так и не встала.
+    Без этой разницы след врал бы после правки: игра перезапущена, а в следе
+    «не трогана» — ровно так и вышло 20.10 с первым перезапуском по коду.
+    """
+    if hold:
+        return "держит придержка"
+    if now_alive and was_alive:
+        return "не трогана" if was_pid == now_pid else "перезапущена"
+    return "поднята" if now_alive else "лежит"
 
 
 def _retire(pid, args, log_line):
@@ -899,6 +1064,16 @@ def parse_args(argv=None):
                              "(перезапуск сразу при превышении, в любое время)")
     parser.add_argument("--stale", type=float, default=STALE_SEC,
                         help="пульс старше этого — игра зависла, с")
+    parser.add_argument("--code-root", default=str(ROOT),
+                        help="где искать модули игры: их содержимое сравнивается "
+                             "со слепком старта игры")
+    parser.add_argument("--code-stamp", default=str(BOT_CODE_PATH),
+                        help="слепок кода со старта игры (пишет сама игра)")
+    parser.add_argument("--code-settle", type=float, default=CODE_SETTLE_SEC,
+                        help="сколько секунд код должен не меняться, чтобы правка "
+                             "считалась улёгшейся, с; 0 — без ожидания")
+    parser.add_argument("--no-code-check", action="store_true",
+                        help="не перезапускать игру по свежему коду")
     parser.add_argument("--wait", type=float, default=START_WAIT_SEC,
                         help="сколько ждать подъёма игры, с")
     parser.add_argument("--window", default=DEFAULT_WINDOW,
@@ -930,6 +1105,7 @@ def parse_args(argv=None):
     parser.add_argument("--own-heartbeat", default=str(WATCHDOG_HEARTBEAT_PATH))
     parser.add_argument("--log", default=str(WATCHDOG_LOG_PATH))
     args = parser.parse_args(argv)
+    args.code_check = not args.no_code_check
     if args.launch is None:
         args.launch = [pythonw(), "-u", "main.py"]
     return args

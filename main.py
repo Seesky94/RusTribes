@@ -22,7 +22,7 @@ from runtime import (
     bot, log, GROUP_ID,
     INSTANCE_LOCK_PATH, BOT_PID_PATH, BOT_STOP_FLAG, stop_requested,
     check_project_modules, remember_event, _processed_event_ids,
-    install_vk_poll_counter,
+    install_vk_poll_counter, write_code_stamp,
 )
 from game import tick
 from game.buildings import (
@@ -293,6 +293,10 @@ async def stop_watcher():
 async def main():
     acquire_instance_lock()
     BOT_PID_PATH.write_text(str(os.getpid()), encoding="ascii")
+    # Слепок кода, который уйдёт в память: по нему сторож понимает, что игра
+    # держит старый код. Сравнение по содержимому, а не по времени файла:
+    # `git checkout` и `touch` меняют время, не меняя ни одного знака.
+    write_code_stamp()
     clear_stale_stop_flag()
     # Сломанный модуль виден здесь, а не игроку на кнопке: часть движка
     # подтягивается лениво, и бот поднялся бы с работоспособной половиной экранов.

@@ -4,6 +4,7 @@
 делить bot/log без циклических импортов.
 """
 
+import hashlib
 import logging
 import os
 import time
@@ -55,6 +56,16 @@ INSTANCE_LOCK_PATH = Path("logs/my_rpg.lock")
 BOT_PID_PATH = Path("logs/bot.pid")
 BOT_HEARTBEAT_PATH = Path("logs/bot.heartbeat")
 BOT_VK_PATH = Path("logs/bot.vk")
+# Слепок кода, с которым игра поднялась: JSON «путь: sha1». Его пишет сама игра на
+# старте (`main.main`), а сторож сравнивает с текущим — по содержимому, а не по
+# времени файла: `git checkout` и `touch` меняют время, не меняя ни одного знака,
+# и перезапускать из-за них игру незачем.
+BOT_CODE_PATH = Path("logs/bot.code")
+# Что игра читает при старте: свои модули в корне и пакеты `game/` и `screens/`.
+# Скрипты и тесты в `scripts/` игра не импортирует вовсе — их правка игру старыми
+# не делает, и перезапускать её из-за сторожа, который сам себя починил, незачем.
+ROOT = Path(__file__).resolve().parent
+CODE_DIRS = ("game", "screens")
 WATCHDOG_PID_PATH = OPS_DIR / "watchdog.pid"
 WATCHDOG_HEARTBEAT_PATH = OPS_DIR / "watchdog.heartbeat"
 WATCHDOG_LOG_PATH = OPS_DIR / "watchdog.log"
@@ -203,6 +214,52 @@ def check_project_modules(packages=("game", "screens")):
     else:
         log.info("стартовая проверка: все %d модулей импортируются чисто", total)
     return broken
+
+
+def code_files(root=None):
+    """Модули, которые игра читает при старте: корень проекта, `game/`, `screens/`."""
+    base = Path(root) if root is not None else ROOT
+    yield from sorted(base.glob("*.py"))
+    for sub in CODE_DIRS:
+        yield from sorted((base / sub).rglob("*.py"))
+
+
+def code_fingerprint(root=None):
+    """Слепок кода: `{"game/battle.py": sha1}` — сравнивать по содержимому."""
+    base = Path(root) if root is not None else ROOT
+    out = {}
+    for path in code_files(base):
+        try:
+            data = path.read_bytes()
+        except OSError:
+            continue
+        key = str(path.relative_to(base)).replace("\\", "/")
+        out[key] = hashlib.sha1(data).hexdigest()
+    return out
+
+
+def write_code_stamp(path=BOT_CODE_PATH, root=None):
+    """Записать слепок кода на старте игры: ровно то, что уйдёт в память."""
+    import json
+    stamp = code_fingerprint(root)
+    try:
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(stamp, ensure_ascii=False, sort_keys=True),
+                        encoding="utf-8")
+    except OSError:
+        pass      # слепок — удобство сторожа, а не условие старта игры
+    return stamp
+
+
+def read_code_stamp(path=BOT_CODE_PATH):
+    """Слепок со старта игры; None — его нет или он битый (игра старше 20.10)."""
+    import json
+    try:
+        stamp = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return stamp if isinstance(stamp, dict) else None
 
 
 def remember_event(event_id, oldest=0):

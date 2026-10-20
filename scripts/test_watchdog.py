@@ -187,6 +187,195 @@ def check_outside_window_is_gentle():
     print("12. Вне окна: только поднять лежащую, живую не трогаем ничем: OK")
 
 
+def check_newer_code():
+    """Правка кода — повод перезапустить игру, и решает содержимое, а не время.
+
+    Python читает файлы один раз, при старте: до перезапуска игра держит в памяти
+    старый код. Сторож сравнивает слепок (sha1 модулей), который игра пишет на
+    старте, с нынешним: `git checkout` и `touch` меняют время файла, но не его
+    содержимое, и перезапускать из-за них игру незачем. Порог `code_settle` не
+    даёт дёргать её посреди пачки правок, а тесты в `scripts/` игрой не считаются.
+    """
+    import runtime
+    from game.janitor import LOG_KEEP_NAMES
+
+    now = time.time()
+    live_pid = os.getpid()
+
+    # Решение — отдельно от файлов и процессов.
+    assert W.decide(True, 10, 10, code_changed=["game/x.py"], code_age=300) == "restart"
+    assert W.decide(True, 10, 10, code_changed=["game/x.py"], code_age=60) == "ok"
+    assert W.decide(True, 10, 10, code_changed=["game/x.py"], code_age=60,
+                    code_settle=0) == "restart"
+    assert W.decide(True, 10, 10) == "ok"                      # не знаем — молчим
+    assert W.decide(True, 10, 10, code_changed=[], code_age=300) == "ok"
+    # Удалённый модуль времени не имеет — ждать его «улежания» нечего.
+    assert W.decide(True, 10, 10, code_changed=["game/x.py"], code_age=None) == "restart"
+    # Игра лежит — её поднимают, а не «перезапускают по коду».
+    assert W.decide(False, None, None, code_changed=["game/x.py"]) == "start"
+    # Память и пульс важнее кода: первыми и называются.
+    assert W.decide(True, 10, 10, mem_mb=W.MEM_LIMIT_MB + 1,
+                    code_changed=["game/x.py"], code_age=300) == "restart"
+
+    def project(name):
+        """Проект-пустышка: модули игры и свежий тест, который игру не старит."""
+        root = Path(name)
+        for sub in ("game", "screens", "scripts"):
+            (root / sub).mkdir(parents=True)
+        (root / "main.py").write_text("MAIN = 1\n", encoding="utf-8")
+        (root / "game" / "battle.py").write_text("BATTLE = 1\n", encoding="utf-8")
+        (root / "screens" / "research.py").write_text("RESEARCH = 1\n", encoding="utf-8")
+        (root / "scripts" / "test_battle.py").write_text("TEST = 1\n", encoding="utf-8")
+        os.utime(root / "main.py", (now - 700, now - 700))
+        os.utime(root / "game" / "battle.py", (now - 650, now - 650))
+        os.utime(root / "screens" / "research.py", (now - 600, now - 600))
+        os.utime(root / "scripts" / "test_battle.py", (now, now))
+        return root
+
+    def project_with_stamp(tmp, edit_age=None, touch_only=False):
+        """Проект, слепок старта и (если просили) правка после него."""
+        root = project(Path(tmp) / "project")
+        stamp = Path(tmp) / "bot.code"
+        runtime.write_code_stamp(stamp, root=root)
+        if touch_only:
+            os.utime(root / "game" / "battle.py", None)   # время — сейчас, знаки те же
+        elif edit_age is not None:
+            battle = root / "game" / "battle.py"
+            battle.write_text("BATTLE = 3\n", encoding="utf-8")
+            stamp_time = time.time() - edit_age
+            os.utime(battle, (stamp_time, stamp_time))
+        return root, stamp
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = project(Path(tmp) / "project")
+        stamp_path = Path(tmp) / "bot.code"
+        # Слепок пишет игра на старте: в нём загруженные модули, и только они.
+        runtime.write_code_stamp(stamp_path, root=root)
+        stamp = runtime.read_code_stamp(stamp_path)
+        assert "game/battle.py" in stamp, stamp
+        assert "scripts/test_battle.py" not in stamp, stamp
+        # Проект в точности тот, что загружен, — расхождений нет.
+        assert W.code_since_start(root, stamp_path, game_age=3600, now=now) == ([], None)
+        # `touch` меняет время, но не содержимое: перезапуска не будет.
+        os.utime(root / "game" / "battle.py", (now, now))
+        assert W.code_since_start(root, stamp_path, game_age=3600, now=now) == ([], None)
+        # Правка содержимого видна, а возраст файла говорит, улежалась ли она.
+        battle = root / "game" / "battle.py"
+        battle.write_text("BATTLE = 2\n", encoding="utf-8")
+        changed, age = W.code_since_start(root, stamp_path, game_age=3600, now=now)
+        assert changed == ["game/battle.py"], changed
+        assert age is not None and age < 60, age
+        assert not W.code_ready(changed, age), "свежую правку перезапускать рано"
+        os.utime(battle, (now - 600, now - 600))
+        changed, age = W.code_since_start(root, stamp_path, game_age=3600, now=now)
+        assert changed == ["game/battle.py"] and 590 < age < 620, (changed, age)
+        assert W.code_ready(changed, age)
+        # Содержимое вернули как было — расхождения нет, хоть время и свежее.
+        battle.write_text("BATTLE = 1\n", encoding="utf-8")
+        assert W.code_since_start(root, stamp_path, game_age=3600, now=time.time()) \
+            == ([], None)
+        # Новый и удалённый модуль — тоже расхождение, и свежий идёт первым.
+        (root / "screens" / "science.py").write_text("SCIENCE = 1\n", encoding="utf-8")
+        (root / "screens" / "research.py").unlink()
+        changed, age = W.code_since_start(root, stamp_path, game_age=3600, now=now)
+        assert set(changed) == {"screens/science.py", "screens/research.py"}, changed
+        assert changed[0] == "screens/science.py", changed
+        # Битый слепок читается как «слепка нет», а не роняет сторожа.
+        stamp_path.write_text("не json", encoding="utf-8")
+        assert runtime.read_code_stamp(stamp_path) is None
+
+    # Без слепка (игра старше 20.10) работает прежнее правило по возрасту файла.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = project(Path(tmp) / "project")
+        missing = Path(tmp) / "none.code"
+        changed, age = W.code_since_start(root, missing, game_age=3600, now=now)
+        assert [Path(p).name for p in changed] == ["research.py"], changed
+        assert W.code_since_start(root, missing, game_age=60, now=now) == ([], None)
+
+    # Игра пишет слепок на старте, а уборщик его не трогает.
+    assert "write_code_stamp()" in (ROOT / "main.py").read_text(encoding="utf-8"), \
+        "игра не пишет слепок кода на старте"
+    assert "bot.code" in LOG_KEEP_NAMES, LOG_KEEP_NAMES
+
+    # В окне: правка улежалась — перезапуск, и причина называет модуль, а не пульс.
+    with tempfile.TemporaryDirectory() as tmp:
+        root, stamp = project_with_stamp(tmp, edit_age=600)
+        log = run_once(tmp, pid=live_pid, heartbeat_age=10, vk_age=10,
+                       window=open_window(), code_root=root, code_stamp=stamp,
+                       pid_started_age=PID_LONG_AGE)
+    assert "сделал бы: перезапуск" in log, log
+    assert "код разошёлся с загруженным" in log and "game/battle.py" in log, log
+    assert "зависла" not in log, log
+
+    # Тот же файл только тронут: время свежее, содержимое то же — не трогаем игру.
+    with tempfile.TemporaryDirectory() as tmp:
+        root, stamp = project_with_stamp(tmp, touch_only=True)
+        log = run_once(tmp, pid=live_pid, heartbeat_age=10, vk_age=10,
+                       window=open_window(), code_root=root, code_stamp=stamp,
+                       pid_started_age=PID_LONG_AGE)
+    assert "сделал бы" not in log, log
+
+    # Правка только что записана — ждём, пока улежится.
+    with tempfile.TemporaryDirectory() as tmp:
+        root, stamp = project_with_stamp(tmp, edit_age=20)
+        log = run_once(tmp, pid=live_pid, heartbeat_age=10, vk_age=10,
+                       window=open_window(), code_root=root, code_stamp=stamp,
+                       pid_started_age=PID_LONG_AGE)
+    assert "сделал бы" not in log, log
+
+    # Дома (окно закрыто) — тоже перезапускает: иначе правку увидят только утром.
+    with tempfile.TemporaryDirectory() as tmp:
+        root, stamp = project_with_stamp(tmp, edit_age=600)
+        log = run_once(tmp, pid=live_pid, heartbeat_age=10, vk_age=10,
+                       window=closed_window(), extra=["--ensure"],
+                       code_root=root, code_stamp=stamp,
+                       pid_started_age=PID_LONG_AGE)
+    assert "вне окна: код разошёлся с загруженным" in log, log
+    assert "сделал бы: перезапуск" in log, log
+
+    # Дома зависшую не трогают — даже если код разошёлся.
+    with tempfile.TemporaryDirectory() as tmp:
+        root, stamp = project_with_stamp(tmp, edit_age=600)
+        log = run_once(tmp, pid=live_pid, heartbeat_age=600, vk_age=10,
+                       window=closed_window(), extra=["--ensure"],
+                       code_root=root, code_stamp=stamp,
+                       pid_started_age=PID_LONG_AGE)
+    assert "сделал бы" not in log, log
+
+    # Придержка сильнее кода: идут работы — игру не трогаем.
+    with tempfile.TemporaryDirectory() as tmp:
+        root, stamp = project_with_stamp(tmp, edit_age=600)
+        (Path(tmp) / "bot.hold").write_text("1", encoding="ascii")
+        log = run_once(tmp, pid=live_pid, heartbeat_age=10, vk_age=10,
+                       window=open_window(), code_root=root, code_stamp=stamp,
+                       pid_started_age=PID_LONG_AGE)
+    assert "сделал бы" not in log, log
+
+    # Проверка выключается флагом — и тогда код игру не трогает.
+    with tempfile.TemporaryDirectory() as tmp:
+        root, stamp = project_with_stamp(tmp, edit_age=600)
+        log = run_once(tmp, pid=live_pid, heartbeat_age=10, vk_age=10,
+                       window=open_window(), code_root=root, code_stamp=stamp,
+                       extra=["--no-code-check"], pid_started_age=PID_LONG_AGE)
+    assert "сделал бы" not in log, log
+
+    # След пуска не врёт про перезапуск: номер сменился — это перезапуск.
+    assert W.game_state_note(False, 10, 10, True, True) == "не трогана"
+    assert W.game_state_note(False, 10, 11, True, True) == "перезапущена"
+    assert W.game_state_note(False, None, 11, False, True) == "поднята"
+    assert W.game_state_note(False, 10, None, True, False) == "лежит"
+    assert W.game_state_note(True, 10, 11, True, True) == "держит придержка"
+
+    args = W.parse_args([])
+    assert args.code_check is True and Path(args.code_root) == ROOT, args
+    assert Path(args.code_stamp) == runtime.BOT_CODE_PATH, args.code_stamp
+    assert args.code_settle == W.CODE_SETTLE_SEC, args.code_settle
+    assert W.parse_args(["--no-code-check"]).code_check is False
+    assert W.parse_args(["--code-settle", "0"]).code_settle == 0
+    assert runtime.CODE_DIRS == ("game", "screens"), runtime.CODE_DIRS
+    print("23. Код новее игры: перезапуск по содержимому, без суеты и ложных тревог: OK")
+
+
 def check_task_installer():
     """Задания Windows: команда без окна, расписание и «выполнять без входа».
 
@@ -490,7 +679,7 @@ PID_LONG_AGE = 3600
 
 
 def run_once(tmp, pid=None, heartbeat_age=None, vk_age=None, window=None, extra=(),
-             pid_started_age=None):
+             pid_started_age=None, code_root=None, code_settle=None, code_stamp=None):
     """Один сухой прогон сторожа на временных файлах; возвращает его лог.
 
     `window` по умолчанию не задан — это «круглосуточно»: случаи про решения не
@@ -498,8 +687,14 @@ def run_once(tmp, pid=None, heartbeat_age=None, vk_age=None, window=None, extra=
 
     `pid_started_age` состаривает pid-файл: возраст файла — это возраст игры, и по
     нему бережный режим вне окна отличает наш свежий перезапуск от давней беды.
+
+    `code_root` и `code_stamp` по умолчанию пусты: правок и слепка нет, и проверка
+    кода не мешает случаям, которые к ней не относятся (иначе свежий файл самого
+    проекта или его слепок решали бы за тест).
     """
     tmp = Path(tmp)
+    code_root = Path(code_root) if code_root is not None else tmp / "project"
+    code_stamp = Path(code_stamp) if code_stamp is not None else tmp / "bot.code"
     pid_file = tmp / "bot.pid"
     heartbeat = tmp / "bot.heartbeat"
     vk_pulse = tmp / "bot.vk"
@@ -522,7 +717,10 @@ def run_once(tmp, pid=None, heartbeat_age=None, vk_age=None, window=None, extra=
                "--home-flag", str(tmp / "bot.home"),
                "--own-pid", str(tmp / "watchdog.pid"),
                "--own-heartbeat", str(tmp / "watchdog.heartbeat"),
+               "--code-root", str(code_root), "--code-stamp", str(code_stamp),
                "--log", str(log)]
+    if code_settle is not None:
+        command += ["--code-settle", str(code_settle)]
     if window:
         command += ["--window", window]
     else:
@@ -836,6 +1034,7 @@ def main() -> int:
     check_dead_watchdog_taken_over()
     check_guard_files()
     check_outside_window_is_gentle()
+    check_newer_code()
     check_task_installer()
     check_task_takeover()
     check_power_parser()

@@ -47,7 +47,8 @@ KEEP_RES_LOG_DAYS = 30  # журнал движений ресурсов: мес
 # Что в logs/ трогать нельзя: без этих файлов бот не поднимется или потеряет
 # связь с тем, кто за ним следит.
 LOG_KEEP_NAMES = {
-    "bot.pid", "bot.heartbeat", "bot.vk", "bot_stderr.log", "bot_stdout.log",
+    "bot.pid", "bot.heartbeat", "bot.vk", "bot.code",
+    "bot_stderr.log", "bot_stdout.log",
     "console.log", "my_rpg.lock", "full_test.log", "full_test.err",
 }
 LOG_KEEP_PREFIXES = ("bot.log",)
