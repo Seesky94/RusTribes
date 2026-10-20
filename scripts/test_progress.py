@@ -58,19 +58,23 @@ async def main():
 
     await db.start_construction(vk, "kleti", 1, int(time.time()) - 1)
     await db.start_construction(vk, "scout_guild", 1, int(time.time()) - 1)
+    # Дружинный двор — условие копейного поручения: без него рать не нанять.
+    await db.start_construction(vk, "dvor_druzhiny", 1, int(time.time()) - 1)
     await db.finish_constructions(vk, int(time.time()))
-    for slot, cnt in {"melee": 3}.items():
-        await db.add_army(vk, slot, cnt)
-        await db.add_army(vk, slot, cnt)
-        await db.add_army(vk, slot, cnt)
+    # Стартового ополчения не хватает: поручение ждёт STARTER_SPEARS + 5 копий
+    # (в этом тесте стартовый отряд снесён, поэтому набираем все 10 наймом).
+    for _ in range(2):
+        await db.add_army(vk, "melee", 5)
     army = await db.get_army(vk)
-    assert sum(army.values()) == 9
+    assert sum(army.values()) == q_mod.SPEARS_TOTAL, army
     p = await db.get_player(vk)
     step, done = await q_mod.advance(p, await db.get_levels(vk), army,
                                      await db.get_sciences(vk), 0, 0)
     titles_done = [q["title"] for q in done]
-    print(f"3. после клетей, гильдии и 9 пехоты выполнены: {titles_done}")
-    assert any("5 копий" in t for t in titles_done), titles_done
+    print(f"3. после клетей, гильдии и найма {q_mod.SPEARS_TOTAL} копий выполнены: {titles_done}")
+    # Первое поручение (Двор дровосека) зачтено в шаге 2 — здесь со второго по
+    # четвёртое: Клети, Гильдия и копейное.
+    assert titles_done == [q["title"] for q in q_mod.QUESTS[1:4]], titles_done
 
     # Шанс находки — свойство баланса, а не случайности: фиксируем зерно, иначе
     # тест падал раз в пять прогонов на ровном месте. Точный шанс проверяем по

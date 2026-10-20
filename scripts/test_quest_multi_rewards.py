@@ -6,7 +6,9 @@ Drives the REAL VK button flow:
 2. Both finish in the background; ONE «меню» press fires the tick that
    advances the quest chain by two steps — both rewards granted exactly once.
 3. A repeated advance (the same fresh player) must NOT double-grant.
-4. Scout quest (проведи первую разведку) — through the real «исследовать»
+4. The spear quest needs the Дружинный двор and hiring: the yard is built
+   through the real buttons and 5 spears are hired on top of the starter squad.
+5. Scout quest (проведи первую разведку) — through the real «исследовать»
    button and the background scout finisher — grants its reward too.
 """
 import asyncio
@@ -121,7 +123,33 @@ async def main_async():
         assert "Построй Гильдию разведчиков" in joined, joined
         print("4. Гильдия разведчиков через кнопки (квест №3): OK")
 
-        # 5. Разведка через реальную команду «разведка X Y» → scouts_done.
+        # 5. Дружинный двор кнопками (строительство → 4 Военные → 1) и наём
+        #    5 копий живой командой: стартового ополчения для поручения мало.
+        out = await press(vk, "строительство")
+        out = await press(vk, "4")  # Военные
+        out = await press(vk, "1")  # Дружинный двор
+        out = await press(vk, "🏗 Улучшить Дружинный двор")
+        joined = "\n".join(out)
+        assert "строится до ур. 1" in joined, joined
+        await finish_all_constructions(vk)
+        spear_title = quests.QUESTS[3]["title"]
+        out = await press(vk, "меню")
+        assert "Поручение выполнено: {}".format(spear_title) not in "\n".join(out), out
+        out = await press(vk, "нанять пехота 5")
+        joined = "\n".join(out)
+        assert "Найм начат" in joined, joined
+        rows = await db.finish_trainings_due(int(time.time()) + 10 ** 4)
+        assert any(r[0] == vk for r in rows), rows
+        out = await press(vk, "меню")
+        joined = "\n".join(out)
+        assert spear_title in joined, joined
+        army = await db.get_army(vk)
+        assert army.get("melee", 0) >= quests.SPEARS_TOTAL, army
+        assert int(dict(await db.get_player(vk))["quest_step"]) == 4, \
+            dict(await db.get_player(vk))["quest_step"]
+        print("5. Дружинный двор и наём 5 копий сверх ополчения (квест №4): OK")
+
+        # 6. Разведка через реальную команду «разведка X Y» → scouts_done.
         out = await press(vk, "разведка 50 55")
         joined = "\n".join(out)
         assert "взлетели" in joined, joined
@@ -135,7 +163,7 @@ async def main_async():
         assert "Проведи первую разведку" in joined, joined
         scouted = dict(await db.get_player(vk)).get("scouts_done") or 0
         assert scouted >= 1, scouted
-        print("5. Разведка «разведка 50 55» засчитана (квест №5): OK")
+        print("6. Разведка «разведка 50 55» засчитана (квест №5): OK")
 
         print("\nТЕСТ МУЛЬТИ-КВЕСТОВ ПРОЙДЕН")
     finally:

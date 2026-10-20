@@ -46,8 +46,9 @@ async def _check_quests(message, player):
         player.get("scouts_done", 0) or 0)
     if completed:
         for q in completed:
-            reward_str = ", ".join("{} +{}".format(RES_TITLES.get(k, k), v) for k, v in q["reward"].items())
-            await message.answer("📜 Поручение выполнено: {}!\n🎁 Награда: {}".format(q["title"], reward_str))
+            # Тот же текст, что у тика (`quests.completed_text`): если награда
+            # не влезла в амбары, игрок узнаёт об этом здесь же.
+            await message.answer(quests.completed_text(q))
         # Показать следующее задание, если есть.
         nxt = quests.current_task(new_step)
         if nxt:
