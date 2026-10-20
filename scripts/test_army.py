@@ -66,8 +66,12 @@ async def main():
     print("5. жалование в час:", sal)
     assert abs(sal["gold"] - 0.2 * 5) < 0.01 and abs(sal["grain"] - 0.2 * 5) < 0.01
 
-    # Нехватка еды и жалования не наказывает: ресурсы не уходят в минус,
-    # войско остаётся на месте, жители не покидают город.
+    # Нехватка еды и золота не уводит ресурсы в минус. Жители город не покидают,
+    # а за жалование отвечает верность рати (game/loyalty): у пяти копий оно
+    # два золота за два часа, и приход города его покрывает — мера стоит на
+    # сотне, уходить некому. Что недоплата меру снимает, а ниже черты уводит
+    # воинов — стережёт склад scripts/test_desertion.py.
+    loyalty_before = float(p["loyalty"])
     past = int(time.time()) - 7200
     async with aiosqlite.connect(db.DB_PATH) as d:
         await d.execute("UPDATE players SET gold=-10, grain=0, last_tick=? WHERE vk_id=?", (past, vk))
@@ -78,7 +82,8 @@ async def main():
     print("6. нехватка ресурсов: войско после:", army_after, "события:", ev)
     assert ev.get("deserted") is not True
     assert ev.get("hunger") is not True
-    assert sum(army_after.values()) == 5, "войско не должно дезертировать"
+    assert sum(army_after.values()) == 5, "верность выше черты — уходить некому"
+    assert fresh["loyalty"] == loyalty_before, (loyalty_before, fresh["loyalty"])
     assert fresh["gold"] >= 0 and fresh["grain"] >= 0
     assert not (fresh["population_debt"] or 0), "голод не должен выгонять жителей"
 

@@ -570,12 +570,15 @@ async def spend_resources(vk_id: int, costs: dict, kind: str = "spend",
 
 async def save_resources(vk_id: int, res: dict, frac: dict | None = None,
                         moves: dict | None = None, kind: str = "tick",
-                        note: str = "") -> None:
+                        note: str = "", loyalty: float | None = None) -> None:
     """Сохранить ресурсы игрока (и дробные остатки, если переданы).
 
     ``moves`` — насколько изменился каждый ресурс за этот проход: тик считает
     добычу и жалование сам, и только он знает разницу. Считать её здесь было
     бы вторым чтением базы на каждое действие игрока.
+
+    ``loyalty`` — верность рати (`game/loyalty.py`): в ресурсы её не кладём,
+    иначе она попала бы в журнал движений как добро.
     """
     import json
     keys = list(res.keys())
@@ -593,6 +596,9 @@ async def save_resources(vk_id: int, res: dict, frac: dict | None = None,
     if frac is not None:
         values.append(json.dumps(frac, ensure_ascii=False))
         sets += ", res_frac = ?"
+    if loyalty is not None:
+        values.append(float(loyalty))
+        sets += ", loyalty = ?"
     async with _session() as db:
         await db.execute(
             f"UPDATE players SET {sets}, last_tick = ? WHERE vk_id = ?",

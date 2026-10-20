@@ -239,6 +239,14 @@ async def send_army_menu(message, player):
                     _mt(m.get("kind")).title, x, y, left)
             rows.append("{}\n     {}".format(head, fmt_army(m.get("army") or {}) or "—"))
         lines.append(headed("🚩 Рати в пути:", rows))
+    # Верность рати — мера недоплаты жалования: она тает, покуда казна не
+    # платит, и ниже безопасной черты рать начинает расходиться. Стоит перед
+    # жалованием: сперва мера, потом расход, который её и двигает.
+    from game import loyalty as _loyal
+    units = sum(army.values()) + sum(busy.values())
+    if units:
+        lines.append(headed("🤝 Верность рати:", _loyal.army_loyalty_lines(
+            _loyal.from_player(player), units)))
     salary = salary_lines(army, await db.get_sciences(player["vk_id"]), outside=busy)
     if salary:
         lines.append(headed("💰 Жалование:", salary))
@@ -398,7 +406,7 @@ async def try_dismiss(message, player, code, count):
     army = await db.get_army(player["vk_id"])
     have = army.get(code, 0)
     if have <= 0:
-        await message.answer("У тебя нет «{}» — распускать нечего.".format(u.title), keyboard=kb_hire_menu())
+        await message.answer("У тебя нет «{}».".format(u.title), keyboard=kb_hire_menu())
         await db.set_menu(player["vk_id"], "hire")
         return
     want = max(1, int(count))

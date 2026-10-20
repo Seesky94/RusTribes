@@ -16,6 +16,7 @@ from runtime import bot, log, GROUP_ID, BOT_HEARTBEAT_PATH, BOT_VK_PATH
 from game import tick
 from game import quests
 from game import outcome
+from game.loyalty import loyalty_news
 from game import worldmap
 from game.buildings import (BUILDING_BY_CODE, city_storage_cap, patrol_radius,
                             antispy_catch_chance)
@@ -187,13 +188,24 @@ async def _bg_tick_player(vk_id: int) -> None:
     if ev.get("quests"):
         nxt = quests.current_task(dict(fresh).get("quest_step") or 0)
         for q in ev["quests"]:
-            reward_str = ", ".join("{} +{}".format(
-                RES_TITLES.get(k, k), v) for k, v in q["reward"].items())
-            text = "📜 Поручение выполнено: {}!\n🎁 Награда: {}".format(
-                q["title"], reward_str)
+            # Тот же текст, что в чате (`quests.completed_text`): награда,
+            # которой не нашлось места в амбарах, названа и здесь.
+            text = quests.completed_text(q)
             if nxt:
                 text += "\n📋 Следующее: {}".format(nxt["title"])
             await db.add_notification(vk_id, text)
+    loyalty_step = ev.get("loyalty") or {}
+    if ev.get("deserted"):
+        # Уход рати по недоплате: весть одна с чатом (`tick.desertion_text`),
+        # а ход — через `notify`: потеря войска важнее, чем запись в «Вестях».
+        await notify(vk_id, tick.desertion_text(ev["deserted"],
+                                                ev.get("deserted_gold") or 0,
+                                                ev.get("deserted_loyalty")))
+    news = loyalty_news(loyalty_step.get("old", 0), loyalty_step.get("new", 0))
+    if news:
+        # Перемена ступени верности — той же строкой, что в чате: игрок видит
+        # меру, из которой вышел уход рати, и в «Вестях».
+        await db.add_notification(vk_id, news)
     if ev.get("banners"):
         for title in ev["banners"]:
             await db.add_notification(vk_id, "🏳 Получено знамя: «{}»!".format(title))
@@ -863,7 +875,7 @@ async def _resolve_arch_rally(rally):
         lines.append("🏴 Архикурган ПАЛ! Орда рассеяна по степям — до её возрождения.")
     if banner_granted:
         who = _as_dict(await db.get_player(banner_winner)) or {}
-        lines.append("🏳 Знамя Орды досталось {} — наибольший урон орде! (+10% к атаке)".format(
+        lines.append("🏳 Знамя Орды досталось {} — наибольший урон орде!".format(
             who.get("name") or "воину"))
     if pool_shares:
         lines.append("💰 Сокровищница орды разделена между дружиной и едет в обозе:")

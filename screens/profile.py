@@ -59,8 +59,8 @@ async def send_profile(message, player):
     expense = tick.upkeep_per_hour(army, learned)
     # Рать вне города тоже ест и получает жалование — половину: профиль должен
     # показывать тот же расход, что уходит из казны в тике (game/tick.py).
-    for res_code, per_hour in tick.outside_upkeep_per_hour(
-            await db.get_army_busy(player["vk_id"]), learned).items():
+    busy = await db.get_army_busy(player["vk_id"])
+    for res_code, per_hour in tick.outside_upkeep_per_hour(busy, learned).items():
         expense[res_code] = round(expense.get(res_code, 0) + per_hour, 2)
     # Налог с населения — часть прихода золота: в казну он капает одним
     # потоком с добычей, значит и на экране должен быть в плюсе золота.
@@ -81,6 +81,12 @@ async def send_profile(message, player):
     science_rate = (tick.science_per_hour(levels, learned) * beff["science"]
                     * (1 + keep_science))
     lines.append("🧠 Наука: {} (+{}/ч)".format(round(player.get("science_points", 0) or 0, 1), round(science_rate, 2)))
+    # Верность рати — та же мера недоплаты, что двигает уход войска
+    # (`game/loyalty`): держим её рядом с расходом, который её и снимает.
+    from game import loyalty as _loyal
+    if sum(army.values()) + sum(busy.values()):
+        lines.append("🤝 Верность рати: {}".format(
+            _loyal.loyalty_text(_loyal.from_player(player))))
     # Предупреждения о дефиците еды и жалования.
     warnings = []
     grain_deficit = round(expense.get("grain", 0) - income.get("grain", 0), 1)
@@ -90,7 +96,7 @@ async def send_profile(message, player):
     gold_inc = income.get("gold", 0)
     gold_deficit = round(expense.get("gold", 0) - gold_inc, 1)
     if gold_deficit > 0:
-        warnings.append("💰 Жалование не покрывается (−{}/ч): казна иссякает.".format(gold_deficit))
+        warnings.append("💰 Жалование не покрывается (−{}/ч): войско начнёт уходить.".format(gold_deficit))
     if warnings:
         lines.append("⚠ " + "\n⚠ ".join(warnings))
     lines.append("──────────────────────")

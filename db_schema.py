@@ -590,6 +590,12 @@ async def init_db() -> None:
             await db.execute("ALTER TABLE players ADD COLUMN last_tick INTEGER")
         if "res_frac" not in cols:
             await db.execute("ALTER TABLE players ADD COLUMN res_frac TEXT DEFAULT '{}'")
+        if "loyalty" not in cols:
+            # Верность рати (`game/loyalty.py`): мера недоплаты жалования.
+            # Старым городам она сразу полная — рать служила, покуда платили.
+            await db.execute(
+                "ALTER TABLE players ADD COLUMN loyalty REAL NOT NULL DEFAULT 100"
+            )
         if "city_name" not in cols:
             await db.execute("ALTER TABLE players ADD COLUMN city_name TEXT")
         if "menu" not in cols:

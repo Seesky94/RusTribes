@@ -2,8 +2,10 @@ import time
 
 import config
 import db
+from game import loyalty
 from game import quests as quest_mod
 from game.artefacts import artefact_bonuses
+from game.balance import LOYALTY_SAFE
 from game.buildings import BUILDING_BY_CODE, building_output, city_storage_cap
 from game.kurgans import TIERS, resolve_expedition
 from game.sciences import prod_multiplier
@@ -14,6 +16,27 @@ from game.units import UNIT_BY_CODE
 
 MAX_OFFLINE_HOURS = 12
 CAPPED_RESOURCES = ("gold", "wood", "grain", "stone", "iron")
+
+
+def _trade_due(frac: dict, trade: dict, delta_h: float) -> dict:
+    """Сколько добра торговый двор крепости отдаёт казне за этот тик.
+
+    Доли копятся в том же запасе дробных остатков, что и добыча города
+    (`res_frac`): тик случается на каждом действии игрока, и без переноса
+    пошлина меньше единицы терялась бы на int() почти целиком. Считает по
+    участнику: торгует тот, кто играет, — большая братчина собирает больше.
+    """
+    carry = frac.get("trade")
+    carry = dict(carry) if isinstance(carry, dict) else {}
+    out = {}
+    for res, per_hour in (trade or {}).items():
+        amount = float(carry.get(res, 0) or 0) + float(per_hour) * delta_h
+        whole = int(amount)
+        carry[res] = round(amount - whole, 4)
+        if whole > 0:
+            out[res] = whole
+    frac["trade"] = carry
+    return out
 
 
 def population_capacity(levels: dict) -> int:
@@ -142,6 +165,104 @@ def outside_upkeep_per_hour(army: dict, learned: set | None = None) -> dict:
             for r, v in upkeep_per_hour(army, learned).items()}
 
 
+def deserters_by_slot(counts: dict, quota: int) -> dict:
+    """Кому уходить: квота разложена по родам пропорционально их числу.
+
+    Уходят только целые воины, а квота приходит от верности рати
+    (`game/loyalty`): там же копится и доля недобранного воина, поэтому
+    малая рать не тает мгновенно, а большая не остаётся вовсе без потерь.
+    """
+    total = sum(c for c in counts.values() if c > 0)
+    quota = min(int(quota), total)
+    if total <= 0 or quota <= 0:
+        return {}
+    shares = {code: quota * count / total
+              for code, count in counts.items() if count > 0}
+    out = {code: int(v) for code, v in shares.items()}
+    # Остаток округления — тем, у кого дробная часть больше: уходит ровно quota.
+    left = quota - sum(out.values())
+    if left > 0:
+        order = sorted(shares, key=lambda c: (shares[c] - int(shares[c]), counts[c]),
+                       reverse=True)
+        for code in order[:left]:
+            out[code] += 1
+    return {code: n for code, n in out.items() if n}
+
+
+def take_units(pool: dict, wanted: dict) -> dict:
+    """Снимает с рати сколько получится: не больше, чем в ней есть."""
+    taken = {}
+    for code, need in wanted.items():
+        have = int(pool.get(code, 0) or 0)
+        n = min(have, int(need))
+        if n > 0:
+            pool[code] = have - n
+            taken[code] = n
+    return taken
+
+
+def desertion_text(taken: dict, unpaid: float = 0.0,
+                   loyalty: float | None = None) -> str:
+    """Весть об уходе рати — одна на все пути: и в чат, и в «Вести».
+
+    Называет и то, чего жалованию не хватило, и верность рати: без первого
+    игрок видит уход и не знает, сколько золота до него не дотянуло, а без
+    второго — не знает меры, из которой уход вышел и которой можно вернуть
+    рать (заплатил — верность растёт, и уход прекращается).
+    """
+    from game.units import ru_name
+
+    who = ", ".join("{} ×{}".format(ru_name(code).capitalize(), n)
+                    for code, n in taken.items())
+    if unpaid >= 1:
+        head = "⚠ Рать расходится: жалованию не хватало {:.0f} золота".format(unpaid)
+    else:
+        # Рать уходит и с полной выплатой: покуда верность не вернулась,
+        # успокоить её одной платой нечем.
+        head = "⚠ Рать расходится"
+    if loyalty is not None:
+        head += ", верность рати {}".format(int(loyalty))
+    return "{}. Ушло войско — {}.".format(head, who)
+
+
+async def _desert(vk_id: int, home: dict, garrisons: list, quota: int) -> dict:
+    """Уводит дезертиров: сперва из города, остаток — из гарнизонов.
+
+    Город и гарнизоны — единственная рать, что стоит на месте; идущие походы
+    и караваны не трогаем: рать в пути вернётся своим сроком, а запись похода
+    держат другие, и лезть в неё на ходу — ссора с ними. Из города снимаем
+    прибавкой (`add_army_multi` со знаком минус), чтобы найм, доехавший в тот
+    же тик, не потерялся на перезаписи.
+    """
+    pools = {code: int(c or 0) for code, c in (home or {}).items()}
+    for g in garrisons:
+        for code, count in (g.get("army") or {}).items():
+            pools[code] = pools.get(code, 0) + int(count or 0)
+    wanted = deserters_by_slot(pools, quota)
+    if not wanted:
+        return {}
+    left_home = {code: int(c or 0) for code, c in (home or {}).items()}
+    taken = take_units(left_home, wanted)
+    if taken:
+        await db.add_army_multi(vk_id, {code: -n for code, n in taken.items()})
+    rest = {code: need - taken.get(code, 0) for code, need in wanted.items()}
+    rest = {code: need for code, need in rest.items() if need > 0}
+    for g in garrisons:
+        if not rest:
+            break
+        army = {code: int(c or 0) for code, c in (g.get("army") or {}).items()}
+        got = take_units(army, rest)
+        if not got:
+            continue
+        for code, n in got.items():
+            taken[code] = taken.get(code, 0) + n
+            rest[code] -= n
+        rest = {code: need for code, need in rest.items() if need > 0}
+        # Опустевшую строку гарнизона оставляем — как после боя (game/outcome).
+        await db.update_garrison_army(g["id"], army)
+    return taken
+
+
 async def collect(player):
     """Ленивый тик: стройки, добыча, жалование. Возвращает (игрок, события dict)."""
     vk_id = player["vk_id"]
@@ -170,6 +291,14 @@ async def collect(player):
 
     last_tick = player["last_tick"] or now
     delta_h = min((now - last_tick) / 3600.0, MAX_OFFLINE_HOURS)
+    # Уход рати по недоплате: собирается здесь, весть о нём — у вызывающих
+    # (screens/router для чата, game/sweepers для «Вестей»). Верность рати —
+    # та же мера недоплаты, от которой уход и идёт (`game/loyalty`).
+    deserted = {}
+    unpaid_gold = 0.0
+    deserted_loyalty = None
+    loyalty_before = loyalty.from_player(player)
+    loyalty_now = loyalty_before
 
     if delta_h > 0:
         learned = await db.get_sciences(vk_id)
@@ -192,7 +321,8 @@ async def collect(player):
         from game.estates import estate_income
         # Варница без своего гарнизона даёт половину — доход считаем по тем же
         # клеткам, где стоят наши рати, а не по одному факту владения.
-        own_cells = {(g.get("x"), g.get("y")) for g in await db.get_own_garrisons(vk_id)}
+        garrisons = await db.get_own_garrisons(vk_id)
+        own_cells = {(g.get("x"), g.get("y")) for g in garrisons}
 
         for r, per_hour in estate_income(estates, garrison_cells=own_cells).items():
             mult = (
@@ -263,12 +393,18 @@ async def collect(player):
             )
             res["grain"] = min(res["grain"] + grain_gain, cap)
 
+        # Крепость братчины — одна заявка на тик: и наука всей братчине
+        # (прибавка от «Книжной палаты»), и пошлина торгового двора в казну.
+        keep_bon = await db.keep_bonuses(vk_id)
         sp_gain = science_per_hour(levels, learned) * delta_h * beff["science"]
         if sp_gain > 0:
-            # Крепость братчины учит всю братчину: прибавка от ступени и от
-            # «Книжной палаты». Крепости нет — ноль, лишних запросов тоже нет.
-            sp_gain *= 1 + (await db.keep_bonuses(vk_id))["science"]
+            sp_gain *= 1 + keep_bon["science"]
             await db.add_science_points(vk_id, sp_gain)
+        trade = _trade_due(frac, keep_bon.get("trade") or {}, delta_h)
+        if trade and keep_bon.get("clan_id"):
+            # Кладовая конечна: что не влезло в сундуки братчины — того она
+            # не получила (потолок считает сам db.clan_receive).
+            await db.clan_receive(int(keep_bon["clan_id"]), trade)
 
         # Угнанные в полон жители постепенно возвращаются (config.POP_RECOVERY_PER_HOUR
         # в час; «Скотоводство» ускоряет восстановление в полтора раза).
@@ -284,15 +420,45 @@ async def collect(player):
             if back > 0:
                 await db.add_population_debt(vk_id, -back)
 
+        # Жалование золотом: сколько было нужно и сколько нашлось в казне.
+        # Недоплата — не повод закрыть на неё глаза: она снимает верность рати,
+        # а ниже безопасной черты рать расходится (`game/loyalty`).
+        due_gold = (salary.get("gold", 0.0) + outside_salary.get("gold", 0.0)) * delta_h
+        unpaid_gold = round(due_gold - min(due_gold, max(0.0, res.get("gold", 0.0))), 4)
+
         for r, v in salary.items():
             res[r] = res.get(r, 0) - v * delta_h
         # Вне города — половина того же: и еда, и золото (game/balance).
         for r, v in outside_salary.items():
             res[r] = res.get(r, 0) - v * delta_h
 
-        # Жалование и прочие расходы не уходят в минус — войско не дезертирует.
+        # Еда и прочее добро в минус не уходят: чего не хватило — того нет.
         for r in res:
             res[r] = max(0, res[r])
+
+        # Верность рати: недоплата её снимает, выплата возвращает. Уход идёт не
+        # от сегодняшнего недобора, а от самой верности: заплатили — она
+        # растёт, и уход прекращается, когда вернётся выше безопасной черты.
+        unpaid_share = (unpaid_gold / due_gold) if due_gold > 0 else 0.0
+        loyalty_now = loyalty.next_loyalty(loyalty_before, unpaid_share, delta_h)
+        pools = {code: int(c or 0) for code, c in army.items()}
+        for g in garrisons:
+            for code, count in (g.get("army") or {}).items():
+                pools[code] = pools.get(code, 0) + int(count or 0)
+        units = sum(c for c in pools.values() if c > 0)
+        worst_loyalty = min(loyalty_before, loyalty_now)
+        if units > 0 and worst_loyalty < LOYALTY_SAFE:
+            quota, frac["desert"] = loyalty.desertion_over(
+                loyalty_before, loyalty_now, units, delta_h, frac.get("desert", 0))
+            if quota > 0:
+                deserted = await _desert(vk_id, army, garrisons, quota)
+                # Мера, по которой ушло войско: самое низкое очко за этот час,
+                # а не итог — весть об уходе рядом с «верность 78» читалась бы
+                # насмешкой (см. `tick.desertion_text`).
+                deserted_loyalty = round(worst_loyalty, 2)
+        else:
+            # Верность выше черты — недобранного воина держать не за что.
+            frac.pop("desert", None)
 
         save = dict(res)
         for k in CAPPED_RESOURCES:
@@ -314,7 +480,8 @@ async def collect(player):
         # добыча, потолок амбаров и жалование одним движением на ресурс.
         moves = {k: int(save[k]) - int(player[k] or 0) for k in save}
         moves = {k: v for k, v in moves.items() if v}
-        await db.save_resources(vk_id, save, frac=frac, moves=moves, kind="tick")
+        await db.save_resources(vk_id, save, frac=frac, moves=moves, kind="tick",
+                                loyalty=loyalty_now)
 
     done_research = await db.finish_researches_due(now, vk_id)
 
@@ -428,6 +595,10 @@ async def collect(player):
     fresh = await db.get_player(vk_id)
     return fresh, {
         "builds": done_builds,
+        "deserted": deserted,
+        "deserted_gold": round(unpaid_gold, 1),
+        "deserted_loyalty": deserted_loyalty,
+        "loyalty": {"old": round(loyalty_before, 2), "new": round(loyalty_now, 2)},
         "research": [code for _, code in done_research],
         "expedition": exp_report,
         "nation": nation,
