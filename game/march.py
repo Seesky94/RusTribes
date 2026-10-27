@@ -15,14 +15,17 @@ from game import worldmap
 
 
 async def speed_mult(vk_id: int) -> float:
-    """Во сколько раз быстрее идёт поход: свиток быстрых ног и тракт братчины.
+    """Во сколько раз быстрее идёт поход: свиток, тракт братчины и указ.
 
     Множители перемножаются, а не складываются: 40% от свитка и 15% от тракта
     дают ×0.51, а не ×0.45 — так ускорения не складываются в дармовую дорогу.
+    Указ «Гонцы» — третий источник, и он входит сюда же: походы и разведка
+    идут одной дорогой, второго места для ускорения марша в игре нет.
     """
-    from game import scrolls
+    from game import decrees, scrolls
 
     mult = await scrolls.speed_mult(vk_id)
+    mult *= decrees.march_mult(await decrees.active(vk_id))
     bonus = float((await db.keep_bonuses(vk_id)).get("march") or 0.0)
     if bonus:
         mult *= max(0.4, 1.0 - bonus)

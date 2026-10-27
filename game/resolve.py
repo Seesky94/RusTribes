@@ -174,9 +174,13 @@ async def resolve_camp_destroy(march):
     _a_vol = await _volkhvy_buffs_for(march["vk_id"])
     from game.banners import banner_effects as _banner_eff
     _a_banner = _banner_eff(await db.get_banners(march["vk_id"]))
+    from game import decrees as _decrees
     report = resolve_pvp(
         combat, support, guards, 0,
         atk_learned=learned,
+        # «Ратный устав» — личный указ того, кто пошёл: лагерь ватаги он видит
+        # так же, как чужой город.
+        atk_power_mult=_decrees.attack_mult(await _decrees.active(march["vk_id"])),
         def_resources=camp_loot(camp["power"]),
         loot_share=1.0,
         atk_art_attack=_a_art["attack"],
@@ -350,6 +354,12 @@ async def resolve_march(march):
     atk_ram = int((atk_levels.get("siege_guild") or {}).get("level", 0) or 0)
     atk_learned = await db.get_sciences(march["vk_id"])
     def_learned = await db.get_sciences(target["vk_id"])
+    # Указы «Учёного двора»: у атакующего — «Ратный устав», у защитника —
+    # «Засека». Это те же множители силы, что у знамён и братчины: входят
+    # в бой, а не только в строку на экране.
+    from game import decrees as _decrees
+    atk_decrees = await _decrees.active(march["vk_id"])
+    def_decrees = await _decrees.active(target["vk_id"])
     # Война братчин: атака против воюющей братчины усилена.
     war_bonus = 1.0
     pclan = await db.get_member_clan(march["vk_id"])
@@ -382,7 +392,9 @@ async def resolve_march(march):
         loot_share=share,
         siege_train=bool(mt.siege_train),
         siege_ram=atk_ram,
-        atk_power_mult=mt.attack_multiplier * war_bonus,
+        atk_power_mult=(mt.attack_multiplier * war_bonus
+                        * _decrees.attack_mult(atk_decrees)),
+        def_power_mult=_decrees.defense_mult(def_decrees),
         atk_banner_mult=_a_banner["attack"],
         def_banner_mult=_d_banner["defense"],
         march_kind=kind,
@@ -525,6 +537,7 @@ async def _handle_arch_rally_arrival(march, clan_id: int) -> None:
 
 async def resolve_rally(rally):
     """Дружина дошла до точки: бьёт по городу там или возвращается."""
+    from game import decrees as _decrees
     from game.battle import split_army, resolve_pvp, format_for_attacker, format_for_defender
 
     target = await db.get_city_at(rally["x"], rally["y"])
@@ -624,6 +637,9 @@ async def resolve_rally(rally):
         atk_learned=learned,
         def_resources={k: tgt_dict[k] for k in RES_ORDER if k in tgt_dict},
         def_learned=await db.get_sciences(target["vk_id"]),
+        # Защитник держит свой указ «Засека» и в сборе: сбор идёт на его
+        # город, и оборона у города та же, что против одиночного похода.
+        def_power_mult=_decrees.defense_mult(await _decrees.active(target["vk_id"])),
         march_kind="rally",
         atk_power_mult=war_bonus,
         # Ратный сбор братчины идёт на город со всем осадным снарядом:

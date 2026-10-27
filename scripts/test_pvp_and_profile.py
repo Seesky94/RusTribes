@@ -26,7 +26,9 @@ def test_attack_kinds_reach_resolution():
     assert 'kind == "slaves"' in text
     assert 'kind == "demolish"' not in text, "атака «разрушение» должна быть удалена"
     assert "loot_share=share" in text
-    assert "atk_power_mult=mt.attack_multiplier" in text
+    # С 26.10 к множителю вида похода добавлен указ «Ратный устав» —
+    # проверяем, что вид похода по-прежнему доходит до боя своим множителем.
+    assert "atk_power_mult=(mt.attack_multiplier * war_bonus" in text
 
 
 def test_scout_works_with_scout_guild():

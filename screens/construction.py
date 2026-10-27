@@ -11,7 +11,7 @@ from game.buildings import (
     city_storage_cap, trade_pop_mult, extra_bonus_text,
     new_level_text, bonus_parts,
 )
-from game import tick
+from game import decrees, tick
 from game.textfmt import headed
 from screens.common import (
     RES_TITLES, _as_dict, city_of, fmt_cost, fmt_duration, kb_main, kb_numbers,
@@ -83,7 +83,10 @@ async def send_building_detail(message, player, code, cat=None):
     if target > lvl:
         text.append("\n📈 Улучшение: {} → {}".format(lvl, target))
         text.append("Стоимость: {}".format(fmt_cost(cost_for(b, target))))
-        text.append("Время: {}".format(fmt_duration(build_time_sec(b, target))))
+        # «Указ о стройке» сокращает срок — и карточка обещает ровно тот срок,
+        # который потом запишет `try_build`.
+        text.append("Время: {}".format(fmt_duration(
+            await build_seconds(player, b, target))))
     # Стройка уже идёт — её можно докинуть за серебро: час работы за знак.
     ready_at = (levels.get(code) or {}).get("ready_at")
     speed_cost = 0
@@ -211,6 +214,16 @@ async def send_buildings_list(message, player):
     await message.answer("\n".join(lines) if len(lines) > 1 else "Пока ничего не построено.", keyboard=kb_main())
 
 
+async def build_seconds(player, b, target: int) -> int:
+    """Срок стройки с указом: одно место счёта для карточки и записи.
+
+    Карточка обещает срок, `try_build` записывает его же: если бы они считали
+    по-разному, игрок читал «Готово через 2 ч» и ждал четыре.
+    """
+    mult = decrees.build_mult(await decrees.active(player["vk_id"]))
+    return max(1, int(round(build_time_sec(b, target) * mult)))
+
+
 def _deficit(player, costs: dict) -> dict:
     """Чего не хватает на стройку: только превышение над казной игрока."""
     have = {r: int(player.get(r, 0) or 0) for r in costs}
@@ -228,7 +241,8 @@ async def try_build(message, player, b):
     if current:
         await message.answer("⏳ {} уже строится до ур. {}.".format(b.title, current))
         return
-    ready_at = int(time.time()) + build_time_sec(b, target)
+    build_sec = await build_seconds(player, b, target)
+    ready_at = int(time.time()) + build_sec
     # Стройка берётся заявкой ДО списания: второе нажатие не оплатит её дважды
     # и не сдвинет срок первой.
     if not await db.start_construction(player["vk_id"], b.code, target, ready_at):
@@ -240,4 +254,4 @@ async def try_build(message, player, b):
         await db.release_construction(player["vk_id"], b.code)
         await message.answer("Не хватает ресурсов: {}.".format(fmt_cost(_deficit(player, costs))))
         return
-    await message.answer("🏗 {} строится до ур. {}. Готово через {}.".format(b.title, target, fmt_duration(build_time_sec(b, target))))
+    await message.answer("🏗 {} строится до ур. {}. Готово через {}.".format(b.title, target, fmt_duration(build_sec)))

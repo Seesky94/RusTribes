@@ -1176,6 +1176,10 @@ async def _raid_tick():
             hero_mult=hero_mod.defense_mult(home_heroes),
         )
         defense = (defense + _v["armor"] * max(0, sum(army.values()))) * (1 + _v["health"])
+        # «Засека» держит и набег ватаги: подступы в завалах — это оборона
+        # города, а не только бой с соседом.
+        from game import decrees as _decrees
+        defense *= _decrees.defense_mult(await _decrees.active(vk_id))
         report = raid_mod.resolve_raid(power, defense)
         # Оборона города — полноценный бой для витязей: победа даёт подвиги
         # и лечение, поражение ранит витязей, чьи роды были в армии.

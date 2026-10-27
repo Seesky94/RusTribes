@@ -152,11 +152,16 @@ async def city_defense(vk_id: int, x: int, y: int) -> dict:
               and not ((h.get("wounded_until") or 0) > 0)]
     hero_def = hero_mod.defense_mult(heroes)
     hero_caster = hero_mod.caster_mult(heroes)
+    # «Засека» — указ хозяина города: та же прибавка, что получает бой
+    # (`game/resolve`, `game/sweepers`), стоит и в карточке обороны.
+    from game import decrees as _decrees
+    decree_def = _decrees.defense_mult(await _decrees.active(vk_id))
 
     def _power(army: dict) -> int:
         p = defense_power(army, levels.get("chastokol", {}).get("level", 0),
                           artefact_defense=arts["defense"],
                           learned=learned, hero_mult=hero_def)
+        p *= decree_def
         p *= banners["defense"]
         p *= 1 + caster_bonus_for(army.get("caster", 0), hero_caster)
         p = (p + vol["armor"] * max(0, sum(army.values()))) * (1 + vol["health"])

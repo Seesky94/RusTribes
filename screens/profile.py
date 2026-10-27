@@ -49,11 +49,14 @@ async def send_profile(message, player):
     beff = _banner_eff(await db.get_banners(player["vk_id"]))
     amult = await tick.artefact_prod_mult(player["vk_id"])
     smult = await sc_mod.harvest_mult(player["vk_id"])
+    from game import decrees as _decrees
+    dmult = _decrees.prod_mult(await _decrees.active(player["vk_id"]))
     map_y = player.get("map_y") or 100
     own_cells = {(g.get("x"), g.get("y")) for g in await db.get_own_garrisons(player["vk_id"])}
     income = tick.production_per_hour(
         levels, player["nation"], learned,
         artefact_mult=amult, scroll_mult=smult, banner_mult=beff["production"],
+        decree_mult=dmult,
         biome_y=map_y,
         estates=estate_income(await db.get_estates(player["vk_id"]), garrison_cells=own_cells))
     expense = tick.upkeep_per_hour(army, learned)
@@ -67,7 +70,7 @@ async def send_profile(message, player):
     tax_show = tick.tax_gold_per_hour(levels, player.get("population_debt", 0) or 0)
     if tax_show > 0:
         tax_show *= (tick.prod_multiplier("gold", learned) * amult * smult
-                     * beff["production"] * tick.resource_multiplier("gold"))
+                     * dmult * beff["production"] * tick.resource_multiplier("gold"))
         tax_show *= tick.biome_bonus("gold", map_y)
     income["gold"] = income.get("gold", 0) + tax_show
     for res in RES_ORDER:

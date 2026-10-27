@@ -92,13 +92,13 @@ async def artefact_prod_mult(vk_id: int) -> float:
 
 def production_per_hour(
     levels: dict, nation: str, learned: set | None = None, artefact_mult: float = 1.0,
-    scroll_mult: float = 1.0, banner_mult: float = 1.0,
+    scroll_mult: float = 1.0, banner_mult: float = 1.0, decree_mult: float = 1.0,
     biome_y: int | None = None, estates: dict | None = None,
 ) -> dict:
     """Почасовой приход в точности как его начисляет тик.
 
     Считает здания, еду населения и владения, умножая на науки, артефакты,
-    свитки, знамёна, сезон и биом — чтобы экран профиля не расходился
+    свитки, знамёна, указы, сезон и биом — чтобы экран профиля не расходился
     с тем, что реально капает в казну.
     """
     learned = learned or set()
@@ -111,6 +111,7 @@ def production_per_hour(
             p *= prod_multiplier(b.prod_resource, learned)
             p *= artefact_mult
             p *= scroll_mult
+            p *= decree_mult
             p *= banner_mult
             p *= resource_multiplier(b.prod_resource)
             if biome_y is not None:
@@ -120,13 +121,13 @@ def production_per_hour(
     pf = pop_food_per_hour(levels)
     if pf > 0:
         m = (prod_multiplier("grain", learned) * artefact_mult * scroll_mult
-             * banner_mult * resource_multiplier("grain"))
+             * decree_mult * banner_mult * resource_multiplier("grain"))
         if biome_y is not None:
             m *= biome_bonus("grain", biome_y)
         out["grain"] = round(out.get("grain", 0) + pf * m, 1)
     for r, per_hour in (estates or {}).items():
         m = (prod_multiplier(r, learned) * artefact_mult * scroll_mult
-             * banner_mult * resource_multiplier(r))
+             * decree_mult * banner_mult * resource_multiplier(r))
         if biome_y is not None:
             m *= biome_bonus(r, biome_y)
         out[r] = round(out.get(r, 0) + per_hour * m, 1)
@@ -316,7 +317,11 @@ async def collect(player):
         outside_salary = outside_upkeep_per_hour(await db.get_army_busy(vk_id),
                                                  learned)
         amult = await artefact_prod_mult(vk_id)
-        smult = await harvest_mult(vk_id)
+        from game import decrees as _decrees
+        # «Чистый оброк» входит в тот же множитель, что и свиток урожая: он
+        # поднимает всю добычу, оброк и доход владений — как и нарисовано
+        # в экране профиля (`production_per_hour` знает его отдельным числом).
+        smult = await harvest_mult(vk_id) * _decrees.prod_mult(await _decrees.active(vk_id))
         estates = await db.get_estates(vk_id)
         from game.estates import estate_income
         # Варница без своего гарнизона даёт половину — доход считаем по тем же

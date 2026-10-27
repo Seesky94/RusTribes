@@ -42,6 +42,7 @@ from screens.tops import (
 )
 from screens.market import send_market_menu
 from screens.science import send_science_menu, send_science_group_menu
+from screens.academy import send_academy, try_buy_decree
 from screens.caravan import handle_caravan_raid
 from screens.caravan_send import try_caravan
 from screens.tasks import send_tasks_menu
@@ -276,6 +277,9 @@ async def handle_navigation_command(message, player, command):
         elif menu.startswith("history:"):
             # Полный отчёт записи: назад к «Вестям».
             await send_notifications_menu(message, player)
+        elif menu == "academy":
+            # Учёный двор: назад к разделам исследований.
+            await send_science_menu(message, player)
         elif menu == "research":
             # Разделы исследований: назад на главный экран.
             await show_main_menu(message, player)
@@ -411,6 +415,18 @@ async def handle_navigation_command(message, player, command):
     if command == "исследования":
         await send_science_menu(message, player)
         return True
+    if command in ("учёный двор", "ученый двор", "🏛 учёный двор"):
+        await send_academy(message, player)
+        return True
+    if command == "указ" or command.startswith("указ "):
+        from game.decrees import DECREES, resolve_decree
+        d = resolve_decree(command[len("указ"):].strip())
+        if d:
+            await try_buy_decree(message, player, d)
+        else:
+            await message.answer("Указы: {}.".format(
+                ", ".join(x.title for x in DECREES)))
+        return True
     if command in ("текущие дела", "⏳ текущие дела", "город"):
         if command == "город":
             await show_main_menu(message, player)
@@ -545,6 +561,13 @@ async def menu_select(message, player, n):
             await try_hire(message, player, unit, n)
         else:
             await message.answer("Выбери количество: 1, 5 или 10.")
+        return
+    if menu == "academy":
+        from game.decrees import DECREES
+        if 1 <= n <= len(DECREES):
+            await try_buy_decree(message, player, DECREES[n - 1])
+        else:
+            await message.answer("Выбери указ цифрой от 1 до {}.".format(len(DECREES)))
         return
     if menu == "research":
         await message.answer("Выбери раздел.")
@@ -737,6 +760,7 @@ async def _route_message(message):
             or low.startswith("🎁") or low.startswith("дар ")
             or low.startswith("✉")
             or low.startswith("крепость ")
+            or command == "указ" or command.startswith("указ ")
             or command in ("исследовать", "курганы")):
         if player and await handle_navigation_command(message, player, raw):
             return

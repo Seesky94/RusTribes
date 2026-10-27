@@ -3685,6 +3685,63 @@ async def buy_buff(vk_id: int, code: str, cost: int, hours: int, now: int,
     return "ok"
 
 
+async def buy_decree(vk_id: int, code: str, cost: int, hours: int, now: int,
+                     max_hours: int | None = None) -> str:
+    """Указ «Учёного двора» за очки науки: «ok», «busy», «full» или «poor».
+
+    Разом держится не больше одного указа: пока один идёт, второй не берут
+    («busy»). Тот же указ можно взять впрок — срок ложится к действующему,
+    пока запас не дошёл до `max_hours` («full»). Очки уходят насовсем.
+
+    Проверка, списание очков и выдача указа — под одним замком
+    (`BEGIN IMMEDIATE`): два нажатия разом не оплатят один срок дважды и не
+    заведут второй указ поверх первого. Очки списываются условием
+    `science_points >= ?`, поэтому в минус они не уходят никогда.
+
+    Код указа в таблице усилений — с префиксом (`game.decrees.buff_code`):
+    свитки и указы живут в одной таблице, но не путаются.
+    """
+    from game.decrees import DECREE_PREFIX
+
+    step = max(1, int(hours)) * 3600
+    limit = int(max_hours) * 3600 if max_hours else None
+    full_code = DECREE_PREFIX + code
+    async with _session(isolation_level=None) as db:
+        await db.execute("BEGIN IMMEDIATE")
+        try:
+            cur = await db.execute(
+                "SELECT code, until FROM buffs WHERE vk_id = ? AND code LIKE ?",
+                (vk_id, DECREE_PREFIX + "%"),
+            )
+            held = {str(r[0]): int(r[1]) for r in await cur.fetchall()
+                    if int(r[1]) > int(now)}
+            if any(c != full_code for c in held):
+                await db.execute("ROLLBACK")
+                return "busy"
+            until = max(int(now), held.get(full_code, 0))
+            if limit is not None and until + step > int(now) + limit:
+                await db.execute("ROLLBACK")
+                return "full"
+            cur = await db.execute(
+                "UPDATE players SET science_points = science_points - ?"
+                " WHERE vk_id = ? AND science_points >= ?",
+                (int(cost), vk_id, int(cost)),
+            )
+            if cur.rowcount == 0:
+                await db.execute("ROLLBACK")
+                return "poor"
+            await db.execute(
+                "INSERT INTO buffs (vk_id, code, until) VALUES (?, ?, ?)"
+                " ON CONFLICT(vk_id, code) DO UPDATE SET until = ?",
+                (vk_id, full_code, until + step, until + step),
+            )
+            await db.execute("COMMIT")
+        except Exception:
+            await db.execute("ROLLBACK")
+            raise
+    return "ok"
+
+
 async def get_active_buffs(vk_id: int) -> dict:
     async with _session() as db:
         cur = await db.execute(

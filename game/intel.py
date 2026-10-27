@@ -56,13 +56,14 @@ def _clamp_level(level) -> int:
 
 
 def intel_spread(scout_guild_level=0, my_sciences=(), antispy_level=0,
-                 their_sciences=()) -> float:
+                 their_sciences=(), their_decrees=()) -> float:
     """Разброс доклада (±доля от истины).
 
     scout_guild_level — своя Гильдия разведчиков, my_sciences — свои науки
-    (важно «Ясновидение»), antispy_level и their_sciences — Тайная служба и
-    науки того, о ком докладывают.
+    (важно «Ясновидение»), antispy_level, their_sciences и their_decrees —
+    Тайная служба, науки и указы того, о ком докладывают.
     """
+    from game import decrees as decree_mod
     from game.sciences import antispy_multiplier, deception_multiplier
 
     spread = INTEL_BASE_SPREAD - INTEL_GUILD_STEP * _clamp_level(scout_guild_level)
@@ -74,9 +75,13 @@ def intel_spread(scout_guild_level=0, my_sciences=(), antispy_level=0,
     dec = deception_multiplier(their)
     if dec != 1.0:
         spread += INTEL_DECEPTION_STEP
+    # «Скрытый ход» — указ Учёного двора: своя смута поверх науки.
+    # Складывается с «Ложным следом», а не заменяет его: наука — вечная
+    # привычка, указ — несколько часов.
     anti = _clamp_level(antispy_level)
     if anti:
         spread += INTEL_ANTISPY_STEP * anti * antispy_multiplier(their) * dec
+    spread += decree_mod.deception_step(their_decrees)
     return round(min(INTEL_SPREAD_MAX, max(INTEL_SPREAD_MIN, spread)), 4)
 
 
@@ -330,14 +335,16 @@ async def viewer_intel(vk_id: int) -> dict:
 
 
 async def target_deception(target_vk_id: int) -> dict:
-    """Чужая хитрость: Тайная служба и науки того, за кем смотрим."""
+    """Чужая хитрость: Тайная служба, науки и указы того, за кем смотрим."""
     import db
+    from game import decrees as decree_mod
 
     levels = await db.get_levels(target_vk_id)
     return {
         "vk_id": int(target_vk_id),
         "antispy": int(levels.get("antispy_guild", {}).get("level", 0) or 0),
         "sciences": await db.get_sciences(target_vk_id),
+        "decrees": set(await decree_mod.active(target_vk_id)),
     }
 
 
@@ -346,7 +353,8 @@ def spread_of(viewer: dict, target: dict | None = None) -> float:
     viewer = viewer or {}
     target = target or {}
     return intel_spread(viewer.get("guild", 0), viewer.get("sciences") or (),
-                        target.get("antispy", 0), target.get("sciences") or ())
+                        target.get("antispy", 0), target.get("sciences") or (),
+                        target.get("decrees") or ())
 
 
 def antispy_extra_pct(level) -> int:
