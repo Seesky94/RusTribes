@@ -57,7 +57,7 @@ async def send_notifications_menu(message, player):
         for row in reversed(rows):
             lines.append("• {}".format(row["text"]))
     if not history and not rows:
-        lines.append("Пока пусто: впереди славные дела.")
+        lines.append("Пока пусто: ни вести, ни боя.")
     if unread:
         lines.append("\n🔔 Непрочитанных: {}".format(unread))
     kb = Keyboard()

@@ -63,12 +63,12 @@ def apply_event(event_code: str, player, kleti_level: int, scale: int = 1) -> tu
         iron = random.randint(20, 50) * scale
         changes["gold"] = gold
         changes["iron"] = iron
-        text = "🏺 На покосе вскрылся старый тайник: золото +{}, железо +{}!".format(gold, iron)
+        text = "🏺 На покосе вскрылся старый тайник. Золото +{}, железо +{}.".format(gold, iron)
     elif event_code == "hail":
         lost = min(player["grain"], max(60, int(player["grain"] * 0.05)))
         if lost > 0:
             changes["grain"] = -lost
-            text = "🌧 Град побил посевы: еда -{}.".format(lost)
+            text = "🌧 Град лёг на поля. Еда -{}.".format(lost)
         else:
             text = "🌧 Град прошёл, но у нас ничего не пострадало."
     elif event_code == "neighbours":
@@ -76,44 +76,44 @@ def apply_event(event_code: str, player, kleti_level: int, scale: int = 1) -> tu
         amount = random.randint(80, 160) * scale
         changes[res] = amount
         names = {"wood": "дерево", "grain": "еда", "stone": "камень"}
-        text = "🤝 Соседнее племя принесло дары: {} +{}.".format(names[res], amount)
+        text = "🤝 Соседнее племя прислало дары — {} +{}.".format(names[res], amount)
     elif event_code == "herd":
         amount = random.randint(100, 180) * scale
         changes["grain"] = amount
-        text = "🐄 К городищу прибилось чужое стадо: еда +{}.".format(amount)
+        text = "🐄 Чужое стадо прибилось к городищу. Еда +{}.".format(amount)
     elif event_code == "smith":
         if player["gold"] >= 40 * scale:
             changes["gold"] = -40 * scale
             changes["iron"] = 30 * scale
-            text = "⚒ Постоял у двора бродячий кузнец: золото -{}, железо +{}.".format(40 * scale, 30 * scale)
+            text = "⚒ Бродячий кузнец взялся за работу: золото -{}, железо +{}.".format(40 * scale, 30 * scale)
         else:
-            text = "⚒ Бродячий кузнец заглянул, но золота на его работу не нашлось."
+            text = "⚒ Бродячий кузнец заглянул — золота на работу не нашлось."
     elif event_code == "fair":
         amount = random.randint(200, 400) * scale
         changes["gold"] = amount
-        text = "🎪 У стен городища встала ярмарка: золото +{}.".format(amount)
+        text = "🎪 Под стенами встала ярмарка. Золото +{}.".format(amount)
     elif event_code == "pilgrims":
         # Наука — ресурс долгого изучения: даже у топа событие даёт скромно
         # и НЕ растёт с уровнем Городища (иначе топ получает месяцы науки за раз).
         sp = random.randint(4, 10)
-        text = "🧑‍🦯 Странники делились мудростью у костра: очки науки +{}.".format(sp)
+        text = "🧑‍🦯 Странники у костра учили своему: науки +{}.".format(sp)
     elif event_code == "driftwood":
         amount = random.randint(100, 220) * scale
         changes["wood"] = amount
-        text = "🌊 Река принесла к берегу бревна: дерево +{}.".format(amount)
+        text = "🌊 Река выбросила на берег бревна — дерево +{}.".format(amount)
     elif event_code == "old_tools":
         amount = random.randint(60, 140) * scale
         changes["iron"] = amount
-        text = "🪓 В заброшенной кузне нашлись инструменты: железо +{}.".format(amount)
+        text = "🪓 В заброшенной кузне нашлись инструменты. Железо +{}.".format(amount)
     elif event_code == "hunters":
         amount = random.randint(120, 240) * scale
         changes["grain"] = amount
-        text = "🏹 Охотники вернулись с богатой добычей: еда +{}.".format(amount)
+        text = "🏹 Охотники вернулись с добычей: еда +{}.".format(amount)
     elif event_code == "thieves":
         if player["gold"] >= 500:
             lost = max(60, int(player["gold"] * random.uniform(0.02, 0.05)))
             changes["gold"] = -lost
-            text = "🌙 Ночью воры обчистили клеть: золото -{}.".format(lost)
+            text = "🌙 Ночью воры обчистили клеть. Золото -{}.".format(lost)
         else:
             lost = min(player["iron"], max(40, int(player["iron"] * random.uniform(0.02, 0.04))))
             if lost > 0:
@@ -125,23 +125,23 @@ def apply_event(event_code: str, player, kleti_level: int, scale: int = 1) -> tu
         lost = min(player["grain"], max(60, int(player["grain"] * random.uniform(0.01, 0.03))))
         if lost > 0:
             changes["grain"] = -lost
-            text = "🐺 Волки порвали отару у околицы: еда -{}.".format(lost)
+            text = "🐺 Волки порвали отару за околицей. Еда -{}.".format(lost)
         else:
             text = "🐺 Волки выли у околицы, но овец не было — ушли ни с чем."
     elif event_code == "sickness":
         if player["gold"] >= 500:
             lost = max(60, int(player["gold"] * random.uniform(0.015, 0.03)))
             changes["gold"] = -lost
-            text = "🤒 Мор пробежал по городу — позвали знахаря: золото -{}.".format(lost)
+            text = "🤒 Мор прошёл по городу — знахарю заплатили. Золото -{}.".format(lost)
         else:
             lost = min(player["grain"], max(60, int(player["grain"] * random.uniform(0.01, 0.02))))
             if lost > 0:
                 changes["grain"] = -lost
-                text = "🤒 Мор пробежал по городу — лечились травами: еда -{}.".format(lost)
+                text = "🤒 Мор прошёл по городу — лечились травами. Еда -{}.".format(lost)
             else:
                 text = "🤒 Мор едва коснулся города — отделались молитвами."
     elif event_code == "quiet":
-        text = "🌤 День прошёл тихо: к вечеру над городищем стоял покой."
+        text = "🌤 День прошёл тихо. Ни вестей, ни беды."
     elif event_code == "caravan":
         return None, {}, 0, 0
     else:

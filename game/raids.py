@@ -294,7 +294,7 @@ def format_raid(report: dict, city_name: str, brief: bool = False) -> str:
         if losses:
             lines += headed("⚔ Потери:", _unit_items(losses, "−")).splitlines()
         elif saved:
-            lines.append("⚔ Раненых немного, лекари вытащили почти всех.")
+            lines.append("⚔ Никто не погиб — раненых вытащили лекари.")
         if saved and not brief:
             lines += headed("💚 Лекари вернули в строй:", _unit_items(saved, "+")).splitlines()
         if loot:
