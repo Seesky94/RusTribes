@@ -5,6 +5,7 @@ import time
 import config
 import db
 from game import worldmap
+from game.textfmt import gold, plural
 from screens.common import RES_TITLES, RES_ORDER, fmt_duration
 from screens.market import send_market_menu
 
@@ -20,16 +21,16 @@ async def handle_market_sell(message, player, args):
         await message.answer("На рынок можно выставлять дерево, еду, камень, железо или серебро.")
         return
     if not all(str(x).isdigit() for x in args[1:]):
-        await message.answer("Количество и цена должны быть положительными числами.")
+        await message.answer("Количество и цена — числа больше нуля.")
         return
     amount, price = int(args[1]), int(args[2])
     if amount <= 0 or price <= 0:
-        await message.answer("Количество и цена должны быть положительными.")
+        await message.answer("Количество и цена — числа больше нуля.")
         return
     cap = market_max_price(resource)
     if price > cap:
-        await message.answer("Цена слишком высокая: для {} потолок {} золота за 1 ед.".format(
-            RES_TITLES[resource], cap))
+        await message.answer("Цена слишком высокая: для {} потолок {} за 1 ед.".format(
+            RES_TITLES[resource], gold(cap)))
         return
     order_id = await db.create_market_order(player["vk_id"], resource, amount, price)
     if order_id == -1:
@@ -38,7 +39,8 @@ async def handle_market_sell(message, player, args):
     if not order_id:
         await message.answer("Недостаточно ресурса для выставления лота.")
         return
-    await message.answer("🛒 Лот №{} выставлен: {} ×{} по {} золота.".format(order_id, RES_TITLES[resource], amount, price))
+    await message.answer("🛒 Лот №{} выставлен: {} ×{} по {}.".format(
+        order_id, RES_TITLES[resource], amount, gold(price)))
     await send_market_menu(message, player)
 
 
@@ -48,7 +50,7 @@ async def handle_market_buy(message, player, args):
         return
     order_id, amount = int(args[0]), int(args[1])
     if amount <= 0:
-        await message.answer("Количество должно быть положительным.")
+        await message.answer("Число должно быть больше нуля.")
         return
     order = await db.get_market_order(order_id)
     if not order or int(order["seller_vk_id"]) == int(player["vk_id"]):
@@ -63,8 +65,10 @@ async def handle_market_buy(message, player, args):
     free_carriers = int(free.get("carrier", 0))
     if free_carriers < carriers_needed:
         await message.answer(
-            "Для доставки {} ед. нужно {} обозников (вместимость 50). Сейчас свободно {}.".format(
-                amount, carriers_needed, free_carriers))
+            "Для доставки {} ед. нужно {} {} (вместимость 50). Сейчас свободно {}.".format(
+                amount, carriers_needed,
+                plural(carriers_needed, "обозник", "обозника", "обозников"),
+                free_carriers))
         return
     escort = {}
     pool = int(0.10 * sum(free.get(s, 0) for s in free if s != "carrier"))
@@ -83,7 +87,7 @@ async def handle_market_buy(message, player, args):
     # и тот же обоз дважды (во второй раз в городе уже нет ни обозников, ни
     # охраны). Покупка не удалась — войско возвращается домой.
     if not await db.take_army(player["vk_id"], sent):
-        await message.answer("Обоз с охраной уже в пути — дождись доставки.")
+        await message.answer("Обоз с охраной уже в пути.")
         return
     ok, total, seller_id = await db.buy_market_order(player["vk_id"], order_id, amount)
     if not ok:
@@ -101,8 +105,8 @@ async def handle_market_buy(message, player, args):
     names = {"wood": "дерево", "grain": "еда", "stone": "камень",
              "iron": "железо", "gold": "золото", "silver": "серебро"}
     await message.answer(
-        "✅ Куплено: {} ед. ({} золота). Обоз с охраной вышел за товаром — доставка через {}.".format(
-            amount, total, fmt_duration(2 * one_way)))
+        "✅ Куплено: {} ед. ({}). Обоз с охраной вышел за товаром — доставка через {}.".format(
+            amount, gold(total), fmt_duration(2 * one_way)))
     await send_market_menu(message, player)
 
 
@@ -138,7 +142,7 @@ async def try_sell_dump(message, player, args):
     resource = aliases.get(word, word)
     amount = int(num)
     if amount <= 0:
-        await message.answer("Количество должно быть положительным.")
+        await message.answer("Число должно быть больше нуля.")
         return
     learned = await db.get_sciences(player["vk_id"])
     gain = sell_gain(resource, amount, learned)
@@ -153,8 +157,8 @@ async def try_sell_dump(message, player, args):
         await message.answer("Не хватает {}.".format(RES_TITLES.get(resource, resource).lower()))
         return
     await db.add_gold(player["vk_id"], gain, kind="market", note="бросовый сбыт")
-    await message.answer("🛒 Продано {} {} за {} золота.".format(
-        amount, RES_TITLES.get(resource, resource).lower(), gain))
+    await message.answer("🛒 Продано {} {} за {}.".format(
+        amount, RES_TITLES.get(resource, resource).lower(), gold(gain)))
 
 
 async def try_transfer(message, player, parts):

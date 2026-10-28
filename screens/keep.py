@@ -32,6 +32,7 @@ from game.keep import (KEEP_TECHS, TECH_BY_CODE, build_cost_text, build_lack,
                        tech_problem, treasury_glance, valid_name)
 from game.clan_rights import can_found_keep, deny_text, may
 from game.market import RESOURCE_NAMES
+from game.textfmt import amount_word, warriors
 from game.messaging import notify_clan_members
 from game import worldmap
 from screens.common import fmt_wait
@@ -192,7 +193,7 @@ def _research_lines(keep, techs) -> list:
     if steps:
         lines.append("Ступени крепости:")
         for tech in steps:
-            lines.append("  {} {}. — {} очков · исследование {}".format(
+            lines.append("  {} {} — {} очков · исследование {}".format(
                 research_state(tech, keep, techs), level_short(tech.raises),
                 tech.sp, fmt_wait(tech.sec)))
             lines.extend(_lack_lines(tech.sp, have))
@@ -275,13 +276,13 @@ async def send_keep(message, player, clan, keep):
         tech = TECH_BY_CODE.get(keep["tech_code"])
         left = max(0, int(keep["tech_ready_at"]) - int(time.time()))
         if tech:
-            lines.append("📜 Исследование: «{}» — осталось {}".format(
+            lines.append("📜 Идёт исследование: «{}» — осталось {}".format(
                 tech.title, fmt_wait(left)))
     if keep["build_code"]:
         tech = TECH_BY_CODE.get(keep["build_code"])
         left = max(0, int(keep["build_ready_at"]) - int(time.time()))
         if tech:
-            lines.append("{} Стройка: «{}» — осталось {}".format(
+            lines.append("{} Идёт стройка: «{}» — осталось {}".format(
                 KEEP_MARK,
                 level_title(tech, int(keep["build_level"] or next_level(tech, built))),
                 fmt_wait(left)))
@@ -305,9 +306,9 @@ async def _keep_help_lines(player, keep) -> list:
     if campaign:
         total = sum(sum(c["army"].values()) for c in campaign["contributions"])
         left = max(0, int(campaign["arrive_at"]) - now)
-        lines.append("⚔ Дружина сходится здесь: {} воинов"
+        lines.append("⚔ Дружина сходится здесь: {}"
                      "\n   цель ({},{}) · выступит {}".format(
-                         total, campaign["x"], campaign["y"],
+                         warriors(total), campaign["x"], campaign["y"],
                          fmt_wait(left) if left else "вот-вот"))
     for march in await db.get_active_marches(now):
         if march.get("kind") != "attack" or march.get("target_kind") != "keep":
@@ -419,7 +420,8 @@ async def send_keep_build(message, player, clan, keep):
     lines = [
         "{} Стройка — братчина «{}»".format(KEEP_MARK, clan["name"]),
         "💰 Казна: {}".format(", ".join(
-            "{} {}".format(int(clan[r] or 0), RESOURCE_NAMES.get(r, r).lower())
+            "{} {}".format(int(clan[r] or 0),
+                            amount_word(r, clan[r] or 0, RESOURCE_NAMES.get(r, r).lower()))
             for r in needs)),
     ]
     if keep["build_code"]:

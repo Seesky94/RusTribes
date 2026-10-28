@@ -5,6 +5,7 @@
 """
 from vkbottle import Keyboard, Text
 
+from game.textfmt import amount_word
 from game.units import UNITS, UNIT_BY_CODE, ru_name as _ru_name
 
 # Ширина строки в «экранных единицах»: эмодзи и символы-картинки — за два знака.
@@ -119,7 +120,17 @@ def fmt_wait(sec):
 
 
 def fmt_cost(cost):
-    return ", ".join(f"{v} {RES_TITLES.get(k, k).lower()}" for k, v in cost.items())
+    """Цена словами: «150 дерева, 100 камня» — числительное с родительным.
+
+    «150 дерево» и «1400 золото» стояли на каждой карточке стройки и найма:
+    цена собиралась из именительного падежа. Единица остаётся именительной
+    («1 дерево»), всё прочее берёт форму из общего словаря ресурсов.
+    """
+    parts = []
+    for k, v in cost.items():
+        title = RES_TITLES.get(k, k).lower()
+        parts.append(f"{v} {amount_word(k, v, title)}")
+    return ", ".join(parts)
 
 
 def kb_main():

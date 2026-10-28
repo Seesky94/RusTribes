@@ -118,7 +118,7 @@ async def main():
     await db.execute_update(
         "UPDATE players SET science_points = 1000, gold = 100 WHERE vk_id = ?", (vk,))
     text = await say(vk, other.code)
-    assert text == "Не хватает ресурсов: 1400 золото.", text
+    assert text == "Не хватает: 1400 золота.", text
     p = await db.get_player(vk)
     assert round(p["science_points"], 1) == 1000, p["science_points"]
     assert p["gold"] == 100, p["gold"]

@@ -9,6 +9,7 @@ import time
 
 import db
 from game.scrolls import MAX_STOCK_HOURS, stock_text, time_left
+from game.textfmt import silver as silver_text
 from screens.common import kb_numbers
 
 
@@ -19,8 +20,8 @@ async def send_scrolls_menu(message, player):
     lines = ["📜 Лавка свитков — серебра: {}".format(player.get("silver", 0))]
     for i, scroll in enumerate(SCROLLS, 1):
         until = active.get(scroll.code) if isinstance(active, dict) else None
-        lines.append("{}. {} — {}; действует {} ч; цена: {} серебра".format(
-            i, scroll.title, scroll.desc, scroll.hours, scroll.cost))
+        lines.append("{}. {} — {}. Держится {} ч, стоит {}.".format(
+            i, scroll.title, scroll.desc, scroll.hours, silver_text(scroll.cost)))
         if until:
             # Запас впрок считаем целыми сроками свитка: обещаем ровно то, что
             # покупка и исполнит (см. `game.scrolls.stock_text`).

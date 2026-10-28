@@ -109,11 +109,13 @@ class KeepTech:
 
 
 def build_cost_text(cost) -> str:
-    """Цена стройки обычными словами: «1200 дерево, 900 камень»."""
+    """Цена стройки обычными словами: «1200 дерева, 900 камня»."""
     from game.market import RESOURCE_NAMES
+    from game.textfmt import amount_word
 
-    return ", ".join("{} {}".format(int(v), RESOURCE_NAMES.get(r, r).lower())
-                     for r, v in sorted(cost.items(), key=lambda kv: -kv[1]))
+    return ", ".join(
+        "{} {}".format(int(v), amount_word(r, v, RESOURCE_NAMES.get(r, r).lower()))
+        for r, v in sorted(cost.items(), key=lambda kv: -kv[1]))
 
 
 def enough_resources(clan, cost) -> bool:
@@ -124,8 +126,10 @@ def enough_resources(clan, cost) -> bool:
 def lack_text(clan, cost) -> str:
     """Чего не хватает в казне — только недостающее и по имени ресурса."""
     from game.market import RESOURCE_NAMES
+    from game.textfmt import amount_word
 
-    lack = ["{} {}".format(int(v - int(clan[r] or 0)), RESOURCE_NAMES.get(r, r).lower())
+    lack = ["{} {}".format(int(v - int(clan[r] or 0)),
+                           amount_word(r, v, RESOURCE_NAMES.get(r, r).lower()))
             for r, v in sorted(cost.items(), key=lambda kv: -kv[1])
             if int(clan[r] or 0) < int(v)]
     return ", ".join(lack)
@@ -539,7 +543,7 @@ def tech_problem(tech: KeepTech, keep, techs) -> str:
     if tech.code in techs:
         return "«{}» уже открыто.".format(tech.title)
     if keep["tech_code"]:
-        return "Исследование уже идёт — дождись его конца."
+        return "Исследование уже идёт."
     if tech.raises:
         if tech.raises != level + 1:
             return "Сначала поставь «{}».".format(level_of(tech.raises - 1).name)
@@ -564,7 +568,7 @@ def build_problem(tech: KeepTech, keep, techs, clan, built) -> str:
     if not tech.raises and tech_level(tech, built) >= max_level_of(tech):
         return "«{}» отстроено до конца.".format(tech.title)
     if keep["build_code"]:
-        return "Стройка уже идёт — дождись её конца."
+        return "Стройка уже идёт."
     if tech.cell and cells_busy(techs) > level_of(level).cells:
         return "В крепости нет свободной ячейки."
     cost = level_cost(tech, next_level(tech, built))

@@ -41,7 +41,7 @@ async def try_research(message, player, code):
         lack = {res: need - int(fresh.get(res, 0) or 0)
                 for res, need in sci.cost.items()
                 if int(fresh.get(res, 0) or 0) < need}
-        await message.answer("Не хватает ресурсов: {}.".format(fmt_cost(lack)))
+        await message.answer("Не хватает: {}.".format(fmt_cost(lack)))
         return
     await message.answer("📜 Начато исследование «{}». Завершится через {}.".format(
         sci.title, fmt_duration(sci.sec)))

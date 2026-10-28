@@ -396,7 +396,7 @@ async def main():
     # Карточка называет дело без слова «идёт» (снято 11.10): срок и так
     # говорит, что дело идёт, а «уточнять» его в строке было лишним.
     card = await send(va, "крепость")
-    assert "📜 Исследование: «Острог»" in card, card
+    assert "📜 Идёт исследование: «Острог»" in card, card
     assert "Исследование идёт" not in card, card
     # До конца исследования ставить нечего: изученного дела ещё нет.
     out = await send(vb, "крепость поставить Острог")
@@ -421,7 +421,7 @@ async def main():
     assert "keep2" in techs and int(keep["level"]) == 1, dict(keep)
     await set_treasury(clan["id"])  # казна пуста — стройку не начать
     out = await send(vb, "крепость поставить Острог")
-    assert "Казна не потянет" in out and "дерево" in out, out
+    assert "Казна не потянет" in out and "дерева" in out, out
     # Но за кнопкой этого отказа нет — она сама не рисуется, когда ни одно дело
     # не по карману. Поэтому недостача стоит в списке, под своим делом, и теми
     # же словами: экран из одних замков не молчит о причине (13.10).
@@ -453,7 +453,7 @@ async def main():
     keep = await db.get_keep(clan["id"])
     assert keep["build_code"] == "keep2", dict(keep)
     card = await send(va, "крепость")
-    assert "🏯 Стройка: «Острог, 2 ур»" in card, card
+    assert "🏯 Идёт стройка: «Острог, 2 ур»" in card, card
     assert "Стройка идёт" not in card, card
     out = await send(vb, "крепость поставить Острог")
     assert "Стройка уже идёт" in out, out
@@ -522,7 +522,7 @@ async def main():
     await set_treasury(clan["id"], **dict(palata_cost,
                                            gold=int(palata_cost["gold"]) - 100))
     out = await send(vb, "крепость поставить Книжная палата")
-    assert "не хватает" in out and "золото" in out, out
+    assert "не хватает" in out and "золота" in out, out
     await set_treasury(clan["id"], **palata_cost)
     out = await send(vb, "крепость поставить Книжная палата")
     assert "Начата стройка" in out, out
