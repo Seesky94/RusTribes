@@ -9,7 +9,7 @@ import db
 from game import worldmap
 from game.nations import NATIONS
 from game.buildings import spy_speed_mult
-from game.textfmt import headed
+from game.textfmt import headed, warriors
 from game.units import UNIT_BY_CODE
 from screens.common import (
     _as_dict, army_lines, fmt_duration, measures, split_army_local,
@@ -73,7 +73,7 @@ async def try_attack(message, player, x, y, requested=None, march_kind="attack",
             await message.answer("Там глушь.")
             return
         if march_kind not in KEEP_MARCH_KINDS:
-            await message.answer("{} Крепость берут походом: грабежом и полоном её не взять."
+            await message.answer("{} Крепость берут походом: грабёжом и полоном её не взять."
                                  .format(worldmap.KEEP_MARK))
             return
         if march_kind == "attack" and keep_rel in ("mine", "alliance"):
@@ -98,7 +98,7 @@ async def try_attack(message, player, x, y, requested=None, march_kind="attack",
     if march_kind in ("rob", "slaves"):
         limit = config.ROB_MAX_PER_DAY if march_kind == "rob" else config.SLAVE_MAX_PER_DAY
         if await db.count_recent_raids(player["vk_id"], x, y, 24 * 3600) >= limit:
-            what = "грабежа" if march_kind == "rob" else "набега за полоном"
+            what = "грабёжа" if march_kind == "rob" else "набега за полоном"
             await message.answer("На этот город уже было {} {} за сутки.".format(limit, what))
             return
     army = await db.get_army(player["vk_id"])
@@ -111,7 +111,7 @@ async def try_attack(message, player, x, y, requested=None, march_kind="attack",
     if not sent:
         busy_txt = ", ".join("{} ×{}".format(UNIT_BY_CODE[c].title if UNIT_BY_CODE.get(c) else c, n)
                                for c, n in sorted(busy.items()) if n) or "нет"
-        await message.answer("Всё войско уже в походе. Дождись возвращения.\nВне города сейчас: {}.".format(busy_txt))
+        await message.answer("Всё войско уже в походе.\nВне города сейчас: {}.".format(busy_txt))
         return
     # Заявка на войско: два нажатия подряд не должны вывести одну рать дважды.
     if not await db.take_army(player["vk_id"], sent):
@@ -134,7 +134,7 @@ async def try_attack(message, player, x, y, requested=None, march_kind="attack",
     except Exception:
         for slot, cnt in sent.items():
             await db.add_army(player["vk_id"], slot, cnt)
-        await message.answer("Не удалось отправить поход: войско сохранено.")
+        await message.answer("Не удалось отправить поход: войско осталось дома.")
         return
     # Именные витязи уходят только в PvP-походы (атака, грабёж, рабы, подмога).
     if march_kind in ("attack", "rob", "slaves", "reinforce"):
@@ -165,9 +165,10 @@ async def try_attack(message, player, x, y, requested=None, march_kind="attack",
             from game.wall import wall_title
             wall_note = "\n🏰 У цели {}.".format(wall_title(wall_level))
     emoji, title, _ = KIND_LABELS.get(march_kind, KIND_LABELS["attack"])
-    await message.answer("{} {} на {} выступил. Путь {}.{}{}".format(
+    verb = "выступила" if march_kind == "reinforce" else "выступил"
+    await message.answer("{} {} на {} {}. Путь {}.{}{}".format(
         emoji, title, keep_label(keep) if keep else "«{}»".format(target["city_name"]),
-        fmt_duration(dur), wall_note,
+        verb, fmt_duration(dur), wall_note,
         "\n" + headed("Состав:", army_lines(sent)) if sent else ""))
     if keep and march_kind == "attack":
         # Братчина видит рать заранее — как город видит чужой поход (game/meet).
@@ -209,7 +210,7 @@ async def _defense_block(player, vk_id, x, y, own=False) -> list:
         return ["🛡 Оборона: пусто — в городе нет войска."]
     if own:
         # Одна мера — одна строка: воины в заголовке, мощь и подмога под ним.
-        return measures("🛡 Оборона: {} воинов".format(d["warriors"]),
+        return measures("🛡 Оборона: {}".format(warriors(d["warriors"])),
                         [("мощь", d["power"]),
                          ("своё войско", d["own_warriors"]),
                          ("подмога", d["help_warriors"])])
@@ -503,7 +504,7 @@ async def show_attack_compose(message, player, x, y, kind):
             await message.answer("Там глушь.")
             return
         if kind not in KEEP_MARCH_KINDS:
-            await message.answer("{} Крепость берут походом: грабежом и полоном её не взять."
+            await message.answer("{} Крепость берут походом: грабёжом и полоном её не взять."
                                  .format(worldmap.KEEP_MARK))
             return
         if kind == "attack" and keep_rel in ("mine", "alliance"):

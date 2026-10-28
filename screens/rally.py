@@ -26,6 +26,7 @@ from game import worldmap
 from game.archkurgan import ARCHKURGAN_X, ARCHKURGAN_Y
 from game import campaign as campaign_mod
 from game.clan_rights import deny_text, may
+from game.textfmt import warriors
 from game.messaging import notify_clan_members, notify_rally_participants
 from screens.common import fmt_duration
 from screens.attacks import _clan_relation
@@ -119,22 +120,22 @@ async def send_rally_menu(message, player, clan, rally=None):
             cnt = sum(c["army"].values())
             total += cnt
             who = await db.get_player(c["vk"])
-            lines.append("• {} — {} воинов".format(
-                who["name"] if who else "Кто-то", cnt))
+            lines.append("• {} — {}".format(
+                who["name"] if who else "Кто-то", warriors(cnt)))
             lines.append("   на месте")
         marching = await db.get_rally_marches(clan["id"], "arch_rally")
         for m in marching:
             cnt = sum(m["army"].values())
             total += cnt
             who = await db.get_player(m["vk_id"])
-            lines.append("• {} — {} воинов".format(
-                who["name"] if who else "Кто-то", cnt))
+            lines.append("• {} — {}".format(
+                who["name"] if who else "Кто-то", warriors(cnt)))
             lines.append("   в пути — придёт через {}".format(
                 fmt_duration(max(0, int(m["ready_at"]) - now))))
-        lines.append("Всего: {} воинов ({} в пути)".format(
-            total, sum(sum(m["army"].values()) for m in marching)))
+        lines.append("Всего: {} ({} в пути)".format(
+            warriors(total), sum(sum(m["army"].values()) for m in marching)))
         if left <= 0:
-            lines.append("⚠ Дружина уже выступила — жди исхода.")
+            lines.append("⚠ Дружина уже выступила.")
         else:
             kb.row().add(Text("⚔ Вступить в сбор"))
             if lead or int(arch_rally["initiator"]) == int(player["vk_id"]):
@@ -154,22 +155,22 @@ async def send_rally_menu(message, player, clan, rally=None):
             cnt = sum(c["army"].values())
             total += cnt
             who = await db.get_player(c["vk"])
-            lines.append("• {} — {} воинов".format(
-                who["name"] if who else "Кто-то", cnt))
+            lines.append("• {} — {}".format(
+                who["name"] if who else "Кто-то", warriors(cnt)))
             lines.append("   на месте")
         marching = await db.get_rally_marches(clan["id"])
         for m in marching:
             cnt = sum(m["army"].values())
             total += cnt
             who = await db.get_player(m["vk_id"])
-            lines.append("• {} — {} воинов".format(
-                who["name"] if who else "Кто-то", cnt))
+            lines.append("• {} — {}".format(
+                who["name"] if who else "Кто-то", warriors(cnt)))
             lines.append("   в пути — прибудет через {}".format(
                 fmt_duration(max(0, int(m["ready_at"]) - now))))
-        lines.append("Всего: {} воинов ({} в пути)".format(
-            total, sum(sum(m["army"].values()) for m in marching)))
+        lines.append("Всего: {} ({} в пути)".format(
+            warriors(total), sum(sum(m["army"].values()) for m in marching)))
         if left <= 0:
-            lines.append("⚠ Дружина уже выступила к точке — жди исхода.")
+            lines.append("⚠ Дружина уже выступила к точке.")
         else:
             kb.row().add(Text("⚔ Вступить войском"))
             if lead or int(rally["initiator"]) == int(player["vk_id"]):
@@ -241,23 +242,23 @@ async def create_rally_cmd(message, player, clan, x, y, minutes=None):
     if target:
         rel, cname = await _clan_relation(player, target)
         if rel == "alliance":
-            await message.answer("🤝 ({};{}) — город союзной братчины «{}».".format(x, y, cname))
+            await message.answer("🤝 ({},{}) — город союзной братчины «{}».".format(x, y, cname))
             return
         if rel == "same":
-            await message.answer("🛡 ({};{}) — городище твоей братчины.".format(x, y))
+            await message.answer("🛡 ({},{}) — городище твоей братчины.".format(x, y))
             return
     if await db.get_rally(clan["id"]):
         await message.answer("У братчины уже есть активный сбор.")
         return
     if await db.get_campaign(clan["id"]):
-        await message.answer("Общий поход из крепости уже идёт — дождись его исхода или отмени.")
+        await message.answer("Общий поход из крепости уже идёт.")
         return
     army = await db.get_army(player["vk_id"])
     chosen = _rally_army(army)
     from game.battle import split_army
     combat, _support = split_army(chosen)
     if not combat:
-        await message.answer("Сначала найми боевых воинов — собирать сбор нечем.")
+        await message.answer("Собирать нечем: боевых воинов нет.")
         return
     now = int(time.time())
     eta = await _start_rally_march(player, clan, x, y, chosen)
@@ -274,7 +275,7 @@ async def create_rally_cmd(message, player, clan, x, y, minutes=None):
             fmt_duration(eta - now))
     await notify_clan_members(clan["id"],
                               "⚔ Ратный сбор объявлен у ({}, {})!\n"
-                              "Рать идёт к точке настоящим походом — её видно в «Походах».\n"
+                              "Рать идёт к точке походом.\n"
                               "Дружина выступит через {}.{}".format(
                                   x, y, fmt_duration(max(0, arrive_at - now)), tail))
     await send_rally_menu(message, player, clan)
@@ -314,14 +315,14 @@ async def create_campaign_cmd(message, player, clan, x, y, minutes=None):
         await message.answer("У братчины уже есть активный сбор.")
         return
     if await db.get_campaign(clan["id"]):
-        await message.answer("Общий поход уже объявлен — жди выступления или отмени его.")
+        await message.answer("Общий поход уже объявлен.")
         return
     army = await db.get_army(player["vk_id"])
     chosen = _rally_army(army)
     from game.battle import split_army
     combat, _support = split_army(chosen)
     if not combat:
-        await message.answer("Сначала найми боевых воинов — собирать сбор нечем.")
+        await message.answer("Собирать нечем: боевых воинов нет.")
         return
     now = int(time.time())
     # Сперва рать самого объявившего — как и в ратном сборе, она идёт маршем.
@@ -341,7 +342,7 @@ async def create_campaign_cmd(message, player, clan, x, y, minutes=None):
         clan["id"],
         "⚔ Общий поход братчины! Сбор в крепости «{}» ({}, {}).\n"
         "🎯 Цель: городище «{}» ({}, {}).\n"
-        "Рати идут к крепости настоящим походом — их видно в «Походах».\n"
+        "Рати идут к крепости походом.\n"
         "Дружина выступит через {}.{}".format(
             keep["name"], keep["x"], keep["y"],
             target["city_name"] or "Новое городище", x, y,
@@ -399,7 +400,7 @@ async def create_arch_rally_cmd(message, player, clan):
         await message.answer("У братчины уже есть ратный сбор против Архикургана.")
         return
     if await db.get_campaign(clan["id"]):
-        await message.answer("Общий поход из крепости уже идёт — дождись его исхода или отмени.")
+        await message.answer("Общий поход из крепости уже идёт.")
         return
     army = await db.get_army(player["vk_id"])
     chosen = _rally_army(army)
@@ -408,7 +409,7 @@ async def create_arch_rally_cmd(message, player, clan):
     from game.battle import split_army
     combat, _support = split_army(chosen)
     if not combat:
-        await message.answer("Сначала найми боевых воинов — собирать сбор нечем.")
+        await message.answer("Собирать нечем: боевых воинов нет.")
         return
     now = int(time.time())
     eta = await _start_rally_march(player, clan, ARCHKURGAN_X, ARCHKURGAN_Y, chosen,
@@ -420,7 +421,7 @@ async def create_arch_rally_cmd(message, player, clan):
     await db.create_arch_rally(clan["id"], player["vk_id"], arrive_at)
     await notify_clan_members(
         clan["id"],                              "💀 Сбор братчины на Архикурган объявлен!\n"
-        "Рать идёт к орде настоящим походом — её видно в «Походах».\n"
+        "Рать идёт к орде походом.\n"
         "Дружина выступит через {}.".format(fmt_duration(max(0, arrive_at - now))))
     await send_rally_menu(message, player, clan)
 
@@ -502,17 +503,17 @@ async def _join_rally_march(message, player, clan, rally, target_kind, x, y, res
         return
     if target_kind == "arch_rally":
         await db.set_arch_rally_arrive_at(clan["id"], eta, only_extend=True)
-        head = "💀 {} выступил к Архикургану: {} воинов."
+        head = "💀 {} выступил к Архикургану: {}."
     elif target_kind == campaign_mod.GATHER_KIND:
         await db.set_campaign_arrive_at(clan["id"], eta, only_extend=True)
-        head = "⚔ {} идёт в крепость братчины: {} воинов."
+        head = "⚔ {} идёт в крепость братчины: {}."
     else:
         await db.set_rally_arrive_at(clan["id"], eta, only_extend=True)
-        head = "⚔ {} выступил к точке сбора: {} воинов."
+        head = "⚔ {} выступил к точке сбора: {}."
     await notify_rally_participants(
         clan["id"],
         (head + "\nПрибудет через {} — дружина ждёт его до этого срока.").format(
-            player.get("name") or "Кто-то", sum(chosen.values()),
+            player.get("name") or "Кто-то", warriors(sum(chosen.values())),
             fmt_duration(max(0, eta - now))),
         target_kind=target_kind)
     await send_rally_menu(message, player, clan)

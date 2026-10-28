@@ -11,6 +11,7 @@ from game import worldmap
 from game.buildings import patrol_radius
 from game.units import UNIT_BY_CODE
 from game.scouting import visible_movements, find_target_in_radius
+from game.textfmt import plural
 from game.meet import incoming_targets
 from screens.common import city_of, fmt_duration, measures
 
@@ -117,8 +118,9 @@ async def send_hunts_screen(message, player):
             lines.append("   🤝 Это караван/рать братчины или союзника.")
     order = list(incoming.values())          # ближайшие по времени подхода — первыми
     if len(order) > MEET_BUTTONS_MAX:
-        lines.append("   … и ещё {} ратей на подходе.".format(
-            len(order) - MEET_BUTTONS_MAX))
+        extra = len(order) - MEET_BUTTONS_MAX
+        lines.append("   … и ещё {} {} на подходе.".format(
+            extra, plural(extra, "рать", "рати", "ратей")))
     kb = Keyboard(inline=True)
     for t in order[:MEET_BUTTONS_MAX]:
         kb.row().add(Text("⚔ Встретить {}".format(t["id"])))
@@ -140,7 +142,7 @@ async def try_intercept(message, player, x, y, count=None, selected=None, full=F
         await message.answer("Точка за пределами карты (0–{}).".format(worldmap.SIZE - 1))
         return
     if await db.count_recent_intercepts(vk_id) >= config.INTERCEPT_MAX_PER_DAY:
-        await message.answer("🐎 Много набегов за сутки (максимум {}). Повтори позже.".format(
+        await message.answer("🐎 Много набегов за сутки (максимум {}).".format(
             config.INTERCEPT_MAX_PER_DAY))
         return
     targets = await visible_movements(vk_id, dict(player))
@@ -154,7 +156,7 @@ async def try_intercept(message, player, x, y, count=None, selected=None, full=F
         # Караван: только конница — пехота и обоз не догонят возы.
         free = int(army.get("cavalry", 0) or 0)
         if free <= 0:
-            await message.answer("Некого послать: караван догоняет только конница. Найми её в «Конюшне».")
+            await message.answer("Некого послать: караван догоняет только конница.")
             return
         sent_count = min(free, count) if count else free
         sent = {"cavalry": sent_count}
@@ -169,7 +171,7 @@ async def try_intercept(message, player, x, y, count=None, selected=None, full=F
             from screens.expeditions import select_army as _sel
             sent = _sel(army, selected, True)
         if not sent or not any(sent.values()):
-            await message.answer("Всё войско уже в походе. Дождись возвращения.")
+            await message.answer("Всё войско уже в походе.")
             return
         if count and "cavalry" in sent:
             sent["cavalry"] = min(sent["cavalry"], count)
@@ -188,7 +190,7 @@ async def try_intercept(message, player, x, y, count=None, selected=None, full=F
                                  target_id=target["id"])
     except Exception:
         await db.add_army_multi(vk_id, sent)
-        await message.answer("Не удалось выйти в набег: войско сохранено.")
+        await message.answer("Не удалось выйти в набег: войско осталось дома.")
         return
     # Рейд — PvP: витязи идут с ратью (кем бы она ни была собрана).
     from game.heroes import heroes_for_army

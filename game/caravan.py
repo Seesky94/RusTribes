@@ -23,6 +23,7 @@ import config
 import db
 from game import worldmap
 from game.keep_war import KEEP_GIFT
+from game.textfmt import plural
 
 # Караван игроку: груз идёт в амбары города на клетке.
 CARAVAN_KIND = "caravan"
@@ -121,15 +122,19 @@ async def plan(player, x, y, cargo, army) -> tuple:
         if carriers < need:
             if not carriers:
                 return "Груз несут обозники, а в городе их нет.", None, None, army
-            return ("Груз {} унесут {} обозников — в городе {}."
-                    .format(cargo_total(cargo), need, carriers)), None, None, army
+            return ("Груз {} унесут {} {} — в городе {}."
+                    .format(cargo_total(cargo), need,
+                            plural(need, "обозник", "обозника", "обозников"),
+                            carriers)), None, None, army
         army["carrier"] = need
     capacity = carriers_capacity({"carrier": army["carrier"]}, learned)
     if cargo_total(cargo) > capacity:
-        return ("Не хватит обоза: {} обозников унесут {}, а груза {}."
-                .format(army["carrier"], capacity, cargo_total(cargo))), None, None, army
+        return ("Не хватит обоза: {} {} унесут {}, а груза {}."
+                .format(army["carrier"],
+                        plural(army["carrier"], "обозник", "обозника", "обозников"),
+                        capacity, cargo_total(cargo))), None, None, army
     if await db.count_recent_transfers(player["vk_id"]) >= config.TRANSFER_MAX_PER_DAY:
-        return ("Много караванов за сутки (максимум {}). Повтори позже."
+        return ("Много караванов за сутки (максимум {})."
                 .format(config.TRANSFER_MAX_PER_DAY)), None, None, army
     have = stock
     short = {s: n for s, n in army.items() if n > int(have.get(s, 0) or 0)}

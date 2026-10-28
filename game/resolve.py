@@ -9,6 +9,7 @@ import time
 import config
 import db
 from game import outcome, tick
+from game.textfmt import plural, silver, warriors
 from game.units import UNIT_BY_CODE
 from game.messaging import (notify, notify_battle, notify_clan_members,
                             notify_rally_participants, overflow_line)
@@ -56,10 +57,14 @@ async def _heroes_outcome_after_battle(vk_id: int, busy_ref: str, army: dict, wo
     else:
         fallen = await db.wound_heroes(vk_id, codes)
         if fallen:
+            learned = await db.get_sciences(vk_id)
+            fast = hero_mod.ransom_fast(learned)
+            slow = hero_mod.ransom_slow(learned)
             for code in fallen:
                 cfg = hero_mod.HERO_BY_CODE.get(code)
                 if cfg:
-                    await notify(vk_id, "💀 Витязь {} пал в бою! Выкупить: «витязь выкупить {}» — 12 серебра сразу или 5 и 24 часа.".format(cfg["title"], code))
+                    await notify(vk_id, "💀 Витязь {} пал в бою! Выкупить: «витязь выкупить {}» — {} сразу или {} и 24 часа.".format(
+                        cfg["title"], code, silver(fast), silver(slow)))
     if release:
         await db.release_heroes_by_ref(vk_id, busy_ref)
     return codes
@@ -258,7 +263,10 @@ def _history_battle_result(report: dict, attacker: bool = True) -> str:
         loot = ", ".join("{} +{}".format(RES_TITLES.get(r, r), v) for r, v in report["loot"].items())
         parts.append("добыча: {}".format(loot) if attacker else "добыча врага: {}".format(loot))
     if report.get("slaves") and attacker:
-        parts.append("полон: {} ({} золота)".format(report["slaves"], report.get("slave_gold", 0)))
+        slaves = report["slaves"]
+        parts.append("полон: {} ({})".format(
+            plural(slaves, "житель", "жителя", "жителей"),
+            silver(report.get("slave_gold", 0))))
     losses = report.get("losses_a") if attacker else report.get("losses_d")
     if losses:
         lost = ", ".join("{} -{}".format(UNIT_BY_CODE[c].title if UNIT_BY_CODE.get(c) else c, n)
@@ -446,7 +454,8 @@ async def resolve_march(march):
                 await db.add_population_debt(target["vk_id"], slaves)
                 await db.add_gold(march["vk_id"], slaves * config.SLAVE_GOLD_PER,
                                   kind="slaves",
-                                  note="полон: {} жителей".format(slaves))
+                                  note="полон: {} {}".format(
+                                      slaves, plural(slaves, "житель", "жителя", "жителей")))
                 report["slaves"] = slaves
                 report["slave_gold"] = slaves * config.SLAVE_GOLD_PER
     from game.battle import battle_card as _battle_card
@@ -508,8 +517,9 @@ async def handle_rally_arrival(march) -> None:
     fresh = await db.get_rally(clan_id) or {}
     total = sum(sum(c["army"].values()) for c in fresh.get("contributions", []))
     player = await db.get_player(march["vk_id"])
-    await notify_rally_participants(clan_id, "⚔ {} прибыл в ратный сбор: {} воинов.\nВсего в дружине: {} воинов.".format(
-        player["name"] if player else "Кто-то", sum(march["army"].values()), total))
+    await notify_rally_participants(clan_id, "⚔ {} прибыл в ратный сбор: {}.\nВсего в дружине: {}.".format(
+        player["name"] if player else "Кто-то",
+        warriors(sum(march["army"].values())), warriors(total)))
 
 
 async def _handle_arch_rally_arrival(march, clan_id: int) -> None:
@@ -529,8 +539,9 @@ async def _handle_arch_rally_arrival(march, clan_id: int) -> None:
     fresh = await db.get_arch_rally(clan_id) or {}
     total = sum(sum(c["army"].values()) for c in fresh.get("contributions", []))
     player = await db.get_player(march["vk_id"])
-    await notify_rally_participants(clan_id, "💀 {} подошёл к Архикургану: {} воинов.\nВсего в дружине: {} воинов.".format(
-        player["name"] if player else "Кто-то", sum(march["army"].values()), total),
+    await notify_rally_participants(clan_id, "💀 {} подошёл к Архикургану: {}.\nВсего в дружине: {}.".format(
+        player["name"] if player else "Кто-то",
+        warriors(sum(march["army"].values())), warriors(total)),
         target_kind="arch_rally")
 
 
@@ -885,7 +896,8 @@ async def handle_estate_capture_arrival(march):
         await _schedule_returns([(march["vk_id"], march["army"])], march["x"], march["y"])
     capture_txt = format_capture(report, TYPE_BY_CODE.get(estate.get("type"), type("T", (), {"title": "владение"})()).title, is_wild=(not owner))
     if report.get("won") and claimed and sum(surviving.values()):
-        capture_txt += "\n🛡 Рать осталась в гарнизоне владения ({} воинов).".format(sum(surviving.values()))
+        capture_txt += "\n🛡 Рать осталась в гарнизоне владения ({}).".format(
+            warriors(sum(surviving.values())))
     await notify(march["vk_id"], capture_txt)
     _title = TYPE_BY_CODE.get(estate.get("type"), type("T", (), {"title": "владение"})()).title
     _verdict = "захвачено" if report.get("won") else "не захвачено"

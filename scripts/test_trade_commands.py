@@ -79,7 +79,7 @@ async def main():
     m = Msg(vk_a, "дань 22 22 дерево 5000")
     await game_main.route_message(m)
     joined = " ".join(m.answers)
-    assert ("Груз 5000 унесут 42 обозников — в городе {}."
+    assert ("Груз 5000 унесут 42 обозника — в городе {}."
             .format(carriers_home - 1)) in joined, joined
     assert len(await db.get_active_transfers()) == 1, "второй караван всё-таки вышел"
     print("3. обоза не хватает -> отказ без списания: OK")

@@ -6,6 +6,7 @@ import db
 from game.buildings import BUILDING_BY_CODE
 from game.sciences import SCIENCE_BY_CODE
 from game.units import ru_name
+from game.textfmt import cells
 from screens.common import (
     RES_TITLES, city_of, fmt_duration, kb_main,
 )
@@ -107,8 +108,8 @@ async def send_tasks_menu(message, player):
         if distance <= RAID_RADIUS:
             nearby_camps.append((distance, camp))
     for distance, camp in sorted(nearby_camps, key=lambda item: (item[0], item[1]["id"])):
-        lines.append("🔥 Лагерь ватаги ({}, {}) — {} клеток от города; угроза в радиусе {}".format(
-            camp["x"], camp["y"], distance, RAID_RADIUS))
+        lines.append("🔥 Лагерь ватаги ({}, {}) — {} от города; угроза в радиусе {}".format(
+            camp["x"], camp["y"], cells(distance), cells(RAID_RADIUS)))
 
     # Предупреждаем только о живом лагере, который реально может выбрать этот город.
     threat_camps = []
@@ -117,8 +118,8 @@ async def send_tasks_menu(message, player):
         if any(candidate[0] == int(player["vk_id"]) for candidate in candidates):
             threat_camps.append((distance, camp))
     for distance, camp in threat_camps:
-        lines.append("⚠ Город в зоне угрозы лагеря ({}, {}) — {} клеток; радиус угрозы {}".format(
-            camp["x"], camp["y"], distance, RAID_RADIUS))
+        lines.append("⚠ Город в зоне угрозы лагеря ({}, {}) — {}; радиус угрозы {}".format(
+            camp["x"], camp["y"], cells(distance), cells(RAID_RADIUS)))
 
 
     # Ватаги на подходе: лагерь в точке, таймер до прибытия.
@@ -139,6 +140,6 @@ async def send_tasks_menu(message, player):
         lines.append("🐎 По трактам идут чужие караваны — «караваны».")
 
     if len(lines) == 1:
-        lines.append("Свободно: долгих дел нет.")
+        lines.append("Долгих дел сейчас нет.")
     await message.answer("\n".join(lines), keyboard=kb_main())
     await db.set_menu(player["vk_id"], "tasks")

@@ -25,6 +25,7 @@ import time
 import db
 from game import march as march_mod
 from game.messaging import notify, notify_clan_members, notify_rally_participants
+from game.textfmt import warriors
 from screens.common import fmt_wait
 
 # Сбор ратей в крепости и выход дружины из неё — два разных вида маршей: по ним
@@ -81,8 +82,9 @@ async def handle_gather_arrival(march) -> None:
     player = await db.get_player(march["vk_id"])
     await notify_rally_participants(
         clan_id,
-        "⚔ {} встал в крепости: {} воинов.\nВсего в дружине: {} воинов.".format(
-            player["name"] if player else "Кто-то", sum(march["army"].values()), total),
+        "⚔ {} встал в крепости: {}.\nВсего в дружине: {}.".format(
+            player["name"] if player else "Кто-то",
+            warriors(sum(march["army"].values())), warriors(total)),
         target_kind=GATHER_KIND)
 
 
@@ -193,7 +195,7 @@ async def menu_lines(campaign, keep) -> list:
     else:
         lines.append("🎯 Цель: ({}, {})".format(campaign["x"], campaign["y"]))
     if left <= 0:
-        lines.append("⚠ Дружина уже выступает — жди исхода.")
+        lines.append("⚠ Дружина уже выступает.")
     else:
         lines.append("⏳ До выступления: {}".format(fmt_wait(left)))
     total = 0
@@ -201,7 +203,7 @@ async def menu_lines(campaign, keep) -> list:
         count = sum(c["army"].values())
         total += count
         who = await db.get_player(c["vk"])
-        lines.append("• {} — {} воинов".format(who["name"] if who else "Кто-то", count))
+        lines.append("• {} — {}".format(who["name"] if who else "Кто-то", warriors(count)))
         lines.append("   в крепости")
     marching = await db.get_rally_marches(campaign["clan_id"], GATHER_KIND)
     moving = 0
@@ -210,8 +212,8 @@ async def menu_lines(campaign, keep) -> list:
         total += count
         moving += count
         who = await db.get_player(m["vk_id"])
-        lines.append("• {} — {} воинов".format(who["name"] if who else "Кто-то", count))
+        lines.append("• {} — {}".format(who["name"] if who else "Кто-то", warriors(count)))
         lines.append("   в пути — придёт через {}".format(
             fmt_wait(max(0, int(m["ready_at"]) - now))))
-    lines.append("Всего: {} воинов ({} в пути)".format(total, moving))
+    lines.append("Всего: {} ({} в пути)".format(warriors(total), moving))
     return lines

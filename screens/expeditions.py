@@ -11,6 +11,7 @@ import db
 from game import worldmap
 from game.kurgans import TIERS, carry_capacity, recommend_expedition_army
 from game.buildings import city_storage_cap
+from game.textfmt import cells, warriors
 from game.units import UNIT_BY_CODE
 from screens.common import _as_dict, fmt_duration
 
@@ -31,7 +32,7 @@ async def try_scout(message, player, x, y):
         await message.answer("Некого послать. Нужна Гильдия разведчиков.")
         return
     if await db.get_scout(player["vk_id"]):
-        await message.answer("Птицы уже в небе. Дождись.")
+        await message.answer("Птицы уже в небе.")
         return
     from game import march
     dist = worldmap.distance(player["map_x"], player["map_y"], x, y)
@@ -39,8 +40,8 @@ async def try_scout(message, player, x, y):
         base=config.SCOUT_BASE_TIME, per_dist=config.SCOUT_PER_DIST,
         speed_mult=await march.speed_mult(player["vk_id"]) * await march_science_mult(player))
     await db.start_scout(player["vk_id"], x, y, int(time.time()) + dur)
-    await message.answer("👁 Птицы взлетели к ({};{}). Расстояние: {} клеток, вернутся через {}.".format(
-        x, y, dist, fmt_duration(dur)))
+    await message.answer("👁 Птицы взлетели к ({};{}). Расстояние: {}, вернутся через {}.".format(
+        x, y, cells(dist), fmt_duration(dur)))
 
 
 async def build_scout_report(vk_id, x, y):
@@ -55,7 +56,8 @@ async def build_scout_report(vk_id, x, y):
         army = camp_army(camp["power"])
         guard_txt = ", ".join("{} ×{}".format(UNIT_BY_CODE[s].title if UNIT_BY_CODE.get(s) else s, n)
                               for s, n in army.items()) or "пусто"
-        lines.append("🔥 Лагерь ватаги! Охрана — около {} воинов: {}".format(sum(army.values()), guard_txt))
+        lines.append("🔥 Лагерь ватаги! Охрана — около {}: {}".format(
+            warriors(sum(army.values())), guard_txt))
         lines.append("Разорить: «разорить лагерь {} {}».".format(x, y))
         return "\n".join(lines)
     city = await db.get_city_at(x, y)
@@ -100,7 +102,7 @@ async def build_scout_report(vk_id, x, y):
         lines.extend("  • {}".format(line) for line in intel.living_units(guess, spread))
         lines.append("  {}".format(intel.intel_phrase(spread).capitalize()))
     else:
-        lines.append("⚔ Войско: не видно — город почти беззащитен")
+        lines.append("⚔ Войска не видно — город почти беззащитен")
     # Подкрепление: чужие гарнизоны на клетке города.
     garrisons = await db.get_garrisons_at(city["map_x"], city["map_y"])
     help_units = 0
@@ -170,7 +172,8 @@ async def try_expedition(message, player, tier, dx=None, dy=None, discovery_id=N
         return
     combat = sum(v for k, v in sent.items() if k != "carrier")
     if combat < tier_cfg.min_army:
-        await message.answer("Слишком мало воинов для такого похода: нужно хотя бы {}.".format(tier_cfg.min_army))
+        await message.answer("Для такого похода нужно хотя бы {}.".format(
+            warriors(tier_cfg.min_army)))
         return
     if sum(sent.values()) > sum(army.values()):
         await message.answer("Не удалось сформировать отряд: в городе недостаточно войска.")
@@ -192,7 +195,7 @@ async def try_expedition(message, player, tier, dx=None, dy=None, discovery_id=N
     # нажатия подряд не выведут одну рать дважды. Не пустил курган — заявка
     # возвращает войско домой.
     if not await db.take_army(player["vk_id"], sent):
-        await message.answer("Войско уже вышло — проверь свои походы.")
+        await message.answer("Войско уже вышло.")
         return
     try:
         claimed = await db.start_expedition(player["vk_id"], tier_cfg.tier, int(time.time()) + dur,
@@ -218,7 +221,7 @@ async def try_expedition(message, player, tier, dx=None, dy=None, discovery_id=N
         import logging
         logging.getLogger("game").exception("expedition start failed: %s", exc)
         await db.add_army_multi(player["vk_id"], sent)
-        await message.answer("Не удалось отправить экспедицию — войско осталось в городе.")
+        await message.answer("Не удалось отправить экспедицию: войско осталось дома.")
         return
     # Курган исчезает у всех игроков только после реального разграбления —
     # когда экспедиция дойдёт и будет разрешена (game/tick.py). До этого второй

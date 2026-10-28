@@ -247,12 +247,17 @@ async def resolve_intercept(march) -> None:
         else:
             gain_txt = ", ".join("{} +{}".format(RES_TITLES_RU.get(r, r), v)
                                  for r, v in loot.items()) or "обоз был пуст"
-            what = "караван «{}»".format(owner_name) if target["type"] == "caravan" \
-                else "рать «{}»".format(owner_name)
+            # «Рать» — женского рода, «караван» — мужского: причастие идёт
+            # за целью, иначе весть говорит «рать разбит».
+            if target["type"] == "caravan":
+                what, beaten = "караван «{}»".format(owner_name), "разбит"
+            else:
+                what, beaten = "рать «{}»".format(owner_name), "разбита"
             # Кто кого — одной строкой, а рядом карточка боя: потери и строй
             # в ней, добыча — отдельно (её считает конница, а не движок).
-            words = ("🐎 Перехват удался: {} разбит у ({},{}).\n{}\n"
-                     "🐎 Добыча сдана на склад: {}!".format(what, x, y, a_card, gain_txt))
+            words = ("🐎 Перехват удался: {} {} у ({},{}).\n{}\n"
+                     "🐎 Добыча сдана на склад: {}!".format(
+                         what, beaten, x, y, a_card, gain_txt))
             over = overflow_line(left)
             if over:
                 words += "\n" + over

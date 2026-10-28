@@ -8,7 +8,7 @@ from vkbottle import Keyboard, Text
 import config
 import db
 from game.units import UNIT_BY_CODE
-from game.textfmt import headed
+from game.textfmt import headed, warriors
 from screens.common import (
     RES_TITLES, army_lines, city_of, fmt_duration, kb_main, measures,
     split_army_local,
@@ -31,7 +31,7 @@ def _guard_line(tier, owner, total_g):
     жребий боя, и дозор видит её на глаз.
     """
     if total_g or owner:
-        return "🛡 Гарнизон: {} воинов".format(total_g)
+        return "🛡 Гарнизон: {}".format(warriors(total_g))
     from game.estates import wild_guard_word
     return "🛡 Охрана: дикая ватага ({})".format(wild_guard_word(tier))
 
@@ -200,9 +200,9 @@ async def handle_estate_capture(message, player, x, y, full=False, selected=None
             from game.units import UNIT_BY_CODE as _UBC
             busy_txt = ", ".join("{} ×{}".format(_UBC[c].title if _UBC.get(c) else c, n)
                                  for c, n in sorted(busy.items()) if n) or "нет"
-            await message.answer("Всё войско уже в походе. Дождись возвращения.\nВне города сейчас: {}.".format(busy_txt))
+            await message.answer("Всё войско уже в походе.\nВне города сейчас: {}.".format(busy_txt))
         else:
-            await message.answer("В городе нет свободных боевых воинов для захвата — свободны только обозники.")
+            await message.answer("В городе нет боевых воинов для захвата — одни обозники.")
         return
     # Заявка на войско: два нажатия подряд не должны вывести одну рать дважды.
     if not await db.take_army(player["vk_id"], sent):
@@ -218,7 +218,7 @@ async def handle_estate_capture(message, player, x, y, full=False, selected=None
     except Exception:
         for slot, count in sent.items():
             await db.add_army(player["vk_id"], slot, count)
-        await message.answer("Не удалось отправить поход: войско возвращено.")
+        await message.answer("Не удалось отправить поход: войско осталось дома.")
         return
     # Витязи идут на захват владения, только если оно принадлежит игроку
     # (PvP). Дикое владение (владелец «никто») — PvE, герой остаётся дома.
@@ -301,7 +301,7 @@ async def handle_estate_garrison(message, player, x, y, full=False, selected=Non
     except Exception:
         for slot, count in sent.items():
             await db.add_army(player["vk_id"], slot, count)
-        await message.answer("Не удалось отправить гарнизон: войско возвращено.")
+        await message.answer("Не удалось отправить гарнизон: войско осталось дома.")
         return
     # Витязь уезжает с гарнизоном охранять владение (при прибытии он
     # перепривязывается на сам гарнизон).
@@ -327,10 +327,11 @@ async def handle_estate_garrison_return(message, player, x=None, y=None):
     # оставит «двойной» гарнизон, который вернул бы войско ещё раз.
     if x is not None and y is not None:
         total = await db.return_garrison_at(player["vk_id"], int(x), int(y))
-        await message.answer("🏠 Гарнизон ({}, {}) возвращён домой: {} воинов.".format(x, y, total))
+        await message.answer("🏠 Гарнизон ({}, {}) возвращён домой: {}.".format(
+            x, y, warriors(total)))
     else:
         total = await db.return_garrisons_home(player["vk_id"])
-        await message.answer("🏠 Гарнизоны возвращены: {} воинов.".format(total))
+        await message.answer("🏠 Гарнизоны возвращены: {}.".format(warriors(total)))
 
 
 async def handle_estate_extend(message, player, x, y):

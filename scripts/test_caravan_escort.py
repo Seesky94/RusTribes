@@ -286,7 +286,7 @@ async def main():
     assert road["army"] == {"carrier": 2}, road
     assert (await db.get_army(va)).get("carrier", 0) == 1, await db.get_army(va)
     out = await send(va, "дань 34 34 дерево 5000")
-    assert "Груз 5000 унесут 42 обозников — в городе 1." in out, out
+    assert "Груз 5000 унесут 42 обозника — в городе 1." in out, out
     await deliver()
     await arrive(await due_marches())
     assert (await db.get_army(va)).get("carrier", 0) == 3, await db.get_army(va)
