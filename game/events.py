@@ -96,7 +96,7 @@ def apply_event(event_code: str, player, kleti_level: int, scale: int = 1) -> tu
         # Наука — ресурс долгого изучения: даже у топа событие даёт скромно
         # и НЕ растёт с уровнем Городища (иначе топ получает месяцы науки за раз).
         sp = random.randint(4, 10)
-        text = "🧑‍🦯 Странники у костра учили своему: науки +{}.".format(sp)
+        text = "🚶 Странники у костра учили своему: науки +{}.".format(sp)
     elif event_code == "driftwood":
         amount = random.randint(100, 220) * scale
         changes["wood"] = amount

@@ -129,7 +129,7 @@ UNITS = [
     ),
     UnitSlot(
         "mercenary", "Наёмники",
-        "Войско авангарда: идут впереди рати и бьют всей силой сразу.",
+        "Первые в сече: идут впереди рати и бьют всей силой сразу.",
         {"gold": 60}, {"gold": 0.8},
         train_sec=30, req_building="torgovye_ryady", req_level=3,
         attack=(18, 24), health=1, defense=0,

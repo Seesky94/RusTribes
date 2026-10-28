@@ -102,8 +102,8 @@ async def main():
     await db.add_army(vk, "carrier", 30)
 
     # --- 3. Владение: карточка → гарнизон по составу → всей армией → возврат.
-    out = await send(vk, "🏞 Копь ур.1 54 54")
-    assert "🏞 Копь" in out and "Гарнизон" in out and "уровень" not in out, out
+    out = await send(vk, "🏞 Копи ур.1 54 54")
+    assert "🏞 Копи" in out and "Гарнизон" in out and "уровень" not in out, out
     out = await send(vk, "🛡 Отправить гарнизон 54 54")
     assert "Выбери состав гарнизона" in out, out
     out = await send(vk, "гарнизон 54 54 пехота 5 обозники 2")
@@ -126,7 +126,7 @@ async def main():
     # --- 5. Снова гарнизон, но «🛡 Гарнизон всей армией X Y».
     await db.add_army(vk, "melee", 60)
     await db.add_army(vk, "carrier", 30)
-    out = await send(vk, "🏞 Копь ур.1 54 54")
+    out = await send(vk, "🏞 Копи ур.1 54 54")
     out = await send(vk, "🛡 Гарнизон всей армией 54 54")
     assert "Гарнизон выступил" in out, out
     march = await db.get_march(vk)

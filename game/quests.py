@@ -14,7 +14,7 @@ SPEARS_TOTAL = STARTER_SPEARS + SPEARS_TO_HIRE
 QUESTS = [
     {
         "title": "Построй Двор дровосека",
-        "hint": "Двор дровосека даст лес — с него начинается стройка.",
+        "hint": "Двор дровосека даст лес.",
         "check": lambda lv, ar, sc, es, exp, scouted: lv["dvor_drovoseka"]["level"] >= 1,
         "reward": {"gold": 100},
     },
@@ -26,7 +26,7 @@ QUESTS = [
     },
     {
         "title": "Построй Гильдию разведчиков",
-        "hint": "Без неё ты не увидишь курганы на карте — а это главный источник добычи.",
+        "hint": "Без неё курганов на карте не видно.",
         "check": lambda lv, ar, sc, es, exp, scouted: lv["scout_guild"]["level"] >= 1,
         "reward": {"gold": 150},
     },
@@ -63,7 +63,7 @@ QUESTS = [
     },
     {
         "title": "Расширь избы до 2 уровня",
-        "hint": "Население — рабочие твоего городища.",
+        "hint": "Население работает на городище.",
         "check": lambda lv, ar, sc, es, exp, scouted: lv["izby"]["level"] >= 2,
         "reward": {"stone": 200},
     },

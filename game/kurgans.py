@@ -22,7 +22,7 @@ class KurganTier:
 
 TIERS = [
     KurganTier(
-        1, "Мелкий курган", "Холм у дороги, что скрывает под дёрном — знает лишь земля да вороны.",
+        1, "Мелкий курган", "Холм у дороги: что скрыто под дёрном, знают лишь земля да вороны.",
         300, 3, ("wood", "grain", "stone", "gold"), 60, 160,
         0.18, 1,
     ),
@@ -148,7 +148,7 @@ def format_report(report: dict, ru_names: dict | None = None, brief: bool = Fals
         if over:
             lines.append("  " + over)
     elif losses:
-        lines = [f"⛏ Вернулись с «{title}» не с пустыми руками — с голыми щитами:"]
+        lines = [f"⛏ Вернулись с «{title}» с голыми щитами:"]
     else:
         lines = [f"⛏ Отряд вернулся с «{title}» ни с чем:"]
     if report.get("tithe"):
