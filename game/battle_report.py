@@ -13,7 +13,7 @@
 import random
 from math import ceil
 
-from game.textfmt import headed
+from game.textfmt import headed, plural
 from game.units import combat_count, deployment, ru_name
 
 RES_NAMES = {"gold": "золото", "wood": "дерево", "grain": "еда", "stone": "камень", "iron": "железо", "silver": "серебро"}
@@ -392,15 +392,7 @@ def _survival_line(total: int, losses: dict, tail: str | None = None,
 
 def _ru_plural(count: int, one: str, few: str, many: str) -> str:
     """Русское согласование числительного: 1 враг · 2 врага · 5 врагов."""
-    tail = count % 100
-    if 11 <= tail <= 14:
-        return many
-    last = count % 10
-    if last == 1:
-        return one
-    if last in (2, 3, 4):
-        return few
-    return many
+    return plural(count, one, few, many)
 
 
 def _deployment_lines(report: dict, attacker: bool) -> list[str]:
@@ -819,8 +811,9 @@ def battle_card(report: dict, attacker: bool, city_name: str = "", owner: str = 
                                     for r, v in loot.items()], note)
     if report.get("slaves"):
         n = report["slaves"]
-        lines.append("⛓ В полон {} {} жителей".format(
-            "уведено:" if attacker else "угнано:", n))
+        lines.append("⛓ В полон {} {} {}".format(
+            "уведено" if attacker else "угнано", n,
+            plural(n, "житель", "жителя", "жителей")) + ".")
     return "\n".join(lines)
 
 
@@ -867,7 +860,8 @@ def format_for_defender(report: dict, city_name: str) -> str:
     # Город без защитников: враг вошёл без боя — короткое известие о сдаче.
     if _is_undefended(report):
         verdict = _battle_verdict(report, False, city_name, "неприятель")
-        lines = [verdict, f"Наша оборона: нет защитников | Враг: {ceil(report['power_a'])}"]
+        lines = [verdict, "Наша оборона: нет защитников · враг: {}".format(
+            ceil(report["power_a"]))]
         if report.get("army_a_total"):
             n = report["army_a_total"]
             lines.append("⚔ Рать неприятеля вошла в город — {} {}.".format(

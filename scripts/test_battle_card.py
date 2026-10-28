@@ -217,11 +217,13 @@ def test_insurance_does_not_kill_the_winner():
 
 
 def test_slaves_line_reads_clean():
-    """Полон в карточке: один пробел и число.
+    """Полон в карточке: число и верный падеж, без двоеточия.
 
     Число полона ставит сам поход (game/resolve.py), а не движок сечи, поэтому
     в вычитке отчётов строка не появлялась вовсе — и её двойной пробел
-    («уведено:  96») жил незамеченным до первого живого сообщения.
+    («уведено:  96») жил незамеченным до первого живого сообщения. Двоеточие
+    ушло вместе с ним: «уведено 96 жителей» читается как дело, а не как
+    подпись поля. Малый полон проверяется отдельно — там падеж меняется.
     """
     report = _report(seed=5, kind="slaves", level=2, train=True)
     report["slaves"] = 96
@@ -230,8 +232,16 @@ def test_slaves_line_reads_clean():
         card = battle_card(report, attacker, "Коноха", "Авернон")
         line = next((ln for ln in card.splitlines() if "В полон" in ln), None)
         assert line, card
-        assert "уведено: 96" in line if attacker else "угнано: 96" in line, line
-    print("8. полон в карточке читается без двойного пробела: OK")
+        verb = "уведено" if attacker else "угнано"
+        assert "{} 96 жителей".format(verb) in line, line
+    # 1 житель · 3 жителя · 11 жителей · 21 житель — не «1 жителей».
+    for n, word in ((1, "житель"), (3, "жителя"), (11, "жителей"),
+                    (21, "житель")):
+        report["slaves"] = n
+        card = battle_card(report, True, "Коноха", "Авернон")
+        line = next((ln for ln in card.splitlines() if "В полон" in ln), None)
+        assert "уведено {} {}".format(n, word) in line, line
+    print("8. полон в карточке: одно число и верный падеж: OK")
 
 
 def _enemy_block(text):

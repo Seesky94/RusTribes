@@ -32,6 +32,8 @@
 
 import random
 
+from game.textfmt import RESOURCE_GENITIVE
+
 # Разброс без гильдии и без чужой Тайной службы: грубо, но правдоподобно.
 INTEL_BASE_SPREAD = 0.32
 # Сколько разброса снимает уровень своей Гильдии разведчиков.
@@ -210,8 +212,7 @@ def living_total(total: int, spread: float) -> str:
 # Дозор видит возы, но не накладные: сколько в них — он прикидывает так же,
 # как и число воинов. Ресурсы здесь в родительном падеже: «около 300 золота»,
 # как «около тысячи всадников» выше.
-CARGO_WORDS = (("gold", "золота"), ("wood", "дерева"), ("grain", "еды"),
-               ("stone", "камня"), ("iron", "железа"), ("silver", "серебра"))
+CARGO_WORDS = tuple(RESOURCE_GENITIVE.items())
 
 
 def approx_cargo(res: dict, spread: float, rng=random) -> dict:

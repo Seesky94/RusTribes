@@ -12,6 +12,7 @@ from game.sciences import prod_multiplier
 from game.season import resource_multiplier
 from game.worldmap import biome_bonus
 from game.scrolls import harvest_mult
+from game.textfmt import gold
 from game.units import UNIT_BY_CODE
 
 MAX_OFFLINE_HOURS = 12
@@ -216,7 +217,8 @@ def desertion_text(taken: dict, unpaid: float = 0.0,
     who = ", ".join("{} ×{}".format(ru_name(code).capitalize(), n)
                     for code, n in taken.items())
     if unpaid >= 1:
-        head = "⚠ Рать расходится: жалованию не хватало {:.0f} золота".format(unpaid)
+        head = "⚠ Рать расходится: жалованию не хватало {}".format(
+            gold(int(round(unpaid))))
     else:
         # Рать уходит и с полной выплатой: покуда верность не вернулась,
         # успокоить её одной платой нечем.

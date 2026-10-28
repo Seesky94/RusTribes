@@ -18,6 +18,60 @@ MAX_MESSAGE_LEN = 4000
 
 BULLET = "• "
 
+# Родительный падеж ресурсов: «150 дерева», «1400 золота». Им говорят и цена
+# на карточке, и донесение о чужом обозе — одной формой, чтобы «дерево»
+# и «дерева» не разъезжались по экранам.
+RESOURCE_GENITIVE = {
+    "gold": "золота", "wood": "дерева", "grain": "еды",
+    "stone": "камня", "iron": "железа", "silver": "серебра",
+}
+
+
+def warriors(count: int) -> str:
+    """«1 воин · 2 воина · 5 воинов» — для счёта в тексте."""
+    return "{} {}".format(count, plural(count, "воин", "воина", "воинов"))
+
+
+def cells(count: int) -> str:
+    """«1 клетка · 2 клетки · 5 клеток» — расстояние и радиус."""
+    return "{} {}".format(count, plural(count, "клетка", "клетки", "клеток"))
+
+
+def silver(count) -> str:
+    """«1 серебро · 2 серебра · 5 серебра» — цена и награда."""
+    return "{} {}".format(count, "серебро" if float(count) == 1 else "серебра")
+
+
+def gold(count) -> str:
+    """«1 золото · 2 золота · 5 золота» — цена и добыча."""
+    return "{} {}".format(count, "золото" if float(count) == 1 else "золота")
+
+
+def amount_word(code: str, value, title: str) -> str:
+    """Слово ресурса при числе: «1 дерево», но «150 дерева».
+
+    `title` — имя в именительном, его даёт вызывающий: у экранов оно
+    с заглавной, у казны братчины — со строчной.
+    """
+    return title if float(value) == 1 else RESOURCE_GENITIVE.get(code, title)
+
+
+def plural(count: int, one: str, few: str, many: str) -> str:
+    """Русское согласование числительного: 1 житель · 2 жителя · 5 жителей.
+
+    Нужно там, где число стоит перед предметом: «уведено 3 жителя», а не
+    «3 жителей». Исключение — 11–14: они всегда идут с формой «жителей».
+    """
+    tail = abs(int(count)) % 100
+    if 11 <= tail <= 14:
+        return many
+    last = tail % 10
+    if last == 1:
+        return one
+    if last in (2, 3, 4):
+        return few
+    return many
+
 
 def bullets(items, indent: str = "  ") -> str:
     """Пункты столбиком: «  • атака +3%» — по строке на пункт."""
