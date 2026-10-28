@@ -12,7 +12,7 @@ from game.buildings import (
     new_level_text, bonus_parts,
 )
 from game import decrees, tick
-from game.textfmt import headed
+from game.textfmt import headed, silver as silver_text
 from screens.common import (
     RES_TITLES, _as_dict, city_of, fmt_cost, fmt_duration, kb_main, kb_numbers,
 )
@@ -93,7 +93,8 @@ async def send_building_detail(message, player, code, cat=None):
     if ready_at:
         from game.scrolls import speedup_cost
         speed_cost = speedup_cost(int(ready_at) - int(time.time()))
-        text.append("⚡ Досрочно: {} серебра — работа встанет сейчас.".format(speed_cost))
+        text.append("⚡ Досрочно: {} — стройка кончится сейчас.".format(
+            silver_text(speed_cost)))
     keyboard = Keyboard().row()
     if target > lvl:
         keyboard.add(Text("🏗 Улучшить {}".format(b.title)))
@@ -123,7 +124,7 @@ async def handle_speedup_building(message, player, b):
         return
     cost = speedup_cost(int(ready_at) - int(time.time()))
     if int(_as_dict(player).get("silver") or 0) < cost:
-        await message.answer("Нужно {} серебра.".format(cost))
+        await message.answer("Нужно {}.".format(silver_text(cost)))
         return
     if not await db.spend_resources(player["vk_id"], {"silver": cost}, kind="build",
                                     note="досрочная стройка «{}»".format(b.title)):
@@ -131,7 +132,8 @@ async def handle_speedup_building(message, player, b):
         return
     await db.speed_up_construction(player["vk_id"], b.code)
     await db.finish_constructions(player["vk_id"], int(time.time()))
-    await message.answer("⚡ {} построено досрочно — {} серебра.".format(b.title, cost), keyboard=kb_main())
+    await message.answer("⚡ Досрочно достроено: {} — {}.".format(
+        b.title, silver_text(cost)), keyboard=kb_main())
 
 
 def building_parts(b, level, nation, levels=None, learned=None, population=0):
@@ -149,12 +151,12 @@ def building_parts(b, level, nation, levels=None, learned=None, population=0):
     if b.prod_resource == "people":
         per_house = BUILDING_BY_CODE["izby"].prod_per_level
         return (["население +{}".format(level * per_house),
-                 "растит до {} еды/ч".format(round(level * per_house * config.POP_FOOD_PER_HOUR, 1))]
+                 "еды +{}/ч".format(round(level * per_house * config.POP_FOOD_PER_HOUR, 1))]
                 + (extra_bonus_text(b, level) or []))
     if b.code == "gorodishe":
         return ["наука +{}/ч".format(round(level * config.SCIENCE_GORODISHE_BASE, 1)),
                 "дань в казну +{}/ч".format(round(level * config.TAX_GORODISHE_FLAT, 1)),
-                "жителей можно больше: +{}".format(
+                "жителей поместится больше: +{}".format(
                     level * config.POPULATION_GORODISHE_BONUS)]
     parts = bonus_parts(b, level)
     if parts is not None:
@@ -239,19 +241,20 @@ async def try_build(message, player, b):
         return
     current = levels.get(b.code, {}).get("target_level")
     if current:
-        await message.answer("⏳ {} уже строится до ур. {}.".format(b.title, current))
+        await message.answer("⏳ {}: уже идёт стройка до ур. {}.".format(b.title, current))
         return
     build_sec = await build_seconds(player, b, target)
     ready_at = int(time.time()) + build_sec
     # Стройка берётся заявкой ДО списания: второе нажатие не оплатит её дважды
     # и не сдвинет срок первой.
     if not await db.start_construction(player["vk_id"], b.code, target, ready_at):
-        await message.answer("⏳ {} уже строится.".format(b.title))
+        await message.answer("⏳ {}: стройка уже идёт.".format(b.title))
         return
     costs = cost_for(b, target)
     if not await db.spend_resources(player["vk_id"], costs, kind="build",
                                     note="стройка «{}» до ур. {}".format(b.title, target)):
         await db.release_construction(player["vk_id"], b.code)
-        await message.answer("Не хватает ресурсов: {}.".format(fmt_cost(_deficit(player, costs))))
+        await message.answer("Не хватает: {}.".format(fmt_cost(_deficit(player, costs))))
         return
-    await message.answer("🏗 {} строится до ур. {}. Готово через {}.".format(b.title, target, fmt_duration(build_sec)))
+    await message.answer("🏗 {}: стройка до ур. {}. Готово через {}.".format(
+        b.title, target, fmt_duration(build_sec)))

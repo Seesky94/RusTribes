@@ -23,10 +23,10 @@ async def send_academy(message, player):
     active = await decree_mod.active(player["vk_id"])
     points = round(float(p["science_points"] or 0), 1)
     lines = ["🏛 Учёный двор — 🧠 знаний: {}".format(points),
-             "Указ держится часами и стоит очков науки; разом — один, впрок — до суток."]
+             "Указ держится часами. Один за раз, впрок — до суток."]
     for i, d in enumerate(decree_mod.DECREES, 1):
-        lines.append("{}. {} — {}; {}; цена: {} 🧠".format(
-            i, d.title, d.desc, _hours(d.hours), d.sp))
+        lines.append("{}. {} — {}.".format(i, d.title, d.desc))
+        lines.append("   {} · {} 🧠".format(_hours(d.hours), d.sp))
         until = active.get(d.code)
         if until:
             lines.append("   ⏳ держится ещё {}".format(time_left(until)))

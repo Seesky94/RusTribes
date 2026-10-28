@@ -579,7 +579,7 @@ async def menu_select(message, player, n):
         if 1 <= n <= len(available):
             await try_research(message, player, available[n - 1].code)
         else:
-            await message.answer("Выбери технологию цифрой от 1 до {}.".format(len(available)))
+            await message.answer("Выбери науку цифрой от 1 до {}.".format(len(available)))
         return
     if menu == "kurgans" or menu.startswith("kurgans:"):
         ds = await db.get_discoveries(player["vk_id"])
@@ -717,7 +717,7 @@ async def _route_message(message):
         if nxt:
             await message.answer("📋 Следующее поручение: {}\n💡 {}".format(nxt["title"], nxt["hint"]))
         else:
-            await message.answer("📜 Все поручения выполнены! Ты — опытный воевода.")
+            await message.answer("📜 Все поручения выполнены.")
     # Рать, которой не заплатили, расходится прямо в тике; здесь — весть о ней
     # (текст один с фоновым задачником — `tick.desertion_text`), с мерой
     # недоплаты — верностью рати.

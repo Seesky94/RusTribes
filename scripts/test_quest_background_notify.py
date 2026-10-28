@@ -59,7 +59,7 @@ async def main_async():
         out = await press(vk, "1")  # Двор дровосека
         out = await press(vk, "🏗 Улучшить Двор дровосека")
         joined = "\n".join(out)
-        assert "строится до ур. 1" in joined, joined
+        assert "стройка до ур. 1" in joined, joined
         print("1. Стройка Двора дровосека через кнопки: OK")
 
         # 2. Стройка завершилась в фоне — игрок НЕ пишет сообщений.

@@ -71,7 +71,7 @@ async def main_async():
         assert any("Двор дровосека" in s for s in out), out
         out = await press(vk, "🏗 Улучшить Двор дровосека")
         joined = "\n".join(out)
-        assert "строится до ур. 1" in joined, joined
+        assert "стройка до ур. 1" in joined, joined
         print("2. Стройка Двора дровосека через кнопки: OK")
 
         # 3. Стройка завершилась в фоне; следующая кнопка — уведомление.
@@ -98,7 +98,7 @@ async def main_async():
         out = await press(vk, "2")  # Клети
         out = await press(vk, "🏗 Улучшить Клети")
         joined = "\n".join(out)
-        assert "строится до ур. 1" in joined, joined
+        assert "стройка до ур. 1" in joined, joined
         await finish_all_constructions(vk)
         out = await press(vk, "меню")
         joined = "\n".join(out)

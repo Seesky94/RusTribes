@@ -16,7 +16,7 @@ async def send_quests_menu(message, player):
     lines = ["📜 Поручения воеводы — {}".format(city_of(player))]
     task = quests.current_task(step)
     if task is None:
-        lines.append("✅ Все поручения выполнены! Ты — опытный воевода.")
+        lines.append("✅ Все поручения выполнены.")
     else:
         lines.append("")
         lines.append("📋 Этап {}/{}: {}".format(step + 1, len(quests.QUESTS), task["title"]))
@@ -54,4 +54,4 @@ async def _check_quests(message, player):
         if nxt:
             await message.answer("📋 Следующее поручение: {}\n💡 {}".format(nxt["title"], nxt["hint"]))
         else:
-            await message.answer("📜 Все поручения выполнены! Ты — опытный воевода.")
+            await message.answer("📜 Все поручения выполнены.")

@@ -68,14 +68,14 @@ async def main_async():
         out = await press(vk, "1")  # Двор дровосека
         out = await press(vk, "🏗 Улучшить Двор дровосека")
         joined = "\n".join(out)
-        assert "строится до ур. 1" in joined, joined
+        assert "стройка до ур. 1" in joined, joined
 
         out = await press(vk, "строительство")
         out = await press(vk, "3")  # Общие
         out = await press(vk, "2")  # Клети
         out = await press(vk, "🏗 Улучшить Клети")
         joined = "\n".join(out)
-        assert "строится до ур. 1" in joined, joined
+        assert "стройка до ур. 1" in joined, joined
         print("1. Две стройки через кнопки: OK")
 
         # 2. Обе завершились в фоне; одно нажатие «меню» — 2 квеста разом.
@@ -116,7 +116,7 @@ async def main_async():
         out = await press(vk, "2")  # Гильдия разведчиков
         out = await press(vk, "🏗 Улучшить Гильдия разведчиков")
         joined = "\n".join(out)
-        assert "строится до ур. 1" in joined, joined
+        assert "стройка до ур. 1" in joined, joined
         await finish_all_constructions(vk)
         out = await press(vk, "меню")
         joined = "\n".join(out)
@@ -130,7 +130,7 @@ async def main_async():
         out = await press(vk, "1")  # Дружинный двор
         out = await press(vk, "🏗 Улучшить Дружинный двор")
         joined = "\n".join(out)
-        assert "строится до ур. 1" in joined, joined
+        assert "стройка до ур. 1" in joined, joined
         await finish_all_constructions(vk)
         spear_title = quests.QUESTS[3]["title"]
         out = await press(vk, "меню")

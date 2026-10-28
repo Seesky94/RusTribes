@@ -75,7 +75,7 @@ async def main():
     await m.route_message(msg2)
     out = msg2.answers[-1]
     print("2. ответ на улучшение:", out)
-    assert "строится" in out.lower(), out
+    assert "стройка до ур. 2" in out.lower(), out
     assert "нельзя снести" not in out.lower(), out
     levels = await db.get_levels(vk)
     assert levels["gorodishe"].get("target_level") == 2, levels["gorodishe"]
@@ -88,7 +88,7 @@ async def main():
     msg3 = Msg(vk)
     msg3.text = "улучшить городище"
     await m.route_message(msg3)
-    assert "строится" in msg3.answers[-1].lower(), msg3.answers[-1]
+    assert "стройка" in msg3.answers[-1].lower(), msg3.answers[-1]
 
     # 4. «Снести Городище» (и любого здания) — снос убран, отказ без изменений в базе.
     msg4 = Msg(vk)

@@ -34,13 +34,13 @@ async def send_science_menu(message, player):
 
 
 async def send_science_group_menu(message, player, group):
-    """Список доступных технологий внутри раздела."""
+    """Список доступных наук внутри раздела."""
     done = await db.get_sciences(player["vk_id"])
     p = await db.get_player(player["vk_id"])
     available = [s for s in SCIENCES if s.code not in done and s.group == group]
     gtitle = next((t for g, t in SCIENCE_GROUPS if g == group), group)
     lines = ["📜 Исследования → {} — 🧠 знаний: {}".format(gtitle, round(p["science_points"] if p else 0, 1)),
-             "Доступные технологии:"]
+             "Доступные науки:"]
     for i, sci in enumerate(available, 1):
         lines.append("{}. {} — {} ({} 🧠)".format(i, sci.title, sci.effect, sci.sp))
     if not available:
