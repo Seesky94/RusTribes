@@ -34,7 +34,7 @@ class ArchUnit:
 
 ARCH_UNITS: Tuple[ArchUnit, ...] = (
     # 40% infantry
-    ArchUnit("arch_inf", "Дикарь-пехотинца", (2, 3), 10, 6, "melee"),
+    ArchUnit("arch_inf", "Дикарь-пехотинец", (2, 3), 10, 6, "melee"),
     # 25% riders
     ArchUnit("arch_rid", "Дикарь-пращник", (15, 20), 5, 1, "ranged"),
     # 20% berserkers

@@ -8,6 +8,7 @@ from vkbottle import Keyboard, Text
 import db
 from game.buildings import city_storage_cap
 from game.kurgans import TIERS, carry_capacity, recommend_expedition_army
+from game.textfmt import warriors
 from game.units import UNIT_BY_CODE
 from screens.common import split_army_local
 from screens.expeditions import select_army
@@ -223,6 +224,22 @@ async def _back_to_map(message, player, menu, prefix):
         await send_map(message, player)
 
 
+def _archkurgan_return_message(state, now: float) -> str:
+    """Ответ на штурм поверженной орды: срок берём из самого состояния.
+
+    «Через 10–14 дней» — срок от падения, а не от сегодня: после недели
+    ожидания он врал бы вдвое. Тот же расчёт, что в карточке (`respawn_at_of`),
+    даёт точный остаток, а `fmt_wait` — привычную запись «3 д. 4 ч.».
+    """
+    from game.archkurgan import respawn_at_of
+    from screens.common import fmt_wait
+
+    left = int((respawn_at_of(state) or 0) - now)
+    if left > 0:
+        return "💀 Архикурган уже повержен. Орда вернётся через {}.".format(fmt_wait(left))
+    return "💀 Архикурган уже повержен. Орда вернётся со дня на день."
+
+
 async def show_archkurgan_card(message, player):
     """Карточка Архикургана на карте."""
     from game.archkurgan import (
@@ -257,7 +274,7 @@ async def show_archkurgan_card(message, player):
         horde_power_now = horde_power(state)
         if state.remaining_army:
             total = sum(state.remaining_army.values())
-            lines.append("👹 Армия орды: {} воинов".format(total))
+            lines.append("👹 Армия орды: {}".format(warriors(total)))
             lines.append("   мощь: {}".format(horde_power_now))
         else:
             lines.append("👹 Армия орды: неизвестна")
@@ -280,10 +297,10 @@ async def show_archkurgan_card(message, player):
         for i, (pid, d) in enumerate(top, 1):
             name = (_as_dict(await db.get_player(pid)) or {}).get("name") or "Воин"
             prefix = "🥇" if i == 1 else "🥈" if i == 2 else "🥉" if i == 3 else "{}.".format(i)
-            lines.append("{} {} — {} воинов".format(prefix, name, d))
+            lines.append("{} {} — {} урона".format(prefix, name, d))
         mine = dmg.get(str(player["vk_id"]), 0)
         if mine > 0:
-            lines.append("Твой вклад: {} воинов орды".format(mine))
+            lines.append("Твой вклад: {} урона".format(mine))
 
     army = await db.get_army(player["vk_id"])
     levels = await db.get_levels(player["vk_id"])
@@ -319,7 +336,7 @@ async def show_archkurgan_card(message, player):
             int(m["vk_id"]) == int(player["vk_id"]) for m in marching)
         tail = " ({} в пути)".format(on_road) if on_road else ""
         lines.append("")
-        lines.append("💀 Сбор братчины: {} воинов{}".format(total + on_road, tail))
+        lines.append("💀 Сбор братчины: {}{}".format(warriors(total + on_road), tail))
         lines.append("   выступление через {}".format(fmt_duration(rally_left)))
 
     kb = Keyboard()
@@ -373,7 +390,7 @@ async def show_archkurgan_compose(message, player):
     state = state_from_raw(raw)
     now = time.time()
     if not state.alive:
-        await message.answer("💀 Архикурган уже повержен. Орда возродится через несколько дней.")
+        await message.answer(_archkurgan_return_message(state, now))
         return
     if not state.spawn_time or now < (state.grace_end or 0):
         await message.answer("🛡 Архикурган ещё в неделе покоя.")
@@ -385,7 +402,7 @@ async def show_archkurgan_compose(message, player):
         return
     lines = ["⚔ Штурм Архикургана — выбери состав",
              headed("⚔ Доступно войска:", army_lines(free)),
-             "Команда: «штурм пехота 10 обозники 5»"]
+             "Формат: «штурм пехота 10 обозники 5»"]
     kb = Keyboard().row().add(Text("⚔ Вся армия: архикурган")).row().add(Text("Назад"))
     await message.answer("\n".join(lines), keyboard=kb.get_json())
     vp = _menu_map_viewport(player)
@@ -412,7 +429,7 @@ async def try_archkurgan_attack(message, player, requested=None, full=False):
     state = state_from_raw(raw)
     now = time.time()
     if not state.alive:
-        await message.answer("💀 Архикурган уже повержен. Орда возродится через несколько дней.")
+        await message.answer(_archkurgan_return_message(state, now))
         return
     if not state.spawn_time or now < (state.grace_end or 0):
         await message.answer("🛡 Архикурган ещё в неделе покоя.")
@@ -441,7 +458,7 @@ async def try_archkurgan_attack(message, player, requested=None, full=False):
     # боевой строй, как у похода на город, и не берём лишнего.
     sent = dict(free) if full else select_army(free, requested or split_army_local(free)[0], True)
     if not sent:
-        await message.answer("Выбери хотя бы одного бойца положительным числом.")
+        await message.answer("Нужен хотя бы один боец — числом больше нуля.")
         return
     fx = player["map_x"] if player.get("map_x") is not None else 100
     fy = player["map_y"] if player.get("map_y") is not None else 100
@@ -575,7 +592,8 @@ async def resolve_archkurgan_attack(march):
     if report.get("saved_a"):
         lines += _bullets("💚 Лекари вернули в строй:", report["saved_a"], "+")
     if report["won"]:
-        lines.append("👹 Орды осталось: {} воинов".format(sum(state.remaining_army.values())))
+        lines.append("👹 Орды осталось: {}".format(
+            warriors(sum(state.remaining_army.values()))))
         # Добыча едет домой на обозе, как из чужого города: на склад она
         # попадёт по возвращении рати, и десятина уйдёт там же (game/sweepers,
         # обратный марш). Здесь ни склада, ни десятины — они ещё впереди.
@@ -585,7 +603,7 @@ async def resolve_archkurgan_attack(march):
         if pool_loot:
             lines += _bullets("💰 Сокровищница орды взята", pool_loot, "+")
     if slain:
-        lines.append("🏴 Архикурган ПАЛ! Орда рассеяна по степям — до её возрождения.")
+        lines.append("🏴 Архикурган ПАЛ! Орда рассеяна по степям до её возрождения.")
     if banner_granted:
         who = (_as_dict(await db.get_player(banner_winner)) or {}) if banner_winner else {}
         lines.append("🏳 Знамя Орды досталось {} — наибольший урон орде!".format(
@@ -608,9 +626,9 @@ async def resolve_archkurgan_attack(march):
             if pid != vk_id:
                 art_title = ARTEFACT_BY_CODE[art].title if art in ARTEFACT_BY_CODE else art
                 await notify(pid,
-                             "🏆 Архикурган ПАЛ! Ты вошёл в топ-{} по урону орде ({} воинов).\n"
+                             "🏆 Архикурган ПАЛ! Ты вошёл в топ-{} по урону орде ({}).\n"
                              "🎁 Награда: {} серебра и артефакт «{}».".format(
-                                 len(rewards), d, silver, art_title),
+                                 len(rewards), "{} урона".format(d), silver, art_title),
                              kind="general")
     full = "\n".join(lines)
     # Летопись читают списком: рода зовутся как в игре и тем же минусом, что

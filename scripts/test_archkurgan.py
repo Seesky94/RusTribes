@@ -21,6 +21,8 @@ import db
 import main as m
 from game.archkurgan import ArchkurganState
 from game.sweepers import _arch_kurgan_tick
+from screens.common import fmt_wait
+from screens.map import _archkurgan_return_message
 
 
 class Msg:
@@ -321,7 +323,7 @@ async def _army_selection():
     # Кнопка подбора открывает экран состава — и сама рать не трогается.
     compose, compose_buttons = await send_with_buttons(vk, "⚔ Выбрать войско")
     assert "выбери состав" in compose, compose
-    assert "Команда: «штурм пехота 10" in compose, compose
+    assert "Формат: «штурм пехота 10" in compose, compose
     assert "⚔ Вся армия: архикурган" in compose_buttons, compose_buttons
     assert await db.get_army(vk) == {"melee": 400, "ranged": 120, "carrier": 30}
     # Состав текстом: уходит только то, что назвали.
@@ -839,6 +841,30 @@ async def _revival_announced():
     notifs = await db.get_notifications(vk)
     assert len([n for n in notifs if "Архикурган пробудился" in n["text"]]) == 1, notifs
     print("  о возвращении орды приходит одна весть — OK")
+
+
+def test_fallen_horde_says_exact_wait():
+    """Поверженная орда называет остаток срока, а не диапазон от падения.
+
+    «Через 10–14 дней» — срок от дня падения: через неделю ожидания он врёт.
+    Поверженная неделю назад орда должна отвечать остатком, а старая запись
+    без назначенного срока — «со дня на день», а не выдуманным числом.
+    """
+    now = time.time()
+    soon = ArchkurganState(alive=False, fallen_time=now - 8 * 86400,
+                           respawn_at=now + 3.2 * 86400)
+    left = int(soon.respawn_at - now)
+    line = _archkurgan_return_message(soon, now)
+    assert line == "💀 Архикурган уже повержен. Орда вернётся через {}.".format(
+        fmt_wait(left)), line
+    assert "10–14" not in line, line
+
+    late = ArchkurganState(alive=False, fallen_time=now - 20 * 86400,
+                           respawn_at=now - 3600)
+    assert _archkurgan_return_message(late, now).endswith("со дня на день.")
+    legacy = ArchkurganState(alive=False, fallen_time=now - 20 * 86400)
+    assert _archkurgan_return_message(legacy, now).endswith("со дня на день.")
+    print("  поверженная орда называет точный остаток срока — OK")
 
 
 def main():

@@ -21,6 +21,7 @@ from game import worldmap
 from game.buildings import (BUILDING_BY_CODE, city_storage_cap, patrol_radius,
                             antispy_catch_chance)
 from game.sciences import SCIENCE_BY_CODE
+from game.textfmt import warriors
 from game.units import UNIT_BY_CODE
 from game.messaging import notify, notify_clan_members, overflow_line, res_text
 from game.resolve import (
@@ -421,7 +422,8 @@ async def spy_sweeper():
                         UNIT_BY_CODE.get(s).title if UNIT_BY_CODE.get(s) else s, n)
                         for s, n in guards.items() if n]
                     lines = ["🕵 Лазутчики вернулись с ({},{}):".format(x, y),
-                             "🔥 Лагерь ватаги! Охрана (~{} воинов):".format(camp_guards(camp["power"]))] \
+                             "🔥 Лагерь ватаги! Охрана (~{}):".format(
+                                 warriors(camp_guards(camp["power"])))] \
                         + guard_lines
                     lines.append("Добыча при разорении: {} золота.".format(
                         camp_loot(camp["power"])["gold"]))
@@ -866,13 +868,14 @@ async def _resolve_arch_rally(rally):
     lines = ["💀 Ратный сбор против Архикургана — ({};{})".format(ARCHKURGAN_X, ARCHKURGAN_Y),
              battle_card(report, True, "Архикурган", "орда")]
     if report["won"]:
-        lines.append("  👹 Орды осталось: {} воинов".format(sum(state.remaining_army.values())))
+        lines.append("  👹 Орды осталось: {}".format(
+            warriors(sum(state.remaining_army.values()))))
         if carried:
             lines.append("  📦 Обоз везёт добычу — сдаст по возвращении рати: {}".format(
                 ", ".join("{} +{}".format(RES_TITLES.get(r, r), v)
                           for r, v in carried.items() if v > 0)))
     if slain:
-        lines.append("🏴 Архикурган ПАЛ! Орда рассеяна по степям — до её возрождения.")
+        lines.append("🏴 Архикурган ПАЛ! Орда рассеяна по степям до её возрождения.")
     if banner_granted:
         who = _as_dict(await db.get_player(banner_winner)) or {}
         lines.append("🏳 Знамя Орды досталось {} — наибольший урон орде!".format(
@@ -911,9 +914,9 @@ async def _resolve_arch_rally(rally):
     for pid, d, silver, art in rewards:
         art_title = ARTEFACT_BY_CODE[art].title if art in ARTEFACT_BY_CODE else art
         await notify(pid,
-                     "🏆 Архикурган ПАЛ! Ты вошёл в топ-{} по урону орде ({} воинов).\n"
+                     "🏆 Архикурган ПАЛ! Ты вошёл в топ-{} по урону орде ({}).\n"
                      "🎁 Награда: {} серебра и артефакт «{}».".format(
-                         len(rewards), d, silver, art_title),
+                         len(rewards), "{} урона".format(d), silver, art_title),
                      kind="arch_reward")
     # Своя доля сокровищницы — отдельной вестью каждому, кто бил орду.
     for pid, share in pool_shares.items():
@@ -1323,7 +1326,7 @@ async def _fire_event(vk_id, now):
         kb.row().add(Text("🛡 Разграбить караван"))
         await notify(vk_id,
                      "🐎 Мимо твоих земель идёт купеческий караван с добром. "
-                     "Охрана — примерно {} воинов. Набег: «караван разграбить».".format(guards),
+                     "Охрана — примерно {}.".format(warriors(guards)),
                      keyboard=kb.get_json())
     else:
         text, changes, silver, sp = apply_event(ev.code, player, kleti, scale)
