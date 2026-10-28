@@ -450,7 +450,7 @@ async def handle_clan_war(message, player, clan, sub):
     await db.set_diplomacy(clan["id"], tid, "war")
     await notify_clan_members(clan["id"],
                               "⚔ Война с братчиной «{}» объявлена!".format(target["name"]))
-    await notify_clan_members(tid, "🔥 Братчина «{}» объявила вам войну!".format(clan["name"]))
+    await notify_clan_members(tid, "🔥 Братчина «{}» объявила тебе войну!".format(clan["name"]))
     await send_clan_diplomacy(message, player, clan)
 
 
@@ -772,7 +772,7 @@ async def handle_clan_kick(message, player, clan, sub):
         await message.answer("Этот участник уже не в братчине.")
         return
     await notify(target, "🚫 Тебя исключили из братчины «{}».".format(clan["name"]))
-    await notify_clan_members(clan["id"], "🚫 Из братчины исключили {}".format(target_info["name"]))
+    await notify_clan_members(clan["id"], "🚫 Из братчины исключили {}.".format(target_info["name"]))
     await send_clan_menu(message, player, clan)
 
 
@@ -783,7 +783,7 @@ async def handle_clan_leave(message, player, clan):
     if await db.leave_clan(player["vk_id"]) is None:
         await message.answer("Ты уже не в братчине.")
         return
-    await notify_clan_members(clan["id"], "🚪 Из братчины вышел {}".format(player.get("name", "участник")))
+    await notify_clan_members(clan["id"], "🚪 Из братчины вышел {}.".format(player.get("name", "участник")))
     await send_clan_menu(message, player)
 
 
@@ -795,7 +795,7 @@ async def handle_clan_disband(message, player, clan, sub):
         kb = Keyboard(inline=True)
         kb.row().add(Text("братчина распустить подтвердить"))
         kb.row().add(Text("Назад"))
-        await message.answer("💥 Распустить братчину «{}»? Все участники потеряют братчину. Подтверди:".format(clan["name"]), keyboard=kb.get_json())
+        await message.answer("💥 Распустить братчину «{}»? Все останутся без братчины. Подтверди:".format(clan["name"]), keyboard=kb.get_json())
         await db.set_menu(player["vk_id"], "clan:disband")
         return
     name = clan["name"]

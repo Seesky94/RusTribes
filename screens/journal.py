@@ -81,7 +81,7 @@ async def _target(player, args):
     if not query:
         return dict(player), None
     if not is_owner(player["vk_id"]):
-        return None, "Чужой журнал открыт только владельцу игры."
+        return None, "Чужой журнал открыт только владельцу."
     if query.isdigit():
         row = await db.get_player(int(query))
     else:
@@ -156,7 +156,7 @@ async def handle_journal_page(message, player, page):
 async def try_refund(message, player, entry_id):
     """Возврат по записи журнала: только владелец игры."""
     if not is_owner(player["vk_id"]):
-        await message.answer("📒 Возврат по журналу — дело владельца игры.")
+        await message.answer("📒 Вернуть по журналу может только владелец.")
         return
     if not str(entry_id).strip().isdigit():
         await message.answer("📒 Назови номер записи.")

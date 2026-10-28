@@ -108,7 +108,7 @@ async def send_bonuses_menu(message, player):
         if parts:
             lines.append(_block("  Итого:", parts))
     else:
-        lines.append("  Нет — находятся в экспедициях к курганам.")
+        lines.append("  Пока нет: артефакты ждут в курганах.")
     lines.append(_SEP)
 
     # ─── 📜 Свитки ───
@@ -121,7 +121,7 @@ async def send_bonuses_menu(message, player):
             if s:
                 lines.append("  • {} — {} ({})".format(s.title, s.desc, _scroll_left(until)))
     else:
-        lines.append("  Нет активных — «свитки» в меню.")
+        lines.append("  Пока нет: свитки берут в лавке.")
     lines.append(_SEP)
 
     # ─── 🏛 Наука ───
@@ -189,9 +189,9 @@ async def send_bonuses_menu(message, player):
     if antispy_multiplier(learned) != 1.0:
         spy_parts.append("🗝 Тайная служба сильнее на 30%")
     if spy_resistance(learned) != 1.0:
-        spy_parts.append("🕵 свои лазутчики попадаются реже на 25%")
+        spy_parts.append("🕵 Свои лазутчики попадаются реже на 25%")
     if "yasnoglazie" in learned:
-        spy_parts.append("🔍 доклады о чужом войске вдвое точнее")
+        spy_parts.append("🔍 Доклады о чужом войске вдвое точнее")
     if "nabat" in learned:
         spy_parts.append("🔭 Дозор видит чужую рать в полтора раза дальше")
     if "lozhny_sled" in learned:
@@ -201,7 +201,7 @@ async def send_bonuses_menu(message, player):
     if spy_parts:
         lines.append(_block("  🕵 Разведка и тайная служба:", spy_parts))
     if not (prod_parts or war_parts or misc_parts or spy_parts):
-        lines.append("  Нет изученных — «исследования» в меню.")
+        lines.append("  Пока нет: науки ждут в «Исследованиях».")
     lines.append(_SEP)
 
     # ─── 🏳 Знамёна ───
@@ -232,7 +232,7 @@ async def send_bonuses_menu(message, player):
         if parts:
             lines.append(_block("  Итого:", parts))
     else:
-        lines.append("  Нет — открываются подвигами («знамёна»).")
+        lines.append("  Пока нет: знамёна открываются подвигами.")
     lines.append(_SEP)
 
     # ─── ⚔ Воеводы (витязи) ───
@@ -263,7 +263,7 @@ async def send_bonuses_menu(message, player):
             if bonus_txt:
                 lines.append(_block("  • {}:".format(cfg["title"]), bonus_txt))
     else:
-        lines.append("  Нет — открываются победами в боях («витязи»).")
+        lines.append("  Пока нет: витязи открываются победами в боях.")
     lines.append(_SEP)
 
     # ─── 🕯 Двор волхвов ───

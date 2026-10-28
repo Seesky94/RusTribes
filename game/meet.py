@@ -464,7 +464,7 @@ async def try_meet(message, player, x: int | None = None, y: int | None = None,
         return
     for m in await db.get_active_marches(now):
         if int(m["vk_id"]) == vk_id and m["kind"] == "meet":
-            await message.answer("Твоя рать уже вышла навстречу — дождись столкновения.")
+            await message.answer("Твоя рать уже вышла навстречу.")
             return
 
     targets = await _visible_incoming(vk_id, now)
@@ -495,7 +495,7 @@ async def try_meet(message, player, x: int | None = None, y: int | None = None,
         from screens.expeditions import select_army
         sent = select_army(army, selected, True)
     if not sent or not any(sent.values()):
-        await message.answer("Всё войско в походе. Дождись возвращения.")
+        await message.answer("Всё войско в походе.")
         return
 
     dur = worldmap.travel_seconds(px, py, target["cx"], target["cy"],
@@ -503,7 +503,7 @@ async def try_meet(message, player, x: int | None = None, y: int | None = None,
                                   army=sent)
     # Заявка на войско: два нажатия подряд не должны вывести одну рать дважды.
     if not await db.take_army(vk_id, sent):
-        await message.answer("Войско уже вышло — проверь свои рати в «Походах».")
+        await message.answer("Войско уже вышло.")
         return
     try:
         march = await db.start_march(vk_id, int(target["cx"]), int(target["cy"]), sent,

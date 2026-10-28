@@ -94,7 +94,7 @@ async def send_profile(message, player):
     warnings = []
     grain_deficit = round(expense.get("grain", 0) - income.get("grain", 0), 1)
     if grain_deficit > 0:
-        warnings.append("🍞 Еды не хватает (−{}/ч): запасы зерна иссякают.".format(grain_deficit))
+        warnings.append("🍞 Еды не хватает (−{}/ч): запасы тают.".format(grain_deficit))
     # Налог уже в income["gold"] — считаем дефицит жалования от всего прихода золота.
     gold_inc = income.get("gold", 0)
     gold_deficit = round(expense.get("gold", 0) - gold_inc, 1)
@@ -169,8 +169,8 @@ async def prompt_nick(message, player) -> None:
     from screens.common import kb_settings
     await begin_input(
         message, player, "nick",
-        "👤 Как тебя звать? Напиши имя ({}–{} знаков) — им подписаны твои рати, "
-        "братчина и место в рейтинге.".format(NICK_MIN, NICK_MAX),
+        "👤 Как тебя звать? Напиши имя ({}–{} знаков) — его увидят в походах, "
+        "братчине и рейтинге.".format(NICK_MIN, NICK_MAX),
         kb_settings())
 
 

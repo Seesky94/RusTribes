@@ -23,7 +23,7 @@ def _fmt_loot(loot: dict) -> str:
 async def handle_caravan_raid(message, player):
     car = await db.get_caravan(player["vk_id"])
     if not car:
-        await message.answer("Караванов поблизости нет. Случайные события приходят сами.")
+        await message.answer("Караванов поблизости нет.")
         return
     if int(car["expires_at"]) < int(time.time()):
         await db.remove_caravan(player["vk_id"])
@@ -32,7 +32,7 @@ async def handle_caravan_raid(message, player):
     army = await db.get_army(player["vk_id"])
     cav = int(army.get("cavalry", 0))
     if cav <= 0:
-        await message.answer("Некого послать: для налёта на караван нужна конница. Найми её в «Конюшне».")
+        await message.answer("Некого послать: для налёта на караван нужна конница.")
         return
     guards = int(car["guards"])
     loot = json.loads(car["loot_json"])

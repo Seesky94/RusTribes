@@ -175,9 +175,9 @@ async def main() -> None:
     assert "Страница 2 из" in page2, page2
     print("6. экран журнала: строки и листание по кнопке: OK")
 
-    # 7. Чужой журнал — только владельцу игры.
+    # 7. Чужой журнал — только владельцу.
     mine = await send(OTHER, "журнал Друг")
-    assert "владельцу игры" in mine, mine
+    assert "только владельцу" in mine, mine
     seen = await send(OWNER, "журнал Друг")
     assert "📒 Журнал" in seen and "Друг" in seen, seen
     print("7. чужой журнал: владельцу открыт, игроку нет: OK")
@@ -210,7 +210,7 @@ async def main() -> None:
     after = dict(await db.get_player(OWNER))
     assert after["stone"] == before["stone"] - 300, (before["stone"], after["stone"])
     alien = await send(OTHER, "журнал вернуть {}".format(find["id"]))
-    assert "владельца игры" in alien, alien
+    assert "только владелец" in alien, alien
     print("10. находка забрана назад; игрок возврат не делает: OK")
 
     # 11. Возврат уважает потолок амбаров: что не влезло — сказано прямо.

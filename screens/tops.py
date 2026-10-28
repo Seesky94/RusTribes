@@ -82,9 +82,9 @@ async def send_tops_menu(message, player):
     lines = [
         "🏆 Списки",
         "══════════════════════",
-        "🏰 Города — слава городов и их князей",
-        "⚔ Воеводы — победы над соседями",
-        "🤝 Братчины — сила братств",
+        "🏰 Города — по славе",
+        "⚔ Воеводы — по победам над соседями",
+        "🤝 Братчины — по силе",
         "🏅 Подвиги — кто добился первым",
     ]
     await message.answer("\n".join(lines), keyboard=kb_tops())
@@ -129,7 +129,7 @@ async def send_top_clans(message, player):
     snap = await _snapshots()
     rows = snap["clans"]
     updated_at = snap["updated_at"]
-    lines = ["🏆 Ратные списки братчин", "Сильнейшие братства мира:",
+    lines = ["🏆 Ратные списки братчин", "Сильнейшие братчины мира:",
              "🔄 Обновляются раз в сутки · последнее обновление {}".format(_stamp(updated_at))]
     if not rows:
         lines.append("Пока на сервере нет братчин.")
