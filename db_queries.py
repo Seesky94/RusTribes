@@ -1356,19 +1356,53 @@ async def add_estate(vk_id: int, estate_type: str, tier: int, x: int | None = No
 
 
 async def remove_random_estate(vk_id: int) -> dict | None:
+    """Разоряет одну обычную дачу игрока и возвращает её гарнизон домой.
+
+    Соляной промысел не трогается. Случайный набег не должен стирать редкую
+    добычу вместе с гарнизоном.
+    Раньше запрос брал любое владение, а строку гарнизона удалял молча —
+    войско исчезало без вести. Теперь выжившие возвращаются в город, и в
+    возвращённом описании есть ``returned_army`` для вести игроку.
+    """
     async with _session() as db:
         db.row_factory = aiosqlite.Row
         cur = await db.execute(
-            "SELECT * FROM estates WHERE vk_id = ? ORDER BY RANDOM() LIMIT 1", (vk_id,)
+            "SELECT * FROM estates WHERE vk_id = ?"
+            " AND type NOT IN ('varnitsa', 'solyanaya_varnitsa')"
+            " ORDER BY RANDOM() LIMIT 1", (vk_id,)
         )
         row = await cur.fetchone()
         if row is None:
             return None
-        await db.execute("DELETE FROM estates WHERE id = ?", (row["id"],))
+        # Заявка на запись: второй проход задачи не разорит ту же дачу дважды
+        # и не вернёт один и тот же гарнизон вторым рейсом.
+        cur = await db.execute(
+            "DELETE FROM estates WHERE id = ? AND vk_id = ?"
+            " AND type NOT IN ('varnitsa', 'solyanaya_varnitsa')"
+            " RETURNING *", (row["id"], vk_id))
+        row = await cur.fetchone()
+        if row is None:
+            return None
+        returned: dict[str, int] = {}
         if row["x"] is not None and row["y"] is not None:
-            await db.execute("DELETE FROM garrisons WHERE x = ? AND y = ?", (row["x"], row["y"]))
+            gcur = await db.execute(
+                "SELECT * FROM garrisons WHERE x = ? AND y = ?", (row["x"], row["y"]))
+            for g in await gcur.fetchall():
+                army = json.loads(g["army_json"]) or {}
+                for slot, count in army.items():
+                    if not count:
+                        continue
+                    await db.execute(
+                        "INSERT INTO armies (vk_id, slot, count) VALUES (?, ?, ?)"
+                        " ON CONFLICT(vk_id, slot) DO UPDATE SET count = count + excluded.count",
+                        (g["owner_vk_id"], slot, int(count)),
+                    )
+                    returned[slot] = returned.get(slot, 0) + int(count)
+                await db.execute("DELETE FROM garrisons WHERE id = ?", (g["id"],))
         await db.commit()
-        return dict(row)
+        lost = dict(row)
+        lost["returned_army"] = returned
+        return lost
 
 
 async def get_estate_at(x: int, y: int):
@@ -1473,15 +1507,46 @@ async def speed_up_construction(vk_id: int, code: str) -> bool:
 
 
 async def claim_estate(estate_id: int, vk_id: int) -> bool:
+    """Отдаёт дикое владение игроку.
+
+    Соляной промысел у владельца не истекает. Обычная дача получает не меньше
+    недели. Иначе захват владения, которому осталось два часа, был бы подарком
+    на два часа: клетка пустела, а на ней вставало другое владение.
+    """
+    now = int(time.time())
+    from game.estates import HOLD_EXTEND_SEC
+
     async with _session() as db:
-        cur = await db.execute("UPDATE estates SET vk_id = ? WHERE id = ? AND vk_id = 0 AND (expires_at IS NULL OR expires_at > ?)", (vk_id, estate_id, int(time.time())))
+        cur = await db.execute(
+            "UPDATE estates SET vk_id = ?, expires_at = CASE"
+            " WHEN type IN ('varnitsa', 'solyanaya_varnitsa') THEN NULL"
+            " WHEN expires_at IS NULL THEN NULL"
+            " ELSE max(expires_at, ?) END"
+            " WHERE id = ? AND vk_id = 0 AND (expires_at IS NULL OR expires_at > ?)",
+            (vk_id, now + HOLD_EXTEND_SEC, estate_id, now),
+        )
         await db.commit()
         return cur.rowcount > 0
 
 
 async def transfer_estate(estate_id: int, old_vk_id: int, new_vk_id: int) -> bool:
+    """Передаёт владение новому хозяину.
+
+    Соляной промысел становится бессрочным, обычная дача получает не меньше
+    недели — новый хозяин не должен терять её через час после боя.
+    """
+    now = int(time.time())
+    from game.estates import HOLD_EXTEND_SEC
+
     async with _session() as db:
-        cur = await db.execute("UPDATE estates SET vk_id = ? WHERE id = ? AND vk_id = ? AND (expires_at IS NULL OR expires_at > ?)", (new_vk_id, estate_id, old_vk_id, int(time.time())))
+        cur = await db.execute(
+            "UPDATE estates SET vk_id = ?, expires_at = CASE"
+            " WHEN type IN ('varnitsa', 'solyanaya_varnitsa') THEN NULL"
+            " WHEN expires_at IS NULL THEN NULL"
+            " ELSE max(expires_at, ?) END"
+            " WHERE id = ? AND vk_id = ? AND (expires_at IS NULL OR expires_at > ?)",
+            (new_vk_id, now + HOLD_EXTEND_SEC, estate_id, old_vk_id, now),
+        )
         await db.commit()
         return cur.rowcount > 0
 
@@ -1498,26 +1563,27 @@ async def get_estates_in_area(x0: int, y0: int, x1: int, y1: int) -> list:
 
 
 async def cleanup_estates_in_area(x0: int, y0: int, x1: int, y1: int) -> int:
-    """Удаляет владения сверх трёх в каждой 10×10 локации заданного кадра."""
+    """Убирает переполнение локаций 10×10 в показанном кадре.
+
+    Владения игроков не трогаются: снимаются только дикие сверх трёх, иначе
+    захваченная варница могла пропасть при простом открытии карты.
+    """
     now = int(time.time())
     refunds: dict[int, dict[str, int]] = {}
     async with _session() as conn:
         conn.row_factory = aiosqlite.Row
         cur = await conn.execute(
-            "SELECT id, x, y FROM estates WHERE x BETWEEN ? AND ? AND y BETWEEN ? AND ? "
+            "SELECT id, vk_id, x, y FROM estates"
+            " WHERE x BETWEEN ? AND ? AND y BETWEEN ? AND ? "
             "AND (expires_at IS NULL OR expires_at > ?) ORDER BY id ASC",
             (x0, x1, y0, y1, now),
         )
         rows = await cur.fetchall()
-        seen = {}
-        remove = []
-        for row in rows:
-            key = ((row['x'] // 10) * 10, (row['y'] // 10) * 10)
-            seen[key] = seen.get(key, 0) + 1
-            if seen[key] > 3:
-                remove.append((row['id'],))
+        from game.estates import overflow_estate_ids
+        remove_ids = overflow_estate_ids(rows)
+        remove = [(estate_id,) for estate_id in remove_ids]
         if remove:
-            coords = [(row['x'], row['y']) for row in rows if row['id'] in [r[0] for r in remove]]
+            coords = [(row['x'], row['y']) for row in rows if row['id'] in remove_ids]
             await conn.executemany("DELETE FROM estates WHERE id = ?", remove)
             if coords:
                 # Гарнизоны с удаляемых клеток возвращаются владельцам, а не
@@ -1548,7 +1614,7 @@ async def cleanup_estates_in_area(x0: int, y0: int, x1: int, y1: int) -> int:
     for vk_id, army in refunds.items():
         await add_notification(
             vk_id,
-            "🏞 Владение было утрачено — гарнизон вернулся домой: "
+            "🏞 Владение было утрачено. Гарнизон вернулся домой: "
             + ", ".join("{} ×{}".format(s, n) for s, n in army.items()),
         )
     return len(remove)
@@ -4412,16 +4478,21 @@ async def expire_estates(now: int) -> list:
         conn.row_factory = aiosqlite.Row
         # Владение берётся заявкой (`DELETE … RETURNING`): второй проход
         # задачника не вернёт тот же гарнизон вторым рейсом.
+        # Соляной промысел у владельца не истекает: даже старая запись со
+        # сроком не должна пропасть у игрока.
         cur = await conn.execute(
             "DELETE FROM estates WHERE expires_at IS NOT NULL AND expires_at <= ?"
-            " RETURNING id, x, y", (now,))
+            " AND NOT (vk_id != 0 AND type IN ('varnitsa', 'solyanaya_varnitsa'))"
+            " RETURNING id, x, y, type", (now,))
         rows = await cur.fetchall()
         for row in rows:
             gcur = await conn.execute("SELECT * FROM garrisons WHERE x = ? AND y = ?", (row["x"], row["y"]))
             garrisons = await gcur.fetchall()
             for g in garrisons:
                 army = json.loads(g["army_json"])
-                expired.append({"vk_id": g["owner_vk_id"], "army": army, "x": row["x"], "y": row["y"]})
+                expired.append({"vk_id": g["owner_vk_id"], "army": army,
+                                "x": row["x"], "y": row["y"],
+                                "type": row["type"]})
                 for slot, count in army.items():
                     if count:
                         await conn.execute(

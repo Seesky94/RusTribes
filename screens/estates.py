@@ -10,7 +10,7 @@ import db
 from game.units import UNIT_BY_CODE
 from game.textfmt import headed, warriors
 from screens.common import (
-    RES_TITLES, army_lines, city_of, fmt_duration, kb_main, measures,
+    RES_TITLES, army_lines, city_of, fmt_duration, fmt_wait, kb_main, measures,
     split_army_local,
 )
 from screens.map import _menu_map_viewport
@@ -58,9 +58,10 @@ async def handle_estate_card(message, player, x, y):
                        if int(g.get("owner_vk_id") or 0) == int(player["vk_id"]))
         if not own_here:
             lines.append("🛡 Без твоего гарнизона промысел даёт половину дохода.")
+        if owner and int(owner) == int(player["vk_id"]):
+            lines.append("🧂 Промысел не истекает.")
     elif owner and int(owner) == int(player["vk_id"]):
-        # Промысел продлить нельзя: за серебро держатся силой, а срок ему
-        # отмерен без хозяйской руки — иначе редкая добыча осела бы навсегда.
+        # Обычную дачу продлевают за серебро: неделя сверху.
         from game.estates import HOLD_EXTEND_COST, HOLD_EXTEND_SEC
         lines.append("⏳ Продлить на {} дней — {} серебра.".format(
             HOLD_EXTEND_SEC // 86400, HOLD_EXTEND_COST))
@@ -418,9 +419,13 @@ async def send_estates_menu(message, player, page=1):
         left = max(0, int((e.get("expires_at") or now) - now))
         garrison = sum(sum(g["army"].values()) for g in await db.get_garrisons_at(e["x"], e["y"]) if g["owner_vk_id"] == player["vk_id"])
         lines.append("\n{}. {}".format(i, typ.title if typ else e.get("type")))
+        if typ is not None and typ.resource == "silver":
+            term = ("🧂 Промысел", "не истекает")
+        else:
+            term = ("⏳ Срок", fmt_wait(left))
         lines.extend(measures(None, [
             ("📍 Координаты", "({}, {})".format(e.get("x"), e.get("y"))),
-            ("⏳ Срок", fmt_duration(left)),
+            term,
             ("💰 Доход", "{} +{}/ч".format(
                 RES_TITLES.get(typ.resource, typ.resource) if typ else "ресурс",
                 estate_tier_income(typ, e.get("tier", 1)) if typ else 0)),

@@ -15,15 +15,15 @@ class EstateType:
 
 
 ESTATE_TYPES = [
-    EstateType("kop", "Копи", "gold", 32.0, "Древние копи: золото идёт главному городу."),
-    EstateType("vyrubka", "Вырубка", "wood", 42.0, "Лесная делянка: брёвна идут в город."),
-    EstateType("pastbische", "Пастбище", "grain", 48.0, "Стада пасутся у реки: еда идёт в город."),
-    EstateType("kamenolomnya", "Каменоломня", "stone", 38.0, "Склон вскрыт плитами: камень режут и свозят."),
-    EstateType("shtolnya", "Штольня", "iron", 30.0, "Узкий лаз в рудную жилу: железо поднимают наверх."),
-    EstateType("varnitsa", "Варница", "silver", 0.8, "Соль выпаривают на огне: серебро идёт в город."),
+    EstateType("kop", "Копи", "gold", 32.0, "Старые копи. Золото увозят в главный город."),
+    EstateType("vyrubka", "Вырубка", "wood", 42.0, "Делянка в лесу. Брёвна — в город."),
+    EstateType("pastbische", "Пастбище", "grain", 48.0, "Стада у реки. Еда — в город."),
+    EstateType("kamenolomnya", "Каменоломня", "stone", 38.0, "Склон вскрыт плитами. Камень режут и свозят."),
+    EstateType("shtolnya", "Штольня", "iron", 30.0, "Узкий лаз в рудную жилу. Железо поднимают наверх."),
+    EstateType("varnitsa", "Варница", "silver", 0.8, "Соль выпаривают на огне. Серебро — в город."),
     # «Соляная варница» — старое имя того же промысла: доход тот же, разнятся
     # только текст и код в базе (переименовывать живые владения незачем).
-    EstateType("solyanaya_varnitsa", "Соляная варница", "silver", 0.8, "Старый соляной промысел: серебро идёт в город."),
+    EstateType("solyanaya_varnitsa", "Соляная варница", "silver", 0.8, "Старый соляной промысел. Серебро — в город."),
 ]
 
 TYPE_BY_CODE = {e.code: e for e in ESTATE_TYPES}
@@ -160,6 +160,31 @@ def attack_measure(army: dict, learned: set | None = None, artefact_attack: floa
 
 def max_estates(gorodishe_level: int) -> int:
     return max(0, gorodishe_level - 1)
+
+
+def overflow_estate_ids(rows, cap: int = 3) -> list[int]:
+    """Кого снять из переполненной локации 10×10.
+
+    ``rows`` — пары ``(id, vk_id, x, y)`` в порядке появления. Владения игроков
+    не удаляются никогда: иначе захваченная варница могла исчезнуть при чистке,
+    а на её клетке появиться другое владение. Сверх трёх снимаются только
+    дикие, начиная с самых новых.
+    """
+    by_location: dict[tuple[int, int], list[tuple[int, int]]] = {}
+    for row in rows:
+        estate_id, owner = int(row[0]), int(row[1] or 0)
+        x, y = int(row[2]), int(row[3])
+        key = ((x // 10) * 10, (y // 10) * 10)
+        by_location.setdefault(key, []).append((estate_id, owner))
+    remove: list[int] = []
+    for entries in by_location.values():
+        if len(entries) <= cap:
+            continue
+        owned = [estate_id for estate_id, owner in entries if owner]
+        wild = [estate_id for estate_id, owner in entries if not owner]
+        slots = max(0, cap - len(owned))
+        remove.extend(wild[slots:])
+    return remove
 
 
 def resolve_player_capture(tier: CaptureTier, army: dict, defender: dict, learned: set | None = None,

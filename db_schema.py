@@ -580,6 +580,7 @@ async def init_db() -> None:
         await db.execute(_CREATE_BATTLE_HISTORY)
         await db.execute(_CREATE_TOP_SNAPSHOT)
         await _migrate_sieges_away(db)
+        await _freeze_owned_silver_estates(db)
         await _cleanup_estate_location_overflow(db)
         await _thin_wild_estates(db)
         await _migrate_trainings(db)
@@ -870,27 +871,42 @@ async def _migrate_trainings(db) -> None:
         await db.commit()
 
 
+async def _freeze_owned_silver_estates(db) -> int:
+    """Соляной промысел у владельца бессрочен.
+
+    Срок ставится только дикому промыслу. Захваченный переживает старый
+    `expires_at` — иначе варница исчезала через день-два после боя, а игрок
+    видел на её клетке уже другое владение.
+    """
+    cur = await db.execute(
+        "UPDATE estates SET expires_at = NULL"
+        " WHERE vk_id != 0 AND type IN ('varnitsa', 'solyanaya_varnitsa')"
+    )
+    await db.commit()
+    return cur.rowcount
+
+
 async def _cleanup_estate_location_overflow(db) -> int:
-    """Оставляет максимум три старейших активных владения в каждой локации 10x10."""
+    """Оставляет до трёх активных владений в локации 10x10.
+
+    Владения игроков не удаляются: сверх трёх снимаются только дикие, начиная
+    с самых новых. Иначе чистка могла стереть захваченную варницу и открыть
+    клетку случайному владению.
+    """
     import json as _json
     import db as _dbmod  # параметр db затеняет модуль — тут нужно уведомление
 
     now = int(time.time())
     cur = await db.execute(
-        "SELECT id, x, y FROM estates "
+        "SELECT id, vk_id, x, y FROM estates "
         "WHERE x IS NOT NULL AND y IS NOT NULL "
         "AND (expires_at IS NULL OR expires_at > ?) "
         "ORDER BY id ASC",
         (now,),
     )
     rows = await cur.fetchall()
-    kept: dict[tuple[int, int], int] = {}
-    remove: list[int] = []
-    for row in rows:
-        location = ((int(row[1]) // 10) * 10, (int(row[2]) // 10) * 10)
-        kept[location] = kept.get(location, 0) + 1
-        if kept[location] > 3:
-            remove.append(int(row[0]))
+    from game.estates import overflow_estate_ids
+    remove = overflow_estate_ids(rows)
     if remove:
         coords = []
         cur2 = await db.execute(
@@ -932,7 +948,7 @@ async def _cleanup_estate_location_overflow(db) -> int:
         for vk_id, army in refunds.items():
             await _dbmod.add_notification(
                 vk_id,
-                "🏞 Владение было утрачено — гарнизон вернулся домой: "
+                "🏞 Владение было утрачено. Гарнизон вернулся домой: "
                 + ", ".join("{} ×{}".format(s, n) for s, n in army.items()),
             )
     return len(remove)
@@ -1003,7 +1019,7 @@ async def _thin_wild_estates(db, cap: int = WILD_ESTATE_BUDGET) -> int:
         for vk_id, army in refunds.items():
             await _dbmod.add_notification(
                 vk_id,
-                "🏞 Владение было утрачено — гарнизон вернулся домой: "
+                "🏞 Владение было утрачено. Гарнизон вернулся домой: "
                 + ", ".join("{} ×{}".format(s, n) for s, n in army.items()),
             )
     return len(remove)

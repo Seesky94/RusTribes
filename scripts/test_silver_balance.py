@@ -40,6 +40,14 @@ class FakeMsg:
         self.keys.append(keyboard or "")
 
 
+async def _card_text(vk_id: int, x: int, y: int) -> str:
+    """Текст карточки владения."""
+    from screens.estates import handle_estate_card
+    box = FakeMsg()
+    await handle_estate_card(box, dict(await db.get_player(vk_id)), x, y)
+    return box.texts[0] if box.texts else ""
+
+
 async def _card_kb(vk_id: int, x: int, y: int) -> str:
     """Клавиатура карточки владения — в читаемом виде (кириллица не в \\uXXXX)."""
     import json
@@ -113,6 +121,54 @@ async def main() -> int:
     print(f"5. промыслов в мире {await db.count_silver_estates(now)} (пять заняты, пять диких),"
           f" лимит {SILVER_ESTATE_CAP}")
 
+    # 5б. Захваченный промысел не живёт по чужому сроку: раньше он мог
+    # исчезнуть через час после боя, а на клетке появлялось другое владение.
+    claimed_silver = [e for e in await db.get_estates(vk)
+                      if e["type"] in ("varnitsa", "solyanaya_varnitsa")]
+    assert claimed_silver, "после захвата у игрока нет промыслов"
+    assert all(e.get("expires_at") is None for e in claimed_silver), claimed_silver
+    print("5б. у захваченных промыслов срока нет")
+
+    # 5в. Даже старая запись с уже прошедшим сроком не удаляется у владельца.
+    short_id = await db.create_wild_estate(180, 180, "varnitsa", 1, now + 100)
+    assert short_id
+    assert await db.claim_estate(short_id, vk)
+    army_before = dict(await db.get_army(vk))
+    await db.add_garrison(vk, 180, 180, {"melee": 5})
+    async with aiosqlite.connect(db.DB_PATH) as d:
+        await d.execute("UPDATE estates SET expires_at = ? WHERE id = ?", (now - 1, short_id))
+        await d.commit()
+    await db.expire_estates(now)
+    async with aiosqlite.connect(db.DB_PATH) as d:
+        cur = await d.execute("SELECT vk_id, type FROM estates WHERE id = ?", (short_id,))
+        row = await cur.fetchone()
+    assert row == (vk, "varnitsa"), row
+    assert dict(await db.get_army(vk)) == army_before, "гарнизон вернулся без причины"
+    print("5в. просроченный промысел у владельца остался, гарнизон на месте")
+
+    # 5г. Набег ватаги не трогает промысел. Обычную дачу разорить может.
+    #     Гарнизон возвращается домой, а не исчезает вместе со строкой в базе.
+    raid_vk = 999701
+    await db.create_player(raid_vk, "ТестНабега", "polyane")
+    salt_id = await db.create_wild_estate(190, 190, "varnitsa", 1, now + 86400)
+    assert salt_id and await db.claim_estate(salt_id, raid_vk)
+    assert await db.remove_random_estate(raid_vk) is None, "набег разорил промысел"
+    assert (await db.get_estate_at(190, 190))["type"] == "varnitsa"
+    wood_id = await db.create_wild_estate(192, 192, "vyrubka", 1, now + 86400)
+    assert wood_id and await db.claim_estate(wood_id, raid_vk)
+    await db.add_garrison(raid_vk, 192, 192, {"melee": 7})
+    army_before_raid = (await db.get_army(raid_vk)).get("melee", 0)
+    lost = await db.remove_random_estate(raid_vk)
+    assert lost and lost["type"] == "vyrubka", lost
+    assert lost["returned_army"] == {"melee": 7}, lost
+    assert (await db.get_army(raid_vk)).get("melee", 0) == army_before_raid + 7
+    assert await db.get_estate_at(192, 192) is None
+    from game.raids import format_estate_loss
+    loss_text = format_estate_loss(lost)
+    assert "Вырубка" in loss_text and "(192, 192)" in loss_text, loss_text
+    assert "пехота ×7" in loss_text, loss_text
+    print(f"5г. набег: промысел цел; вырубка разорена, гарнизон вернулся. Весть: «{loss_text.splitlines()[0]}»")
+
     # 6. Стоки: свиток стоит вчетверо-впятеро дороже прежних 3–4, а стройка
     #    и продление обычной дачи берут серебро.
     prices = {s.code: s.cost for s in scrolls.SCROLLS}
@@ -128,6 +184,11 @@ async def main() -> int:
     common_id = await db.create_wild_estate(30, 120, "vyrubka", 1, now + 1000)
     assert common_id
     await db.claim_estate(common_id, vk)
+    async with aiosqlite.connect(db.DB_PATH) as d:
+        cur = await d.execute("SELECT expires_at FROM estates WHERE id = ?", (common_id,))
+        claimed_left = (await cur.fetchone())[0]
+    # Захват не оставляет чужой остаток: дача начинает жить хотя бы неделю.
+    assert claimed_left >= now + HOLD_EXTEND_SEC - 5, (claimed_left, now)
     short = now + 1000
     async with aiosqlite.connect(db.DB_PATH) as d:
         await d.execute("UPDATE estates SET expires_at = ? WHERE id = ?", (short, common_id))
@@ -140,8 +201,8 @@ async def main() -> int:
         cur = await d.execute("SELECT expires_at FROM estates WHERE id = ?", (common_id,))
         after = (await cur.fetchone())["expires_at"]
     assert after >= short + HOLD_EXTEND_SEC - 2, (short, after)
-    print(f"7. обычная дача: срок {short} → {after} (+{after - short} с), "
-          f"казна {dict(await db.get_player(vk))['silver']}")
+    print(f"7. обычная дача: после захвата не меньше недели, продление {short} → {after} "
+          f"(+{after - short} с), казна {dict(await db.get_player(vk))['silver']}")
 
     # 7б. Промысел продлить нельзя — и серебро за отказ не списывается.
     from screens.estates import handle_estate_extend
@@ -162,7 +223,11 @@ async def main() -> int:
     kb_common = await _card_kb(vk, 30, 120)
     assert "Продлить владение" not in kb_silver, "на промысле всё ещё есть кнопка продления"
     assert "Продлить владение" in kb_common, "на обычной даче нет кнопки продления"
-    print("7в. кнопка «Продлить владение» есть у обычной дачи и нет у промысла")
+    silver_text = await _card_text(vk, silver_estate["x"], silver_estate["y"])
+    assert "Промысел не истекает." in silver_text, silver_text
+    assert "держат гарнизоном" not in silver_text, silver_text
+    print("7в. кнопка «Продлить владение» есть у обычной дачи и нет у промысла; "
+          "карточка говорит, что промысел не истекает")
 
     # 8. Стройку можно достроить за серебро: срок встаёт на «сейчас», и sweeper
     #    закрывает работу — игрок видит результат, а не ждёт очереди. Найм

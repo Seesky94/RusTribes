@@ -309,6 +309,28 @@ def format_raid(report: dict, city_name: str, brief: bool = False) -> str:
     return "\n".join(lines)
 
 
+def format_estate_loss(estate: dict) -> str:
+    """Весть о разорённой даче: имя, клетка и вернувшийся гарнизон.
+
+    Раньше игрок читал безымянное «одно из твоих внешних владений» и не мог
+    понять, что именно пропало и куда делось войско. Теперь весть называет
+    владение и клетку, а гарнизон честно возвращается домой.
+    """
+    from game.estates import TYPE_BY_CODE
+
+    estate = estate or {}
+    typ = TYPE_BY_CODE.get(estate.get("type"))
+    title = typ.title if typ else "Владение"
+    lines = ["🏞 Владение «{}» ({}, {}) разорено ватагой.".format(
+        title, estate.get("x"), estate.get("y"))]
+    returned = {slot: count for slot, count in
+                (estate.get("returned_army") or {}).items() if count}
+    if returned:
+        lines.append("Гарнизон вернулся домой: " + ", ".join(
+            "{} ×{}".format(ru_name(slot), count) for slot, count in returned.items()))
+    return "\n".join(lines)
+
+
 async def raid_candidates(ox: int, oy: int) -> list:
     """Города в радиусе RAID_RADIUS от точки, доступные для набега."""
     from game.scrolls import is_active as scroll_active

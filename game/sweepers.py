@@ -577,9 +577,12 @@ async def estate_expiry_sweeper():
         try:
             await asyncio.sleep(30)
             expired = await db.expire_estates(int(time.time()))
+            from game.estates import TYPE_BY_CODE
             for item in expired:
                 # Гарнизон уже возвращён той же транзакцией, что удалила владение.
-                await notify(item["vk_id"], "🏞 Владение ({}, {}) истекло; гарнизон вернулся домой.".format(item["x"], item["y"]))
+                _typ = TYPE_BY_CODE.get(item.get("type"))
+                await notify(item["vk_id"], "🏞 Владение «{}» ({}, {}) истекло; гарнизон вернулся домой.".format(
+                    _typ.title if _typ else "владение", item["x"], item["y"]))
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -1206,7 +1209,7 @@ async def _raid_tick():
                              "Набег ватаги на «{}» — {}".format(player["city_name"], _v),
                              _res, full=raid_mod.format_raid(report, player["city_name"]))
         if fresh.get("lost_estate"):
-            await notify(vk_id, "🏞 Ватага разорила одно из твоих внешних владений.")
+            await notify(vk_id, raid_mod.format_estate_loss(fresh["lost_estate"]))
 
 
 async def raid_sweeper():

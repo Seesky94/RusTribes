@@ -885,7 +885,7 @@ async def handle_estate_capture_arrival(march):
                 await db.notify_all("🧂 «{}» отбил соляной промысел ({},{}) у чужой рати.".format(
                     _who, march["x"], march["y"]))
             elif not owner:
-                await db.notify_all("🧂 Рать из «{}» заняла соляной промысел ({},{}) — в мире их всего пять.".format(
+                await db.notify_all("🧂 Рать из «{}» заняла соляной промысел ({},{}).".format(
                     _who, march["x"], march["y"]))
     surviving = {s: c for s, c in march["army"].items() if c}
     if report.get("won") and claimed and surviving:
@@ -895,6 +895,9 @@ async def handle_estate_capture_arrival(march):
     else:
         await _schedule_returns([(march["vk_id"], march["army"])], march["x"], march["y"])
     capture_txt = format_capture(report, TYPE_BY_CODE.get(estate.get("type"), type("T", (), {"title": "владение"})()).title, is_wild=(not owner))
+    _captured_typ = TYPE_BY_CODE.get(estate.get("type"))
+    if report.get("won") and claimed and _captured_typ is not None and _captured_typ.resource == "silver":
+        capture_txt += "\n🧂 Промысел твой. Он не истекает."
     if report.get("won") and claimed and sum(surviving.values()):
         capture_txt += "\n🛡 Рать осталась в гарнизоне владения ({}).".format(
             warriors(sum(surviving.values())))
