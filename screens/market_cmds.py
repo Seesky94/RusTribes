@@ -105,7 +105,7 @@ async def handle_market_buy(message, player, args):
     names = {"wood": "дерево", "grain": "еда", "stone": "камень",
              "iron": "железо", "gold": "золото", "silver": "серебро"}
     await message.answer(
-        "✅ Куплено: {} ед. ({}). Обоз с охраной вышел за товаром — доставка через {}.".format(
+        "✅ Куплено: {} ед. ({}). Обоз с охраной вышел за товаром. Доставка через {}.".format(
             amount, gold(total), fmt_duration(2 * one_way)))
     await send_market_menu(message, player)
 
@@ -174,7 +174,7 @@ async def try_transfer(message, player, parts):
     cargo, army = caravan.split_pairs(parts[3:])
     if not cargo:
         # Опечатка или серебро: груза нет — говорим форму и что караваном возят.
-        await message.answer("Формат: «дань X Y дерево 100» — возят золото,"
+        await message.answer("Формат: «дань X Y дерево 100». Возят золото,"
                              " дерево, еду, камень и железо.")
         return
     _ok, answer = await caravan.send(player, int(parts[1]), int(parts[2]), cargo, army)

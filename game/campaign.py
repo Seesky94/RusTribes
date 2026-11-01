@@ -65,11 +65,11 @@ async def handle_gather_arrival(march) -> None:
         from game.resolve import _schedule_returns
 
         await _schedule_returns([(march["vk_id"], march["army"])], march["x"], march["y"])
-        await notify(march["vk_id"], "🏳 Общий поход уже выступил — твоя рать повернула домой.")
+        await notify(march["vk_id"], "🏳 Общий поход уже выступил. Твоя рать повернула домой.")
         return
     if not await db.join_campaign(clan_id, march["vk_id"], march["army"]):
         await _send_home(march["vk_id"], march["army"],
-                         "⚔ Ты уже в этой дружине — рать повернула домой.")
+                         "⚔ Ты уже в этой дружине. Рать повернула домой.")
         return
     # Витязи, что пришли с ратью, дальше идут с дружиной.
     march_ref = "march:{}".format(march.get("id")) if march.get("id") else None
@@ -106,8 +106,7 @@ async def strike(campaign) -> None:
                     await db.add_army(c["vk"], slot, count)
             await db.release_heroes_by_ref(c["vk"], hero_ref(clan_id))
         await notify_clan_members(
-            clan_id, "🏳 Общий поход распущен — крепости или дружины нет. "
-                     "Войско возвращается домой.")
+            clan_id, "🏳 Общий поход распущен. Войско возвращается домой.")
         return
 
     target_x, target_y = int(campaign["x"]), int(campaign["y"])
@@ -164,7 +163,7 @@ async def cancel(clan_id: int) -> bool:
     await db.cancel_campaign_refund(clan_id)
     for c in campaign["contributions"]:
         await db.release_heroes_by_ref(c["vk"], hero_ref(clan_id))
-    await notify_clan_members(clan_id, "🏳 Общий поход отменён — войско возвращается домой.")
+    await notify_clan_members(clan_id, "🏳 Общий поход отменён. Войско возвращается домой.")
     return True
 
 

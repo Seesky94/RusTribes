@@ -140,7 +140,7 @@ async def resolve_intercept(march) -> None:
         # Цель разрешилась своим ходом (задачник забрал строку раньше нас):
         # бой против призрака не ведём, и добычи тут взять нечего.
         await _schedule_returns([(vk_id, march["army"])], x, y)
-        await notify(vk_id, "🐎 Цель ушла из-под удара — добычи не будет.\n"
+        await notify(vk_id, "🐎 Цель ушла из-под удара.\n"
                             "Конница возвращается домой.")
         return
 
@@ -241,7 +241,7 @@ async def resolve_intercept(march) -> None:
             # Строку у нас забрал кто-то другой: ни добычи, ни остатков — иначе
             # и то и другое выпало бы дважды, а жертва получила бы весть о бое,
             # которого в базе нет.
-            await notify(vk_id, "🐎 Цель ушла из-под удара — добычи не будет.\n{}"
+            await notify(vk_id, "🐎 Цель ушла из-под удара.\n{}"
                                 .format(a_card),
                          kind="battle", keyboard=kb_battle_detail(a_id))
         else:

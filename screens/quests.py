@@ -29,7 +29,7 @@ async def send_quests_menu(message, player):
             mark = "✅" if i < step else ("👉" if i == step else "⬜")
             lines.append("  {} {}".format(mark, q["title"]))
     lines.append("")
-    lines.append("Поручения выполняются сами.")
+    lines.append("Воевода засчитает сам.")
     await message.answer("\n".join(lines), keyboard=kb_menu())
     await db.set_menu(player["vk_id"], "menu")
 

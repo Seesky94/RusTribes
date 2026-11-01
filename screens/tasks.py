@@ -118,8 +118,8 @@ async def send_tasks_menu(message, player):
         if any(candidate[0] == int(player["vk_id"]) for candidate in candidates):
             threat_camps.append((distance, camp))
     for distance, camp in threat_camps:
-        lines.append("⚠ Город в зоне угрозы лагеря ({}, {}) — {}; радиус угрозы {}".format(
-            camp["x"], camp["y"], cells(distance), cells(RAID_RADIUS)))
+        lines.append("⚠ Город в зоне угрозы лагеря ({}, {}).".format(
+            camp["x"], camp["y"]))
 
 
     # Ватаги на подходе: лагерь в точке, таймер до прибытия.
@@ -140,6 +140,6 @@ async def send_tasks_menu(message, player):
         lines.append("🐎 По трактам идут чужие караваны — «караваны».")
 
     if len(lines) == 1:
-        lines.append("Долгих дел сейчас нет.")
+        lines.append("Сейчас дел нет.")
     await message.answer("\n".join(lines), keyboard=kb_main())
     await db.set_menu(player["vk_id"], "tasks")

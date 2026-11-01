@@ -95,12 +95,12 @@ async def send_profile(message, player):
     warnings = []
     grain_deficit = round(expense.get("grain", 0) - income.get("grain", 0), 1)
     if grain_deficit > 0:
-        warnings.append("🍞 Еды не хватает (−{}/ч): запасы тают.".format(grain_deficit))
+        warnings.append("🍞 Еды не хватает: −{}/ч, запасы тают.".format(num(grain_deficit)))
     # Налог уже в income["gold"] — считаем дефицит жалования от всего прихода золота.
     gold_inc = income.get("gold", 0)
     gold_deficit = round(expense.get("gold", 0) - gold_inc, 1)
     if gold_deficit > 0:
-        warnings.append("💰 Жалование не покрывается (−{}/ч): войско начнёт уходить.".format(gold_deficit))
+        warnings.append("💰 Жалование не покрывается: −{}/ч, войско начнёт уходить.".format(num(gold_deficit)))
     if warnings:
         lines.append("⚠ " + "\n⚠ ".join(warnings))
     lines.append("──────────────────────")
@@ -160,7 +160,7 @@ def nick_problem(name: str) -> str | None:
     if len(name) > NICK_MAX:
         return "Имя длинновато: уложись в {} знаков.".format(NICK_MAX)
     if not any(ch.isalpha() for ch in name):
-        return "В имени нужна хотя бы одна буква — одним цифрам дружина не поверит."
+        return "В имени нужна хотя бы одна буква."
     return None
 
 
@@ -170,8 +170,7 @@ async def prompt_nick(message, player) -> None:
     from screens.common import kb_settings
     await begin_input(
         message, player, "nick",
-        "👤 Как тебя звать? Напиши имя ({}–{} знаков) — его увидят в походах, "
-        "братчине и рейтинге.".format(NICK_MIN, NICK_MAX),
+        "👤 Как тебя звать? Напиши имя ({}–{} знаков).".format(NICK_MIN, NICK_MAX),
         kb_settings())
 
 
@@ -196,7 +195,7 @@ async def try_set_nick(message, player, raw: str) -> None:
         return
     if await db.name_taken(name, vk_id):
         await message.answer(
-            "Имя «{}» уже занято другим игроком — выбери другое.".format(name))
+            "Имя «{}» уже занято другим игроком.".format(name))
         await prompt_nick(message, player)
         return
     await db.set_player_name(vk_id, name)

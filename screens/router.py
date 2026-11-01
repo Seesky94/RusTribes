@@ -603,8 +603,7 @@ async def _welcome_start(message, player):
     await message.answer(
         ("🏰 Ты основал городище в ({};{}).\n\n"
          "Стройка начинается с Двора дровосека.\n"
-         "Вокруг — дикие племена и курганы.\n"
-         "Удачи!")
+         "Вокруг — дикие племена и курганы.")
         .format(fresh["map_x"], fresh["map_y"]),
         keyboard=kb_main())
     await db.set_menu(vk, "main")
@@ -912,7 +911,7 @@ async def _route_message(message):
         return
     if player.get("menu") == "input:city_name":
         if not raw:
-            await message.answer("Напиши название городища. Или «дальше» — оставлю «Новое городище».")
+            await message.answer("Напиши название городища. Или «дальше»: оставлю «Новое городище».")
             return
         if command == "дальше":
             name = "Новое городище"
@@ -1513,24 +1512,24 @@ async def _route_message(message):
         # Особые клетки, на которые селиться нельзя: углы карты, Архикурган,
         # чужие города, владения и лагеря ватаг.
         if x in (0, worldmap.SIZE - 1) and y in (0, worldmap.SIZE - 1):
-            await message.answer("Нельзя перенести город в угол карты — выбери другую точку.")
+            await message.answer("Нельзя перенести город в угол карты.")
             return
         from game.archkurgan import ARCHKURGAN_X, ARCHKURGAN_Y
         if x == ARCHKURGAN_X and y == ARCHKURGAN_Y:
-            await message.answer("Там Архикурган — выбери другую точку.")
+            await message.answer("Там Архикурган.")
             return
         result = await db.claim_city_coords(vk_id, x, y, silver_cost=15)
         if result == "city":
-            await message.answer("Там уже занятая клетка — выбери другую точку.")
+            await message.answer("Там уже занятая клетка.")
             return
         if result == "estate":
-            await message.answer("Там владение — выбери другую точку.")
+            await message.answer("Там владение.")
             return
         if result == "camp":
-            await message.answer("Там лагерь ватаги — выбери другую точку.")
+            await message.answer("Там лагерь ватаги.")
             return
         if result == "keep":
-            await message.answer("Там крепость братчины — выбери другую точку.")
+            await message.answer("Там крепость братчины.")
             return
         if result == "invalid":
             await message.answer("На эту клетку нельзя перенести городище.")

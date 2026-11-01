@@ -168,7 +168,7 @@ async def resolve_camp_destroy(march):
     if not camp:
         for slot, count in march["army"].items():
             await db.add_army(march["vk_id"], slot, count)
-        await notify(march["vk_id"], "🔥 Лагерь ({},{}) уже разорён — войско вернулось домой.".format(march["x"], march["y"]))
+        await notify(march["vk_id"], "🔥 Лагерь ({},{}) уже разорён. Войско вернулось домой.".format(march["x"], march["y"]))
         return
     combat, support = split_army(march["army"])
     from game.raids import camp_army
@@ -226,7 +226,7 @@ async def resolve_camp_destroy(march):
         # Об этом говорим строкой ниже. Потери, лекарей и добычу повторять
         # незачем: они уже в карточке.
         lines = [_battle_card(report, True),
-                 "🔥 Лагерь ватаги разорён — охрана перебита."]
+                 "🔥 Лагерь ватаги разорён."]
         over = overflow_line(left)
         if over:
             lines.append(over)
@@ -439,7 +439,7 @@ async def resolve_march(march):
     loot_pending = bool(loot)
     if loot:
         await db.deduct_resources(target["vk_id"], loot, kind="raid",
-                                  note="рать разбита в поле — обоз увёз добычу")
+                                  note="рать разбита в поле, обоз увёз добычу")
     await _schedule_returns([(march["vk_id"], march["army"])], march["x"], march["y"],
                             loot_by_owner={int(march["vk_id"]): loot} if loot_pending else None)
     # Потери и лечение общей обороны уже равномерно разделены движком:
@@ -502,11 +502,11 @@ async def handle_rally_arrival(march) -> None:
         # Сбор уже выступил (или отменён): рать идёт домой обратным маршем,
         # а не появляется в городе мгновенно.
         await _rally_march_home(
-            march, "🏳 Ратный сбор у ({},{}) уже выступил — твоя рать повернула домой.".format(
+            march, "🏳 Ратный сбор у ({},{}) уже выступил. Твоя рать повернула домой.".format(
                 march["x"], march["y"]))
         return
     if not await db.join_rally(clan_id, march["vk_id"], march["army"]):
-        await _rally_march_home(march, "⚔ Ты уже в этом сборе — рать повернула домой.")
+        await _rally_march_home(march, "⚔ Ты уже в этом сборе. Рать повернула домой.")
         return
     # Витязи, ушедшие с этой ратью, дальше дерутся со сбором.
     march_ref = "march:{}".format(march.get("id")) if march.get("id") else None
@@ -531,10 +531,10 @@ async def _handle_arch_rally_arrival(march, clan_id: int) -> None:
     rally = await db.get_arch_rally(clan_id) if clan_id else None
     if not rally:
         await _rally_march_home(
-            march, "🏳 Сбор на Архикурган (100;100) уже выступил — твоя рать повернула домой.")
+            march, "🏳 Сбор на Архикурган (100;100) уже выступил. Твоя рать повернула домой.")
         return
     if not await db.join_arch_rally(clan_id, march["vk_id"], march["army"]):
-        await _rally_march_home(march, "⚔ Ты уже в этом сборе — рать повернула домой.")
+        await _rally_march_home(march, "⚔ Ты уже в этом сборе. Рать повернула домой.")
         return
     fresh = await db.get_arch_rally(clan_id) or {}
     total = sum(sum(c["army"].values()) for c in fresh.get("contributions", []))
@@ -559,7 +559,7 @@ async def resolve_rally(rally):
     if not target or int(target["vk_id"]) == int(rally["initiator"]):
         await _schedule_returns([(c["vk"], c["army"]) for c in rally["contributions"]],
                                 rally["x"], rally["y"])
-        await notify_clan_members(rally["clan_id"], "🏳 Ратный сбор у ({},{}) распущен — там некому дать бой. Войско возвращается домой.".format(
+        await notify_clan_members(rally["clan_id"], "🏳 Ратный сбор у ({},{}) распущен. Войско возвращается домой.".format(
             rally["x"], rally["y"]))
         return
     # Смена дипломатии в пути: цель стала своей/союзной братчиной — сбор мирно
@@ -578,7 +578,7 @@ async def resolve_rally(rally):
     if not combat:
         await _schedule_returns([(c["vk"], c["army"]) for c in rally["contributions"]],
                                 rally["x"], rally["y"])
-        await notify_clan_members(rally["clan_id"], "🏳 Ратный сбор у ({},{}) распущен — некому драться. Войско возвращается домой.".format(
+        await notify_clan_members(rally["clan_id"], "🏳 Ратный сбор у ({},{}) распущен. Войско возвращается домой.".format(
             rally["x"], rally["y"]))
         return
     learned = set()
@@ -859,7 +859,7 @@ async def handle_estate_capture_arrival(march):
                     if alive:
                         for slot, cnt in alive.items():
                             await db.add_army(g["owner_vk_id"], slot, cnt)
-                        await notify(g["owner_vk_id"], "🏞 Твоё владение отбито — уцелевший гарнизон вернулся домой: "
+                        await notify(g["owner_vk_id"], "🏞 Твоё владение отбито. Уцелевший гарнизон вернулся домой: "
                                      + ", ".join("{} ×{}".format(s, n) for s, n in alive.items()))
                     # Строка старого гарнизона удаляется, иначе «Вернуть гарнизон»
                     # вернул бы эти же воины домой ВТОРОЙ раз.

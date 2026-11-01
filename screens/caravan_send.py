@@ -20,7 +20,7 @@ async def show_caravan_compose(message, player, x, y) -> None:
     city = await db.get_city_at(x, y)
     keep = None if city else await db.get_keep_at(x, y)
     if not city and not keep:
-        await message.answer("Там пусто — каравану некуда идти.")
+        await message.answer("Там пусто.")
         return
     if city and int(city["vk_id"]) == int(player["vk_id"]):
         await message.answer("Самому себе караван не шлют.")

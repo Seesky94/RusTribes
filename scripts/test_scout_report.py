@@ -78,7 +78,8 @@ async def main():
         await d.execute("DELETE FROM armies WHERE vk_id=?", (va,))
         await d.commit()
     report = await m.build_scout_report(999603, 55, 55)
-    assert "город почти беззащитен" in report, report
+    assert "Войска не видно" in report, report
+    assert "почти беззащитен" not in report, report
     # Стена снесена вместе с городом: разведка честно говорит, что стены нет.
     assert "🏰 Стены нет" in report, report
     print("Разведка беззащитного города: OK")

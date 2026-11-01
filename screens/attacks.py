@@ -207,7 +207,7 @@ async def _defense_block(player, vk_id, x, y, own=False) -> list:
     from game.raids import city_defense
     d = await city_defense(int(vk_id), int(x), int(y))
     if d["warriors"] <= 0:
-        return ["🛡 Оборона: пусто — в городе нет войска."]
+        return ["🛡 Оборона: пусто."]
     if own:
         # Одна мера — одна строка: воины в заголовке, мощь и подмога под ним.
         return measures("🛡 Оборона: {}".format(warriors(d["warriors"])),

@@ -27,7 +27,7 @@ async def handle_caravan_raid(message, player):
         return
     if int(car["expires_at"]) < int(time.time()):
         await db.remove_caravan(player["vk_id"])
-        await message.answer("Караван уже ушёл за поворот — поздно.")
+        await message.answer("Караван уже ушёл за поворот.")
         return
     army = await db.get_army(player["vk_id"])
     cav = int(army.get("cavalry", 0))

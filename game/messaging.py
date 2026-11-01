@@ -78,7 +78,9 @@ def overflow_line(left: dict, who: str = "") -> str:
     """
     if not left:
         return ""
-    return "📦 Амбары полны{} — {} не уместилось".format(
+    # «Не уместилось» стоит перед перечнем: после него глагол согласовывался
+    # с первым ресурсом и давал «Еда +122 не уместилось».
+    return "📦 Амбары полны{} — не уместилось: {}".format(
         " у «{}»".format(who) if who else "", res_text(left))
 
 

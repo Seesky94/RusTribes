@@ -96,7 +96,7 @@ async def resolve_keep_assault(march) -> None:
     vk_id = int(march["vk_id"])
     keep = await db.get_keep_at(x, y)
     if not keep:
-        await _send_home(march, "⚔ Крепость на ({},{}) снята с карты — рать вернулась домой."
+        await _send_home(march, "⚔ Крепость на ({},{}) снята с карты. Рать вернулась домой."
                          .format(x, y))
         return
     keep = dict(keep)
@@ -254,8 +254,8 @@ async def deliver_gift(item) -> None:
         if res:
             await db.apply_loot(vk_from, res, kind="gift",
                                 note="дар вернулся: крепости больше нет")
-        await notify(vk_from, "🐎 Крепости, куда шёл караван с даром, больше нет — "
-                              "добро вернулось на склад.")
+        await notify(vk_from, "🐎 Крепости, куда шёл караван с даром, больше нет. "
+                              "Добро вернулось на склад.")
         return
     keep = dict(keep)
     lost = await db.clan_add_gift(int(keep["clan_id"]), res, vk_from,
@@ -267,7 +267,7 @@ async def deliver_gift(item) -> None:
     if landed:
         got = res_text(landed)
         await notify(vk_from, "🐎 Караван с даром дошёл до крепости «{}»: братчина «{}» "
-                              "приняла — {}.".format(keep["name"], clan_name, got))
+                              "приняла: {}.".format(keep["name"], clan_name, got))
         await notify_clan_members(int(keep["clan_id"]),
                                   "🎁 Гость привёз братчине дар: {} (в крепости «{}»).".format(
                                       got, keep["name"]))

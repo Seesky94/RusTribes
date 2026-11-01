@@ -390,7 +390,7 @@ async def try_hire(message, player, u, count):
         await db.apply_loot(player["vk_id"], costs, kind="hire",
                             note="найм {} ×{} не начат — казна возвращена".format(
                                 u.title, count))
-        await message.answer("Все очереди найма заняты — найм не начат, казна возвращена.")
+        await message.answer("Все очереди найма заняты. Найм не начат, казна возвращена.")
         return
     await message.answer("⚔ Найм начат: {} ×{}. Готово через {}.".format(u.title, count, fmt_duration(max(1, ready_at - int(time.time())))))
     from screens.quests import _check_quests
@@ -415,7 +415,7 @@ async def try_dismiss(message, player, code, count):
     elif want > have:
         # Просили больше, чем стоит в городе: отказываем, а не добираем
         # остаток. Иначе второе «распустить пехота 100» тихо снимало ещё 50.
-        await message.answer("В городе только {} «{}» — столько не распустить.".format(
+        await message.answer("В городе только {} «{}».".format(
             have, u.title))
         return
     # Заявка на войско: два «распустить» подряд не отпустят одних и тех же

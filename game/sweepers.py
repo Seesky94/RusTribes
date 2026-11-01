@@ -440,7 +440,7 @@ async def spy_sweeper():
                     continue
                 target = await db.get_city_at(x, y)
                 if not target:
-                    await notify(vk_id, "🕵 Лазутчики вернулись с ({},{}): там глушь — жилья нет.".format(x, y))
+                    await notify(vk_id, "🕵 Лазутчики вернулись с ({},{}): там глушь.".format(x, y))
                     continue
                 tlevels = await db.get_levels(target["vk_id"])
                 learned = await db.get_sciences(target["vk_id"])
@@ -493,7 +493,7 @@ async def spy_sweeper():
                         total, intel.living_number(atk, spread),
                         intel.living_number(defense, spread)))
                 else:
-                    lines.append("⚔ Войска не видно — город почти беззащитен")
+                    lines.append("⚔ Войска не видно.")
                 lines += ["  {}".format(intel.intel_phrase(spread).capitalize()),
                           "🌾 Амбары: {}".format(granaries)]
                 if anti:
@@ -672,7 +672,7 @@ async def _process_march(march) -> None:
                     got, kept = await db.apply_robbery_loot(owner, part, kind="customs",
                                                            note="мыто с чужого обоза")
                     words = "🛃 Мыто с чужого обоза: рать шла мимо твоих " \
-                            "земель — в казну {}.{}".format(
+                            "земель. В казну {}.{}".format(
                                 ", ".join("{} +{}".format(RES_TITLES.get(r, r), v)
                                           for r, v in part.items()),
                                 "\n💰 В казну братчины: " + ", ".join(
@@ -690,7 +690,7 @@ async def _process_march(march) -> None:
         for slot, count in (march.get("army") or {}).items():
             if count:
                 await db.add_army(march["vk_id"], slot, count)
-        await notify(march["vk_id"], "⚔ Поход прервался из-за сбоя — рать вернулась домой.")
+        await notify(march["vk_id"], "⚔ Поход прервался из-за сбоя. Рать вернулась домой.")
         # Витязи, ушедшие с сорвавшимся походом, освобождаются (без ранения:
         # исход боя неизвестен — рать просто вернулась).
         march_ref = "march:{}".format(march.get("id")) if march.get("id") else None
@@ -753,7 +753,7 @@ async def _resolve_arch_rally(rally):
         await _schedule_returns([(c["vk"], dict(c["army"])) for c in contribs],
                                 ARCHKURGAN_X, ARCHKURGAN_Y)
         await notify_clan_members(rally["clan_id"],
-                                  "🏳 Ратный сбор против Архикургана распущен — орды нет или она в покое. Войско возвращается домой.")
+                                  "🏳 Ратный сбор против Архикургана распущен. Войско возвращается домой.")
         return
 
     combined = {}
@@ -764,7 +764,7 @@ async def _resolve_arch_rally(rally):
         await _schedule_returns([(c["vk"], dict(c["army"])) for c in contribs],
                                 ARCHKURGAN_X, ARCHKURGAN_Y)
         await notify_clan_members(rally["clan_id"],
-                                  "🏳 Ратный сбор против Архикургана распущен — некому драться. Войско возвращается домой.")
+                                  "🏳 Ратный сбор против Архикургана распущен. Войско возвращается домой.")
         return
 
     # Сила общего войска: науки всех участников, реликвии/знамёна инициатора.
@@ -881,7 +881,7 @@ async def _resolve_arch_rally(rally):
         lines.append("🏴 Архикурган ПАЛ! Орда рассеяна по степям до её возрождения.")
     if banner_granted:
         who = _as_dict(await db.get_player(banner_winner)) or {}
-        lines.append("🏳 Знамя Орды досталось {} — наибольший урон орде!".format(
+        lines.append("🏳 Знамя Орды досталось {}. Наибольший урон орде!".format(
             who.get("name") or "воину"))
     if pool_shares:
         lines.append("💰 Сокровищница орды разделена между дружиной и едет в обозе:")
@@ -927,7 +927,7 @@ async def _resolve_arch_rally(rally):
             continue
         # Доля едет в обозе и сдастся на склад по возвращении рати — об этом
         # и говорит весть: на складе её ещё нет.
-        words = "💰 Архикурган пал — сокровищница орды едет в твоём обозе:\n{}".format(
+        words = "💰 Архикурган пал. Сокровищница орды едет в твоём обозе:\n{}".format(
             ", ".join("{} +{}".format(RES_TITLES.get(r, r), v)
                       for r, v in share.items()))
         await notify(pid, words, kind="arch_pool")
@@ -953,7 +953,7 @@ async def rally_sweeper():
                     # Сбор уже снят с очереди — без возврата вклады пропали бы.
                     await _refund_rally(rally)
                     await notify_clan_members(rally["clan_id"],
-                                              "🏳 Ратный сбор распущен из-за сбоя — войско возвращается домой.")
+                                              "🏳 Ратный сбор распущен из-за сбоя. Войско возвращается домой.")
             for rally in await db.pop_due_arch_rallies(int(time.time())):
                 try:
                     await _resolve_arch_rally(rally)
@@ -961,7 +961,7 @@ async def rally_sweeper():
                     log.exception("_resolve_arch_rally: %s", exc)
                     await _refund_rally(rally)
                     await notify_clan_members(rally["clan_id"],
-                                              "🏳 Сбор на Архикурган распущен из-за сбоя — войско возвращается домой.")
+                                              "🏳 Сбор на Архикурган распущен из-за сбоя. Войско возвращается домой.")
             for campaign in await db.pop_due_campaigns(int(time.time())):
                 # Срок сбора у крепости вышел: дружина выступает к цели. Дальше
                 # поход ведёт ратный сбор у цели (game/campaign).
@@ -973,7 +973,7 @@ async def rally_sweeper():
                     log.exception("campaign strike: %s", exc)
                     await _refund_rally(campaign)
                     await notify_clan_members(campaign["clan_id"],
-                                              "🏳 Общий поход распущен из-за сбоя — войско возвращается домой.")
+                                              "🏳 Общий поход распущен из-за сбоя. Войско возвращается домой.")
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -996,8 +996,8 @@ async def _deliver_caravan(item) -> None:
     if not target:
         await db.apply_loot(vk_from, res, kind="caravan",
                             note="города нет — добро вернулось")
-        await notify(vk_from, "🐎 Города, куда шёл караван, больше нет — "
-                              "добро вернулось на склад.")
+        await notify(vk_from, "🐎 Города, куда шёл караван, больше нет. "
+                              "Добро вернулось на склад.")
         return
     sender = await db.get_player(vk_from)
     from_city = (dict(sender).get("city_name") if sender else None) or "сосед"
@@ -1010,7 +1010,7 @@ async def _deliver_caravan(item) -> None:
     if came:
         got_words.append("🐎 Караван из «{}» прибыл: {}.".format(from_city, res_text(came)))
     if left:
-        got_words.append("📦 Амбары полны — {} от «{}» не уместилось и уехало назад."
+        got_words.append("📦 Амбары полны. {} от «{}» не уместилось и уехало назад."
                          .format(res_text(left), from_city))
     if got_words:
         await notify(target["vk_id"], "\n".join(got_words))
@@ -1018,7 +1018,7 @@ async def _deliver_caravan(item) -> None:
         back = await db.apply_loot(vk_from, left, kind="caravan",
                                    note="не уместилось в «{}»".format(city))
         words = ("🐎 Караван дошёл до «{}»: {}.".format(city, res_text(came)) if came
-                 else "🐎 Амбары «{}» полны — караван вернулся домой: {}."
+                 else "🐎 Амбары «{}» полны. Караван вернулся домой: {}."
                  .format(city, res_text(left)))
         if came:
             words += "\nНе уместилось и вернулось на склад: {}.".format(res_text(left))
@@ -1059,7 +1059,7 @@ async def _deliver_transfer(item) -> None:
             for slot, count in (item.get("army") or {}).items():
                 if count:
                     await db.add_army(item["vk_from"], slot, count)
-            words = "🛒 Обоз с покупкой прибыл — товар сдан на склад: {}.".format(
+            words = "🛒 Обоз с покупкой прибыл. Товар сдан на склад: {}.".format(
                 res_text(item["res"]))
             if left:
                 words += "\nВ амбары не влезло и пропало: {}.".format(res_text(left))
@@ -1078,7 +1078,7 @@ async def _deliver_transfer(item) -> None:
                                 note="караван прервался — груз вернулся")
         except Exception:
             log.exception("transfer refund failed")
-        await notify(item["vk_from"], "🐎 Караван прервался из-за сбоя — груз и войско возвращены.")
+        await notify(item["vk_from"], "🐎 Караван прервался из-за сбоя. Груз и войско возвращены.")
 
 
 async def transfer_sweeper():
@@ -1461,7 +1461,7 @@ async def _arch_kurgan_notify_revival(state):
     msg = "💀 Архикурган пробудился! Орда вернулась в степь."
     if state.grace_end:
         when = datetime.datetime.fromtimestamp(state.grace_end)
-        msg += "\n🛡 Неделя покоя до {:%d.%m} — потом орда примет бой.".format(when)
+        msg += "\n🛡 Неделя покоя до {:%d.%m}.".format(when)
     players = await db.get_all_players()
     for p in players:
         if p.get("map_x") is not None:

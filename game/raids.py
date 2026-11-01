@@ -291,7 +291,7 @@ def format_raid(report: dict, city_name: str, brief: bool = False) -> str:
         if losses:
             lines += headed("⚔ Потери:", _unit_items(losses, "−")).splitlines()
         elif not saved:
-            lines.append("🛡 Отбились без потерь — ватага разбита у стен.")
+            lines.append("🛡 Отбились без потерь.")
         if saved and not brief:
             lines += headed("💚 Лекари вернули в строй:", _unit_items(saved, "+")).splitlines()
     else:
@@ -299,7 +299,7 @@ def format_raid(report: dict, city_name: str, brief: bool = False) -> str:
         if losses:
             lines += headed("⚔ Потери:", _unit_items(losses, "−")).splitlines()
         elif saved:
-            lines.append("⚔ Никто не погиб — раненых вытащили лекари.")
+            lines.append("⚔ Никто не погиб.")
         if saved and not brief:
             lines += headed("💚 Лекари вернули в строй:", _unit_items(saved, "+")).splitlines()
         if loot:

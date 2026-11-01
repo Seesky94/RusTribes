@@ -299,7 +299,7 @@ def valid_name(name: str):
     """Имя крепости или причина отказа. Возвращает (имя, причина)."""
     name = " ".join((name or "").split())
     if len(name) < 2:
-        return None, "Имя коротко — напиши хотя бы две буквы."
+        return None, "Имя коротко. Напиши хотя бы две буквы."
     if len(name) > NAME_LIMIT:
         name = name[:NAME_LIMIT]
     low = name.lower()
@@ -323,9 +323,9 @@ async def place_problem(x: int, y: int, leader_x, leader_y):
     if not (1 <= x <= size - 2 and 1 <= y <= size - 2):
         return "За краем карты не селятся: клетки от 1 до {}.".format(size - 2)
     if worldmap.is_special_cell(x, y):
-        return "Здесь особая клетка мира — ставь крепость рядом."
+        return "Здесь особая клетка мира. Ставь крепость рядом."
     if worldmap.terrain_base(worldmap.terrain_at(x, y)) == "💧":
-        return "Здесь вода — крепости не встать."
+        return "Здесь вода. Крепости не встать."
     if leader_x is not None and leader_y is not None:
         dist = worldmap.distance(int(leader_x), int(leader_y), x, y)
         if dist > MAX_DIST_FROM_LEADER:
@@ -552,7 +552,7 @@ def tech_problem(tech: KeepTech, keep, techs) -> str:
     if tech.cell and cells_busy(techs) >= level_of(level).cells:
         return "В крепости нет свободной ячейки."
     if float(keep["science_points"] or 0) < tech.sp:
-        return "В Скрижали {} из {} очков — братчина ещё не собрала.".format(
+        return "В Скрижали {} из {} очков.".format(
             int(keep["science_points"] or 0), tech.sp)
     return None
 

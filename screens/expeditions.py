@@ -69,7 +69,7 @@ async def build_scout_report(vk_id, x, y):
             from game.keep_war import scout_lines
             lines += await scout_lines(vk_id, keep)
             return "\n".join(lines)
-        lines.append("Жилья не видно — глушь.")
+        lines.append("Жилья не видно.")
         return "\n".join(lines)
     city = _as_dict(city)
     nation = NATIONS.get(city["nation"], {})
@@ -102,7 +102,7 @@ async def build_scout_report(vk_id, x, y):
         lines.extend("  • {}".format(line) for line in intel.living_units(guess, spread))
         lines.append("  {}".format(intel.intel_phrase(spread).capitalize()))
     else:
-        lines.append("⚔ Войска не видно — город почти беззащитен")
+        lines.append("⚔ Войска не видно.")
     # Подкрепление: чужие гарнизоны на клетке города.
     garrisons = await db.get_garrisons_at(city["map_x"], city["map_y"])
     help_units = 0
@@ -124,7 +124,7 @@ async def try_patrol(message, player, cx, cy):
     from game.buildings import patrol_radius
     guild = levels.get("scout_guild", {}).get("level", 0)
     if guild < 1:
-        await message.answer("Патрулирует Гильдия разведчиков — построй её сначала.")
+        await message.answer("Патрулировать некому: Гильдии разведчиков нет.")
         return
     if await db.get_patrol(player["vk_id"]):
         await message.answer("Разведчики уже в поле.")
@@ -184,7 +184,7 @@ async def try_expedition(message, player, tier, dx=None, dy=None, discovery_id=N
     # серебром/артефактом, а не за ресурсами.
     warn_no_carriers = not sent.get("carrier")
     remaining = {code: army.get(code, 0) - sent.get(code, 0) for code in army}
-    remain_txt = ", ".join("{} ×{}".format(UNIT_BY_CODE[k].title, v) for k, v in remaining.items() if v > 0) if any(remaining.values()) else "ничего — город остался без войска"
+    remain_txt = ", ".join("{} ×{}".format(UNIT_BY_CODE[k].title, v) for k, v in remaining.items() if v > 0) if any(remaining.values()) else "ничего"
     x = int(dx if dx is not None else player["map_x"])
     y = int(dy if dy is not None else player["map_y"])
     dist = worldmap.distance(player["map_x"], player["map_y"], x, y)
@@ -208,7 +208,7 @@ async def try_expedition(message, player, tier, dx=None, dy=None, discovery_id=N
                     await db.delete_discovery(discovery_id)
                 except Exception as exc:
                     logging.getLogger("game").warning("discovery cleanup failed: %s", exc)
-            await message.answer("⛏ К этому кургану уже вышла рать — на всех одна насыпь.")
+            await message.answer("⛏ К этому кургану уже вышла рать.")
             return
         # Свою карточку кургана прячем сразу: отправил отряд — насыпь для тебя
         # больше не цель, во второй раз на неё не выйти.

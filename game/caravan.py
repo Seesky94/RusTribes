@@ -189,7 +189,7 @@ async def send(player, x, y, cargo, army) -> tuple:
             player["vk_id"], cargo, kind="caravan",
             note="караван в {}".format(where)):
         await give_back()
-        return False, "Не хватает добра — караван не вышел."
+        return False, "Не хватает добра. Караван не вышел."
     dur = await eta(player, x, y, army)
     try:
         await db.schedule_transfer(player["vk_id"], int(x), int(y), cargo,

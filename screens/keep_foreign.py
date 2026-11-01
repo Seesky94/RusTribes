@@ -83,7 +83,7 @@ async def send_foreign_keep(message, player, x, y):
     """
     keep = await db.get_keep_at(x, y)
     if not keep:
-        await message.answer("{} Здесь крепости нет — видно, её сняли с карты."
+        await message.answer("{} Здесь крепости нет."
                              .format(KEEP_MARK))
         return
     keep = dict(keep)
@@ -171,7 +171,7 @@ async def handle_gift(message, player, args):
         return
     cargo, army = caravan.split_pairs((args or "").split())
     if not cargo:
-        await message.answer("{} Пиши так: «дар дерево 500» — возят золото,"
+        await message.answer("{} Пиши так: «дар дерево 500». Возят золото,"
                              " дерево, еду, камень и железо.".format(KEEP_MARK))
         return
     _ok, answer = await caravan.send(player, keep["x"], keep["y"], cargo, army)

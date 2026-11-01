@@ -536,7 +536,7 @@ async def _research(message, player, clan, keep, tech):
         await message.answer("📜 " + deny_text("treasury"))
         return
     if tech is None:
-        await message.answer("📜 Такого дела в крепости нет — «крепость изучить <дело>».")
+        await message.answer("📜 Такого дела в крепости нет: «крепость изучить <дело>».")
         return
     techs = await db.get_keep_techs(clan["id"])
     problem = tech_problem(tech, keep, techs)
@@ -562,7 +562,7 @@ async def _build(message, player, clan, keep, tech):
         await message.answer(KEEP_MARK + " " + deny_text("treasury"))
         return
     if tech is None:
-        await message.answer("{} Такого дела в крепости нет — «крепость поставить <дело>»."
+        await message.answer("{} Такого дела в крепости нет: «крепость поставить <дело>»."
                              .format(KEEP_MARK))
         return
     techs = await db.get_keep_techs(clan["id"])
@@ -687,7 +687,7 @@ async def handle_keep(message, player, raw):
 
         await start_campaign_input(message, player, clan)
     elif sub.startswith("основать"):
-        await message.answer("{} Крепость у братчины уже есть — «{}».".format(
+        await message.answer("{} Крепость у братчины уже есть: «{}».".format(
             KEEP_MARK, keep["name"]))
     elif sub.startswith("дела") or sub.startswith("строительство"):
         await send_keep_build(message, player, clan, keep)
@@ -712,16 +712,16 @@ async def _founding(message, player, clan, rest):
         await db.set_menu(player["vk_id"], "input:keep_found")
         if not rest:
             # Кнопка основания: имя ещё не названо — спрашиваем его и клетку.
-            await message.answer("📝 Назови крепость и её клетку — «Китеж 104 103».")
+            await message.answer("📝 Назови крепость и её клетку. Например: «Китеж 104 103».")
         else:
             await message.answer(
-                "📝 {} Напиши имя и клетку заново — «Китеж 104 103».".format(problem))
+                "📝 {} Напиши имя и клетку заново. Например: «Китеж 104 103».".format(problem))
         return
     if coords:
         await found_keep(message, player, clan, name, coords[0], coords[1])
         return
     await message.answer(
-        "📍 Напиши клетку для «{}» — например, «104 103».".format(name))
+        "📍 Напиши клетку для «{}». Например: «104 103».".format(name))
     await db.set_menu(player["vk_id"], "input:keep_coords:{}".format(name))
 
 

@@ -452,11 +452,11 @@ def _field_verdict(report: dict, attacker: bool) -> str:
         head = "{} у ({},{})".format(head, place[0], place[1])
     won = report["won"]
     if attacker:
-        return ("⚔ {}: поле осталось за нами — вражеская рать отступила.".format(head)
+        return ("⚔ {}: поле осталось за нами.".format(head)
                 if won else
-                "⚔ {}: поле осталось за неприятелем — наша рать отступила.".format(head))
-    return ("⚔ {}: мы не удержали поле — рать отступила.".format(head) if won else
-            "🛡 {}: мы удержали поле — вражеская рать отступила.".format(head))
+                "⚔ {}: поле осталось за неприятелем.".format(head))
+    return ("⚔ {}: мы не удержали поле.".format(head) if won else
+            "🛡 {}: мы удержали поле.".format(head))
 
 
 def _weather_line(place, season: str | None = None, day: int | None = None) -> str:
@@ -596,7 +596,7 @@ def _verdict_reason(report: dict, attacker: bool) -> list:
                 # только то, что видно с поля: последнее слово осталось за
                 # той ратью, что и удержала поле.
                 mine_won = report.get("won") if attacker else not report.get("won")
-                parts.append("строй уцелел поровну — последнее слово осталось за {}"
+                parts.append("строй уцелел поровну, последнее слово осталось за {}"
                              .format("нашей ратью" if mine_won else "ратью неприятеля"))
             else:
                 parts.append("счётом потерь: наш строй сохранён {}".format(
@@ -645,7 +645,7 @@ def _verdict_reason(report: dict, attacker: bool) -> list:
 # Художественные строки взятия города без боя (сторожа разбежалась, защит нет).
 _TAKE_NO_BATTLE_A = [
     "Городище «{}» не выставило защитников. Рать вошла без боя.",
-    "Створы «{}» распахнулись — держать их было некому.",
+    "Створы «{}» распахнулись.",
     "Пустые стены «{}» молчали. Рать вступила на вал.",
 ]
 
@@ -658,7 +658,7 @@ def _battle_verdict(report: dict, attacker: bool, city_name: str, owner: str) ->
     """
     if report.get("objective") == "arch":
         # Орда Архикургана — не город и не поле: её либо рассеяли, либо нет.
-        return ("⚔ Архикурган взят — орда рассеяна по степям!" if report["won"]
+        return ("⚔ Архикурган взят. Орда рассеяна по степям!" if report["won"]
                 else "💔 Архикурган устоял: рать отступила с потерями.")
     if _is_undefended(report):
         script = _TAKE_NO_BATTLE_A if attacker else _TAKE_NO_BATTLE_D
@@ -670,7 +670,7 @@ def _battle_verdict(report: dict, attacker: bool, city_name: str, owner: str) ->
                 if report["won"] else
                 "🛡 Поход на «{}» завершился неудачей.".format(city_name))
     return ("🛡 Защита городища «{}» пала.".format(city_name) if report["won"]
-            else "🛡 Защита городища «{}» устояла — приступ отбит.".format(city_name))
+            else "🛡 Защита городища «{}» устояла.".format(city_name))
 
 
 # Ступени строя: сколько клеток осталось → цвет. Цвет идёт по тому же счёту,
@@ -849,7 +849,7 @@ def format_for_attacker(report: dict, city_name: str, owner: str,
 
 # Зеркальные строки для защитника, чей город сдали без боя.
 _TAKE_NO_BATTLE_D = [
-    "Городище «{}» пало без боя — на валу не было ни души.",
+    "Городище «{}» пало без боя.",
     "Створы «{}» распахнулись перед неприятелем: защитников не нашлось.",
     "Над «{}» молчали пустые стены. Неприятель вступил на вал.",
 ]

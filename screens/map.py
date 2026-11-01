@@ -162,7 +162,7 @@ async def show_kurgan_card(message, player, x, y, back="map"):
     rec = recommend_expedition_army(army, tier, storage)
     rec_txt = ", ".join("{} ×{}".format(UNIT_BY_CODE[k].title, v) for k, v in rec.items()) if rec else "нет доступного войска"
     carry = carry_capacity(rec, learned=learned)
-    text = ["⛏ {} ({},{})".format(tier.title, x, y), tier.desc, "🛡 Охрана: у холма сидят дикие люди — чужаков не любят", "Минимум воинов: {}".format(tier.min_army), "Рекомендуемый отряд: {}".format(rec_txt), "Грузоподъёмность: {}".format(carry)]
+    text = ["⛏ {} ({},{})".format(tier.title, x, y), tier.desc, "🛡 Охрана: у холма сидят дикие люди.", "Минимум воинов: {}".format(tier.min_army), "Рекомендуемый отряд: {}".format(rec_txt), "Грузоподъёмность: {}".format(carry)]
     if rec and not rec.get("carrier"):
         # Честное предупреждение: без обозников груз несут только бойцы, а это немного.
         text.append("⚠ Обозников нет: больше {} добычи отряд не унесёт.".format(carry))
@@ -458,7 +458,7 @@ async def try_archkurgan_attack(message, player, requested=None, full=False):
     # боевой строй, как у похода на город, и не берём лишнего.
     sent = dict(free) if full else select_army(free, requested or split_army_local(free)[0], True)
     if not sent:
-        await message.answer("Нужен хотя бы один боец — числом больше нуля.")
+        await message.answer("Нужен хотя бы один боец.")
         return
     fx = player["map_x"] if player.get("map_x") is not None else 100
     fy = player["map_y"] if player.get("map_y") is not None else 100
@@ -509,7 +509,7 @@ async def resolve_archkurgan_attack(march):
     # Орды нет или она в покое — рать поворачивает домой, как и сбор братчины.
     if not state.alive or not state.spawn_time or now < (state.grace_end or 0):
         await _schedule_returns([(vk_id, free)], ARCHKURGAN_X, ARCHKURGAN_Y)
-        await notify(vk_id, "🏳 Рать дошла до Архикургана, а орды нет или она в покое — рать повернула домой.")
+        await notify(vk_id, "🏳 Рать дошла до Архикургана, но орда не вышла на бой. Рать повернула домой.")
         return
 
     learned = await db.get_sciences(vk_id)
@@ -603,10 +603,10 @@ async def resolve_archkurgan_attack(march):
         if pool_loot:
             lines += _bullets("💰 Сокровищница орды взята", pool_loot, "+")
     if slain:
-        lines.append("🏴 Архикурган ПАЛ! Орда рассеяна по степям до её возрождения.")
+        lines.append("🏴 Архикурган ПАЛ! Орда рассеяна по степям.")
     if banner_granted:
         who = (_as_dict(await db.get_player(banner_winner)) or {}) if banner_winner else {}
-        lines.append("🏳 Знамя Орды досталось {} — наибольший урон орде!".format(
+        lines.append("🏳 Знамя Орды досталось {}. Наибольший урон орде!".format(
             who.get("name") or "воину"))
     if slain and rewards:
         medals = ["🥇", "🥈", "🥉"]

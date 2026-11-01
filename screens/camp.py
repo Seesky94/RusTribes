@@ -95,7 +95,7 @@ async def try_destroy_camp(message, player, x, y, selected=None, full=False):
     else:
         sent = {slot: min(int(count), free.get(slot, 0)) for slot, count in (selected or {}).items() if int(count) > 0}
     if not sent:
-        await message.answer("Нужен хотя бы один боец — числом больше нуля.")
+        await message.answer("Нужен хотя бы один боец.")
         return
     # Заявка на войско: два нажатия подряд не должны вывести одну рать дважды.
     if not await db.take_army(player["vk_id"], sent):

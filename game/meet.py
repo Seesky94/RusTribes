@@ -251,7 +251,7 @@ async def _fight_meet(meet: dict, atk: dict, x: int, y: int, now: int,
         # ещё): бой против призрака не ведём, рать возвращается домой.
         await _schedule_returns([(dvk, dict(meet.get("army") or {}))], x, y)
         await notify(dvk, "⚔ Рать вышла навстречу, но бой не состоялся: неприятеля "
-                          "на месте уже нет — возвращаемся домой.")
+                          "на месте уже нет. Возвращаемся домой.")
         return
     # Бой идёт под заявкой: сбой отпустит чужой поход — он пойдёт своим путём.
     async with claim.guard(enemy):
@@ -323,7 +323,7 @@ async def _fight_meet(meet: dict, atk: dict, x: int, y: int, now: int,
     a_loss_txt = _army_txt({s: c for s, c in (report["losses_a"] or {}).items() if c})
     d_loss_txt = _army_txt({s: c for s, c in (report["losses_d"] or {}).items() if c})
     a_alive = a_total > 0 and bool(a_surv)
-    a_end = "остатки возвращаются домой" if a_alive else "рать полегла на поле — домой идти некому"
+    a_end = "остатки возвращаются домой" if a_alive else "рать полегла на поле"
     city = await db.get_city_at(int(atk["x"]), int(atk["y"]))
     city_name = (city["city_name"] if city else None) or "город"
     # Что стало с походом после встречи — единственное, чего нет в карточке
@@ -331,17 +331,17 @@ async def _fight_meet(meet: dict, atk: dict, x: int, y: int, now: int,
     if not enemy_kept:
         # Строку у нас перехватили: поход разрешён своим ходом. Весть об этом
         # честнее выдуманной задержки — в базе уже другой расклад.
-        d_tail = "Неприятель ушёл своим ходом — бой на его поход уже не повлиял."
+        d_tail = "Неприятель ушёл своим ходом."
         a_tail = "Твой поход разрешён раньше."
     elif attacker_won and keep_going:
         d_tail = ("Неприятель потерял {} и идёт дальше на «{}»; рать его "
                   "задержалась на поле.".format(a_loss_txt, city_name))
-        a_tail = ("Поход на «{}» продолжается — рать задержалась на {}."
+        a_tail = ("Поход на «{}» продолжается. Рать задержалась на {}."
                   .format(city_name, _fmt(config.MEET_DELAY_SEC)))
     elif attacker_won:
-        d_tail = ("Неприятель обескровлен ({}) — поход на «{}» сорван."
+        d_tail = ("Неприятель обескровлен ({}). Поход на «{}» сорван."
                   .format(a_loss_txt, city_name))
-        a_tail = ("Своя рать поредела — поход на «{}» отменён, возвращаемся домой."
+        a_tail = ("Своя рать поредела. Поход на «{}» отменён, возвращаемся домой."
                   .format(city_name))
     else:
         d_tail = ("Вражеская рать разбита в поле! Вылазка потеряла {}. "
@@ -381,7 +381,7 @@ async def process_meetings(now: int | None = None) -> int:
             # Неприятеля уже нет (доехал или повернул) — своя рать возвращается.
             await db.delete_march_by_id(m["id"])
             await _schedule_returns([(int(m["vk_id"]), m["army"])], m["x"], m["y"])
-            await notify(int(m["vk_id"]), "⚔ Рать вышла навстречу, но неприятеля уже нет — возвращаемся домой.")
+            await notify(int(m["vk_id"]), "⚔ Рать вышла навстречу, но неприятеля уже нет. Возвращаемся домой.")
             done += 1
             continue
         fx, fy = origins[int(m["vk_id"])]
@@ -425,7 +425,7 @@ async def resolve_meet_arrival(march) -> None:
             return
     await _schedule_returns([(int(march["vk_id"]), march["army"])], march["x"], march["y"])
     await notify(int(march["vk_id"]),
-                 "⚔ Рать вышла навстречу, но разминулась с неприятелем — возвращается домой.")
+                 "⚔ Рать вышла навстречу, но разминулась с неприятелем. Возвращается домой.")
 
 
 async def meet_sweeper() -> None:
@@ -458,9 +458,7 @@ async def try_meet(message, player, x: int | None = None, y: int | None = None,
     py = player["map_y"] if player["map_y"] is not None else 100
 
     if await _guild_radius(vk_id) <= 0:
-        await message.answer(
-            "Гильдия разведчиков не видит дальше стен — о подходе врага\n"
-            "ты узнаешь только по удару.")
+        await message.answer("Гильдия разведчиков не видит дальше стен.")
         return
     for m in await db.get_active_marches(now):
         if int(m["vk_id"]) == vk_id and m["kind"] == "meet":

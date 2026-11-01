@@ -22,7 +22,7 @@ async def send_artefacts_menu(message, player):
             total += count
             lines.append("• {} ×{} — {}".format(a.title, count, a.desc))
     else:
-        lines.append("Артефактов пока нет — их находят в экспедициях к курганам.")
+        lines.append("Артефактов пока нет.")
     if total:
         lines.append("")
         b = artefact_bonuses(artefacts)

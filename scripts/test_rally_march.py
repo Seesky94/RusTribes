@@ -175,7 +175,7 @@ async def main():
     await db.set_army(far, {"melee": 50})
     await send(leader, "сбор 100 105 30")
     out = await send(far, "сбор в бой")
-    assert "сбор выступит раньше" in out, out
+    assert "сбор выступит раньше" in out.lower(), out
     assert all(int(m["vk_id"]) != far for m in await db.get_rally_marches(clan_id)), \
         "дальняя рать не должна вставать в очередь сбора"
     assert sum((await db.get_army(far)).values()) == 50, "войско осталось дома"

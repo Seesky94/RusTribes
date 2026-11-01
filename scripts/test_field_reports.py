@@ -134,7 +134,8 @@ def test_siege_report_still_siege():
     assert "Защита городища «Муром» пала" in d, d
     weak = b.resolve_pvp({"melee": 20}, {}, {"melee": 200}, 3, march_kind="attack")
     dw = b.format_for_defender(weak, "Муром")
-    assert "устояла — приступ отбит" in dw, dw
+    assert "устояла." in dw, dw
+    assert "приступ отбит" not in dw, dw
     assert "Стена ур. 3" in a, a
     print("4. осадный отчёт остался осадным: OK")
 

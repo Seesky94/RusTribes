@@ -107,7 +107,7 @@ async def main():
     m = Msg(vk_a, "дань 22 22 серебро 50")
     await game_main.route_message(m)
     joined = " ".join(m.answers)
-    assert "возят золото, дерево, еду, камень и железо" in joined, joined
+    assert "возят золото, дерево, еду, камень и железо" in joined.lower(), joined
     assert (await db.get_player(vk_a))["silver"] > 0, "серебро ушло караваном"
     assert len(await db.get_active_transfers()) == 1, "караван с серебром всё-таки вышел"
     print("6. серебро караваном не уехало: OK")

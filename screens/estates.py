@@ -203,7 +203,7 @@ async def handle_estate_capture(message, player, x, y, full=False, selected=None
                                  for c, n in sorted(busy.items()) if n) or "нет"
             await message.answer("Всё войско уже в походе.\nВне города сейчас: {}.".format(busy_txt))
         else:
-            await message.answer("В городе нет боевых воинов для захвата — одни обозники.")
+            await message.answer("В городе нет боевых воинов для захвата.")
         return
     # Заявка на войско: два нажатия подряд не должны вывести одну рать дважды.
     if not await db.take_army(player["vk_id"], sent):
@@ -235,7 +235,7 @@ async def handle_estate_capture(message, player, x, y, full=False, selected=None
     remain_txt = ", ".join("{} ×{}".format(UNIT_BY_CODE[k].title, v) for k, v in remain.items() if v > 0) if any(remain.values()) else "город остался без войска"
     sent_txt = ", ".join("{} ×{}".format(UNIT_BY_CODE[k].title, v) for k, v in sent.items())
     if auto_full:
-        head = "Выбранные роды в походе — захват идёт свободным войском:"
+        head = "Выбранные роды в походе. Захват идёт свободным войском:"
     else:
         head = "Состав:"
     await message.answer("⚔ Отряд выступил на захват владения «{}» ({}, {}).\n{} {}.\n🏠 В городе осталось: {}.\n⏳ В пути {}.".format(_title, x, y, head, sent_txt, remain_txt, fmt_duration(dur)))

@@ -14,19 +14,19 @@ SPEARS_TOTAL = STARTER_SPEARS + SPEARS_TO_HIRE
 QUESTS = [
     {
         "title": "Построй Двор дровосека",
-        "hint": "Двор дровосека даст лес.",
+        "hint": "Двор дровосека — первый лес для стройки.",
         "check": lambda lv, ar, sc, es, exp, scouted: lv["dvor_drovoseka"]["level"] >= 1,
         "reward": {"gold": 100},
     },
     {
         "title": "Возведи Клети-амбары",
-        "hint": "Амбары поднимут вместимость.",
+        "hint": "Амбары не дадут добру пропасть.",
         "check": lambda lv, ar, sc, es, exp, scouted: lv["kleti"]["level"] >= 1,
         "reward": {"wood": 150},
     },
     {
         "title": "Построй Гильдию разведчиков",
-        "hint": "Без неё курганов на карте не видно.",
+        "hint": "Без гильдии курганов на карте не видно.",
         "check": lambda lv, ar, sc, es, exp, scouted: lv["scout_guild"]["level"] >= 1,
         "reward": {"gold": 150},
     },
@@ -45,25 +45,25 @@ QUESTS = [
     },
     {
         "title": "Проведи первую разведку",
-        "hint": "Разведай окрестности города.",
+        "hint": "Пошли разведчиков за околицу.",
         "check": lambda lv, ar, sc, es, exp, scouted: scouted >= 1,
         "reward": {"stone": 150},
     },
     {
         "title": "Найми первых стрелков",
-        "hint": "Построй Стрелковый двор и найми стрелков.",
+        "hint": "Стрелковый двор, а за ним — первые стрелки.",
         "check": lambda lv, ar, sc, es, exp, scouted: ar.get("ranged", 0) >= 1,
         "reward": {"gold": 100, "grain": 100},
     },
     {
         "title": "Одолей первый курган",
-        "hint": "Разведай курганы, собери войско от 3 копий и брось вызов диким племенам.",
+        "hint": "Разведай курган, собери три копья — и можно бить диких.",
         "check": lambda lv, ar, sc, es, exp, scouted: exp >= 1,
         "reward": {"silver": 1},
     },
     {
         "title": "Расширь избы до 2 уровня",
-        "hint": "Население работает на городище.",
+        "hint": "Больше дворов — больше рук.",
         "check": lambda lv, ar, sc, es, exp, scouted: lv["izby"]["level"] >= 2,
         "reward": {"stone": 200},
     },

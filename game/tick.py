@@ -217,15 +217,15 @@ def desertion_text(taken: dict, unpaid: float = 0.0,
     who = ", ".join("{} ×{}".format(ru_name(code).capitalize(), n)
                     for code, n in taken.items())
     if unpaid >= 1:
-        head = "⚠ Рать расходится: жалованию не хватало {}".format(
+        head = "⚠ Рать расходится: жалованию не хватило {}".format(
             gold(int(round(unpaid))))
     else:
         # Рать уходит и с полной выплатой: покуда верность не вернулась,
         # успокоить её одной платой нечем.
         head = "⚠ Рать расходится"
     if loyalty is not None:
-        head += ", верность рати {}".format(int(loyalty))
-    return "{}. Ушло войско — {}.".format(head, who)
+        head += ". Верность рати: {}".format(int(loyalty))
+    return "{}. Ушло: {}.".format(head, who)
 
 
 async def _desert(vk_id: int, home: dict, garrisons: list, quota: int) -> dict:

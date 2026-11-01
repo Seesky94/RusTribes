@@ -121,7 +121,7 @@ async def main():
     a = await db.get_player(vk_a)
     assert int(a["wood"]) == 1400, a["wood"]
     a_mail = await mail(vk_a)
-    assert "полны — караван вернулся домой" in a_mail and "+300" in a_mail, a_mail
+    assert "полны. Караван вернулся домой" in a_mail and "+300" in a_mail, a_mail
     print("3. амбары полны: караван вернулся, добро при отправителе: OK")
 
     # 4. Города на клетке больше нет: груз возвращается, а не исчезает молча.
@@ -132,7 +132,7 @@ async def main():
     a = await db.get_player(vk_a)
     assert int(a["wood"]) == 1200, a["wood"]
     a_mail = await mail(vk_a)
-    assert "больше нет — добро вернулось на склад" in a_mail, a_mail
+    assert "больше нет. Добро вернулось на склад" in a_mail, a_mail
     print("4. пустая клетка: груз вернулся отправителю: OK")
 
     # 5. Обоз с покупкой с рынка: о нехватке места говорит прямо.

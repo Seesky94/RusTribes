@@ -271,7 +271,7 @@ async def create_rally_cmd(message, player, clan, x, y, minutes=None):
     await db.create_rally(clan["id"], player["vk_id"], x, y, arrive_at)
     tail = ""
     if eta > window:
-        tail = "\nТвоя рать дойдёт лишь через {} — окно сбора продлено до её прихода.".format(
+        tail = "\nТвоя рать дойдёт лишь через {}. Окно сбора продлено до её прихода.".format(
             fmt_duration(eta - now))
     await notify_clan_members(clan["id"],
                               "⚔ Ратный сбор объявлен у ({}, {})!\n"
@@ -301,7 +301,7 @@ async def create_campaign_cmd(message, player, clan, x, y, minutes=None):
         return
     target = await db.get_city_at(x, y)
     if not target:
-        await message.answer("Общий поход идёт на чужое городище — на ({},{}) его нет.".format(x, y))
+        await message.answer("Общий поход идёт на чужое городище. На ({},{}) его нет.".format(x, y))
         return
     rel, _cname = await _clan_relation(player, target)
     if rel == "same":
@@ -336,7 +336,7 @@ async def create_campaign_cmd(message, player, clan, x, y, minutes=None):
     await db.create_campaign(clan["id"], player["vk_id"], x, y, arrive_at)
     tail = ""
     if eta > window:
-        tail = "\nТвоя рать дойдёт до крепости лишь через {} — окно сбора продлено до её прихода.".format(
+        tail = "\nТвоя рать дойдёт до крепости лишь через {}. Окно сбора продлено до её прихода.".format(
             fmt_duration(eta - now))
     await notify_clan_members(
         clan["id"],
@@ -447,8 +447,7 @@ async def join_rally(message, player, rest=None):
     else:
         keep = await db.get_keep(clan["id"])
         if not keep:
-            await message.answer("{} Крепости у братчины уже нет — общий поход распущен."
-                                 .format(worldmap.KEEP_MARK))
+            await message.answer("{} Крепости у братчины уже нет. Общий поход распущен.".format(worldmap.KEEP_MARK))
             return
         await _join_rally_march(message, player, clan, campaign,
                                 campaign_mod.GATHER_KIND,
@@ -492,7 +491,7 @@ async def _join_rally_march(message, player, clan, rally, target_kind, x, y, res
     cap = max(int(rally["arrive_at"]), now) + RALLY_MAX_MINUTES * 60
     if eta > cap:
         await message.answer(
-            "🕐 Твоя рать дойдёт до точки только через {} — сбор выступит раньше.".format(
+            "🕐 Твоя рать дойдёт до точки только через {}. Сбор выступит раньше.".format(
                 fmt_duration(eta - now)))
         return
     started = await _start_rally_march(player, clan, x, y, chosen, eta=eta,
@@ -512,7 +511,7 @@ async def _join_rally_march(message, player, clan, rally, target_kind, x, y, res
         head = "⚔ {} выступил к точке сбора: {}."
     await notify_rally_participants(
         clan["id"],
-        (head + "\nПрибудет через {} — дружина ждёт его до этого срока.").format(
+        (head + "\nПрибудет через {}.").format(
             player.get("name") or "Кто-то", warriors(sum(chosen.values())),
             fmt_duration(max(0, eta - now))),
         target_kind=target_kind)
@@ -599,5 +598,5 @@ async def cancel_rally(message, player, clan):
             await db.release_heroes_by_ref(c["vk"], "rally:{}".format(clan["id"]))
     else:
         await db.cancel_arch_rally_refund(clan["id"])
-    await notify_clan_members(clan["id"], "🏳 {} отменён — войско возвращается домой.".format(title))
+    await notify_clan_members(clan["id"], "🏳 {} отменён. Войско возвращается домой.".format(title))
     await send_rally_menu(message, player, clan)

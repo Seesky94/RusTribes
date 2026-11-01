@@ -195,7 +195,7 @@ async def send_clan_treasury(message, player, clan):
              "📦 Вместимость кладовой: {} каждого".format(cap)]
     treas = {r: int(clan[r] or 0) for r in RES_ORDER}
     if not any(treas.values()):
-        lines.append("Казна пуста — пополни её взносом.")
+        lines.append("Казна пуста.")
     else:
         for r in RES_ORDER:
             if treas[r]:
@@ -414,9 +414,9 @@ async def handle_clan_alliance(message, player, clan, sub):
         elif existing["kind"] == "war":
             await message.answer("Сначала заключи мир: «братчина мир {}».".format(target["name"]))
         elif int(existing["requested_by"]) == int(clan["id"]):
-            await message.answer("Ты уже предлагал союз «{}» — жди ответа.".format(target["name"]))
+            await message.answer("Ты уже предлагал союз «{}».".format(target["name"]))
         else:
-            await message.answer("«{}» сама предложила союз — прими: «братчина союз принять {}».".format(
+            await message.answer("«{}» сама предложила союз. Прими: «братчина союз принять {}».".format(
                 target["name"], target["name"]))
         return
     await db.set_diplomacy(clan["id"], tid, "alliance_request", requested_by=int(clan["id"]))
@@ -605,7 +605,7 @@ async def handle_clan_invite(message, player, clan, sub):
         await message.answer("Этот игрок уже в братчине.")
         return
     if not await db.add_clan_pending(clan["id"], invitee, "invite"):
-        await message.answer("Этому игроку уже отправлено приглашение — жди его решения.")
+        await message.answer("Этому игроку уже отправлено приглашение.")
         return
     kb = Keyboard(inline=True)
     kb.row().add(Text("✅ Принять приглашение"))
@@ -659,7 +659,7 @@ async def handle_clan_apply(message, player, name):
         await message.answer("Ты уже в этой братчине.")
         return
     if not await db.add_clan_pending(target["id"], player["vk_id"], "apply"):
-        await message.answer("Заявка в «{}» уже подана — жди решения главы.".format(target["name"]))
+        await message.answer("Заявка в «{}» уже подана.".format(target["name"]))
         return
     await notify(int(target["leader_vk_id"]),
                  "📥 {} просится в братчину «{}».\nЗаявки: «братчина заявки».".format(
@@ -853,7 +853,7 @@ async def clan_name_problem(name: str, own_clan_id=None) -> str:
                 "«братчина создать <название>».")
     existing = await db.get_clan_by_name_ci(name)
     if existing and (own_clan_id is None or int(existing["id"]) != int(own_clan_id)):
-        return "📝 Братчина с таким названием уже есть — выбери другое."
+        return "📝 Братчина с таким названием уже есть."
     return ""
 
 

@@ -223,7 +223,7 @@ async def main_async():
         assert ev["deserted_loyalty"] == 0, ev
         text = tick.desertion_text(ev["deserted"], ev["deserted_gold"] or 0,
                                    ev["deserted_loyalty"])
-        assert "Рать расходится" in text and "верность рати 0" in text, text
+        assert "Рать расходится" in text and "Верность рати: 0" in text, text
         assert "Пехота ×22" in text, text
         assert sum((await db.get_army(vk)).values()) == 978
         assert await loyalty_of(vk) == 4.0, await loyalty_of(vk)
@@ -268,7 +268,7 @@ async def main_async():
         assert after == 0.0, (after, out)           # 48 − 6×12×долю недоплаты — в ноль
         assert "🚩 Верность рати: 0." in out, out
         assert "не удержать" not in out, out        # слова-приписки рядом с мерой нет
-        assert "ушло войско" in out.lower() and "Пехота ×" in out, out
+        assert "ушло:" in out.lower() and "Пехота ×" in out, out
         # За сутки падения с 48 до нуля уходит 90 с небольшим — считаем полосой:
         # точное число зависит от прихода золота за час, а он у города свой.
         lost = int(out.split("Пехота ×")[1].split(".")[0])
@@ -286,7 +286,7 @@ async def main_async():
         joined = "\n".join(n["text"] if hasattr(n, "keys") else str(n) for n in notes)
         assert "🚩 Верность рати: 0." in joined, joined
         assert "не удержать" not in joined, joined
-        assert "ушло войско" in joined.lower(), joined
+        assert "ушло:" in joined.lower(), joined
         print("12. в «Вестях» обе вести — о ступени и об уходе: OK")
 
         # 13. Мера видна на экранах числом и ниже черты — с ценой ухода;
