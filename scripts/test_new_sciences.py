@@ -64,7 +64,7 @@ def test_sciences_are_listed():
         assert sci.group in groups, (code, sci.group)
     osad = SCIENCE_BY_CODE["osadnoe"]
     assert osad.title == "Мародерство", osad.title
-    assert "грабёж" in osad.effect, osad.effect
+    assert "грабеж" in osad.effect.lower(), osad.effect
     print("  девять наук на месте, «Осадное дело» стало «Мародерством» — OK")
 
 

@@ -57,7 +57,7 @@ async def main():
     assert "Стоимость:" in wall and "Время:" in wall, wall
     perk = new_level_text(BUILDING_BY_CODE["chastokol"], 1)
     assert perk, "у первого уровня стены должен быть перк"
-    assert "🎁 Новое: {}".format(perk) in wall, wall
+    assert "🎁 Новое — {}".format(perk) in wall, wall
     # Усиления стены стоят столбиком: одной строкой они уезжали далеко вправо.
     block = wall.split("📈 При улучшении:", 1)[1].split("🎁 Новое", 1)[0]
     assert block.count("\n  • ") >= 1, block
@@ -66,13 +66,13 @@ async def main():
     # 2. Обычное здание не обещает перков стены и печатает строку одной записью.
     izba = await card(vk, player, "izby")
     assert "📈 При улучшении:" in izba, izba
-    assert "🎁 Новое:" not in izba, izba
+    assert "🎁 Новое —" not in izba, izba
     assert "Земляной вал" not in izba and "Бойницы" not in izba, izba
     print("2. изба не приписывает себе перки стены: OK")
 
     # 3. Городище — не стена: тоже без перков.
     gorodishe = await card(vk, player, "gorodishe")
-    assert "🎁 Новое:" not in gorodishe, gorodishe
+    assert "🎁 Новое —" not in gorodishe, gorodishe
     print("3. городище без перков уровня: OK")
 
     # 4. Неизвестный код не роняет экран.

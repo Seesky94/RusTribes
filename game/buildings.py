@@ -37,7 +37,7 @@ BUILDINGS = [
         {"wood": 120, "gold": 30}, build_sec_base=45,
     ),
     Building(
-        "kleti", "Клети", "📦",        "Амбары под замком: добро не отсыреет и не пропадёт.",
+        "kleti", "Клети", "📦",        "Амбары под замком. Добро не отсыреет.",
         "storage", 2500,
         {"wood": 100, "stone": 60}, build_sec_base=40,
     ),
@@ -49,13 +49,13 @@ BUILDINGS = [
     ),
     Building(
         "melnica", "Мельница", "🌾",
-        "Крылья машут над рекой. Жернова мелют зерно в муку.",
+        "Крылья машут над рекой. Жернова мелют зерно.",
         "grain", 10,
         {"wood": 90, "stone": 30},
     ),
     Building(
         "pashni", "Пашни", "🌱",
-        "Поля за околицей и огороды у реки. Хлеб для города, зерно для рати.",
+        "Поля за околицей, огороды у реки. Хлеб для города.",
         None, 0,
         {"wood": 70, "grain": 40}, build_sec_base=40,
     ),
@@ -82,7 +82,7 @@ BUILDINGS = [
         {"wood": 150, "stone": 50},
     ),
     Building(
-        "konushnya", "Конюшня", "🐎", "Кони у коновязи, сбруя смазана, подковы звенят.",
+        "konushnya", "Конюшня", "🐎", "Кони у коновязи. Сбруя смазана, подковы звенят.",
         None, 0,
         {"wood": 160, "stone": 80, "gold": 60},
     ),
@@ -107,13 +107,13 @@ BUILDINGS = [
         {"wood": 200, "stone": 150, "gold": 100},
     ),
     Building(
-        "dvor_volkhvov", "Двор волхвов", "🔮",        "Волхвы призывают силу родовых богов над всей ратью.",
+        "dvor_volkhvov", "Двор волхвов", "🔮",        "Волхвы просят родовых богов за рать.",
         None, 0,
         {"wood": 200, "stone": 150, "gold": 100},
     ),
     Building(
         "chastokol", "Стена", "🛡",
-        "Стена вокруг города. Брёвна, земля и камень.",
+        "Брёвна, земля и камень встали валом вокруг города.",
         "defense", 6,
         {"wood": 120, "stone": 100},
     ),
@@ -123,7 +123,7 @@ BUILDINGS = [
         {"wood": 160, "gold": 120},
     ),
     Building(
-        "scout_guild", "Гильдия разведчиков", "🔍", "Выслеживают дикие племена и отыскивают древние курганы.",
+        "scout_guild", "Гильдия разведчиков", "🔍", "Выслеживают дикие племена, ищут древние курганы.",
         None, 0,
         {"wood": 140, "grain": 80},
     ),
@@ -317,12 +317,13 @@ def volkhvy_lines(level: int) -> list:
     if level <= 0:
         return []
     parts = []
+    from game.textfmt import num
     for code, label in (("attack", "атака"), ("health", "здоровье"), ("armor", "броня")):
         value = volkhvy_buffs(level)[code]
         if not value:
             continue
         parts.append("{} +{}".format(label, int(value)) if code == "armor"
-                     else "{} +{}%".format(label, round(value * 100, 1)))
+                     else "{} +{}%".format(label, num(value * 100)))
     parts.append("найм жрецов на {}% быстрее".format(level * TRAIN_BONUS_PCT))
     return parts
 
@@ -336,7 +337,8 @@ def extra_bonus_text(b, level: int) -> list | None:
     if level <= 0:
         return None
     if b.code == "kapishche":
-        return ["наука +{}/ч".format(round(level * __import__("config").SCIENCE_KAPISHCHE_BASE, 1))]
+        from game.textfmt import num
+        return ["наука +{}/ч".format(num(level * __import__("config").SCIENCE_KAPISHCHE_BASE))]
     if b.code in TRAIN_BONUS_UNITS:
         return ["найм {} на {}% быстрее".format(TRAIN_BONUS_UNITS[b.code], level * TRAIN_BONUS_PCT)]
     if b.code == "pashni":
@@ -347,15 +349,18 @@ def extra_bonus_text(b, level: int) -> list | None:
     if b.code == "izby":
         # Полон возвращается не по уровню изб, а сам по себе — избам остаётся
         # лишь сказать игроку, с какой скоростью это происходит.
-        return ["полон возвращается: {} жителя в час".format(
-            __import__("config").POP_RECOVERY_PER_HOUR)]
+        from game.textfmt import plural
+        people = __import__("config").POP_RECOVERY_PER_HOUR
+        return ["полон возвращается: {} {} в час".format(
+            people, plural(people, "житель", "жителя", "жителей"))]
     if b.code == "scout_guild":
-        return ["патруль радиусом {} клеток".format(patrol_radius(level))]
+        from game.textfmt import cells
+        return ["патруль радиусом {}".format(cells(patrol_radius(level)))]
     if b.code == "spy_guild":
         return ["шпионаж на {}% быстрее".format(level * SPY_BONUS_PCT)]
     if b.code == "antispy_guild":
         from game import intel
-        return ["чужие доклады о городе грубее на +{}%".format(intel.antispy_extra_pct(level)),
+        return ["чужие доклады о городе грубее на {}%".format(intel.antispy_extra_pct(level)),
                 "чужих лазутчиков ловят с шансом {}%".format(int(level * ANTISPY_CATCH_PCT))]
     return None
 

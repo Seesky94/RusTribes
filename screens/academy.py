@@ -10,6 +10,7 @@ import time
 import db
 from game import decrees as decree_mod
 from game.scrolls import time_left
+from game.textfmt import num
 from screens.common import kb_numbers
 
 
@@ -21,9 +22,9 @@ async def send_academy(message, player):
     """Список указов: цена, срок, что даёт, и что держится сейчас."""
     p = await db.get_player(player["vk_id"]) or player
     active = await decree_mod.active(player["vk_id"])
-    points = round(float(p["science_points"] or 0), 1)
+    points = num(p["science_points"] or 0)
     lines = ["🏛 Учёный двор — 🧠 знаний: {}".format(points),
-             "Указ держится часами. Один за раз, впрок — до суток."]
+             "Указ живёт часами, и держится он один. Тот же можно продлить на сутки вперёд."]
     for i, d in enumerate(decree_mod.DECREES, 1):
         lines.append("{}. {} — {}.".format(i, d.title, d.desc))
         lines.append("   {} · {} 🧠".format(_hours(d.hours), d.sp))

@@ -86,8 +86,9 @@ def main():
     by_code = {s.code: s for s in SCIENCES}
     assert "вдвое" in by_code["yasnoglazie"].effect, by_code["yasnoglazie"].effect
     assert "втрое" not in by_code["yasnoglazie"].effect
-    assert "сил" in by_code["taynaya_strazha"].effect, by_code["taynaya_strazha"].effect
-    print("3. «Ясновидение» обещает вдвое, «Тайная стража» — силу службы: OK")
+    assert "доклады" in by_code["taynaya_strazha"].effect, by_code["taynaya_strazha"].effect
+    assert "30%" in by_code["taynaya_strazha"].effect, by_code["taynaya_strazha"].effect
+    print("3. «Ясновидение» обещает вдвое, «Тайная стража» — грубые доклады на 30%: OK")
     print("\nНАУКИ: ПРОВЕРКИ ПРОЙДЕНЫ")
 
 

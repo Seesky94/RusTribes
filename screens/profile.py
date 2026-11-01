@@ -5,6 +5,7 @@ from game import tick
 from game.sciences import SCIENCES
 from game.nations import NATIONS
 from game.buildings import city_storage_cap
+from game.textfmt import num
 from screens.common import (
     RES_TITLES, RES_ORDER, EMOJI, city_of, _as_dict, kb_main,
 )
@@ -37,7 +38,7 @@ async def send_profile(message, player):
     capacity = city_storage_cap(levels, learned)
     artefacts = await db.get_artefacts(player["vk_id"])
     lines = [
-        "🌾 🏰 {} — координаты ({};{})".format(city_of(player), player.get("map_x", "?"), player.get("map_y", "?")),
+        "🏰 {} — ({}, {})".format(city_of(player), player.get("map_x", "?"), player.get("map_y", "?")),
         "👤 {}, племя «{}» — {}".format(player.get("name", "Игрок"), nation.get("title", "народ"), title_for(rating)),
         "──────────────────────",
     ]
@@ -76,14 +77,14 @@ async def send_profile(message, player):
     for res in RES_ORDER:
         inc = income.get(res, 0)
         out = expense.get(res, 0)
-        suffix = " ({})/ч".format(" ".join(filter(None, ["+{}".format(round(inc, 1)) if inc else "", "−{}".format(round(out, 1)) if out else ""]))) if inc or out else ""
+        suffix = " ({})/ч".format(" ".join(filter(None, ["+{}".format(num(inc)) if inc else "", "−{}".format(num(out)) if out else ""]))) if inc or out else ""
         lines.append("{} {}: {}{}".format(EMOJI.get(res, "•"), RES_TITLES[res], player.get(res, 0), suffix))
     # Крепость братчины учит всю братчину: та же прибавка Книжной палаты, что и
     # в тике (game/tick.py) — иначе профиль обещал бы меньше, чем капает.
     keep_science = (await db.keep_bonuses(player["vk_id"]))["science"]
     science_rate = (tick.science_per_hour(levels, learned) * beff["science"]
                     * (1 + keep_science))
-    lines.append("🧠 Наука: {} (+{}/ч)".format(round(player.get("science_points", 0) or 0, 1), round(science_rate, 2)))
+    lines.append("🧠 Наука: {} (+{}/ч)".format(num(player.get("science_points", 0) or 0), num(science_rate, 2)))
     # Верность рати — та же мера недоплаты, что двигает уход войска
     # (`game/loyalty`): держим её рядом с расходом, который её и снимает.
     from game import loyalty as _loyal

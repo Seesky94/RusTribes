@@ -47,7 +47,7 @@ def card(code: str) -> str:
             learned=LEARNED, population=POPULATION, was_level=lvl))
         perk = new_level_text(b, target)
         if perk:
-            lines.append("🎁 Новое: {}".format(perk))
+            lines.append("🎁 Новое — {}".format(perk))
     return "\n".join(lines)
 
 

@@ -27,6 +27,18 @@ RESOURCE_GENITIVE = {
 }
 
 
+def num(value, digits: int = 1) -> str:
+    """Число без хвоста «.0»: 120, а не 120.0; 12.5 остаётся 12.5.
+
+    Дробная часть нужна там, где она есть (приход 159.2 золота в час), но
+    целое число с «.0» читается как выгрузка из таблицы.
+    """
+    value = round(float(value), digits)
+    if abs(value - round(value)) < 10 ** (-digits):
+        return str(int(round(value)))
+    return ("{:." + str(digits) + "f}").format(value)
+
+
 def warriors(count: int) -> str:
     """«1 воин · 2 воина · 5 воинов» — для счёта в тексте."""
     return "{} {}".format(count, plural(count, "воин", "воина", "воинов"))

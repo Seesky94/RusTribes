@@ -12,7 +12,7 @@ from game.buildings import (
     new_level_text, bonus_parts,
 )
 from game import decrees, tick
-from game.textfmt import headed, silver as silver_text
+from game.textfmt import headed, num, silver as silver_text
 from screens.common import (
     RES_TITLES, _as_dict, city_of, fmt_cost, fmt_duration, kb_main, kb_numbers,
 )
@@ -79,7 +79,7 @@ async def send_building_detail(message, player, code, cat=None):
             learned=learned, population=population, was_level=lvl))
         new_at_level = new_level_text(b, target)
         if new_at_level:
-            text.append("🎁 Новое: {}".format(new_at_level))
+            text.append("🎁 Новое — {}".format(new_at_level))
     if target > lvl:
         text.append("\n📈 Улучшение: {} → {}".format(lvl, target))
         text.append("Стоимость: {}".format(fmt_cost(cost_for(b, target))))
@@ -93,7 +93,7 @@ async def send_building_detail(message, player, code, cat=None):
     if ready_at:
         from game.scrolls import speedup_cost
         speed_cost = speedup_cost(int(ready_at) - int(time.time()))
-        text.append("⚡ Досрочно: {} — стройка кончится сейчас.".format(
+        text.append("⚡ Досрочно: {}.".format(
             silver_text(speed_cost)))
     keyboard = Keyboard().row()
     if target > lvl:
@@ -151,12 +151,12 @@ def building_parts(b, level, nation, levels=None, learned=None, population=0):
     if b.prod_resource == "people":
         per_house = BUILDING_BY_CODE["izby"].prod_per_level
         return (["население +{}".format(level * per_house),
-                 "еды +{}/ч".format(round(level * per_house * config.POP_FOOD_PER_HOUR, 1))]
+                 "еды +{}/ч".format(num(level * per_house * config.POP_FOOD_PER_HOUR))]
                 + (extra_bonus_text(b, level) or []))
     if b.code == "gorodishe":
-        return ["наука +{}/ч".format(round(level * config.SCIENCE_GORODISHE_BASE, 1)),
-                "дань в казну +{}/ч".format(round(level * config.TAX_GORODISHE_FLAT, 1)),
-                "жителей поместится больше: +{}".format(
+        return ["наука +{}/ч".format(num(level * config.SCIENCE_GORODISHE_BASE)),
+                "дань в казну +{}/ч".format(num(level * config.TAX_GORODISHE_FLAT)),
+                "мест под жителей +{}".format(
                     level * config.POPULATION_GORODISHE_BONUS)]
     parts = bonus_parts(b, level)
     if parts is not None:
@@ -167,9 +167,9 @@ def building_parts(b, level, nation, levels=None, learned=None, population=0):
         tail = ""
         if b.code == "torgovye_ryady" and population:
             # Показываем, во сколько раз торг разбогател от жителей города.
-            tail = " — с надбавкой за жителей ×{}".format(round(trade_pop_mult(population), 2))
+            tail = ", с надбавкой за жителей ×{}".format(round(trade_pop_mult(population), 2))
         lines.append("{} +{}/ч{}".format(
-            label, round(building_output(b, level, nation, population), 1), tail))
+            label, num(building_output(b, level, nation, population)), tail))
     lines += extra_bonus_text(b, level) or []
     return lines or None
 

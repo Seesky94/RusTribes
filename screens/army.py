@@ -7,7 +7,7 @@ from game import tick
 from game.balance import COMBAT_SLOTS
 from game.buildings import train_bonus
 from game.messaging import overflow_line
-from game.textfmt import headed
+from game.textfmt import headed, num
 from game.units import UNIT_BY_CODE, UNITS, unit_cost, speed_display
 from screens.common import (
     RES_TITLES, army_lines, city_of, fmt_army, fmt_cost, fmt_duration,
@@ -111,7 +111,7 @@ def salary_lines(army: dict, learned=None, outside: dict | None = None) -> list:
     if outside:
         for r, v in tick.outside_upkeep_per_hour(outside, learned).items():
             salary[r] = round(salary.get(r, 0) + v, 2)
-    return ["{} -{}/ч".format(RES_TITLES[r], round(v, 1)) for r, v in salary.items()]
+    return ["{} -{}/ч".format(RES_TITLES[r], num(v)) for r, v in salary.items()]
 
 
 def training_lines(trainings: list) -> list:

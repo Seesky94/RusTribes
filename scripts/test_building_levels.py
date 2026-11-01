@@ -41,7 +41,7 @@ for code, expected in [
     ("dvor_druzhiny", "найм Пехота на 30% быстрее"),
     ("scout_guild", "патруль радиусом 100 клеток"),
     ("spy_guild", "шпионаж на 50% быстрее"),
-    ("antispy_guild", "чужие доклады о городе грубее на +40%"),
+    ("antispy_guild", "чужие доклады о городе грубее на 40%"),
     ("antispy_guild", "чужих лазутчиков ловят с шансом 40%"),
 ]:
     b = BUILDING_BY_CODE[code]
