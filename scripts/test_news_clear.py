@@ -69,6 +69,22 @@ async def main():
     assert "Тестовое известие" not in text, "известия не должны остаться: " + text
     assert "Пока пусто" in text, text
 
+    # Заголовок перед полной вестью не дублируется, а второе тире в летописи
+    # не лепится к первому: «город взят — наш перевес» читалось как обрыв.
+    await db.add_history(vk, "expedition", "⛏", "Экспедиция «Мелкий курган»",
+                         "добыча: дерево +100",
+                         full="⛏ Отряд вернулся с «Мелкий курган» — добыча сдана на склад:")
+    await db.add_history(vk, "attack", "⚔", "Бой за «Авернон» — город взят",
+                         "наш перевес")
+    m2 = Msg()
+    p2 = await db.get_player(vk)
+    await news.send_notifications_menu(m2, dict(p2))
+    text2 = "\n".join(m2.answers)
+    assert "⛏ Экспедиция «Мелкий курган»" not in text2, text2
+    assert "⛏ Отряд вернулся" in text2, text2
+    assert "город взят · наш перевес" in text2, text2
+    assert "город взят — наш перевес" not in text2, text2
+
     await _wipe(vk)
     print("очистка Вестей: известия и летопись стираются вместе, экран пуст: OK")
     print("\nТЕСТ ОЧИСТКИ ВЕСТЕЙ ПРОЙДЕН")

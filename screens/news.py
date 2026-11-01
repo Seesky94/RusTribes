@@ -42,7 +42,10 @@ async def send_notifications_menu(message, player):
                        if h.get("full_text") and not _report_hidden(h.get("kind") or "")), None)
         if latest:
             lines.append("\n" + _full_head(latest.get("kind") or ""))
-            lines.append("{} {}".format(latest.get("icon", "•"), latest["title"]))
+            # Полная весть обычно начинается своим значком и зачином; заголовок
+            # перед ней повторял бы тот же значок второй строкой.
+            if not (latest["full_text"] or "").startswith(latest.get("icon", "•")):
+                lines.append("{} {}".format(latest.get("icon", "•"), latest["title"]))
             lines.append(latest["full_text"])
         lines.append("\n🏛 Летопись (бои и походы):")
         for h in history:
@@ -50,7 +53,9 @@ async def send_notifications_menu(message, player):
                 continue
             _t = h["title"]
             if h.get("result"):
-                _t += " — " + h["result"]
+                # В заголовках многих дел уже стоит тире («Бой за «Авернон» —
+                # город взят»); второе подряд читалось как оборванная строка.
+                _t += (" · " if " — " in _t else " — ") + h["result"]
             lines.append("{} {}".format(h.get("icon", "•"), _t))
     if rows:
         lines.append("\n📨 Известия:")
