@@ -153,7 +153,8 @@ async def main():
         if scroll.code == "shield":
             # 48 ч уже лежат, влезает ещё два срока — лавка говорит про 4 дня,
             # а не про «ещё на 1 д.», которую покупка отказывалась исполнить.
-            assert promise == "ещё 4 д. 0 ч", promise
+            # Ровные сутки не тянут за собой «0 ч».
+            assert promise == "ещё 4 д.", promise
         got = [await db.buy_buff(vk, scroll.code, scroll.cost, scroll.hours, now,
                                  max_hours=sc_mod.MAX_STOCK_HOURS)
                for _ in range(room)]

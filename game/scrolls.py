@@ -81,8 +81,12 @@ def _span_text(seconds: int) -> str:
     m = (int(seconds) % 3600) // 60
     if h >= 48:
         # Длинный запас читается днями: «4 д. 6 ч» понятнее, чем «102 ч 10 мин».
-        return "{} д. {} ч".format(h // 24, h % 24)
-    return "{} ч {} мин".format(h, m) if h else "{} мин".format(m)
+        days, rest = divmod(h, 24)
+        return "{} д. {}".format(days, "{} ч".format(rest)) if rest else "{} д.".format(days)
+    if not h:
+        return "{} мин".format(m)
+    # Ровный час не носит за собой «0 мин»: «6 ч» — это срок, «6 ч 0 мин» — выгрузка.
+    return "{} ч {}".format(h, "{} мин".format(m)) if m else "{} ч".format(h)
 
 
 def time_left(until: int) -> str:
