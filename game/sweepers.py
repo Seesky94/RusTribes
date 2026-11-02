@@ -1328,7 +1328,7 @@ async def _fire_event(vk_id, now):
         kb = Keyboard(inline=True)
         kb.row().add(Text("🛡 Разграбить караван"))
         await notify(vk_id,
-                     "🐎 Мимо твоих земель идёт купеческий караван с добром. "
+                     "🐎 Купеческий караван идёт мимо твоих земель. "
                      "Охрана — примерно {}.".format(warriors(guards)),
                      keyboard=kb.get_json())
     else:
@@ -1358,7 +1358,7 @@ async def _fire_event(vk_id, now):
 
 
 async def event_sweeper():
-    """Случайные события каждые ~1.5–2 часа на игрока + караваны."""
+    """Случайные события каждые ~4–8 часов на игрока + караваны."""
     while True:
         try:
             await asyncio.sleep(config.EVENT_CHECK_SEC)

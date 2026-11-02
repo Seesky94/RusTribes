@@ -76,6 +76,18 @@ async def main():
     assert 1 <= sp_small <= 10 and 1 <= sp_big <= 10, (sp_small, sp_big)
     print("баланс: находки масштабируются (×1..×5), потери — проценты от запасов: OK")
 
+    # --- Частота и тексты ---
+    import config
+    from game.events import EVENTS
+    assert config.EVENT_MIN_GAP_SEC >= 4 * 3600, config.EVENT_MIN_GAP_SEC
+    assert config.EVENT_MAX_GAP_SEC >= config.EVENT_MIN_GAP_SEC
+    # «Тихий день» присылал весть ни о чём — такого события больше нет.
+    assert all(e.code != "quiet" for e in EVENTS), EVENTS
+    # Странники говорят дело, а не «учили своему».
+    text = apply_event("pilgrims", player, 0, 1)[0]
+    assert "учили своему" not in text and "Науки +" in text, text
+    print("частота: 4–8 часов; тексты событий без уточнений: OK")
+
 
 if __name__ == "__main__":
     asyncio.run(main())
