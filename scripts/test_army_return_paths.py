@@ -201,6 +201,116 @@ async def _check_transfer_crash_returns_goods_and_army():
     print("6. сбой доставки каравана возвращает груз и войско: OK")
 
 
+async def _check_arch_attack_crash_returns_army():
+    """Кнопка штурма орды: сбой записи похода возвращает рать домой."""
+    from game.archkurgan import ArchkurganState
+    from screens.map import try_archkurgan_attack
+
+    db.DB_PATH = os.path.join(tempfile.mkdtemp(), "t_arch_crash.db")
+    await db.init_db()
+    vk = 555109
+    await _mk_player(vk)
+    await _start_army(vk, melee=12)
+
+    class Msg:
+        def __init__(self):
+            self.answers = []
+
+        async def answer(self, text, **kwargs):
+            self.answers.append(text)
+
+    now = time.time()
+    state = ArchkurganState(
+        spawn_time=now - 10 * 86400,
+        grace_end=now - 3 * 86400,
+        arch_power=5000,
+        remaining_army={"arch_inf": 100},
+        escalation=1.2,
+    )
+    await db.set_arch_kurgan_state(state.__dict__)
+
+    orig = db.start_march
+
+    async def boom(*a, **kw):
+        raise RuntimeError("имитация сбоя записи похода")
+
+    db.start_march = boom
+    try:
+        msg = Msg()
+        await try_archkurgan_attack(msg, dict(await db.get_player(vk)), full=True)
+    finally:
+        db.start_march = orig
+    assert any("войско осталось дома" in t for t in msg.answers), msg.answers
+    army = await db.get_army(vk)
+    assert army.get("melee", 0) == 12, army
+    print("7. сбой штурма Архикургана возвращает рать домой: OK")
+
+
+async def _check_rally_march_crash_returns_army():
+    """Ратный сбор: сбой записи марша возвращает рать домой, а не теряет её."""
+    from screens import rally as rally_screen
+
+    db.DB_PATH = os.path.join(tempfile.mkdtemp(), "t_rally_crash.db")
+    await db.init_db()
+    vk = 555110
+    await _mk_player(vk)
+    await _start_army(vk, melee=9)
+    player = dict(await db.get_player(vk))
+    orig = db.start_march
+
+    async def boom(*a, **kw):
+        raise RuntimeError("имитация сбоя записи марша")
+
+    db.start_march = boom
+    try:
+        marker = await rally_screen._start_rally_march(
+            player, {"id": 777}, 60, 60, {"melee": 9})
+    finally:
+        db.start_march = orig
+    assert marker is rally_screen.MARCH_FAILED, marker
+    assert (await db.get_army(vk)).get("melee", 0) == 9, await db.get_army(vk)
+    print("8. сбой записи марша на сбор возвращает рать домой: OK")
+
+
+async def _check_campaign_strike_crash_returns_share():
+    """Общий поход: доля, чей марш не записался, возвращается домой."""
+    from game import campaign as camp
+
+    db.DB_PATH = os.path.join(tempfile.mkdtemp(), "t_campaign_crash.db")
+    await db.init_db()
+    va, vb = 555111, 555112
+    await _mk_player(va, "Первый")
+    await _mk_player(vb, "Второй", x=41, y=41)
+    await _start_army(va)
+    await _start_army(vb)
+    clan_id = await db.create_clan(va, "Волки")
+    assert await db.create_keep(clan_id, "Застава", 45, 45, int(time.time()))
+    campaign = {"clan_id": clan_id, "initiator": va, "x": 60, "y": 60,
+                "contributions": [{"vk": va, "army": {"melee": 3}},
+                                  {"vk": vb, "army": {"melee": 4}}]}
+
+    orig_start, orig_notify = db.start_march, camp.notify_clan_members
+
+    async def boom(vk_id, *a, **kw):
+        if int(vk_id) == va:
+            raise RuntimeError("имитация сбоя записи марша")
+        return await orig_start(vk_id, *a, **kw)
+
+    async def quiet(*a, **kw):
+        return None
+
+    db.start_march = boom
+    camp.notify_clan_members = quiet
+    try:
+        await camp.strike(campaign)
+    finally:
+        db.start_march, camp.notify_clan_members = orig_start, orig_notify
+    assert (await db.get_army(va)).get("melee", 0) == 3, await db.get_army(va)
+    marches = await db.get_marches(vb)
+    assert len(marches) == 1 and marches[0]["kind"] == camp.OUT_KIND, marches
+    print("9. сбой выхода общего похода возвращает долю домой: OK")
+
+
 async def _run_all():
     await _check_marches_claimed_atomically()
     await _check_march_crash_returns_army()
@@ -208,6 +318,9 @@ async def _run_all():
     await _check_estate_expiry_returns_garrison_in_txn()
     await _check_capture_deletes_old_garrison_rows()
     await _check_transfer_crash_returns_goods_and_army()
+    await _check_arch_attack_crash_returns_army()
+    await _check_rally_march_crash_returns_army()
+    await _check_campaign_strike_crash_returns_share()
     print("\nВСЕ ПУТИ ВОЗВРАТА ВОЙСКА: OK")
 
 

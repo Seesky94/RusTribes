@@ -475,8 +475,14 @@ async def try_archkurgan_attack(message, player, requested=None, full=False):
     if not await db.take_army(vk_id, sent):
         await message.answer("Войско уже ушло.")
         return
-    await db.start_march(vk_id, ARCHKURGAN_X, ARCHKURGAN_Y, sent, eta,
-                         kind="arch_attack", target_kind="archkurgan")
+    try:
+        await db.start_march(vk_id, ARCHKURGAN_X, ARCHKURGAN_Y, sent, eta,
+                             kind="arch_attack", target_kind="archkurgan")
+    except Exception:
+        # Рать уже списана из города: без возврата она пропала бы насовсем.
+        await db.add_army_multi(vk_id, sent)
+        await message.answer("Не удалось отправить рать: войско осталось дома.")
+        return
     # Кулдаун пишется по бою, а не по выступлению: пока рать в пути, орда цела.
     remain = {s: free.get(s, 0) - sent.get(s, 0) for s in free}
     home = ", ".join("{} ×{}".format(UNIT_BY_CODE[s].title, n)

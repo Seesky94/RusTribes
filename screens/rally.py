@@ -57,6 +57,10 @@ async def _rally_eta(player, x, y, chosen) -> int:
                                   x, y, chosen)
 
 
+# Отметка отказа создать поход: рать уже вернулась домой (см. ниже).
+MARCH_FAILED = object()
+
+
 async def _start_rally_march(player, clan, x, y, chosen, eta=None,
                              target_kind="rally", with_heroes=True):
     """Отправляет рать к точке сбора маршем. Возвращает срок её прихода.
@@ -72,9 +76,14 @@ async def _start_rally_march(player, clan, x, y, chosen, eta=None,
     # None возвращается наверх — вызывающий не записывает вклад и объясняет отказ.
     if not await db.take_army(player["vk_id"], chosen):
         return None
-    march = await db.start_march(player["vk_id"], x, y, chosen, eta,
-                                 kind=kind, target_kind=target_kind,
-                                 target_id=int(clan["id"]))
+    try:
+        march = await db.start_march(player["vk_id"], x, y, chosen, eta,
+                                     kind=kind, target_kind=target_kind,
+                                     target_id=int(clan["id"]))
+    except Exception:
+        # Рать уже списана из города: без возврата она пропала бы насовсем.
+        await db.add_army_multi(player["vk_id"], chosen)
+        return MARCH_FAILED
     # Витязи идут с этой ратью: в дружину их перепривяжет прибытие.
     if with_heroes:
         from game.heroes import heroes_for_army
@@ -267,6 +276,9 @@ async def create_rally_cmd(message, player, clan, x, y, minutes=None):
         return
     now = int(time.time())
     eta = await _start_rally_march(player, clan, x, y, chosen)
+    if eta is MARCH_FAILED:
+        await message.answer("Не удалось отправить рать: войско осталось дома.")
+        return
     if eta is None:
         await message.answer("Войско уже ушло.")
         return
@@ -338,6 +350,9 @@ async def create_campaign_cmd(message, player, clan, x, y, minutes=None):
     # Сперва рать самого объявившего — как и в ратном сборе, она идёт маршем.
     eta = await _start_rally_march(player, clan, int(keep["x"]), int(keep["y"]), chosen,
                                    target_kind=campaign_mod.GATHER_KIND)
+    if eta is MARCH_FAILED:
+        await message.answer("Не удалось отправить рать: войско осталось дома.")
+        return
     if eta is None:
         await message.answer("Войско уже ушло.")
         return
@@ -424,6 +439,12 @@ async def create_arch_rally_cmd(message, player, clan):
     now = int(time.time())
     eta = await _start_rally_march(player, clan, ARCHKURGAN_X, ARCHKURGAN_Y, chosen,
                                    target_kind="arch_rally", with_heroes=False)
+    if eta is MARCH_FAILED:
+        await message.answer("Не удалось отправить рать: войско осталось дома.")
+        return
+    if eta is None:
+        await message.answer("Войско уже ушло.")
+        return
     # Окно сбора — приход своей рати плюс запас в две минуты (как и раньше,
     # когда рать вливалась в сбор мгновенно): орда никуда не уйдёт, а своим
     # надо успеть подтянуться.
@@ -507,6 +528,9 @@ async def _join_rally_march(message, player, clan, rally, target_kind, x, y, res
     started = await _start_rally_march(player, clan, x, y, chosen, eta=eta,
                                        target_kind=target_kind,
                                        with_heroes=(target_kind in ("rally", campaign_mod.GATHER_KIND)))
+    if started is MARCH_FAILED:
+        await message.answer("Не удалось отправить рать: войско осталось дома.")
+        return
     if started is None:
         await message.answer("Войско уже ушло.")
         return

@@ -121,9 +121,16 @@ async def strike(campaign) -> None:
             continue
         eta = await march_mod.travel_eta(c["vk"], int(keep["x"]), int(keep["y"]),
                                          target_x, target_y, c["army"])
-        row = await db.start_march(c["vk"], target_x, target_y, c["army"], eta,
-                                   kind=OUT_KIND, target_kind="rally",
-                                   target_id=clan_id)
+        try:
+            row = await db.start_march(c["vk"], target_x, target_y, c["army"], eta,
+                                       kind=OUT_KIND, target_kind="rally",
+                                       target_id=clan_id)
+        except Exception:
+            # Доля уже забрана из города в дружину: без возврата она пропала бы.
+            await _send_home(c["vk"], c["army"],
+                             "⚔ Общий поход не смог выступить. Твоя доля вернулась домой.")
+            await db.release_heroes_by_ref(c["vk"], hero_ref(clan_id))
+            continue
         codes = await db.release_heroes_by_ref(c["vk"], hero_ref(clan_id))
         if codes and row.get("id"):
             await db.bind_heroes(c["vk"], "march:{}".format(row["id"]), codes)
