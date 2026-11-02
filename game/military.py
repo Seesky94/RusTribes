@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from datetime import datetime, timezone
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -42,13 +43,35 @@ def march_type(code: str) -> MarchType:
     return MARCH_TYPES.get(code, MARCH_TYPES["attack"])
 
 
-def can_attack(created_at: str | None, now: int, min_age_hours: int = 2) -> bool:
-    """Защита новичков: до указанного возраста игрок не может атаковать."""
+def city_age_seconds(created_at: str | None, now: int) -> int | None:
+    """Возраст города в секундах; None, если дата не читается."""
     if not created_at:
-        return False
-    from datetime import datetime, timezone
+        return None
     try:
         created = datetime.strptime(created_at, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
-    except ValueError:
+    except (ValueError, TypeError):
+        return None
+    return max(0, int(now) - int(created.timestamp()))
+
+
+def protection_left(created_at: str | None, now: int, hours: int | None = None) -> int:
+    """Сколько секунд ещё держится щит молодого города.
+
+    Щит считается по возрасту **цели**, а не нападающего: новый город нельзя
+    штурмовать, грабить, брать за полоном и в налёт, пока ему не исполнится
+    `NEWBIE_PROTECTION_HOURS`. Подмога и разведка под щит не попадают — они
+    не отнимают у города ничего.
+    """
+    limit = int(config.NEWBIE_PROTECTION_HOURS if hours is None else hours)
+    age = city_age_seconds(created_at, now)
+    if age is None:
+        return 0
+    return max(0, limit * 3600 - age)
+
+
+def can_attack(created_at: str | None, now: int, min_age_hours: int = 2) -> bool:
+    """Достиг ли город возраста, с которого его можно атаковать."""
+    age = city_age_seconds(created_at, now)
+    if age is None:
         return False
-    return now - int(created.timestamp()) >= min_age_hours * 3600
+    return age >= min_age_hours * 3600

@@ -179,6 +179,10 @@ async def test_live_attack_reports_the_reason():
     await db.set_coords(va, cx - 3, cy - 3)
     await db.create_player(vb, "Защитник", "polyane")
     await db.set_coords(vb, cx, cy)
+    # Щит молодого города проверяется отдельно; здесь нужен обычный бой.
+    async with aiosqlite.connect(db.DB_PATH) as d:
+        await d.execute("UPDATE players SET created_at=datetime('now','-3 days') WHERE vk_id=?", (vb,))
+        await d.commit()
     async with aiosqlite.connect(db.DB_PATH) as d:
         await d.execute("DELETE FROM armies WHERE vk_id IN (?, ?)", (va, vb))
         await d.commit()

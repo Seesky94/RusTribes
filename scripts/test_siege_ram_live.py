@@ -22,6 +22,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import aiosqlite
+
 import db
 import main as game_main
 from game.battle import format_for_attacker, resolve_pvp, split_army
@@ -88,6 +90,10 @@ async def main():
     await db.create_player(vd, "Защитник", "polyane")
     await db.set_coords(va, 30, 30)
     await db.set_coords(vd, 31, 30)
+    # Щит молодого города проверяется отдельно; здесь нужен обычный штурм.
+    async with aiosqlite.connect(db.DB_PATH) as conn:
+        await conn.execute("UPDATE players SET created_at=datetime('now','-3 days') WHERE vk_id=?", (vd,))
+        await conn.commit()
     await db.save_resources(va, {"gold": 40000, "wood": 40000, "grain": 40000,
                                  "stone": 40000, "iron": 40000})
     await db.save_resources(vd, {"gold": 9000, "wood": 9000, "grain": 9000,
@@ -154,6 +160,10 @@ async def rally_with_the_guild_of_a_member():
     await db.set_coords(vk_glava, 40, 40)
     await db.set_coords(vk_drug, 41, 40)
     await db.set_coords(vk_vrag, 60, 60)
+    # Щит молодого города проверяется отдельно; здесь нужен обычный сбор.
+    async with aiosqlite.connect(db.DB_PATH) as conn:
+        await conn.execute("UPDATE players SET created_at=datetime('now','-3 days') WHERE vk_id=?", (vk_vrag,))
+        await conn.commit()
     await db.save_resources(vk_vrag, {"gold": 5000, "wood": 5000, "grain": 5000,
                                       "stone": 5000, "iron": 5000})
     for slot, count in (("melee", 200), ("ranged", 80), ("carrier", 120), ("healer", 15)):

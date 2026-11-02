@@ -56,6 +56,10 @@ async def main():
     await db.create_player(tvk, "Враг", "krivichi")
     await db.set_coords(vk, 60, 60)
     await db.set_coords(tvk, 62, 62)
+    # Щит молодого города проверяется отдельно; здесь нужна обычная навигация.
+    async with aiosqlite.connect(db.DB_PATH) as d:
+        await d.execute("UPDATE players SET created_at=datetime('now','-3 days') WHERE vk_id=?", (tvk,))
+        await d.commit()
     await db.add_estate(tvk, "kop", 1, 64, 64, int(time.time()) + 86400)
     await db.add_discovery(vk, 66, 66, 1)
 

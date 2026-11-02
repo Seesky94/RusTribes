@@ -118,6 +118,10 @@ async def check_attack(race):
     vk, target = 996001, 996002
     await _mk(vk, "Погромщик", x=40, y=40)
     await _mk(target, "Сосед", x=42, y=42)
+    # Щит молодого города проверяется отдельно; здесь нужна гонка за войском.
+    async with aiosqlite.connect(db.DB_PATH) as d:
+        await d.execute("UPDATE players SET created_at=datetime('now','-3 days') WHERE vk_id=?", (target,))
+        await d.commit()
     await _set_army(vk, {"melee": 100, "carrier": 40})
     before = await _total_army(vk)
 

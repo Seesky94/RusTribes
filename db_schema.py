@@ -496,7 +496,8 @@ CREATE TABLE IF NOT EXISTS raid_log (
     target_vk_id INTEGER NOT NULL,
     x INTEGER NOT NULL,
     y INTEGER NOT NULL,
-    ts INTEGER NOT NULL
+    ts INTEGER NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'rob'
 );
 """
 
@@ -574,6 +575,15 @@ async def init_db() -> None:
         await db.execute(_CREATE_SCOUTED)
         await db.execute(_CREATE_MARKET_ORDERS)
         await db.execute(_CREATE_RAID_LOG)
+        cur = await db.execute("PRAGMA table_info(raid_log)")
+        raid_cols = {row[1] for row in await cur.fetchall()}
+        if raid_cols and "kind" not in raid_cols:
+            # Старые записи писались без вида удара. Все они — грабежи и
+            # полон; считать их грабежами безопаснее, чем обнулить лимит
+            # на сутки после обновления.
+            await db.execute(
+                "ALTER TABLE raid_log ADD COLUMN kind TEXT NOT NULL DEFAULT 'rob'"
+            )
         await db.execute(_CREATE_CAMPS)
         await db.execute(_CREATE_NOTIFICATIONS)
         await db.execute(_CREATE_NOTIFY_MUTES)

@@ -188,6 +188,10 @@ async def main():
                            (ve, "Гость", 50, 48)):
         await db.create_player(vk, name, "polyane")
         await db.set_coords(vk, x, y)
+    # Общий поход идёт на обычный город, а не на новичка под щитом.
+    async with aiosqlite.connect(db.DB_PATH) as d:
+        await d.execute("UPDATE players SET created_at=datetime('now','-3 days') WHERE vk_id=?", (vd,))
+        await d.commit()
     await send(va, "братчина создать Дружина")
     await send(va, f"братчина пригласить {vb}")
     await send(vb, "братчина принять приглашение")

@@ -2632,23 +2632,29 @@ async def get_clan_role(vk_id: int) -> str:
         return row[0] if row else "member"
 
 
-async def log_raid(vk_id: int, target_vk_id: int, x: int, y: int) -> None:
-    """Запись о грабеже для дневного лимита (марши после боя удаляются)."""
+async def log_raid(vk_id: int, target_vk_id: int, x: int, y: int,
+                   kind: str = "rob") -> None:
+    """Запись о городском ударе для дневного лимита (марши после боя удаляются)."""
     async with _session() as db:
         await db.execute(
-            "INSERT INTO raid_log (vk_id, target_vk_id, x, y, ts) VALUES (?, ?, ?, ?, ?)",
-            (vk_id, target_vk_id, x, y, int(time.time())),
+            "INSERT INTO raid_log (vk_id, target_vk_id, x, y, ts, kind)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
+            (vk_id, target_vk_id, x, y, int(time.time()), kind),
         )
         await db.execute("DELETE FROM raid_log WHERE ts < ?", (int(time.time()) - 3 * 86400,))
         await db.commit()
 
 
-async def count_recent_raids(vk_id: int, x: int, y: int, within_sec: int) -> int:
+async def count_recent_raids(vk_id: int, x: int, y: int, within_sec: int,
+                             kind: str | None = None) -> int:
+    """Сколько ударов по городу за окно; kind сужает счёт до одного вида."""
+    sql = "SELECT COUNT(*) FROM raid_log WHERE vk_id = ? AND x = ? AND y = ? AND ts >= ?"
+    args: list = [vk_id, int(x), int(y), int(time.time()) - within_sec]
+    if kind:
+        sql += " AND kind = ?"
+        args.append(kind)
     async with _session() as db:
-        cur = await db.execute(
-            "SELECT COUNT(*) FROM raid_log WHERE vk_id = ? AND x = ? AND y = ? AND ts >= ?",
-            (vk_id, x, y, int(time.time()) - within_sec),
-        )
+        cur = await db.execute(sql, args)
         return (await cur.fetchone())[0]
 
 

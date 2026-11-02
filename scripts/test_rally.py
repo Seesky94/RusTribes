@@ -63,6 +63,10 @@ async def main():
         await db.create_player(vk, name, "polyane")
         await db.set_coords(vk, 20 + vk % 10, 40)
     await db.set_coords(vd, 50, 60)  # вражеский город
+    # Щит молодого города проверяется отдельно; здесь нужен обычный сбор.
+    async with aiosqlite.connect(db.DB_PATH) as d:
+        await d.execute("UPDATE players SET created_at=datetime('now','-3 days') WHERE vk_id=?", (vd,))
+        await d.commit()
     async with aiosqlite.connect(db.DB_PATH) as d:
         for vk in (va, vb, vc):
             await d.execute("DELETE FROM armies WHERE vk_id=?", (vk,))

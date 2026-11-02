@@ -28,8 +28,8 @@ from game import campaign as campaign_mod
 from game.clan_rights import deny_text, may
 from game.textfmt import warriors
 from game.messaging import notify_clan_members, notify_rally_participants
-from screens.common import fmt_duration
-from screens.attacks import _clan_relation
+from screens.common import fmt_duration, fmt_wait
+from screens.attacks import _city_shield_left, _clan_relation
 
 # Окно сбора: сколько ждём рати, если срок не задан вручную («сбор X Y 20»).
 RALLY_DEFAULT_MINUTES = 10
@@ -247,6 +247,11 @@ async def create_rally_cmd(message, player, clan, x, y, minutes=None):
         if rel == "same":
             await message.answer("🛡 ({},{}) — городище твоей братчины.".format(x, y))
             return
+        left = _city_shield_left(target)
+        if left:
+            await message.answer("🛡 «{}» под защитой ещё {}.".format(
+                target["city_name"] or "Новое городище", fmt_wait(left)))
+            return
     if await db.get_rally(clan["id"]):
         await message.answer("У братчины уже есть активный сбор.")
         return
@@ -309,6 +314,11 @@ async def create_campaign_cmd(message, player, clan, x, y, minutes=None):
         return
     if rel == "alliance":
         await message.answer("🤝 ({},{}) — город союзной братчины.".format(x, y))
+        return
+    left = _city_shield_left(target)
+    if left:
+        await message.answer("🛡 «{}» под защитой ещё {}.".format(
+            target["city_name"] or "Новое городище", fmt_wait(left)))
         return
     # Один сбор на братчину — и ратный, и против орды, и поход из крепости.
     if await db.get_rally(clan["id"]) or await db.get_arch_rally(clan["id"]):

@@ -97,6 +97,10 @@ async def run():
         a, d = 8111, 8112  # атакующий и защитник
         await settle(a, "Атака", 50, 50)
         await settle(d, "Оборона", 52, 52)
+        # Щит молодого города проверяется отдельно; здесь нужен обычный бой.
+        async with aiosqlite.connect(db.DB_PATH) as conn:
+            await conn.execute("UPDATE players SET created_at=datetime('now','-3 days') WHERE vk_id=?", (d,))
+            await conn.commit()
         await db.add_army(a, "melee", 500)
         await db.add_army(a, "carrier", 200)
 

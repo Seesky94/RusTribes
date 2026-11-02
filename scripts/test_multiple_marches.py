@@ -40,6 +40,10 @@ async def main():
     await db.set_coords(va, 40, 40)
     await db.create_player(vb, "Жертва", "polyane")
     await db.set_coords(vb, 60, 60)
+    # Щит молодого города проверяется отдельно; здесь нужны обычные походы.
+    async with aiosqlite.connect(db.DB_PATH) as d:
+        await d.execute("UPDATE players SET created_at=datetime('now','-3 days') WHERE vk_id=?", (vb,))
+        await d.commit()
 
     # Чистая армия: 100 пехоты, 50 обозников (без стартовой).
     async with aiosqlite.connect(db.DB_PATH) as d:

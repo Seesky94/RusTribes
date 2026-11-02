@@ -13,7 +13,7 @@ from game.textfmt import plural, silver, warriors
 from game.units import UNIT_BY_CODE
 from game.messaging import (notify, notify_battle, notify_clan_members,
                             notify_rally_participants, overflow_line)
-from screens.common import RES_TITLES, RES_ORDER
+from screens.common import RES_TITLES, RES_ORDER, fmt_wait
 
 
 async def _note_battle_deeds(vk_id: int, army: dict, won: bool) -> None:
@@ -330,11 +330,27 @@ async def resolve_march(march):
             await db.add_army(march["vk_id"], slot, count)
         return
     from game.battle import split_army, resolve_pvp, format_for_attacker, format_for_defender
-    from game.military import march_type
+    from game.military import city_age_seconds, march_type, protection_left
     kind = march.get("kind") or "attack"
+    # Город мог быть основан заново, пока рать шла. Старый город под щит не
+    # попадал — новый попадает, и бить его нельзя: это уже не тот город, на
+    # который выходили. Рать возвращается домой.
+    if kind in ("attack", "raid", "rob", "slaves"):
+        now = int(time.time())
+        left = protection_left(target["created_at"], now)
+        age = city_age_seconds(target["created_at"], now)
+        born = now - age if age is not None else None
+        launched = int(march.get("created_at") or 0)
+        if left and born is not None and launched and born > launched:
+            for slot, count in march["army"].items():
+                if count:
+                    await db.add_army(march["vk_id"], slot, count)
+            await notify(march["vk_id"], "🛡 «{}» под защитой ещё {}. Войско вернулось домой.".format(
+                target["city_name"], fmt_wait(left)))
+            return
     # Страховка на случай смены дипломатии в пути: если цель стала своей или
     # союзной братчиной — бой не состоится, рать возвращается домой.
-    if kind in ("attack", "rob", "slaves"):
+    if kind in ("attack", "raid", "rob", "slaves"):
         from screens.attacks import _clan_relation as _rel_check
         _rel, _rname = await _rel_check({"vk_id": march["vk_id"]}, target)
         if _rel in ("same", "alliance"):

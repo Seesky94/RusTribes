@@ -52,6 +52,10 @@ async def main():
     await db.create_player(vb, "Глава Волков", "polyane")
     await db.set_coords(va, 20, 20)
     await db.set_coords(vb, 22, 22)
+    # Щит молодого города проверяется отдельно; здесь важна дипломатия.
+    async with aiosqlite.connect(db.DB_PATH) as d:
+        await d.execute("UPDATE players SET created_at=datetime('now','-3 days') WHERE vk_id=?", (vb,))
+        await d.commit()
     # Убрать стартовый отряд, чтобы считать силу точно (100 пехоты = 250).
     async with aiosqlite.connect(db.DB_PATH) as d:
         for vk in (va, vb):

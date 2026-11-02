@@ -73,6 +73,10 @@ async def main():
     await db.set_coords(member, 100, 104)
     await db.set_coords(far, 5, 5)
     await db.set_coords(enemy, 100, 105)
+    # Щит молодого города проверяется отдельно; здесь нужен обычный сбор.
+    async with aiosqlite.connect(db.DB_PATH) as d:
+        await d.execute("UPDATE players SET created_at=datetime('now','-3 days') WHERE vk_id=?", (enemy,))
+        await d.commit()
     clan_id = await db.create_clan(leader, "Марш")
     await db.join_clan(member, clan_id)
     await db.join_clan(far, clan_id)

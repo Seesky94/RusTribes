@@ -86,6 +86,10 @@ async def main():
         a, d = 9_900_101, 9_900_102
         await settle(a, "Наёмник", 50, 50)
         await settle(d, "Жертва", 51, 50)
+        # Щит молодого города проверяется отдельно; здесь нужен обычный бой.
+        async with aiosqlite.connect(db.DB_PATH) as conn:
+            await conn.execute("UPDATE players SET created_at=datetime('now','-3 days') WHERE vk_id=?", (d,))
+            await conn.commit()
         # Наёмникам нужны «Торговые ряды» ур. 3.
         async with aiosqlite.connect(db.DB_PATH) as dconn:
             await dconn.execute("UPDATE buildings SET level = 3 WHERE vk_id = ? AND code = 'torgovye_ryady'", (a,))
