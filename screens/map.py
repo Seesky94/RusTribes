@@ -64,6 +64,7 @@ async def send_map(message, player, cx=None, cy=None):
     await db.cleanup_estates_in_area(bx0, by0, bx1, by1)
     estates = await db.get_estates_in_area(bx0, by0, bx1, by1)
     camps = await db.get_camps_in_area(bx0, by0, bx1, by1)
+    sites = await db.get_sites_in_area(bx0, by0, bx1, by1)
     discoveries = await db.get_discoveries(player['vk_id'])
     my_x = px if px is not None else 100
     my_y = py if py is not None else 100
@@ -79,6 +80,8 @@ async def send_map(message, player, cx=None, cy=None):
         _typ = _ETYPES.get(e.get('type'))
         estate_marks[(e['x'], e['y'])] = '🧂' if (_typ and _typ.resource == 'silver') else True
     camp_marks = {(c['x'], c['y']): True for c in camps}
+    from game.sites import site_type as _site_type
+    site_marks = {(s['x'], s['y']): _site_type(s['kind']).icon for s in sites}
     # Крепости братчин видны на карте всем: рядом со знаком стоит имя братчины,
     # а по кнопке открывается карточка — и своя, и чужая.
     all_keeps = await db.get_all_keeps()
@@ -95,12 +98,12 @@ async def send_map(message, player, cx=None, cy=None):
         cell = _march_cell(m, (my_x, my_y), now)
         if cell and bx0 <= cell[0] <= bx1 and by0 <= cell[1] <= by1:
             armies[cell] = MARCH_MARK
-    viewport = render_viewport(bx0 + 5, by0 + 5, cities, home_xy=(my_x, my_y), kurgans=kurgans, estates=estate_marks, camps=camp_marks, archkurgan_xy=arch_xy, keeps=keeps, armies=armies)
+    viewport = render_viewport(bx0 + 5, by0 + 5, cities, home_xy=(my_x, my_y), kurgans=kurgans, estates=estate_marks, camps=camp_marks, sites=site_marks, archkurgan_xy=arch_xy, keeps=keeps, armies=armies)
     visible_discoveries = [d for d in discoveries if bx0 <= d['x'] <= bx1 and by0 <= d['y'] <= by1]
     visible_estates = [e for e in estates if bx0 <= e['x'] <= bx1 and by0 <= e['y'] <= by1]
     area_keeps = await db.get_keeps_in_area(bx0, by0, bx1, by1)
     kb = kb_map_keyboard(foreign, visible_discoveries, visible_estates, camps, show_archkurgan=arch_xy is not None,
-                         keeps=area_keeps)
+                         keeps=area_keeps, sites=sites)
     header = '🗺 Карта мира — участок {}–{} × {}–{}\n'.format(bx0, bx1, by0, by1)
 
     coords = '📍 Центр: ({};{})\n🌍 Биом: {} {}\n\n'.format(my_x, my_y, biome_name(my_y), biome_square(my_y))
@@ -113,7 +116,7 @@ async def send_map(message, player, cx=None, cy=None):
 
 
 def kb_map_keyboard(foreign, kurgans, estates, camps=None, show_archkurgan=False,
-                    keeps=None):
+                    keeps=None, sites=None):
     # Курганы не добавляем кнопками: они видны на самом поле карты, а полный
     # список — под кнопкой «⛏ Курганы». Это экономит драгоценные строки
     # клавиатуры (у VK лимит) под города, владения и лагеря.
@@ -137,6 +140,11 @@ def kb_map_keyboard(foreign, kurgans, estates, camps=None, show_archkurgan=False
         kb.row().add(Text("🏞 {} {} {}".format(typ.title if typ else "Владение", row["x"], row["y"])))
     for row in camps or []:
         kb.row().add(Text("🔥 Лагерь {} {}".format(row["x"], row["y"])))
+    from game.sites import site_type as _site_type
+    for row in (sites or [])[:3]:
+        typ = _site_type(row.get("kind"))
+        kb.row().add(Text("{} {} {} {}".format(
+            typ.icon, typ.title, row["x"], row["y"])))
     for k in keeps or []:
         # Крепость стоит на карте под своим именем — и своя, и чужая. Ступень
         # («На Заставу», «В Острог») зовётся только в меню братчины: на карте

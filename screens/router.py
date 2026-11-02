@@ -212,6 +212,9 @@ async def handle_navigation_command(message, player, command):
         elif menu.startswith("camp:"):
             # Карточка лагеря: назад на карту (тот же кадр).
             await _back_to_map(message, player, menu, prefix="camp:")
+        elif menu.startswith("site:"):
+            # Карточка события на карте: назад на тот же кадр.
+            await _back_to_map(message, player, menu, prefix="site:")
         elif menu.startswith("camp_compose:"):
             # Состав похода на лагерь: назад к карточке лагеря.
             rest = menu[len("camp_compose:"):].split(":map=", 1)[0]
@@ -755,6 +758,11 @@ async def _route_message(message):
             or command.startswith("инфо ")  # «инфо карта» — раздел справки
             or command.startswith("журнал")  # «журнал вернуть 12», «журнал Игрок»
             or command.startswith("⛏ ") or command.startswith(worldmap.KEEP_MARK)
+            or command.startswith(("🏘 ", "🌫 ", "🕯 ", "💎 ",
+                                   "⚔ разорить деревню ",
+                                   "⚔ обезвредить засаду ",
+                                   "📜 взять знание ", "💰 взять золото ",
+                                   "⛏ добыть "))
             or low.startswith("📜 изучить")
             or low.startswith("🎁") or low.startswith("дар ")
             or low.startswith("✉")
@@ -977,7 +985,8 @@ async def _route_message(message):
     # знаки) parts пустой — раньше `parts[0]` в ветках ниже роняло обработчик
     # с IndexError, и игрок вместо «Не понял команду» получал внутреннюю ошибку.
     head = parts[0] if parts else ""
-    if head in ("карта", "разведка", "атака", "курган") and len(parts) >= 3:
+    if head in ("карта", "разведка", "атака", "курган",
+                "деревня", "засада", "капище", "залежь") and len(parts) >= 3:
         try:
             x, y = int(parts[-2]), int(parts[-1])
         except ValueError:
@@ -989,6 +998,9 @@ async def _route_message(message):
             await try_scout(message, player, x, y)
         elif parts[0] == "атака":
             await show_attack_planner(message, player, x, y)
+        elif head in ("деревня", "засада", "капище", "залежь"):
+            from screens.site import show_site_card
+            await show_site_card(message, player, x, y)
         else:
             # Карточка кургана по команде «курган X Y»: «Назад» — на карту.
             await show_kurgan_card(message, player, x, y, back="map")
@@ -1069,6 +1081,31 @@ async def _route_message(message):
             await show_camp_card(message, player, int(parts[-2]), int(parts[-1]))
         except (ValueError, IndexError):
             await message.answer("Формат: «лагерь X Y».")
+        return
+    if command.startswith(("🏘 ", "🌫 ", "🕯 ", "💎 ")):
+        try:
+            from screens.site import show_site_card
+            await show_site_card(message, player, int(parts[-2]), int(parts[-1]))
+        except (ValueError, IndexError):
+            await message.answer("Не понял, о каком месте речь.")
+        return
+    if command.startswith(("⚔ разорить деревню ", "⚔ обезвредить засаду ",
+                           "📜 взять знание ", "💰 взять золото ", "⛏ добыть ")):
+        from screens.site import try_site_action
+        if command.startswith("⚔ разорить деревню "):
+            action = "raid"
+        elif command.startswith("⚔ обезвредить засаду "):
+            action = "clear"
+        elif command.startswith("📜 взять знание "):
+            action = "science"
+        elif command.startswith("💰 взять золото "):
+            action = "gold"
+        else:
+            action = "mine"
+        try:
+            await try_site_action(message, player, int(parts[-2]), int(parts[-1]), action)
+        except (ValueError, IndexError):
+            await message.answer("Формат: команда X Y")
         return
     if command.startswith("⚔ выбрать войско "):
         try:

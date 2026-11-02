@@ -1,0 +1,227 @@
+"""Карточка события на карте, отправка отряда и разбор прибытия."""
+
+import time
+
+from vkbottle import Keyboard, Text
+
+import db
+from game import march
+from game.sites import site_type
+from game.textfmt import headed, warriors
+from game.units import UNIT_BY_CODE
+from screens.common import RES_TITLES, fmt_duration
+
+
+def _one_unit(army: dict) -> dict:
+    for slot in ("melee", "ranged", "cavalry", "flying", "healer", "carrier"):
+        if int(army.get(slot, 0) or 0) > 0:
+            return {slot: 1}
+    return {}
+
+
+def _loot_text(loot: dict) -> str:
+    return ", ".join("{} +{}".format(RES_TITLES.get(r, r), v)
+                     for r, v in loot.items() if v)
+
+
+async def show_site_card(message, player, x, y):
+    """Что стоит на клетке и что с этим можно сделать."""
+    from screens.map import _menu_map_viewport
+    site = await db.get_site_at(int(x), int(y))
+    if not site:
+        await message.answer("Здесь уже пусто.")
+        return
+    typ = site_type(site["kind"])
+    lines = ["{} {} ({},{})".format(typ.icon, typ.title, x, y)]
+    if site["kind"] == "village":
+        lines.append("Деревня стоит на торговом пути.")
+    elif site["kind"] == "ambush":
+        lines.append("Засада ждёт обозы.")
+    elif site["kind"] == "shrine":
+        lines.append("Капище даёт один дар.")
+    else:
+        lines.append("Залежь лежит под камнем.")
+    if site.get("guards"):
+        from game.raids import camp_army
+        guards = camp_army(site["guards"])
+        guard_txt = ["{} {}".format(
+            UNIT_BY_CODE.get(s).title if UNIT_BY_CODE.get(s) else s, n)
+            for s, n in guards.items() if n]
+        lines.append(headed("🛡 Охрана — около {}:".format(
+            warriors(sum(guards.values()))), guard_txt))
+    if site.get("loot"):
+        lines.append("💰 Добыча: {}".format(_loot_text(site["loot"])))
+    if site["kind"] == "shrine":
+        lines.append("📜 Знание: +{}".format(site.get("science") or 0))
+        lines.append("💰 Золото: +{}".format(site.get("gold") or 0))
+
+    kb = Keyboard()
+    if site["kind"] == "shrine":
+        kb.row().add(Text("📜 Взять знание {} {}".format(x, y)))
+        kb.row().add(Text("💰 Взять золото {} {}".format(x, y)))
+    elif site["kind"] == "deposit":
+        kb.row().add(Text("⛏ Добыть {} {}".format(x, y)))
+    else:
+        kb.row().add(Text("⚔ {} {} {}".format(typ.action_title, x, y)))
+    kb.row().add(Text("Назад"))
+    await message.answer("\n".join(lines), keyboard=kb.get_json())
+    vp = _menu_map_viewport(player)
+    await db.set_menu(player["vk_id"], "site:{}:{}{}".format(
+        x, y, ":map={}:{}".format(*vp) if vp else ""))
+
+
+async def try_site_action(message, player, x, y, action):
+    """Отправить отряд к событию: рать, один жрец или обоз за залежью."""
+    site = await db.get_site_at(int(x), int(y))
+    if not site:
+        await message.answer("Здесь уже пусто.")
+        return
+    kind = site["kind"]
+    if kind == "shrine" and action not in ("science", "gold"):
+        await message.answer("У капища два дара: знание или золото.")
+        return
+    if kind == "deposit" and action != "mine":
+        await message.answer("Залежь берут добычей.")
+        return
+    if kind in ("village", "ambush") and action not in ("raid", "clear"):
+        await message.answer("Деревню и засаду берут ратью.")
+        return
+    army = await db.get_army(player["vk_id"])
+    free = {s: c for s, c in army.items() if int(c or 0) > 0}
+    if not free:
+        await message.answer("Нет свободного войска.")
+        return
+    if kind == "shrine":
+        sent = _one_unit(free)
+    else:
+        sent = dict(free)
+    if not sent:
+        await message.answer("Нужен хотя бы один воин.")
+        return
+    if not await db.take_army(player["vk_id"], sent):
+        await message.answer("Войско уже ушло.")
+        return
+    fx = player["map_x"] if player.get("map_x") is not None else 100
+    fy = player["map_y"] if player.get("map_y") is not None else 100
+    eta = await march.travel_eta(player["vk_id"], fx, fy, x, y, sent)
+    try:
+        await db.start_march(player["vk_id"], int(x), int(y), sent, eta,
+                             kind="site_{}".format(action),
+                             target_kind="site", target_id=site["id"])
+    except Exception:
+        for slot, count in sent.items():
+            await db.add_army(player["vk_id"], slot, count)
+        await message.answer("Не удалось отправить отряд: войско осталось дома.")
+        return
+    typ = site_type(kind)
+    await message.answer("{} Отряд выступил к месту ({},{}). Путь {}.".format(
+        typ.icon, x, y, fmt_duration(max(0, eta - int(time.time())))))
+
+
+def _capped_loot(loot: dict, army: dict, learned) -> dict:
+    """Добыча залежи не больше, чем отряд унесёт."""
+    from game.kurgans import carry_capacity
+    cap = carry_capacity(army, learned=learned)
+    total = sum(int(v) for v in loot.values() if v)
+    if total <= cap:
+        return dict(loot)
+    if cap <= 0:
+        return {}
+    ratio = cap / total
+    return {r: max(1, int(v * ratio)) for r, v in loot.items() if v}
+
+
+async def resolve_site_action(march_row):
+    """Отряд дошёл до события: бой, дар капища или вывоз залежи."""
+    from game.battle import battle_card, resolve_pvp, split_army
+    from game.raids import camp_army
+    from game.outcome import apply_battle_outcome
+    from game.resolve import _schedule_returns
+    from game.messaging import notify
+
+    vk_id = int(march_row["vk_id"])
+    x, y = int(march_row["x"]), int(march_row["y"])
+    army = dict(march_row.get("army") or {})
+    site = await db.get_site(int(march_row.get("target_id") or 0))
+    if not site:
+        site = await db.get_site_at(x, y)
+    if not site:
+        for slot, count in army.items():
+            if count:
+                await db.add_army(vk_id, slot, count)
+        await notify(vk_id, "Место уже опустело. Отряд вернулся домой.")
+        return
+    typ = site_type(site["kind"])
+    kind = march_row.get("kind")
+
+    if site["kind"] in ("village", "ambush"):
+        combat, support = split_army(army)
+        guards = camp_army(site["guards"])
+        learned = await db.get_sciences(vk_id)
+        report = resolve_pvp(
+            combat, support, guards, 0,
+            atk_learned=learned,
+            def_resources=site.get("loot") or {},
+            loot_share=1.0,
+            scale_winner_losses=True,
+            field=True,
+            march_kind="camp",
+            place=(x, y),
+        )
+        await apply_battle_outcome(report.get("losses_a"), field=army)
+        if report.get("won"):
+            await db.remove_site(site["id"])
+            loot = report.get("loot") or site.get("loot") or {}
+            await _schedule_returns([(vk_id, army)], x, y,
+                                    loot_by_owner={vk_id: loot} if loot else None)
+            done = "Деревня разорена." if site["kind"] == "village" else "Засада обезврежена."
+            text = "{}\n{}".format(battle_card(report, True), done)
+            await db.add_history(vk_id, "site", typ.icon,
+                                 "{} ({},{})".format(typ.title, x, y),
+                                 "", full=text)
+            await notify(vk_id, text, kind="battle")
+        else:
+            await _schedule_returns([(vk_id, army)], x, y)
+            text = "{}\nОтряд отступил.".format(battle_card(report, True))
+            await db.add_history(vk_id, "site", typ.icon,
+                                 "{} ({},{})".format(typ.title, x, y),
+                                 "", full=text)
+            await notify(vk_id, text, kind="battle")
+        return
+
+    claimed = await db.take_site(site["id"], int(time.time()))
+    if not claimed:
+        for slot, count in army.items():
+            if count:
+                await db.add_army(vk_id, slot, count)
+        await notify(vk_id, "Место уже опустело. Отряд вернулся домой.")
+        return
+
+    learned = await db.get_sciences(vk_id)
+    loot = {}
+    if kind == "site_science":
+        science = int(claimed.get("science") or 0)
+        await db.add_science_points(vk_id, science)
+        text = "📜 Знание +{}.".format(science)
+    elif kind == "site_gold":
+        gold = int(claimed.get("gold") or 0)
+        await db.apply_loot(vk_id, {"gold": gold}, kind="site",
+                            note="дар капища")
+        text = "💰 Золото +{}.".format(gold)
+    elif kind == "site_mine":
+        loot = _capped_loot(claimed.get("loot") or {}, army, learned)
+        text = "💎 Залежь выработана."
+        if loot:
+            text += "\n📦 В обозе: {}.".format(_loot_text(loot).replace("+", ""))
+    else:
+        for slot, count in army.items():
+            if count:
+                await db.add_army(vk_id, slot, count)
+        return
+
+    await _schedule_returns([(vk_id, army)], x, y,
+                            loot_by_owner={vk_id: loot} if loot else None)
+    await db.add_history(vk_id, "site", typ.icon,
+                         "{} ({},{})".format(typ.title, x, y),
+                         "", full=text)
+    await notify(vk_id, text)

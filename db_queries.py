@@ -1783,6 +1783,101 @@ async def remove_camp(camp_id: int) -> None:
         await db.commit()
 
 
+def _site_row(row) -> dict:
+    data = dict(row)
+    try:
+        data["loot"] = json.loads(data.pop("loot_json", "{}") or "{}")
+    except (TypeError, ValueError):
+        data["loot"] = {}
+    return data
+
+
+async def get_site(site_id: int):
+    """Событие на карте по номеру; просроченное не отдаём."""
+    async with _session() as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "SELECT * FROM sites WHERE id = ? AND expires_at > ?",
+            (site_id, int(time.time())),
+        )
+        row = await cur.fetchone()
+        return _site_row(row) if row else None
+
+
+async def get_site_at(x: int, y: int):
+    async with _session() as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "SELECT * FROM sites WHERE x = ? AND y = ? AND expires_at > ?",
+            (x, y, int(time.time())),
+        )
+        row = await cur.fetchone()
+        return _site_row(row) if row else None
+
+
+async def get_sites_in_area(x0: int, y0: int, x1: int, y1: int,
+                            now: int | None = None) -> list:
+    now = int(time.time()) if now is None else int(now)
+    async with _session() as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "SELECT * FROM sites WHERE x BETWEEN ? AND ? AND y BETWEEN ? AND ?"
+            " AND expires_at > ?",
+            (x0, x1, y0, y1, now),
+        )
+        return [_site_row(r) for r in await cur.fetchall()]
+
+
+async def count_sites(now: int) -> int:
+    async with _session() as db:
+        cur = await db.execute(
+            "SELECT COUNT(*) FROM sites WHERE expires_at > ?", (int(now),))
+        return (await cur.fetchone())[0]
+
+
+async def spawn_site(kind: str, x: int, y: int, guards: int, loot: dict,
+                     science: int, gold: int, expires_at: int) -> int | None:
+    async with _session() as db:
+        try:
+            cur = await db.execute(
+                "INSERT INTO sites (kind, x, y, guards, loot_json, science, gold,"
+                " expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (kind, x, y, int(guards), json.dumps(loot or {}), int(science),
+                 int(gold), int(expires_at), int(time.time())),
+            )
+            await db.commit()
+            return cur.lastrowid
+        except aiosqlite.IntegrityError:
+            await db.rollback()
+            return None
+
+
+async def take_site(site_id: int, now: int):
+    """Забрать событие одной записью: второй конкурент получает None."""
+    async with _session() as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "DELETE FROM sites WHERE id = ? AND expires_at > ? RETURNING *",
+            (site_id, int(now)),
+        )
+        row = await cur.fetchone()
+        await db.commit()
+        return _site_row(row) if row else None
+
+
+async def remove_site(site_id: int) -> None:
+    async with _session() as db:
+        await db.execute("DELETE FROM sites WHERE id = ?", (site_id,))
+        await db.commit()
+
+
+async def expire_sites(now: int) -> int:
+    async with _session() as db:
+        cur = await db.execute("DELETE FROM sites WHERE expires_at <= ?", (int(now),))
+        await db.commit()
+        return cur.rowcount
+
+
 async def pop_due_raids(now: int) -> list:
     """Забирает созревшие набеги. Возвращает [(id, vk_id, power)].
     Атомарно: DELETE…RETURNING — каждая строка достаётся ровно одному вызову,

@@ -134,6 +134,7 @@ def render_viewport(
     kurgans: dict | None = None,
     estates: dict | None = None,
     camps: dict | None = None,
+    sites: dict | None = None,
     archkurgan_xy: tuple | None = None,
     keeps: dict | None = None,
     armies: dict | None = None,
@@ -178,6 +179,8 @@ def render_viewport(
                 ch = mark if isinstance(mark, str) else "🏞"
             elif camps and camps.get((i, j)):
                 ch = "🔥"
+            elif sites and sites.get((i, j)):
+                ch = sites[(i, j)]
             else:
                 base = terrain_base(terrain_at(i, j))
                 if base == "🟩":

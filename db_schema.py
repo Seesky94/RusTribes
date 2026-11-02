@@ -134,6 +134,21 @@ CREATE TABLE IF NOT EXISTS camps (
 );
 """
 
+_CREATE_SITES = """
+CREATE TABLE IF NOT EXISTS sites (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL,
+    x INTEGER NOT NULL,
+    y INTEGER NOT NULL,
+    guards INTEGER NOT NULL DEFAULT 0,
+    loot_json TEXT NOT NULL DEFAULT '{}',
+    science INTEGER NOT NULL DEFAULT 0,
+    gold INTEGER NOT NULL DEFAULT 0,
+    expires_at INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+);
+"""
+
 _CREATE_SCOUTS = """
 CREATE TABLE IF NOT EXISTS scouts (
     vk_id INTEGER PRIMARY KEY,
@@ -585,6 +600,9 @@ async def init_db() -> None:
                 "ALTER TABLE raid_log ADD COLUMN kind TEXT NOT NULL DEFAULT 'rob'"
             )
         await db.execute(_CREATE_CAMPS)
+        await db.execute(_CREATE_SITES)
+        await db.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS sites_cell ON sites (x, y)")
         await db.execute(_CREATE_NOTIFICATIONS)
         await db.execute(_CREATE_NOTIFY_MUTES)
         await db.execute(_CREATE_BATTLE_HISTORY)

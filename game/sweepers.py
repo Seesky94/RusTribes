@@ -589,6 +589,53 @@ async def estate_expiry_sweeper():
             log.exception("estate_expiry_sweeper: %s", exc)
 
 
+async def site_sweeper():
+    """События на карте: редкие деревни, засады, капища и залежи."""
+    while True:
+        try:
+            await asyncio.sleep(300)
+            await _replenish_sites()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log.exception("site_sweeper: %s", exc)
+
+
+async def _replenish_sites():
+    """Одно новое событие за проход, пока их меньше бюджета."""
+    from game import sites as site_mod
+    now = int(time.time())
+    await db.expire_sites(now)
+    if await db.count_sites(now) >= site_mod.SITE_BUDGET:
+        return
+    if random.random() > 0.35:
+        return
+    for _attempt in range(50):
+        x = random.randint(0, worldmap.SIZE - 1)
+        y = random.randint(0, worldmap.SIZE - 1)
+        if worldmap.is_special_cell(x, y):
+            continue
+        if worldmap.terrain_base(worldmap.terrain_at(x, y)) == "💧":
+            continue
+        if (await db.get_city_at(x, y) or await db.get_camp_at(x, y)
+                or await db.get_estate_at(x, y) or await db.get_keep_at(x, y)
+                or await db.get_site_at(x, y)):
+            continue
+        typ = site_mod.pick_site_type()
+        scale = random.randint(1, 3)
+        guards = site_mod.site_guards(typ.code, scale)
+        loot = site_mod.site_loot(typ.code, scale)
+        sid = await db.spawn_site(
+            typ.code, x, y, guards, loot,
+            site_mod.site_science(scale) if typ.code == "shrine" else 0,
+            site_mod.site_gold(scale) if typ.code == "shrine" else 0,
+            site_mod.site_expires_at(now),
+        )
+        if sid:
+            log.info("site spawned: %s (%d,%d)", typ.code, x, y)
+            return
+
+
 async def _process_march(march) -> None:
     """Разрешает один поход; при сбое рать возвращается домой целиком.
 
@@ -634,6 +681,10 @@ async def _process_march(march) -> None:
             # (сбор братчины ведёт своё дело: game.sweepers._resolve_arch_rally).
             from screens.map import resolve_archkurgan_attack
             await resolve_archkurgan_attack(march)
+        elif str(march.get("kind") or "").startswith("site_"):
+            # Отряд дошёл до события на карте: бой, дар капища или залежь.
+            from screens.site import resolve_site_action
+            await resolve_site_action(march)
         elif march.get("kind") == "estate_capture":
             await handle_estate_capture_arrival(march)
         elif march.get("kind") in ("return", "caravan_return"):
