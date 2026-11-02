@@ -9,7 +9,7 @@ from game import march
 from game.sites import site_type
 from game.textfmt import headed, warriors
 from game.units import UNIT_BY_CODE
-from screens.common import RES_TITLES, fmt_duration
+from screens.common import RES_TITLES, fmt_duration, fmt_wait
 
 
 def _one_unit(army: dict) -> dict:
@@ -33,6 +33,9 @@ async def show_site_card(message, player, x, y):
         return
     typ = site_type(site["kind"])
     lines = ["{} {} ({},{})".format(typ.icon, typ.title, x, y)]
+    left = int(site.get("expires_at") or 0) - int(time.time())
+    if left > 0:
+        lines.append("⏳ Осталось: {}.".format(fmt_wait(left)))
     if site.get("guards"):
         from game.raids import camp_army
         guards = camp_army(site["guards"])
@@ -75,8 +78,11 @@ async def try_site_action(message, player, x, y, action):
     if kind == "deposit" and action != "mine":
         await message.answer("Залежь берут добычей.")
         return
-    if kind in ("village", "ambush") and action not in ("raid", "clear"):
-        await message.answer("Деревню и засаду берут ратью.")
+    if kind == "village" and action != "raid":
+        await message.answer("Деревню берут ратью.")
+        return
+    if kind == "ambush" and action != "clear":
+        await message.answer("Засаду берут ратью.")
         return
     army = await db.get_army(player["vk_id"])
     free = {s: c for s, c in army.items() if int(c or 0) > 0}
@@ -120,7 +126,10 @@ def _capped_loot(loot: dict, army: dict, learned) -> dict:
     if cap <= 0:
         return {}
     ratio = cap / total
-    return {r: max(1, int(v * ratio)) for r, v in loot.items() if v}
+    out = {r: int(v * ratio) for r, v in loot.items() if int(v * ratio) > 0}
+    if not out and loot:
+        out[max(loot, key=loot.get)] = 1
+    return out
 
 
 async def resolve_site_action(march_row):
@@ -134,17 +143,25 @@ async def resolve_site_action(march_row):
     vk_id = int(march_row["vk_id"])
     x, y = int(march_row["x"]), int(march_row["y"])
     army = dict(march_row.get("army") or {})
-    site = await db.get_site(int(march_row.get("target_id") or 0))
-    if not site:
-        site = await db.get_site_at(x, y)
+    target_id = int(march_row.get("target_id") or 0)
+    site = await db.get_site(target_id) if target_id else await db.get_site_at(x, y)
     if not site:
         for slot, count in army.items():
             if count:
                 await db.add_army(vk_id, slot, count)
         await notify(vk_id, "Место уже опустело. Отряд вернулся домой.")
         return
-    typ = site_type(site["kind"])
     kind = march_row.get("kind")
+    expected = {"site_raid": "village", "site_clear": "ambush",
+                "site_science": "shrine", "site_gold": "shrine",
+                "site_mine": "deposit"}
+    if site["kind"] != expected.get(kind):
+        for slot, count in army.items():
+            if count:
+                await db.add_army(vk_id, slot, count)
+        await notify(vk_id, "Здесь уже другое место. Отряд вернулся домой.")
+        return
+    typ = site_type(site["kind"])
 
     if site["kind"] in ("village", "ambush"):
         combat, support = split_army(army)
@@ -162,8 +179,16 @@ async def resolve_site_action(march_row):
         )
         await apply_battle_outcome(report.get("losses_a"), field=army)
         if report.get("won"):
-            await db.remove_site(site["id"])
-            loot = report.get("loot") or site.get("loot") or {}
+            claimed = await db.take_site(site["id"], int(time.time()))
+            if not claimed:
+                await _schedule_returns([(vk_id, army)], x, y)
+                text = "{}\nМесто уже опустело.".format(battle_card(report, True))
+                await db.add_history(vk_id, "site", typ.icon,
+                                     "{} ({},{})".format(typ.title, x, y),
+                                     "", full=text)
+                await notify(vk_id, text, kind="battle")
+                return
+            loot = report.get("loot") or claimed.get("loot") or {}
             await _schedule_returns([(vk_id, army)], x, y,
                                     loot_by_owner={vk_id: loot} if loot else None)
             done = "Деревня разорена." if site["kind"] == "village" else "Засада обезврежена."

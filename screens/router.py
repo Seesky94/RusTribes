@@ -1008,7 +1008,9 @@ async def _route_message(message):
     if command.startswith("⏳ текущие дела"):
         await send_tasks_menu(message, player)
         return
-    if command.startswith("⛏ ") or (player.get("menu", "").startswith("kurgans") and "⛏" in command):
+    if not command.startswith("⛏ добыть ") and (
+            command.startswith("⛏ ")
+            or (player.get("menu", "").startswith("kurgans") and "⛏" in command)):
         try:
             coord = parts[-1].strip("()") if ";" in parts[-1] else "{};{}".format(parts[-2], parts[-1])
             x, y = (int(v.strip("(;")) for v in coord.split(";"))
@@ -1088,7 +1090,7 @@ async def _route_message(message):
             await show_site_card(message, player, int(parts[-2]), int(parts[-1]))
         except (ValueError, IndexError):
             await message.answer("Не понял, о каком месте речь.")
-        return
+        return True
     if command.startswith(("⚔ разорить деревню ", "⚔ обезвредить засаду ",
                            "📜 взять знание ", "💰 взять золото ", "⛏ добыть ")):
         from screens.site import try_site_action
@@ -1106,7 +1108,7 @@ async def _route_message(message):
             await try_site_action(message, player, int(parts[-2]), int(parts[-1]), action)
         except (ValueError, IndexError):
             await message.answer("Формат: команда X Y")
-        return
+        return True
     if command.startswith("⚔ выбрать войско "):
         try:
             await show_camp_compose(message, player, int(parts[-2]), int(parts[-1]))

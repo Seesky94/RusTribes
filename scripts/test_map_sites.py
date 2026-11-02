@@ -95,6 +95,50 @@ async def main():
     assert await db.count_sites(now) >= 1, "событие не появилось"
     print("8. спавн: новое событие встало на карту: OK")
 
+    # Капище: второй дар — золото.
+    gold_site = await db.spawn_site("shrine", 56, 56, 0, {}, 0, 123, now + 3600)
+    await db.add_army(vk, "melee", 1)
+    gold_before = (await db.get_player(vk))["gold"]
+    m = await db.start_march(vk, 56, 56, {"melee": 1}, now - 1,
+                             kind="site_gold", target_kind="site",
+                             target_id=gold_site)
+    await site_screen.resolve_site_action(m)
+    assert (await db.get_player(vk))["gold"] >= gold_before + 123
+    print("9. капище: второй дар, золото: OK")
+
+    # Засада: тот же бой, что у деревни, но своя метка.
+    await db.add_army(vk, "melee", 2000)
+    ambush = await db.spawn_site("ambush", 72, 72, 1, {"gold": 10}, 0, 0, now + 3600)
+    m = await db.start_march(vk, 72, 72, {"melee": 2000}, now - 1,
+                             kind="site_clear", target_kind="site",
+                             target_id=ambush)
+    await site_screen.resolve_site_action(m)
+    assert await db.get_site(ambush) is None, "засада не обезврежена"
+    print("10. засада: бой и обезвреживание: OK")
+
+    # Кнопка «⛏ Добыть X Y» ведёт к залежи, а не в карточку кургана.
+    await db.add_army(vk, "melee", 100)
+    await db.spawn_site("deposit", 55, 55, 0, {"iron": 10}, 0, 0, now + 3600)
+    from screens.router import _route_message
+
+    class Msg:
+        from_id = vk
+        peer_id = 0
+        text = "⛏ Добыть 55 55"
+
+        def __init__(self):
+            self.answers = []
+
+        async def answer(self, text, **kwargs):
+            self.answers.append(text)
+
+    msg = Msg()
+    await _route_message(msg)
+    text = "\n".join(msg.answers)
+    assert "Отряд выступил" in text, text
+    assert "курган" not in text.lower(), text
+    print("11. кнопка залежи не уходит в курган: OK")
+
     print("\nВСЁ: события на карте работают")
     await db.close_sessions()
 

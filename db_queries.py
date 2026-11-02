@@ -1865,12 +1865,6 @@ async def take_site(site_id: int, now: int):
         return _site_row(row) if row else None
 
 
-async def remove_site(site_id: int) -> None:
-    async with _session() as db:
-        await db.execute("DELETE FROM sites WHERE id = ?", (site_id,))
-        await db.commit()
-
-
 async def expire_sites(now: int) -> int:
     async with _session() as db:
         cur = await db.execute("DELETE FROM sites WHERE expires_at <= ?", (int(now),))
