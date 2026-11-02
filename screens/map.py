@@ -115,6 +115,10 @@ async def send_map(message, player, cx=None, cy=None):
     await db.set_menu(player["vk_id"], 'map:{}:{}'.format(bx0, by0))
 
 
+# Лимит VK на клавиатуру: 10 строк, 5 кнопок в строке, 40 кнопок всего.
+VK_ROWS_MAX = 10
+
+
 def kb_map_keyboard(foreign, kurgans, estates, camps=None, show_archkurgan=False,
                     keeps=None, sites=None):
     # Курганы не добавляем кнопками: они видны на самом поле карты, а полный
@@ -128,29 +132,38 @@ def kb_map_keyboard(foreign, kurgans, estates, camps=None, show_archkurgan=False
     kb.row().add(Text("🔍 Исследовать")).add(Text("⛏ Курганы")).add(Text("🗺 Походы"))
     if show_archkurgan:
         kb.row().add(Text("💀 Архикурган"))
+    labels = []
     for row in foreign or []:
         x, y = row.get("map_x"), row.get("map_y")
         if x is not None and y is not None:
             name = (row.get("city_name") or "Город")[:16]
-            kb.row().add(Text("🏰 {} ({};{})".format(name, x, y)))
+            labels.append("🏰 {} ({};{})".format(name, x, y))
     for row in estates or []:
         from game.estates import TYPE_BY_CODE
         typ = TYPE_BY_CODE.get(row.get("type"))
         # Уровень владения игрокам не показываем — их отличает только добыча.
-        kb.row().add(Text("🏞 {} {} {}".format(typ.title if typ else "Владение", row["x"], row["y"])))
+        labels.append("🏞 {} {} {}".format(
+            typ.title if typ else "Владение", row["x"], row["y"]))
     for row in camps or []:
-        kb.row().add(Text("🔥 Лагерь {} {}".format(row["x"], row["y"])))
+        labels.append("🔥 Лагерь {} {}".format(row["x"], row["y"]))
     from game.sites import site_type as _site_type
     for row in (sites or [])[:3]:
         typ = _site_type(row.get("kind"))
-        kb.row().add(Text("{} {} {} {}".format(
-            typ.icon, typ.title, row["x"], row["y"])))
+        labels.append("{} {} {} {}".format(
+            typ.icon, typ.title, row["x"], row["y"]))
     for k in keeps or []:
         # Крепость стоит на карте под своим именем — и своя, и чужая. Ступень
         # («На Заставу», «В Острог») зовётся только в меню братчины: на карте
         # она говорит о крепости меньше, чем её имя.
-        kb.row().add(Text("{} {} ({};{})".format(
-            KEEP_MARK, (k["name"] or "Крепость")[:16], k["x"], k["y"])))
+        labels.append("{} {} ({};{})".format(
+            KEEP_MARK, (k["name"] or "Крепость")[:16], k["x"], k["y"]))
+    # VK принимает не больше 10 строк (ещё 5 кнопок в строке и 40 всего):
+    # в плотном кадре подписи объектов не влезают, а клавиатура сверх лимита
+    # не доходит до игрока вовсе. Строка навигации остаётся всегда — под неё
+    # оставлено место, а сами точки видны на поле карты.
+    room = VK_ROWS_MAX - len(kb.buttons) - 1
+    for label in labels[:max(0, room)]:
+        kb.row().add(Text(label))
     kb.row().add(Text("🏠 Главная")).add(Text("Назад"))
     return kb.get_json()
 
