@@ -591,6 +591,12 @@ async def estate_expiry_sweeper():
 
 async def site_sweeper():
     """События на карте: редкие деревни, засады, капища и залежи."""
+    # Первое место ставим сразу: иначе игрок открывает карту после обновления
+    # и не видит ничего до первого прохода.
+    try:
+        await _replenish_sites(force=True)
+    except Exception as exc:
+        log.exception("site_sweeper: первый проход: %s", exc)
     while True:
         try:
             await asyncio.sleep(300)
@@ -601,14 +607,14 @@ async def site_sweeper():
             log.exception("site_sweeper: %s", exc)
 
 
-async def _replenish_sites():
+async def _replenish_sites(force: bool = False):
     """Одно новое событие за проход, пока их меньше бюджета."""
     from game import sites as site_mod
     now = int(time.time())
     await db.expire_sites(now)
     if await db.count_sites(now) >= site_mod.SITE_BUDGET:
         return
-    if random.random() > 0.35:
+    if not force and random.random() > 0.35:
         return
     for _attempt in range(50):
         x = random.randint(0, worldmap.SIZE - 1)
