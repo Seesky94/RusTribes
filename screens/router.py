@@ -1152,6 +1152,15 @@ async def _route_message(message):
         d = next((row for row in await db.get_discoveries(player["vk_id"])
                   if int(row["x"]) == x and int(row["y"]) == y), None)
         if not d:
+            from game.archkurgan import ARCHKURGAN_X, ARCHKURGAN_Y
+            if (x, y) == (int(ARCHKURGAN_X), int(ARCHKURGAN_Y)):
+                await message.answer("Это Архикурган, а не курган: "
+                                     "«атаковать архикурган».")
+                return
+            if await db.get_estate_at(x, y):
+                await message.answer("Это владение, а не курган: "
+                                     "«владение захват {} {} пехота 10».".format(x, y))
+                return
             await message.answer("Этот курган не найден среди разведанных.")
             return
         full = "всей" in tokens or "армией" in tokens
@@ -1474,6 +1483,18 @@ async def _route_message(message):
                 unit = __import__("game.units", fromlist=["resolve_unit"]).resolve_unit(parts[i])
                 if unit:
                     requested[unit.code] = int(parts[i + 1])
+            # Курган и владение — не город: у них своя дорога. Раньше «отряд»
+            # уходил прямо в try_attack, а тот знает только город, лагерь и
+            # крепость, — на насыпи и на даче игрок читал «Там глушь».
+            kurgan = next((row for row in await db.get_discoveries(player["vk_id"])
+                           if int(row["x"]) == x and int(row["y"]) == y), None)
+            if kurgan:
+                await try_expedition(message, player, int(kurgan["tier"]), x, y,
+                                     discovery_id=kurgan["id"], selected=requested)
+                return
+            if await db.get_estate_at(x, y):
+                await handle_estate_capture(message, player, x, y, selected=requested)
+                return
             await try_attack(message, player, x, y, requested=requested)
         except (ValueError, IndexError):
             await message.answer("Формат: «отряд X Y пехота 10 обозники 2».")
