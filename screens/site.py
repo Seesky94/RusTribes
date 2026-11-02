@@ -25,7 +25,7 @@ def _loot_text(loot: dict) -> str:
 
 
 async def show_site_card(message, player, x, y):
-    """Что стоит на клетке и что с этим можно сделать."""
+    """Карточка события на клетке."""
     from screens.map import _menu_map_viewport
     site = await db.get_site_at(int(x), int(y))
     if not site:
@@ -33,14 +33,6 @@ async def show_site_card(message, player, x, y):
         return
     typ = site_type(site["kind"])
     lines = ["{} {} ({},{})".format(typ.icon, typ.title, x, y)]
-    if site["kind"] == "village":
-        lines.append("Деревня стоит на торговом пути.")
-    elif site["kind"] == "ambush":
-        lines.append("Засада ждёт обозы.")
-    elif site["kind"] == "shrine":
-        lines.append("Капище даёт один дар.")
-    else:
-        lines.append("Залежь лежит под камнем.")
     if site.get("guards"):
         from game.raids import camp_army
         guards = camp_army(site["guards"])
@@ -78,7 +70,7 @@ async def try_site_action(message, player, x, y, action):
         return
     kind = site["kind"]
     if kind == "shrine" and action not in ("science", "gold"):
-        await message.answer("У капища два дара: знание или золото.")
+        await message.answer("У капища два дара.")
         return
     if kind == "deposit" and action != "mine":
         await message.answer("Залежь берут добычей.")
@@ -111,15 +103,15 @@ async def try_site_action(message, player, x, y, action):
     except Exception:
         for slot, count in sent.items():
             await db.add_army(player["vk_id"], slot, count)
-        await message.answer("Не удалось отправить отряд: войско осталось дома.")
+        await message.answer("Не удалось отправить отряд. Войско осталось дома.")
         return
     typ = site_type(kind)
-    await message.answer("{} Отряд выступил к месту ({},{}). Путь {}.".format(
+    await message.answer("{} Отряд выступил ({},{}). Путь {}.".format(
         typ.icon, x, y, fmt_duration(max(0, eta - int(time.time())))))
 
 
 def _capped_loot(loot: dict, army: dict, learned) -> dict:
-    """Добыча залежи не больше, чем отряд унесёт."""
+    """Потолок добычи залежи по грузоподъёмности отряда."""
     from game.kurgans import carry_capacity
     cap = carry_capacity(army, learned=learned)
     total = sum(int(v) for v in loot.values() if v)
