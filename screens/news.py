@@ -66,7 +66,7 @@ async def send_notifications_menu(message, player):
     if unread:
         lines.append("\n🔔 Непрочитанных: {}".format(unread))
     kb = Keyboard()
-    kb.row().add(Text("🧹 Очистить известия")).row().add(Text("Назад"))
+    kb.row().add(Text("🧹 Очистить известия")).row().add(Text("🏠 Главная")).add(Text("Назад"))
     await db.mark_notifications_read(player["vk_id"])
     await message.answer("\n".join(lines), keyboard=kb.get_json())
     # Важно: выставляем собственное меню, иначе «Назад» (например, после просмотра
@@ -87,6 +87,6 @@ async def send_history_entry(message, player, entry_id):
         lines.append(h["result"])
     else:
         lines.append("Подробностей нет.")
-    kb = Keyboard().row().add(Text("Назад")).get_json()
+    kb = Keyboard().row().add(Text("🏠 Главная")).add(Text("Назад")).get_json()
     await message.answer("\n".join(lines), keyboard=kb)
     await db.set_menu(player["vk_id"], "history:{}".format(entry_id))

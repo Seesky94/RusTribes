@@ -50,7 +50,7 @@ async def send_banners_screen(message, player):
             progress = _progress_text(b, stats, len(estates))
             lines.append("🔒 {} — {}".format(b["title"], progress))
 
-    kb = Keyboard().row().add(Text("Назад"))
+    kb = Keyboard().row().add(Text("🏠 Главная")).add(Text("Назад"))
     await message.answer("\n".join(lines), keyboard=kb.get_json())
     await db.set_menu(vk_id, "banners")
 

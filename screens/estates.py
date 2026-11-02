@@ -87,7 +87,7 @@ async def handle_estate_card(message, player, x, y):
         kb.row().add(Text("⚔ Захватить всей армией {} {}".format(x, y)))
     else:
         kb.row().add(Text("⚔ Атаковать владение {} {}".format(x, y)))
-    kb.row().add(Text("Назад"))
+    kb.row().add(Text("🏠 Главная")).add(Text("Назад"))
     await message.answer("\n".join(lines), keyboard=kb.get_json())
     vp = _menu_map_viewport(player)
     await db.set_menu(player["vk_id"], "estate:{}:{}{}".format(x, y, ":map={}:{}".format(*vp) if vp else ""))
@@ -129,7 +129,7 @@ async def show_estate_capture_planner(message, player, x, y):
     if total_g < 1:
         kb.row().add(Text("⚔ Захватить отрядом {} {}".format(x, y)))
     kb.row().add(Text("⚔ Захватить всей армией {} {}".format(x, y)))
-    kb.row().add(Text("Назад"))
+    kb.row().add(Text("🏠 Главная")).add(Text("Назад"))
     await message.answer("\n".join(lines), keyboard=kb.get_json())
     vp = _menu_map_viewport(player)
     await db.set_menu(player["vk_id"], "estatecap:{}:{}{}".format(x, y, ":map={}:{}".format(*vp) if vp else ""))
@@ -256,7 +256,7 @@ async def handle_estate_garrison(message, player, x, y, full=False, selected=Non
         if support.get("carrier", 0):
             suggested["carrier"] = min(support["carrier"], 5)
         kb = Keyboard().row().add(Text("🛡 Гарнизон всей армией {} {}".format(x, y)))
-        kb.row().add(Text("Назад"))
+        kb.row().add(Text("🏠 Главная")).add(Text("Назад"))
         await message.answer(
             "🛡 Выбери состав гарнизона командой:\n«гарнизон {} {} пехота 10 обозники 2»".format(x, y),
             keyboard=kb.get_json())

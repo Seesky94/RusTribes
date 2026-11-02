@@ -39,7 +39,7 @@ async def show_caravan_compose(message, player, x, y) -> None:
         lines.append("⚠ Доступного войска нет — всё в походах и гарнизонах.")
     lines.append("Формат: «караван {} {} дерево 500 обозники 6 пехота 20»".format(x, y))
     kb = Keyboard()
-    kb.row().add(Text("Назад"))
+    kb.row().add(Text("🏠 Главная")).add(Text("Назад"))
     await message.answer("\n".join(lines), keyboard=kb.get_json())
     await db.set_menu(player["vk_id"], "caravan:{}:{}".format(x, y))
 

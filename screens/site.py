@@ -58,7 +58,7 @@ async def show_site_card(message, player, x, y):
         kb.row().add(Text("⛏ Добыть {} {}".format(x, y)))
     else:
         kb.row().add(Text("⚔ {} {} {}".format(typ.action_title, x, y)))
-    kb.row().add(Text("Назад"))
+    kb.row().add(Text("🏠 Главная")).add(Text("Назад"))
     await message.answer("\n".join(lines), keyboard=kb.get_json())
     vp = _menu_map_viewport(player)
     await db.set_menu(player["vk_id"], "site:{}:{}{}".format(

@@ -151,7 +151,7 @@ def kb_map_keyboard(foreign, kurgans, estates, camps=None, show_archkurgan=False
         # она говорит о крепости меньше, чем её имя.
         kb.row().add(Text("{} {} ({};{})".format(
             KEEP_MARK, (k["name"] or "Крепость")[:16], k["x"], k["y"])))
-    kb.row().add(Text("Назад"))
+    kb.row().add(Text("🏠 Главная")).add(Text("Назад"))
     return kb.get_json()
 
 
@@ -174,7 +174,7 @@ async def show_kurgan_card(message, player, x, y, back="map"):
     if rec and not rec.get("carrier"):
         # Честное предупреждение: без обозников груз несут только бойцы, а это немного.
         text.append("⚠ Обозников нет: больше {} добычи отряд не унесёт.".format(carry))
-    keyboard = Keyboard().row().add(Text("🚩 Отправить отряд {} {}".format(x, y))).add(Text("⚔ Всей армией {} {}".format(x, y))).row().add(Text("Назад"))
+    keyboard = Keyboard().row().add(Text("🚩 Отправить отряд {} {}".format(x, y))).add(Text("⚔ Всей армией {} {}".format(x, y))).row().add(Text("🏠 Главная")).add(Text("Назад"))
     await message.answer("\n".join(text), keyboard=keyboard.get_json())
     # Источник открытия карточки: список курганов или карта.
     vp = _menu_map_viewport(player)
@@ -193,7 +193,7 @@ async def send_kurgans_menu(message, player):
     for index, d in enumerate(discoveries[:7], 1):
         tier = next((t for t in TIERS if t.tier == d["tier"]), TIERS[0])
         keyboard.row().add(Text("{} ⛏ {} ({};{})".format(index, tier.title, d["x"], d["y"])))
-    keyboard.row().add(Text("🔍 Исследовать")).add(Text("Назад"))
+    keyboard.row().add(Text("🔍 Исследовать")).add(Text("🏠 Главная")).add(Text("Назад"))
     await message.answer("\n".join(lines) if discoveries else "Пока курганы не найдены.", keyboard=keyboard.get_json())
     # Сохраняем кадр карты, из которого открыт список, чтобы «Назад» вернул
     # на тот же участок, а не на домашнюю зону.
@@ -354,7 +354,7 @@ async def show_archkurgan_card(message, player):
                   and cd_left <= 0 and march_left <= 0)
     if can_attack:
         kb.row().add(Text("⚔ Атаковать Архикурган")).add(Text("⚔ Выбрать войско"))
-    kb.row().add(Text("Назад"))
+    kb.row().add(Text("🏠 Главная")).add(Text("Назад"))
     horde_ready = state.alive and state.spawn_time and now >= (state.grace_end or 0)
     if horde_ready and can_rally and not arch_rally:
         kb.row().add(Text("⚔ Сбор на Архикурган"))
@@ -411,7 +411,7 @@ async def show_archkurgan_compose(message, player):
     lines = ["⚔ Штурм Архикургана — выбери состав",
              headed("⚔ Доступно войска:", army_lines(free)),
              "Формат: «штурм пехота 10 обозники 5»"]
-    kb = Keyboard().row().add(Text("⚔ Вся армия: архикурган")).row().add(Text("Назад"))
+    kb = Keyboard().row().add(Text("⚔ Вся армия: архикурган")).row().add(Text("🏠 Главная")).add(Text("Назад"))
     await message.answer("\n".join(lines), keyboard=kb.get_json())
     vp = _menu_map_viewport(player)
     await db.set_menu(player["vk_id"], "archcompose{}".format(

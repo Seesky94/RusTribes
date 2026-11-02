@@ -29,7 +29,7 @@ async def send_science_menu(message, player):
     # Учёный двор — второй сток очков науки: после последней науки очкам иначе
     # некуда течь (`game/decrees.py`).
     kb.row().add(Text("🏛 Учёный двор"))
-    kb.row().add(Text("Назад"))
+    kb.row().add(Text("🏠 Главная")).add(Text("Назад"))
     await message.answer("\n".join(lines), keyboard=kb.get_json())
     await db.set_menu(player["vk_id"], "research")
 

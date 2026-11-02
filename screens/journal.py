@@ -71,7 +71,7 @@ def _pager(page, pages) -> Keyboard:
             row.add(Text("◀ Журнал {}/{}".format(page - 1, pages)))
         if page < pages:
             row.add(Text("Журнал {}/{} ▶".format(page + 1, pages)))
-    kb.row().add(Text("Назад"))
+    kb.row().add(Text("🏠 Главная")).add(Text("Назад"))
     return kb
 
 
@@ -184,7 +184,7 @@ async def try_refund(message, player, entry_id):
 
 async def prompt_refund(message, player):
     """Кнопка «↩ Вернуть по записи»: спрашиваем номер ответом."""
-    kb = Keyboard(inline=True).row().add(Text("Назад"))
+    kb = Keyboard(inline=True).row().add(Text("🏠 Главная")).add(Text("Назад"))
     await message.answer("📒 Номер записи из журнала?", keyboard=kb.get_json())
     await db.set_menu(player["vk_id"], "input:journal_refund")
 

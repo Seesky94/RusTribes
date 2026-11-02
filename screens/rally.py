@@ -186,7 +186,7 @@ async def send_rally_menu(message, player, clan, rally=None):
                 kb.row().add(Text("⚔ Выступить сейчас"))
         if lead:
             kb.row().add(Text("🚫 Отменить сбор"))
-    kb.row().add(Text("Назад"))
+    kb.row().add(Text("🏠 Главная")).add(Text("Назад"))
     await message.answer("\n".join(lines), keyboard=kb.get_json())
     await db.set_menu(player["vk_id"], "clan:rally")
 

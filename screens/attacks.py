@@ -452,7 +452,7 @@ async def _show_friendly_card(message, player, target, x, y, rel, clan_name,
         kb.row().add(Text("📦 Караван {} {}".format(x, y)))
     if own_garrison:
         kb.row().add(Text("🏠 Вернуть мою подмогу {} {}".format(x, y)))
-    kb.row().add(Text("Назад"))
+    kb.row().add(Text("🏠 Главная")).add(Text("Назад"))
     await message.answer(head + ("\n" + sub if sub else ""), keyboard=kb.get_json())
     vp = _menu_map_viewport(player)
     await db.set_menu(player["vk_id"], "city:{}:{}{}".format(x, y, ":map={}:{}".format(*vp) if vp else ""))
@@ -513,7 +513,7 @@ async def show_city_card(message, player, x, y):
     kb.row().add(Text("👁 Разведать {} {}".format(x, y)))
     kb.row().add(Text("🛡 Подмога {} {}".format(x, y)))
     kb.row().add(Text("📦 Караван {} {}".format(x, y)))
-    kb.row().add(Text("Назад"))
+    kb.row().add(Text("🏠 Главная")).add(Text("Назад"))
     await message.answer(text, keyboard=kb.get_json())
     vp = _menu_map_viewport(player)
     await db.set_menu(player["vk_id"], "city:{}:{}{}".format(x, y, ":map={}:{}".format(*vp) if vp else ""))
@@ -574,7 +574,7 @@ async def show_attack_planner(message, player, x, y):
         kb.row().add(Text("💰 Грабёж {} {}".format(x, y)))
         kb.row().add(Text("⛓ Рабы {} {}".format(x, y)))
     kb.row().add(Text("👁 Разведать {} {}".format(x, y)))
-    kb.row().add(Text("Назад"))
+    kb.row().add(Text("🏠 Главная")).add(Text("Назад"))
     await message.answer(text, keyboard=kb.get_json())
     vp = _menu_map_viewport(player)
     await db.set_menu(player["vk_id"], "attackplan:{}:{}{}".format(x, y, ":map={}:{}".format(*vp) if vp else ""))
@@ -608,7 +608,7 @@ async def show_keep_plan(message, player, keep, rel):
     kb = Keyboard()
     kb.row().add(Text("⚔ Поход {} {}".format(x, y)))
     kb.row().add(Text("👁 Разведать {} {}".format(x, y)))
-    kb.row().add(Text("Назад"))
+    kb.row().add(Text("🏠 Главная")).add(Text("Назад"))
     await message.answer("\n".join(lines), keyboard=kb.get_json())
     vp = _menu_map_viewport(player)
     await db.set_menu(player["vk_id"], "attackplan:{}:{}{}".format(
@@ -656,7 +656,7 @@ async def show_attack_compose(message, player, x, y, kind):
     army_line = headed("⚔ Доступно войска:", army_lines(army)) if any(army.values()) else "⚠ Доступного войска нет — всё в походах и гарнизонах."
     kb = Keyboard()
     kb.row().add(Text("{} {} всей армией {} {}".format(emoji, cmd.capitalize(), x, y)))
-    kb.row().add(Text("Назад"))
+    kb.row().add(Text("🏠 Главная")).add(Text("Назад"))
     await message.answer(
         "{} {} {} ({},{})\n{}\n\nСостав текстом:\n«{} {} {} пехота 10 обозники 2»".format(
             emoji, title, keep_label(keep) if keep else "«{}»".format(target["city_name"]),
@@ -681,7 +681,7 @@ async def show_reinforce_compose(message, player, x, y):
     army_line = headed("⚔ Доступно войска:", army_lines(army)) if any(army.values()) else "⚠ Доступного войска нет — всё в походах и гарнизонах."
     kb = Keyboard()
     kb.row().add(Text("🛡 Подмога всей армией {} {}".format(x, y)))
-    kb.row().add(Text("Назад"))
+    kb.row().add(Text("🏠 Главная")).add(Text("Назад"))
     await message.answer(
         "🛡 Подмога {} ({},{})\n{}\nСостав: «подмога {} {} пехота 10 обозники 2»\nили всей армией:".format(
             where, x, y, army_line, x, y),

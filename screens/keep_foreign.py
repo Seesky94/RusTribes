@@ -144,7 +144,7 @@ async def send_foreign_keep(message, player, x, y):
             row.add(Text("{} дар {} {}".format(GIFT_MARK, title, amount)))
     if clan is None:
         kb.row().add(Text("{} Просить места".format(ASK_MARK)))
-    kb.row().add(Text("Назад"))
+    kb.row().add(Text("🏠 Главная")).add(Text("Назад"))
     await message.answer("\n".join(lines), keyboard=kb.get_json())
     vp = _map_frame(player)
     await db.set_menu(player["vk_id"], "keep:foreign:{}:{}{}".format(

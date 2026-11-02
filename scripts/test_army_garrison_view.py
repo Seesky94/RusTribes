@@ -97,7 +97,7 @@ async def main():
     await send_army_menu(hub, player)
     hub_text = "\n".join(hub.answers)
     hub_labels = kb_labels(last_keyboard(hub))
-    assert hub_labels == ["⚔ Найм", "🏠 Гарнизоны", "⚔ Витязи", "Назад"], hub_labels
+    assert hub_labels == ["⚔ Найм", "🏠 Гарнизоны", "⚔ Витязи", "🏠 Главная", "Назад"], hub_labels
     assert "Скорость хода" not in hub_text, hub_text
     hire = Msg(va, "")
     await send_hire_menu(hire, player)

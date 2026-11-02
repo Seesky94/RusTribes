@@ -24,7 +24,7 @@ def kb_build_categories():
         if (i - 1) % 2 == 0:
             kb.row()
         kb.add(Text("{} {}".format(i, data["title"])))
-    kb.row().add(Text("Назад"))
+    kb.row().add(Text("🏠 Главная")).add(Text("Назад"))
     return kb.get_json()
 
 
@@ -100,7 +100,7 @@ async def send_building_detail(message, player, code, cat=None):
         keyboard.add(Text("🏗 Улучшить {}".format(b.title)))
     if speed_cost:
         keyboard.row().add(Text("⚡ Достроить {}".format(b.title)))
-    keyboard.row().add(Text("Назад"))
+    keyboard.row().add(Text("🏠 Главная")).add(Text("Назад"))
     await message.answer("\n".join(text), keyboard=keyboard.get_json())
     await db.set_menu(player["vk_id"], "building:{}:cat={}".format(code, cat) if cat else "building:{}".format(code))
 

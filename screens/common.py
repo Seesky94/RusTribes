@@ -159,7 +159,7 @@ def kb_menu():
         .add(Text("🏆 Списки")).add(Text("📜 Свитки")).row()
         .add(Text("⚡ Бонусы")).add(Text("📜 Вести")).row()
         .add(Text("📚 Поручения")).add(Text("🏅 Достижения")).row()
-        .add(Text("🏳 Знамёна")).add(Text("Назад")).get_json())
+        .add(Text("🏳 Знамёна")).add(Text("🏠 Главная")).add(Text("Назад")).get_json())
 
 
 def kb_tops():
@@ -167,7 +167,7 @@ def kb_tops():
     return (Keyboard()
         .add(Text("🏰 Города")).add(Text("⚔ Воеводы")).row()
         .add(Text("🤝 Братчины")).add(Text("🏅 Подвиги")).row()
-        .add(Text("Назад")).get_json())
+        .add(Text("🏠 Главная")).add(Text("Назад")).get_json())
 
 
 def kb_info():
@@ -184,7 +184,7 @@ def kb_info():
             kb.row()
         kb.add(Text(label))
     return (kb.row().add(Text("◀ Все разделы"))
-            .row().add(Text("Назад")).get_json())
+            .row().add(Text("🏠 Главная")).add(Text("Назад")).get_json())
 
 
 def kb_map_nav():
@@ -192,7 +192,7 @@ def kb_map_nav():
         .add(Text("⬅ влево")).add(Text("⬆ вверх")).add(Text("➡ вправо")).row()
         .add(Text("⬇ вниз")).add(Text("🏠 домой")).row()
         .add(Text("🔍 Исследовать")).add(Text("⛏ Курганы")).row()
-        .add(Text("🗺 Походы")).add(Text("Назад")).get_json())
+        .add(Text("🗺 Походы")).add(Text("🏠 Главная")).add(Text("Назад")).get_json())
 
 
 HERO_BTN_NAMES = ("Хотен", "Всеслав", "Горазд", "Высогор",
@@ -223,7 +223,7 @@ def kb_hero_ransom_confirm():
     """Подтверждение выкупа: случайный тап не спишет серебро."""
     return (Keyboard(inline=True)
         .add(Text("✅ Да, выкупить")).row()
-        .add(Text("Назад")).get_json())
+        .add(Text("🏠 Главная")).add(Text("Назад")).get_json())
 
 
 def kb_settings():
@@ -232,7 +232,7 @@ def kb_settings():
         .add(Text("📌 Перенести город — 15 серебра")).row()
         .add(Text("🛠 Техническое")).row()
         .add(Text("💥 Начать заново")).row()
-        .add(Text("Назад")).get_json())
+        .add(Text("🏠 Главная")).add(Text("Назад")).get_json())
 
 
 def kb_numbers(count):
@@ -241,7 +241,7 @@ def kb_numbers(count):
         if (i - 1) % 3 == 0:
             kb.row()
         kb.add(Text(str(i)))
-    kb.row().add(Text("Назад"))
+    kb.row().add(Text("🏠 Главная")).add(Text("Назад"))
     return kb.get_json()
 
 
@@ -251,7 +251,7 @@ def kb_army_hub():
     return (Keyboard()
         .row().add(Text("⚔ Найм")).add(Text("🏠 Гарнизоны"))
         .row().add(Text("⚔ Витязи"))
-        .row().add(Text("Назад")).get_json())
+        .row().add(Text("🏠 Главная")).add(Text("Назад")).get_json())
 
 
 def kb_hire_menu():
@@ -266,7 +266,7 @@ def kb_hire_menu():
         if i % 2 == 0:
             kb.row()
         kb.add(Text(u.title))
-    kb.row().add(Text("Назад"))
+    kb.row().add(Text("🏠 Главная")).add(Text("Назад"))
     return kb.get_json()
 
 
@@ -280,14 +280,14 @@ def kb_garrisons(garrisons):
                 kb.row().add(Text("🏠 Вернуть гарнизон {} {}".format(g["x"], g["y"])))
         else:
             kb.row().add(Text("🏠 Вернуть все гарнизоны"))
-    kb.row().add(Text("Назад"))
+    kb.row().add(Text("🏠 Главная")).add(Text("Назад"))
     return kb.get_json()
 
 
 def kb_dismiss():
     return (Keyboard().row()
         .add(Text("все"))
-        .add(Text("Назад")).get_json())
+        .add(Text("🏠 Главная")).add(Text("Назад")).get_json())
 
 
 def kb_hire():
@@ -295,4 +295,4 @@ def kb_hire():
         .add(Text("Нанять 1"))
         .add(Text("Нанять 5"))
         .add(Text("Нанять 10")).row()
-        .add(Text("Назад")).get_json())
+        .add(Text("🏠 Главная")).add(Text("Назад")).get_json())

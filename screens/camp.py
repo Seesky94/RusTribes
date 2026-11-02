@@ -43,7 +43,7 @@ async def show_camp_card(message, player, x, y):
     kb = Keyboard()
     kb.row().add(Text("⚔ Разорить лагерь {} {}".format(x, y)))
     kb.row().add(Text("⚔ Выбрать войско {} {}".format(x, y)))
-    kb.row().add(Text("Назад"))
+    kb.row().add(Text("🏠 Главная")).add(Text("Назад"))
     await message.answer("\n".join(lines), keyboard=kb.get_json())
     vp = _menu_map_viewport(player)
     await db.set_menu(player["vk_id"], "camp:{}:{}{}".format(x, y, ":map={}:{}".format(*vp) if vp else ""))
@@ -67,7 +67,7 @@ async def show_camp_compose(message, player, x, y):
         if count:
             lines.append("• {}: {}".format(UNIT_BY_CODE.get(slot).title if UNIT_BY_CODE.get(slot) else slot, count))
     lines.append("\nФормат: «лагерь поход {} {} пехота 10 обозники 5»".format(x, y))
-    kb = Keyboard().row().add(Text("⚔ Вся армия: лагерь {} {}".format(x, y))).row().add(Text("Назад"))
+    kb = Keyboard().row().add(Text("⚔ Вся армия: лагерь {} {}".format(x, y))).row().add(Text("🏠 Главная")).add(Text("Назад"))
     await message.answer("\n".join(lines), keyboard=kb.get_json())
     vp = _menu_map_viewport(player)
     await db.set_menu(player["vk_id"], "camp_compose:{}:{}{}".format(x, y, ":map={}:{}".format(*vp) if vp else ""))

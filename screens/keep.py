@@ -88,7 +88,7 @@ def kb_keep():
     kb.row().add(Text("📜 Скрижаль")).add(Text("{} Стройка".format(KEEP_MARK)))
     kb.row().add(Text(GARRISON_BUTTON)).add(Text(GARRISON_SEND_BUTTON))
     kb.row().add(Text(CAMPAIGN_BUTTON))
-    kb.row().add(Text("Назад"))
+    kb.row().add(Text("🏠 Главная")).add(Text("Назад"))
     return kb
 
 
@@ -343,7 +343,7 @@ async def send_keep_garrison(message, player, clan, keep):
     if own:
         # Свою рать из крепости возвращают тем же путём, что из владения.
         kb.row().add(Text("🏠 Вернуть гарнизон {} {}".format(x, y)))
-    kb.row().add(Text("Назад"))
+    kb.row().add(Text("🏠 Главная")).add(Text("Назад"))
     await message.answer("\n".join(lines), keyboard=kb.get_json())
     await db.set_menu(player["vk_id"], "keep:garrison")
 
@@ -354,7 +354,7 @@ async def send_no_keep(message, player, clan):
     kb = Keyboard(inline=True)
     if founder:
         kb.row().add(Text(found_button()))
-    kb.row().add(Text("Назад"))
+    kb.row().add(Text("🏠 Главная")).add(Text("Назад"))
     if founder:
         txt = "{} У братчины «{}» крепости ещё нет.".format(KEEP_MARK, clan["name"])
     else:
@@ -402,7 +402,7 @@ async def send_keep_vault(message, player, clan, keep):
             row = kb.row()
             for tech in available[i:i + 2]:
                 row.add(Text("📜 изучить {}".format(tech.title)))
-    kb.row().add(Text("Назад"))
+    kb.row().add(Text("🏠 Главная")).add(Text("Назад"))
     await message.answer("\n".join(lines), keyboard=kb.get_json())
     await db.set_menu(player["vk_id"], "keep:vault")
 
@@ -454,7 +454,7 @@ async def send_keep_build(message, player, clan, keep):
             for tech, level in ready[i:i + 2]:
                 row.add(Text("{} поставить {}".format(
                     KEEP_MARK, level_title(tech, level))))
-    kb.row().add(Text("Назад"))
+    kb.row().add(Text("🏠 Главная")).add(Text("Назад"))
     await message.answer("\n".join(lines), keyboard=kb.get_json())
     await db.set_menu(player["vk_id"], "keep:build")
 

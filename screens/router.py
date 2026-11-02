@@ -617,7 +617,7 @@ async def do_restart(message, player, confirm=False):
     if not confirm:
         kb = Keyboard(inline=True)
         kb.row().add(Text("✅ Да, начать заново"))
-        kb.row().add(Text("Назад"))
+        kb.row().add(Text("🏠 Главная")).add(Text("Назад"))
         await message.answer(
             "💥 Начать игру заново?\n\n"
             "Город, войско, ресурсы, науки, владения и весь прогресс будут "
@@ -889,7 +889,7 @@ async def _route_message(message):
             # иначе записи об экспедициях/походах оставались после «очистить».
             await db.clear_notifications(vk_id)
             await db.clear_history(vk_id)
-            kb = Keyboard().row().add(Text("Назад")).get_json()
+            kb = Keyboard().row().add(Text("🏠 Главная")).add(Text("Назад")).get_json()
             await message.answer("🧹 Известия и летопись очищены.", keyboard=kb)
             await db.set_menu(vk_id, "notifications")
         return

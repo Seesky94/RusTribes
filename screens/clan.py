@@ -46,7 +46,7 @@ def kb_clan_main(role, keep=None):
     else:
         kb.row().add(Text("📜 История"))
     kb.row().add(Text("🛡 Управление"))
-    kb.row().add(Text("Назад"))
+    kb.row().add(Text("🏠 Главная")).add(Text("Назад"))
     return kb
 
 
@@ -62,7 +62,7 @@ def kb_clan_manage(clan):
     if role_of(clan) != "leader":
         # Глава выйти не может: братчину он передаёт или распускает командой.
         kb.row().add(Text("🚪 Выйти"))
-    kb.row().add(Text("Назад"))
+    kb.row().add(Text("🏠 Главная")).add(Text("Назад"))
     return kb
 
 
@@ -91,7 +91,7 @@ async def send_clan_posts(message, player, clan):
                      " снять — «братчина чин <ID> снять».")
     else:
         lines.append("Чины раздаёт глава.")
-    kb.row().add(Text("Назад"))
+    kb.row().add(Text("🏠 Главная")).add(Text("Назад"))
     await message.answer("\n".join(lines), keyboard=kb.get_json())
     await db.set_menu(player["vk_id"], "clan:posts")
 
@@ -204,7 +204,7 @@ async def send_clan_treasury(message, player, clan):
     kb.row().add(Text("📦 Взнос")).add(Text("📜 История"))
     if may(clan, "treasury"):
         kb.row().add(Text("📤 Выдать")).add(Text("📜 Свиток для всех"))
-    kb.row().add(Text("Назад"))
+    kb.row().add(Text("🏠 Главная")).add(Text("Назад"))
     await message.answer("\n".join(lines), keyboard=kb.get_json())
     await db.set_menu(player["vk_id"], "clan:treasury")
 
@@ -228,7 +228,7 @@ async def send_clan_donate_menu(message, player, clan):
         if i % 3 == 0:
             kb.row()
         kb.add(Text("📦 {} {}".format(RES_TITLES[res], amount)))
-    kb.row().add(Text("💰 Казна")).add(Text("Назад"))
+    kb.row().add(Text("💰 Казна")).add(Text("🏠 Главная")).add(Text("Назад"))
     await message.answer("\n".join(lines), keyboard=kb.get_json())
     await db.set_menu(player["vk_id"], "clan:donate")
 
@@ -314,7 +314,7 @@ async def send_clan_treasury_log(message, player, clan):
         lines.append("")
         lines.extend(tithe)
     kb = Keyboard(inline=True)
-    kb.row().add(Text("Назад"))
+    kb.row().add(Text("🏠 Главная")).add(Text("Назад"))
     await message.answer("\n".join(lines), keyboard=kb.get_json())
     await db.set_menu(player["vk_id"], "clan:treasury_log")
 
@@ -328,7 +328,7 @@ async def send_clan_members(message, player, clan):
             m["name"], ROLE_TITLES.get(m["role"], "дружинник"), duty,
             m["city_name"] or "—"))
     kb = Keyboard(inline=True)
-    kb.row().add(Text("Назад"))
+    kb.row().add(Text("🏠 Главная")).add(Text("Назад"))
     await message.answer("\n".join(lines), keyboard=kb.get_json())
     await db.set_menu(player["vk_id"], "clan:members")
 
@@ -362,7 +362,7 @@ async def send_clan_diplomacy(message, player, clan):
                 # а такой команды роутер не знал — кнопка молчала.
                 kb.row().add(Text("братчина союз принять {}".format(r["name"])))
                 kb.row().add(Text("братчина союз отклонить {}".format(r["name"])))
-    kb.row().add(Text("Назад"))
+    kb.row().add(Text("🏠 Главная")).add(Text("Назад"))
     await message.answer("\n".join(lines), keyboard=kb.get_json())
     await db.set_menu(player["vk_id"], "clan:diplomacy")
 
@@ -591,7 +591,7 @@ async def handle_clan_invite(message, player, clan, sub):
     args = sub.split()
     if len(args) < 2 or not args[1].isdigit():
         kb = Keyboard(inline=True)
-        kb.row().add(Text("Назад"))
+        kb.row().add(Text("🏠 Главная")).add(Text("Назад"))
         await message.answer(
             "✉️ Приглашение\nКого позвать? Нужен ID игрока.",
             keyboard=kb.get_json())
@@ -681,7 +681,7 @@ async def send_clan_requests(message, player, clan):
         p = await db.get_player(r["vk_id"])
         lines.append("{}. {} ({})".format(i, p["name"] if p else "Игрок", r["vk_id"]))
         kb.row().add(Text("братчина принять заявку {}".format(i))).add(Text("братчина отклонить заявку {}".format(i)))
-    kb.row().add(Text("Назад"))
+    kb.row().add(Text("🏠 Главная")).add(Text("Назад"))
     await message.answer("\n".join(lines), keyboard=kb.get_json())
     await db.set_menu(player["vk_id"], "clan:requests")
 
@@ -721,7 +721,7 @@ async def handle_clan_promote(message, player, clan, sub):
     args = sub.split()
     if len(args) < 3 or not args[1].isdigit():
         kb = Keyboard(inline=True)
-        kb.row().add(Text("Назад"))
+        kb.row().add(Text("🏠 Главная")).add(Text("Назад"))
         await message.answer(
             "🛡 Назначение\n«братчина назначить <ID> старшина» — повысить,\n«братчина назначить <ID> дружинник» — понизить.",
             keyboard=kb.get_json())
@@ -755,7 +755,7 @@ async def handle_clan_kick(message, player, clan, sub):
     args = sub.split()
     if len(args) < 2 or not args[1].isdigit():
         kb = Keyboard(inline=True)
-        kb.row().add(Text("Назад"))
+        kb.row().add(Text("🏠 Главная")).add(Text("Назад"))
         await message.answer("🚫 Кого исключить? Нужен ID игрока.", keyboard=kb.get_json())
         await db.set_menu(player["vk_id"], "clan:kick")
         return
@@ -794,7 +794,7 @@ async def handle_clan_disband(message, player, clan, sub):
     if "подтвердить" not in sub:
         kb = Keyboard(inline=True)
         kb.row().add(Text("братчина распустить подтвердить"))
-        kb.row().add(Text("Назад"))
+        kb.row().add(Text("🏠 Главная")).add(Text("Назад"))
         await message.answer("💥 Распустить братчину «{}»? Все останутся без братчины. Подтверди:".format(clan["name"]), keyboard=kb.get_json())
         await db.set_menu(player["vk_id"], "clan:disband")
         return
@@ -873,7 +873,7 @@ async def _try_create_clan(message, player, name):
     problem = await clan_name_problem(name)
     if problem:
         kb = Keyboard(inline=True)
-        kb.row().add(Text("Назад"))
+        kb.row().add(Text("🏠 Главная")).add(Text("Назад"))
         await message.answer(problem, keyboard=kb.get_json())
         await db.set_menu(player["vk_id"], "clan:create")
         return
@@ -899,7 +899,7 @@ async def begin_input(message, player, kind, prompt, keyboard=None):
 
 async def prompt_clan_name(message, player):
     kb = Keyboard(inline=True)
-    kb.row().add(Text("Назад"))
+    kb.row().add(Text("🏠 Главная")).add(Text("Назад"))
     await begin_input(message, player, "clan_name", "📝 Напиши название братчины (1–40 символов).", kb.get_json())
 
 
