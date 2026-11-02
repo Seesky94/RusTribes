@@ -42,6 +42,28 @@ async def state(vk):
     return (p["menu"] or "") if p else ""
 
 
+async def check_service_buttons(vk):
+    """Прочие служебные кнопки в тех же режимах тоже не портят значения.
+
+    Стрелки карты в режиме ввода отвечают «Карта не открыта» и режим не
+    трогают — это и проверяется: важен ответ, а не состояние меню.
+    """
+    modes = ["input:city_name", "input:nick", "input:clan_name",
+             "input:journal_refund", "input:keep_found",
+             "input:keep_coords:Китеж", "input:campaign_target", "dismiss:melee"]
+    buttons = ["📋 Меню", "🗺 Карта", "⬅", "🗺 Походы", "🏠 домой",
+               "🏠 Главная", "Назад"]
+    for menu in modes:
+        for button in buttons:
+            await db.set_menu(vk, menu)
+            out = await press(vk, button)
+            assert out, (menu, button, "бот промолчал")
+            player = await db.get_player(vk)
+            assert player["city_name"] == "Китеж", (menu, button, player["city_name"])
+            assert player["name"] == "Тест", (menu, button, player["name"])
+    print("4. семь служебных кнопок в восьми режимах ввода: значения целы: OK")
+
+
 async def main():
     db.DB_PATH = os.path.join(tempfile.mkdtemp(), "test_home_input.db")
     await db.init_db()
@@ -87,6 +109,7 @@ async def main():
         if await db.get_member_clan(vk) else True
     print("3. «🏠 Главная» не попала ни в город, ни в ник, ни в братчину: OK")
 
+    await check_service_buttons(vk)
     print("\n«ГЛАВНАЯ» В РЕЖИМАХ ВВОДА: OK")
 
 
