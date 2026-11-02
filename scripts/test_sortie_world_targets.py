@@ -83,11 +83,11 @@ async def check_estate_routes(vk):
     out = await send(vk, "атака 80 80")
     assert "Там глушь" not in out and "Захват владения" in out, out
     out = await send(vk, "грабёж 80 80")
-    assert "Там глушь" not in out and "владение захват" in out, out
+    assert "Там глушь" not in out and "Это владение" in out, out
     out = await send(vk, "подмога 80 80")
-    assert "Там никого нет" not in out and "владение гарнизон" in out, out
+    assert "Там никого нет" not in out and "Это владение" in out, out
     out = await send(vk, "отправить отряд 80 80")
-    assert "Это владение, а не курган" in out, out
+    assert "Это владение" in out, out
 
     await db.add_army(vk, "melee", 10)
     out = await send(vk, "отряд 80 80 пехота 10")
@@ -104,7 +104,7 @@ async def check_camp_routes(vk):
     out = await send(vk, "атака 90 90")
     assert "Там глушь" not in out and "Лагерь ватаги" in out, out
     out = await send(vk, "грабёж 90 90")
-    assert "Там глушь" not in out and "разорить лагерь" in out, out
+    assert "Там глушь" not in out and "Лагерь ватаги" in out, out
     print("4. лагерь: «атака» — карточка, «грабёж» — разорение: OK")
 
 

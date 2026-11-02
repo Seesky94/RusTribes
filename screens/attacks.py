@@ -90,27 +90,26 @@ async def landmark_at(player, x, y):
     return None, None
 
 
-def landmark_hint(kind: str, x: int, y: int) -> str:
-    """Куда идти, если цель — не город: короткий адрес вместо «Там глушь»."""
+def landmark_hint(kind: str) -> str:
+    """Имя цели на клетке — без пояснений, что с ней делать."""
     if kind == "estate":
-        return ("Это владение: его берут захватом — "
-                "«владение захват {} {} пехота 10».".format(x, y))
+        return "Это владение."
     if kind == "archkurgan":
-        return "Это Архикурган: орду штурмуют — «атаковать архикурган»."
-    return ("Это курган: к нему идут отрядом — "
-            "«отряд {} {} пехота 10».".format(x, y))
+        return "Это Архикурган."
+    return "Это курган."
 
 
 async def _missing_reinforce_text(player, x, y) -> str | None:
-    """Куда идти с подмогой, если на клетке не город и не крепость."""
+    """Имя цели на клетке, если подмогу туда не шлют."""
+    if await db.get_camp_at(int(x), int(y)):
+        return "Это лагерь ватаги."
     landmark, _row = await landmark_at(player, x, y)
     if landmark == "estate":
-        return ("Во владении ставят гарнизон — "
-                "«владение гарнизон {} {} пехота 10».".format(x, y))
+        return "Это владение."
     if landmark == "kurgan":
-        return "К кургану идут отрядом, а не с подмогой."
+        return "Это курган."
     if landmark == "archkurgan":
-        return "Архикурган берут штурмом — «атаковать архикурган»."
+        return "Это Архикурган."
     return None
 
 
@@ -141,7 +140,7 @@ async def try_attack(message, player, x, y, requested=None, march_kind="attack",
     landmark, row = await landmark_at(player, x, y)
     if landmark:
         if march_kind != "attack":
-            await message.answer(landmark_hint(landmark, x, y))
+            await message.answer(landmark_hint(landmark))
             return
         if landmark == "estate":
             from screens.estates import handle_estate_capture
@@ -621,12 +620,11 @@ async def show_attack_compose(message, player, x, y, kind):
     # здесь стояла только проверка города и крепости, и на них выходило
     # «Там глушь» при живой цели под ногами.
     if await db.get_camp_at(int(x), int(y)):
-        await message.answer("Это лагерь ватаги: «разорить лагерь {} {}» или "
-                             "«лагерь поход {} {} пехота 10».".format(x, y, x, y))
+        await show_camp_card(message, player, x, y)
         return
     landmark, _row = await landmark_at(player, x, y)
     if landmark:
-        await message.answer(landmark_hint(landmark, x, y))
+        await message.answer(landmark_hint(landmark))
         return
     target = await db.get_city_at(int(x), int(y))
     keep = None

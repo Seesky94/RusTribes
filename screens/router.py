@@ -1154,12 +1154,10 @@ async def _route_message(message):
         if not d:
             from game.archkurgan import ARCHKURGAN_X, ARCHKURGAN_Y
             if (x, y) == (int(ARCHKURGAN_X), int(ARCHKURGAN_Y)):
-                await message.answer("Это Архикурган, а не курган: "
-                                     "«атаковать архикурган».")
+                await message.answer("Это Архикурган.")
                 return
             if await db.get_estate_at(x, y):
-                await message.answer("Это владение, а не курган: "
-                                     "«владение захват {} {} пехота 10».".format(x, y))
+                await message.answer("Это владение.")
                 return
             await message.answer("Этот курган не найден среди разведанных.")
             return
