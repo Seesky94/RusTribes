@@ -237,9 +237,13 @@ def format_capture(report: dict, estate_title: str | None, is_wild: bool = True)
         verdict = f"⚔ Владелец отбил атаку (его сила {guard} против твоих {power}). Отряд отступил."
     lines = [f"Поход на «{title}»:", f"  {verdict}"]
     if report["losses"]:
+        from game.textfmt import headed
         from game.units import ru_name
-        lost = ", ".join(f"{ru_name(code)} −{v}" for code, v in report["losses"].items())
-        lines.append(f"  ⚰ Потери: {lost}")
+
+        order = sorted(report["losses"].items(),
+                       key=lambda item: (-item[1], ru_name(item[0])))
+        lines += headed("⚔ Потери:",
+                        [f"{ru_name(code)} −{count}" for code, count in order]).splitlines()
     return "\n".join(lines)
 
 
