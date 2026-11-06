@@ -154,9 +154,11 @@ def test_fully_healed_unit_is_not_invisible():
     # потерях его нет вовсе (иначе выходило «лекари воскрешают без потерь»).
     for code, n in saved.items():
         assert f'{u.ru_name(code)} +{n}' in txt, (code, n, txt)
-    # Третьего списка «погибли» больше нет: цифры не повторяются трижды.
+    # Третьего списка «погибли» больше нет, но общее число выбывших до
+    # лечения стоит: иначе выхоженный целиком род виден только у лекарей.
     assert '⚰ Погибли:' not in txt, txt
-    assert '⚔ Выбыло из строя:' not in txt, txt
+    total = (sum((report.get('losses_a') or {}).values()) + sum(saved.values()))
+    assert f'⚔ Выбыло из строя: {total}' in txt, (total, txt)
     print('test_fully_healed_unit_is_not_invisible: OK')
 
 
