@@ -279,6 +279,7 @@ def format_raid(report: dict, city_name: str, brief: bool = False) -> str:
     Вышедшие лекарями и совет «Строй Стену» остаются полному отчёту — он ложится
     в «Вести», и оттуда его читают целиком.
     """
+    from game.battle_report import losses_total
     from game.textfmt import headed
 
     losses = report.get("losses") or {}
@@ -288,6 +289,8 @@ def format_raid(report: dict, city_name: str, brief: bool = False) -> str:
                                                 ceil(report["raid_power"]))
     if report["won"]:
         lines = [f"🛡 Нападение на «{city_name}» отбито!", forces]
+        if saved and not brief:
+            lines.append("⚔ Выбыло из строя: {}".format(losses_total(losses, saved)))
         if losses:
             lines += headed("⚔ Потери:", _unit_items(losses, "−")).splitlines()
         elif not saved:
@@ -296,6 +299,8 @@ def format_raid(report: dict, city_name: str, brief: bool = False) -> str:
             lines += headed("💚 Лекари вернули в строй:", _unit_items(saved, "+")).splitlines()
     else:
         lines = [f"🔥 «{city_name}» не устоял!", forces]
+        if saved and not brief:
+            lines.append("⚔ Выбыло из строя: {}".format(losses_total(losses, saved)))
         if losses:
             lines += headed("⚔ Потери:", _unit_items(losses, "−")).splitlines()
         elif saved:

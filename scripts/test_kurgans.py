@@ -119,6 +119,8 @@ async def main():
     assert "🧿 Найдена находка: «Оберег рода»" in short, short
     assert "+2% ко всей добыче" not in short, short           # описание — в летописи
     assert "💚" not in short and "💚" in long_, (short, long_)
+    assert "⚔ Выбыло из строя: 3" in long_, long_
+    assert "Выбыло из строя" not in short, short
     assert "⚔ Потери:" in short and "пехота −2" in short, short
     assert len(short.splitlines()) < len(long_.splitlines()), (short, long_)
 

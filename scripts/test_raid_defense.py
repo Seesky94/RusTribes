@@ -86,6 +86,9 @@ async def _apply_check():
     assert short.splitlines()[0] == text.splitlines()[0], (short, text)
     assert "⚔ Потери:" in short and "📦 Разграблено:" in short, short
     assert "💚" not in short and "💚" in text, (short, text)
+    hurt = sum(losses.values()) + sum(saved.values())
+    assert "⚔ Выбыло из строя: {}".format(hurt) in text, text
+    assert "Выбыло из строя" not in short, short
     print("apply_raid_result: реальные потери по родам + лекари + добыча: OK")
     return report, army_before
 

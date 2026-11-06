@@ -126,6 +126,7 @@ def format_report(report: dict, ru_names: dict | None = None, brief: bool = Fals
     в «Вести», и оттуда его читают целиком; в уведомлении они не решают ничего
     (что даёт находка, видно на экране «Бонусы»).
     """
+    from game.battle_report import losses_total
     from game.textfmt import bullets, headed
     from game.units import RU_FALLBACK
 
@@ -159,6 +160,9 @@ def format_report(report: dict, ru_names: dict | None = None, brief: bool = Fals
         a = ARTEFACT_BY_CODE[report["artefact"]]
         lines.append(f"🧿 Найдена находка: «{a.title}»" if brief
                      else f"🧿 Найдена находка: «{a.title}» — {a.desc}")
+    if report.get("saved") and not brief:
+        lines.append("⚔ Выбыло из строя: {}".format(
+            losses_total(losses, report["saved"])))
     if losses:
         lines += headed("⚔ Потери:",
                         [f"{names.get(c, c)} −{n}" for c, n in losses.items()]).splitlines()
