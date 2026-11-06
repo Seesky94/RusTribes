@@ -380,6 +380,26 @@ async def show_archkurgan_card(message, player):
     await db.set_menu(player["vk_id"], "archkurgan{}".format(":map={}:{}".format(*vp) if vp else ""))
 
 
+def _archkurgan_loss_lines(report: dict) -> list:
+    """Потери штурма: сколько выбыло до лечения, кто не вернётся и кого выходили.
+
+    Счёт тот же, что в карточке боя (`game.battle_report.losses_total`): иначе
+    род, выхоженный целиком, виден только у лекарей, и кажется, будто птиц
+    воскрешают из ничего.
+    """
+    from game.battle_report import losses_total
+
+    lines = []
+    if report.get("saved_a"):
+        lines.append("⚔ Выбыло из строя: {}".format(
+            losses_total(report.get("losses_a"), report["saved_a"])))
+    if report.get("losses_a"):
+        lines += _bullets("⚔ Потери:", report["losses_a"], "−")
+    if report.get("saved_a"):
+        lines += _bullets("💚 Лекари вернули в строй:", report["saved_a"], "+")
+    return lines
+
+
 def _bullets(head: str, data: dict, sign: str) -> list:
     """Заголовок и под ним по пункту на строку — как в карточке боя.
 
@@ -614,10 +634,7 @@ async def resolve_archkurgan_attack(march):
     # телефоне читалось кашей.
     lines.append("Наши силы: {} · орда: {}".format(
         ceil(report["power_a"]), ceil(report["power_d"])))
-    if report["losses_a"]:
-        lines += _bullets("⚔ Потери:", report["losses_a"], "−")
-    if report.get("saved_a"):
-        lines += _bullets("💚 Лекари вернули в строй:", report["saved_a"], "+")
+    lines += _archkurgan_loss_lines(report)
     if report["won"]:
         lines.append("👹 Орды осталось: {}".format(
             warriors(sum(state.remaining_army.values()))))

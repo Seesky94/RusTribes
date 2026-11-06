@@ -22,7 +22,7 @@ import main as m
 from game.archkurgan import ArchkurganState
 from game.sweepers import _arch_kurgan_tick
 from screens.common import fmt_wait
-from screens.map import _archkurgan_return_message
+from screens.map import _archkurgan_loss_lines, _archkurgan_return_message
 
 
 class Msg:
@@ -841,6 +841,25 @@ async def _revival_announced():
     notifs = await db.get_notifications(vk)
     assert len([n for n in notifs if "Архикурган пробудился" in n["text"]]) == 1, notifs
     print("  о возвращении орды приходит одна весть — OK")
+
+
+def test_loss_lines_name_the_wounded():
+    """Потери штурма называют общее число выбывших до лечения.
+
+    Род, выхоженный целиком, иначе виден только у лекарей — и кажется, будто
+    птиц воскрешают без потерь.
+    """
+    lines = _archkurgan_loss_lines({"losses_a": {"melee": 205, "cavalry": 281},
+                                    "saved_a": {"flying": 72}})
+    assert lines[0] == "⚔ Выбыло из строя: 558", lines
+    assert "⚔ Потери:" in lines, lines
+    assert "💚 Лекари вернули в строй:" in lines, lines
+    assert any("ловчие птицы +72" in ln for ln in lines), lines
+    # Без лекарей общего числа нет: оно повторило бы сумму потерь.
+    plain = _archkurgan_loss_lines({"losses_a": {"melee": 3}})
+    assert not any("Выбыло из строя" in ln for ln in plain), plain
+    assert any("пехота −3" in ln for ln in plain), plain
+    print("  потери штурма называют выбывших до лечения — OK")
 
 
 def test_fallen_horde_says_exact_wait():

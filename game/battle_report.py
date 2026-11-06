@@ -248,6 +248,15 @@ def _loot_lines(head: str, items: list, note: str = "") -> list[str]:
     return _list_lines(head + ":", items)
 
 
+def losses_total(net: dict | None, saved: dict | None) -> int:
+    """Сколько воинов выбыло из строя до лечения: безвозвратные и выхоженные.
+
+    Один счёт на карточку боя и на весть о штурме Архикургана: оба места
+    называют одно число, и разойтись им нечем.
+    """
+    return sum((net or {}).values()) + sum((saved or {}).values())
+
+
 def _loss_lines(net: dict | None, saved: dict | None) -> list[str]:
     """Потери: сколько выбыло до лечения, кто не вернётся и кого выходили.
 
@@ -265,8 +274,7 @@ def _loss_lines(net: dict | None, saved: dict | None) -> list[str]:
         return []
     lines = []
     if saved:
-        hurt = sum(net.values()) + sum(saved.values())
-        lines.append("⚔ Выбыло из строя: {}".format(hurt))
+        lines.append("⚔ Выбыло из строя: {}".format(losses_total(net, saved)))
     if net:
         order = sorted(net.items(), key=lambda item: (-item[1], ru_name(item[0])))
         lines += _list_lines("⚔ Потери: ",
