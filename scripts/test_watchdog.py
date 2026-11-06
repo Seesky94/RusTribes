@@ -852,26 +852,41 @@ def check_supervisor_writes_pid():
                    # выходит, и проверка ловила это гонкой (то проходит, то
                    # нет). Здесь пути сторожа изолированы все.
                    "--home-flag", str(tmp / "bot.home"),
+                   "--stop-flag", str(tmp / "bot.stop"),
                    "--hold-flag", str(hold), "--log", str(tmp / "watchdog.log")]
-        process = subprocess.Popen(command, cwd=str(ROOT),
-                                   stdout=subprocess.DEVNULL,
-                                   stderr=subprocess.DEVNULL)
-        try:
-            for _ in range(60):
-                if own_pid.exists():
-                    break
-                time.sleep(0.25)
-            assert own_pid.exists(), "долгий сторож не записал свой PID"
-            assert int(own_pid.read_text(encoding="ascii")) == process.pid, own_pid
-            W.write_pulse(own_heartbeat)
-            assert W.watchdog_alive(own_pid, own_heartbeat) == process.pid, \
-                "страховка не видит живого сторожа"
-        finally:
-            process.terminate()
+        # Вывод сторожа — в файл, а не в DEVNULL: если он выйдет, не записав PID,
+        # в отчёте будет видно почему, а не одно «не записал».
+        child_out = tmp / "watchdog.child.log"
+        with child_out.open("wb") as out:
+            process = subprocess.Popen(command, cwd=str(ROOT),
+                                       stdout=out, stderr=subprocess.STDOUT)
             try:
-                process.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                process.kill()
+                # Ждём до минуты и смотрим на процесс: под параллельной
+                # нагрузкой (четыре теста сразу) свежий интерпретатор со всем
+                # проектом поднимается заметно дольше, а пятнадцати секунд
+                # хватало не всегда — проверка флакала. Если сторож вышел сам,
+                # ждать нечего: это настоящая поломка, и её видно сразу.
+                deadline = time.time() + 60
+                while time.time() < deadline:
+                    if own_pid.exists() or process.poll() is not None:
+                        break
+                    time.sleep(0.1)
+                assert process.poll() is None, \
+                    "долгий сторож вышел, не записав PID (код {}):\n{}".format(
+                        process.returncode,
+                        child_out.read_text(encoding="utf-8", errors="replace")[-2000:])
+                assert own_pid.exists(), "долгий сторож не записал свой PID за 60 с"
+                assert int(own_pid.read_text(encoding="ascii")) == process.pid, own_pid
+                W.write_pulse(own_heartbeat)
+                assert W.watchdog_alive(own_pid, own_heartbeat) == process.pid, \
+                    "страховка не видит живого сторожа"
+            finally:
+                process.terminate()
+                try:
+                    process.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait(timeout=10)
     print("18. Долгий сторож записывает свой PID (второго не поднимут): OK")
 
 
