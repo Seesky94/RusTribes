@@ -1034,6 +1034,75 @@ def check_home_mode():
     print("22. Хозяин дома: обслуживание молчит и в окне, придержка сторожа не ждёт: OK")
 
 
+def check_child_windows_hidden():
+    """Дочерние утилиты не открывают консоль на экране хозяина.
+
+    Сторож живёт под `pythonw` — своего окна у него нет. Но `powershell` и
+    `taskkill` — консольные приложения: без `CREATE_NO_WINDOW` каждое обращение
+    к WMI (память игры спрашивается каждый цикл, раз в 20 с) поднимало окно.
+    """
+    if os.name != "nt":
+        print("24. Дочерние окна: не Windows — проверять нечего: OK")
+        return
+
+    calls = []
+
+    class Result:
+        stdout = b""
+
+    def fake_run(command, **kwargs):
+        calls.append((list(command), kwargs))
+        return Result()
+
+    real_run = W.subprocess.run
+    real_is_game, real_pid_alive = W.is_game_bot, W.pid_alive
+    W.subprocess.run = fake_run
+    try:
+        W.process_command_line(os.getpid())
+        W.process_owner(os.getpid())
+        W.process_memory_mb(os.getpid())
+        # taskkill идёт после проверки, что это игра; проверку подменяем, чтобы
+        # не гасить настоящий процесс.
+        W.is_game_bot = lambda pid: True
+        W.pid_alive = lambda pid: False
+        assert W.kill_bot(12345, lambda *_: None)
+    finally:
+        W.subprocess.run = real_run
+        W.is_game_bot = real_is_game
+        W.pid_alive = real_pid_alive
+
+    assert len(calls) == 4, calls
+    assert [command[0] for command, _ in calls] == [
+        "powershell", "powershell", "powershell", "taskkill"], calls
+    for command, kwargs in calls:
+        assert kwargs.get("creationflags", 0) & W.CREATE_NO_WINDOW, (command, kwargs)
+
+    # И запуск игры/сторожа: если `pythonw` вдруг нет, `python.exe` тоже не
+    # должен показывать окно.
+    launches = []
+
+    class FakeProc:
+        pid = 4242
+
+    def fake_popen(command, **kwargs):
+        launches.append(kwargs)
+        return FakeProc()
+
+    real_popen = W.subprocess.Popen
+    W.subprocess.Popen = fake_popen
+    try:
+        W.launch_bot(["pythonw.exe", "main.py"], lambda *_: None)
+        W.launch_watchdog(W.parse_args(["--window", "08:00-17:00"]),
+                          lambda *_: None)
+    finally:
+        W.subprocess.Popen = real_popen
+
+    assert len(launches) == 2, launches
+    for kwargs in launches:
+        assert kwargs.get("creationflags", 0) & W.CREATE_NO_WINDOW, kwargs
+    print("24. powershell, taskkill и запуск без pythonw не показывают консоль: OK")
+
+
 def main() -> int:
     check_decisions()
     check_memory_and_stuck_notice()
@@ -1042,6 +1111,7 @@ def main() -> int:
     check_window_gates_watchdog()
     check_process_identity()
     check_paths_and_pythonw()
+    check_child_windows_hidden()
     check_hot_cycle()
     check_pulse_io()
     check_actions()

@@ -99,6 +99,11 @@ from runtime import (  # noqa: E402  (путь проекта добавляет
 
 CONSOLE_LOG = ROOT / "logs" / "console.log"
 
+# Дочерние консольные утилиты (`powershell`, `taskkill`) не должны показывать
+# окно: сторож живёт под `pythonw`, и без этого флага каждое обращение к WMI
+# (память игры спрашивается каждый цикл) открывало консоль на экране хозяина.
+CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
 CHECK_INTERVAL_SEC = 20
 STALE_SEC = 180               # пульс старше этого — игра зависла
 VK_OFFLINE_NOTICE_SEC = 300   # столько молчащий ВК уже стоит записать в лог
@@ -388,7 +393,8 @@ def process_command_line(pid):
               "Select-Object -ExpandProperty CommandLine").format(int(pid))
     try:
         result = subprocess.run(["powershell", "-NoProfile", "-Command", script],
-                                capture_output=True, timeout=20)
+                                capture_output=True, timeout=20,
+                                creationflags=CREATE_NO_WINDOW)
     except (OSError, subprocess.SubprocessError):
         return None
     # Кодировка ответа — консольная (cp866/UTF-8), но нам нужен только ASCII-обрывок
@@ -412,7 +418,8 @@ def process_owner(pid):
               "if ($o) {{ $o.Domain + '\\' + $o.User }}").format(int(pid))
     try:
         result = subprocess.run(["powershell", "-NoProfile", "-Command", script],
-                                capture_output=True, timeout=20)
+                                capture_output=True, timeout=20,
+                                creationflags=CREATE_NO_WINDOW)
     except (OSError, subprocess.SubprocessError):
         return None
     text = (result.stdout or b"").decode("utf-8", "replace").strip()
@@ -435,7 +442,8 @@ def process_memory_mb(pid):
               "Select-Object -ExpandProperty WorkingSetSize").format(int(pid))
     try:
         result = subprocess.run(["powershell", "-NoProfile", "-Command", script],
-                                capture_output=True, timeout=20)
+                                capture_output=True, timeout=20,
+                                creationflags=CREATE_NO_WINDOW)
     except (OSError, subprocess.SubprocessError):
         return None
     text = (result.stdout or b"").decode("utf-8", "replace").strip()
@@ -572,7 +580,8 @@ def kill_bot(pid, log_line) -> bool:
     try:
         if os.name == "nt":
             subprocess.run(["taskkill", "/F", "/PID", str(pid)],
-                           capture_output=True, check=False)
+                           capture_output=True, check=False,
+                           creationflags=CREATE_NO_WINDOW)
         else:
             os.kill(int(pid), signal.SIGTERM)
     except Exception as exc:
@@ -641,7 +650,8 @@ def launch_bot(launch_cmd, log_line):
             stdin=subprocess.DEVNULL,
             stdout=console,
             stderr=subprocess.STDOUT,
-            creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
+            creationflags=(getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+                           | CREATE_NO_WINDOW),
             close_fds=True,
         )
     finally:
@@ -662,7 +672,8 @@ def launch_watchdog(args, log_line):
     process = subprocess.Popen(
         command, cwd=str(ROOT), stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
+        creationflags=(getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+                       | CREATE_NO_WINDOW),
         close_fds=True,
     )
     log_line("поднимаю сторожа на окно {} (PID {})".format(args.window, process.pid))
@@ -975,7 +986,8 @@ def _retire(pid, args, log_line):
     try:
         if os.name == "nt":
             subprocess.run(["taskkill", "/F", "/PID", str(pid)],
-                           capture_output=True, check=False)
+                           capture_output=True, check=False,
+                           creationflags=CREATE_NO_WINDOW)
         else:
             os.kill(int(pid), signal.SIGTERM)
     except Exception as exc:
