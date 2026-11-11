@@ -599,25 +599,83 @@ def _wall_train_mult(wall: dict, perks: dict, sap_rounds: int,
     return 1.0 + (WALL_TRAIN_MULT * scale - 1.0) * decay
 
 
-def _battle_engine(atk: dict, deff: dict, atk_power: float, def_power: float,
-                   max_rounds: int = MAX_ROUNDS, objective: str = "поход",
-                   atk_support: dict | None = None,
-                   atk_flags: set | None = None, def_flags: set | None = None,
-                   damage_coef: float | None = None,
-                   def_support: dict | None = None,
-                   field: bool = False,
-                   atk_undisciplined: bool = False,
-                   def_undisciplined: bool = False,
-                   wall: dict | None = None) -> dict:
-    # Летальность можно переопределить для отдельного вида боя: у орды
-    # Архикургана своя калибровка — это массовая сеча, а не полевой бой.
-    # field=True — бой в чистом поле: там нечего удерживать, поэтому при полном
-    # равенстве исход решает жребий, а не молчаливое преимущество обороны.
-    # undisciplined=True — сторона дерётся толпой без строя: у неё не работают
-    # счётчики родов, крылья, щиты и разгон конницы (орда Архикургана).
-    # wall — стена городища (game/wall.py): прочность, перки уровня, есть ли
-    # осадный обоз. Пока она цела, за ней держатся лучники, её бонус работает
-    # в обороне, а штурмующие бьют пролом; пала — оборона осталась без стены.
+@dataclass
+class _BattleCtx:
+    """Контекст боя: всё переменное состояние движка _battle_engine.
+
+    Фазы хода (_wall_round, _ranged_phase, ...) делят один объект вместо
+    десятка локальных переменных: у каждой фазы свой кусок, но они все делят
+    рати a/d, потери, стену и строки летописи.
+    """
+
+    a: dict
+    d: dict
+    initial_a: dict
+    initial_d: dict
+    atk_power: float
+    def_power: float
+    objective: str = "поход"
+    is_field: bool = False
+    coef: float = 1.0
+    shield_a: float = 0.0
+    shield_d: float = 0.0
+    disorg_a: float = 0.0
+    disorg_d: float = 0.0
+    a_flags: set = field(default_factory=set)
+    d_flags: set = field(default_factory=set)
+    atk_undisciplined: bool = False
+    def_undisciplined: bool = False
+    wall: dict | None = None
+    wall_perks: dict = field(default_factory=dict)
+    wall_hp_left: float = 0.0
+    wall_breach_round: int | None = None
+    wall_ladder_kills: int = 0
+    wall_sap_rounds: int = 0
+    wall_gave_up: bool = False
+    ram: dict | None = None
+    crew_share: float = 0.0
+    state: BattleState = field(default_factory=BattleState)
+    rows: list = field(default_factory=list)
+    mercenary_lost_a: int = 0
+    mercenary_lost_d: int = 0
+    carry_a: list = field(default_factory=list)
+    carry_d: list = field(default_factory=list)
+    pre_loss_a: dict = field(default_factory=dict)
+    pre_loss_d: dict = field(default_factory=dict)
+    shot_kills_a: dict = field(default_factory=dict)
+    shot_kills_d: dict = field(default_factory=dict)
+    shot_phases: list = field(default_factory=list)
+    hunt_kills_a: dict = field(default_factory=dict)
+    hunt_kills_d: dict = field(default_factory=dict)
+    hunt_keep_a: float = 0.0
+    hunt_keep_d: float = 0.0
+    retreat_round: int | None = None
+    retreat_why_a: str | None = None
+    retreat_why_d: str | None = None
+    round_no: int = 0
+    start_a: int = 0
+    start_d: int = 0
+    wall_intact: bool = False
+    on_wall: bool = False
+    wall_hold: int = 0
+    wall_shot: float = 0.0
+    wall_cover: float = 0.0
+
+
+
+def _new_battle_ctx(atk: dict, deff: dict, atk_power: float, def_power: float,
+                      objective: str = "поход",
+                      atk_support: dict | None = None,
+                      atk_flags: set | None = None,
+                      def_flags: set | None = None,
+                      damage_coef: float | None = None,
+                      def_support: dict | None = None,
+                      field: bool = False,
+                      atk_undisciplined: bool = False,
+                      def_undisciplined: bool = False,
+                      wall: dict | None = None) -> _BattleCtx:
+    """Собирает контекст боя из составов ратей, флагов и стены."""
+
     coef = BATTLE_DAMAGE_COEF if damage_coef is None else damage_coef
     # Пустая стена не защищает: если за ней некому стоять, она не считается.
     if wall and combat_count(deff) <= 0:
@@ -656,12 +714,10 @@ def _battle_engine(atk: dict, deff: dict, atk_power: float, def_power: float,
     # в сече, но рать тает, и от счётчика «каждый двадцатый воин» работа
     # обоза слабеть не должна.
     crew_share = siege_crew_share(initial_a)
-    # Поддержка сторон (лекари, жрецы) стоит в тылу: в схватке не участвует,
     # но оживляет летопись по ходу боя. У атакующего она приходит отдельно,
     # у защитника — целиком в составе войска.
     a_healers = (atk_support or {}).get("healer", 0)
     a_casters = (atk_support or {}).get("caster", 0)
-    # Поддержка защитника тоже стоит в тылу — бой ведут только боевые рода.
     # Раньше обоз и лекари обороны оставались в строю и подставлялись под удар:
     # их тела распухали HP-пул и размывали относительные потери, отчего даже
     # зеркальные рати бились с перекосом. Если поддержка не передана (прямой
@@ -716,294 +772,329 @@ def _battle_engine(atk: dict, deff: dict, atk_power: float, def_power: float,
     wall_sap_rounds = 0
     # Таран осадной гильдии: живой расчёт и его работа по ходам у стены.
     ram = _ram_state(wall)
-    for round_no in range(1, max(1, min(MAX_ROUNDS, max_rounds)) + 1):
-        state.round = round_no
-        state.distance = max(0, BATTLE_START_DISTANCE - round_no * BATTLE_DISTANCE_STEP)
-        state.phase = _phase(state.distance, round_no, a)
-        if combat_count(a) <= 0 or combat_count(d) <= 0:
-            break
-        # Численность строя на начало хода. Считаем её до первого удара: залп
-        # и бросок наёмников бьют ещё до сближения, и без этого «выбыло за ход»
-        # не видело бы самого начала боя — того самого, где рать и ломается.
-        start_a, start_d = sum(a.values()), sum(d.values())
-        # Цела ли стена на этот ход. Пока цела — она укрытие для лучников и
-        # защита для строя; после пролома от неё остаётся только «Крытый ход»
-        # (IX уровень): лучники ещё несколько ходов бьют со стены.
-        # Пустая стена не защищает: без живого гарнизона на валу она уже не
-        # держит ни лучников, ни строй.
-        wall_intact = bool(wall) and wall_hp_left > 0 and combat_count(d) > 0
-        wall_hold = int(wall_perks.get("hold", 0) or 0)
-        on_wall = wall_intact or (wall_breach_round is not None
-                                  and round_no - wall_breach_round <= wall_hold)
-        wall_shot = float(wall_perks.get("shot", 0.0) or 0.0) if on_wall else 0.0
-        wall_cover = float(wall_perks.get("cover", 0.0) or 0.0) if on_wall else 0.0
-        # Стрелки бьют каждый ход, но дальность решает: пока рати сходятся —
-        # в полную силу, на сближении — шесть десятых, в свалке вплотную —
-        # треть. «Двойной залп» Горазда удваивает только первый удар и сразу
-        # ломает чужое построение.
-        shot_mult = RANGED_SHOT_COLLISION_MULT if state.phase == "столкновение" \
-            else RANGED_SHOT_CLOSING_MULT if state.phase == "сближение" else 1.0
-        volley_a = HERO_VOLLEY_STRIKES if "volley" in a_flags and round_no == 1 else 1
-        volley_d = HERO_VOLLEY_STRIKES if "volley" in d_flags and round_no == 1 else 1
-        # Лучники на стене бьют сильнее, а по ним самим хуже — они стоят
-        # за бруствером.
-        wall_up = (1 + wall_shot) if on_wall else 1.0
-        wall_down = max(0.1, 1 - wall_cover) if on_wall else 1.0
-        # Отдельно — только залп лучников (без наёмников): его работу и покажем
-        # в отчёте по фазам. Стена укрывает и от соколов: за бруствером птице
-        # лучника не достать.
-        ranged_d = _ranged_damage(a, shot_mult) * volley_a * wall_down
-        ranged_a = _ranged_damage(d, shot_mult) * volley_d * wall_up
-        strike_d = ranged_d + _mercenary_damage(a) * volley_a * wall_down
-        strike_a = ranged_a + _mercenary_damage(d) * volley_d * wall_up
-        # Залп до сближения — тоже настоящие потери: их нужно учитывать в отчёте,
-        # иначе наёмники, убитые встречным залпом, «пропадают» из летописи.
-        # Бьёт он по строю — по коннице, летунам и пехоте, которые идут впереди;
-        # стрелков во втором эшелоне заслоняет строй, как и задумано. Раньше залп
-        # падал на самых хрупких (обоз, следом стрелки), и получалась дичь:
-        # встречный залп выкашивал стрелков обеих ратей в первом же ходу.
-        if strike_d or strike_a:
-            before_pre_a, before_pre_d = dict(a), dict(d)
-            if strike_d:
-                _volley_damage(d, strike_d)
-            if strike_a:
-                _volley_damage(a, strike_a)
-            killed_d = sum(cnt - d.get(code, 0) for code, cnt in before_pre_d.items())
-            killed_a = sum(cnt - a.get(code, 0) for code, cnt in before_pre_a.items())
-            for code, cnt in before_pre_a.items():
-                delta = cnt - a.get(code, 0)
-                if delta > 0:
-                    pre_loss_a[code] = pre_loss_a.get(code, 0) + delta
-            for code, cnt in before_pre_d.items():
-                delta = cnt - d.get(code, 0)
-                if delta > 0:
-                    pre_loss_d[code] = pre_loss_d.get(code, 0) + delta
-            # Вклад лучников в этих потерях — их доля в общем ударе (остальное
-            # забрали наёмники, что тоже видно в отчёте отдельной строкой).
-            bucket = _shot_bucket(state.phase)
-            if (killed_d and ranged_d) or (killed_a and ranged_a):
-                if bucket not in shot_phases:
-                    shot_phases.append(bucket)
-            if strike_d and killed_d and ranged_d:
-                shot_kills_a[bucket] = shot_kills_a.get(bucket, 0) + round(killed_d * ranged_d / strike_d)
-            if strike_a and killed_a and ranged_a:
-                shot_kills_d[bucket] = shot_kills_d.get(bucket, 0) + round(killed_a * ranged_a / strike_a)
-        # Соколиная охота: птицы бьют не строй, а чужую батарею — за ход снимают
-        # лучников с их же счёта. Лучников за стеной (в фазе приступа) они не
-        # достают: там свои стрелки за бруствером, и это видно в отчёте.
-        hunt_d = 0.0 if on_wall else _flying_hunt(a, d, "suppress" in a_flags)
-        hunt_a = 0.0 if on_wall else _flying_hunt(d, a, "suppress" in d_flags)
-        if hunt_d or hunt_a:
-            bucket = _shot_bucket(state.phase)
-            if hunt_d:
-                hunt_keep_d += hunt_d
-                take = min(int(hunt_keep_d), int(d.get("ranged", 0) or 0))
-                if take:
-                    hunt_keep_d -= take
-                    d["ranged"] -= take
-                    hunt_kills_a[bucket] = hunt_kills_a.get(bucket, 0) + take
-                    # Сбитые птицами лучники — настоящие потери: без этой строки
-                    # они пропали бы из счёта (и раненые вернулись бы в строй).
-                    pre_loss_d["ranged"] = pre_loss_d.get("ranged", 0) + take
-            if hunt_a:
-                hunt_keep_a += hunt_a
-                take = min(int(hunt_keep_a), int(a.get("ranged", 0) or 0))
-                if take:
-                    hunt_keep_a -= take
-                    a["ranged"] -= take
-                    hunt_kills_d[bucket] = hunt_kills_d.get(bucket, 0) + take
-                    pre_loss_a["ranged"] = pre_loss_a.get("ranged", 0) + take
-        # Стеклянная пушка: наёмники вложили всю атаку в первый удар и гибнут целиком.
-        # Торвальд «Не всё решает смерть»: 25% наёмников переживают первый удар.
-        if round_no == 1:
-            if "survive" in a_flags and a.get("mercenary"):
-                survived = round(a["mercenary"] * HERO_MERCENARY_SURVIVE_SHARE)
-                mercenary_lost_a += a.pop("mercenary") - survived
-                if survived:
-                    a["mercenary"] = survived
-            else:
-                mercenary_lost_a += a.pop("mercenary", 0)
-            if "survive" in d_flags and d.get("mercenary"):
-                survived = round(d["mercenary"] * HERO_MERCENARY_SURVIVE_SHARE)
-                mercenary_lost_d += d.pop("mercenary") - survived
-                if survived:
-                    d["mercenary"] = survived
-            else:
-                mercenary_lost_d += d.pop("mercenary", 0)
-        if combat_count(a) <= 0 or combat_count(d) <= 0:
-            # Первый удар успел решить исход — всё равно записываем этот ход,
-            # чтобы летопись не оказалась пустой (напр. атака одними наёмниками).
-            if rows:
-                break
-        # Осадная работа: пехота с топорами и обоз бьют стену, пока она стоит.
-        # В фазе сближения работа идёт вполсилы — штурмующие ещё подходят.
-        if wall_intact and state.phase in ("сближение", "столкновение"):
-            sap = a.get("melee", 0) * WALL_SAP_PER_MAN
-            if state.phase == "сближение":
-                sap *= WALL_SAP_CLOSING_SHARE
-            sap *= _wall_train_mult(wall, wall_perks, wall_sap_rounds, crew_share)
-            wall_sap_rounds += 1
-            # Таран катят с перевесом в боевой мощи (см. `_ram_edge`), а не по
-            # счёту воинов: стену берёт та рать, которая и без него сильнее.
-            # Множитель стены из обороны убираем — своё у неё в прочности и перках.
-            wall_mult = float(wall.get("defense_mult", 1.0) or 1.0)
-            sap *= _ram_work(ram, wall_perks, _ram_edge(
-                a, d, atk_power, def_power / max(1e-6, wall_mult),
-                initial_a, initial_d) >= SIEGE_RAM_EDGE, state.phase)
-            # Пролом делают с перевесом в силах: при равенстве сапёры почти не
-            # работают, полуторный перевес даёт полную работу (см. balance.py).
-            edge = (combat_count(a) / max(1, combat_count(d)) - 1.0) * WALL_EDGE_SPAN
-            sap *= max(WALL_EDGE_FLOOR, min(WALL_EDGE_CAP, edge))
-            wall_hp_left = max(0.0, wall_hp_left - sap)
-            if wall_hp_left <= 0:
-                wall_breach_round = round_no
-                wall_intact = False
-                on_wall = wall_hold > 0
-        # «Котлы со смолой»: штурмующие гибнут на лестницах, пока стена держится.
-        ladder_share = float(wall_perks.get("ladder", 0.0) or 0.0)
-        if wall_intact and ladder_share and state.phase != "стрельба" and combat_count(a):
-            want = max(1, round(ladder_share * combat_count(a)))
-            before_ladder = dict(a)
-            _kill_by_health(a, want * WALL_LADDER_HP_PER_MAN)
-            for code, cnt in before_ladder.items():
-                delta = cnt - a.get(code, 0)
-                if delta > 0:
-                    pre_loss_a[code] = pre_loss_a.get(code, 0) + delta
-                    wall_ladder_kills += delta
-        # Бонус стены к обороне тает вместе с самой стеной: пробитая стена
-        # укрывает хуже целой, а после пролома не даёт ничего. Иначе бой
-        # решался бы одним порогом — «пробили сразу или не пробили вовсе».
-        def_now = def_power
-        if wall:
-            full = max(1e-6, float(wall.get("defense_mult", 1.0) or 1.0))
-            share = (wall_hp_left / wall["hp"]) if wall.get("hp") else 0.0
-            share = max(0.0, min(1.0, share))
-            def_now = def_power / full * (1 + (full - 1) * share)
-        ratio = max(1, atk_power + def_now)
-        # Урон остаётся дробным: целые воины гибнут по накопленному урону, а
-        # дробный остаток добивает одного с шансом по его доле. Округление до
-        # целых раньше гарантировало каждой стороне по убийству за ход и для
-        # малых ратей затирало всякое соотношение сил.
-        hp_a, hp_d = _hp_pool(a), _hp_pool(d)
-        damage_to_a = hp_a * def_now / ratio * coef
-        damage_to_d = hp_d * atk_power / ratio * coef
-        if wall_breach_round is not None:
-            # Пролом открыт — удар по городу идёт через него.
-            damage_to_d *= 1 + WALL_BREACH_DAMAGE_BONUS
-        if round_no == 1:
-            if a.get("cavalry", 0) > d.get("cavalry", 0):
-                damage_to_d *= (1 - disorg_a)
-            if d.get("cavalry", 0) > a.get("cavalry", 0):
-                damage_to_a *= (1 - disorg_d)
-        if a.get("melee", 0) * SHIELD_MELEE_RATIO >= d.get("cavalry", 0):
-            damage_to_a *= (1 - shield_a)
-        if d.get("melee", 0) * SHIELD_MELEE_RATIO >= a.get("cavalry", 0):
-            damage_to_d *= (1 - shield_d)
-        # Удар по крыльям зависит от фактического перевеса конницы и летунов.
-        # «Башня» (VI уровень) глушит обход: за стеной крыло не обойти.
-        wing_a = a.get("cavalry", 0) + a.get("flying", 0)
-        wing_d = d.get("cavalry", 0) + d.get("flying", 0)
-        if not atk_undisciplined and wing_a > wing_d * WING_SUPERIORITY and wing_a:
-            wing_bonus = WING_DAMAGE_BONUS
-            if wall_intact and wall_perks.get("wing"):
-                wing_bonus = 1 + (wing_bonus - 1) * float(wall_perks["wing"])
-            damage_to_d *= wing_bonus
-        if not def_undisciplined and wing_d > wing_a * WING_SUPERIORITY and wing_d:
-            damage_to_a *= WING_DAMAGE_BONUS
-        before_a, before_d = sum(a.values()), sum(d.values())
-        power_before_a = round(_side_power(a, "atk") * atk_power / max(1, _side_power(initial_a, "atk")))
-        power_before_d = round(_side_power(d, "def") * def_power / max(1, _side_power(initial_d, "def")))
-        flank_a = state.flanks_a
-        flank_d = state.flanks_d
-        target_d = ("левое крыло", "центр", "правое крыло")
-        target_a = ("левое крыло", "центр", "правое крыло")
-        if flank_a.rear in ("под угрозой", "окружён"):
-            target_a += ("тыл", "глубокий тыл")
-        if flank_d.rear in ("под угрозой", "окружён"):
-            target_d += ("тыл", "глубокий тыл")
-        sector_losses_a = _sector_damage(a, damage_to_a, target_a, carry_a)
-        sector_losses_d = _sector_damage(d, damage_to_d, target_d, carry_d)
-        after_a, after_d = sum(a.values()), sum(d.values())
-        loss_a, loss_d = before_a - after_a, before_d - after_d
-        state.formation_a = _formation_state(a, initial_a)
-        state.formation_d = _formation_state(d, initial_d)
-        _flank_status(a, d, state.flanks_a)
-        _flank_status(d, a, state.flanks_d)
-        rows.append({"turn": round_no, "phase": state.phase, "distance": state.distance,
-                     "attackers": after_a, "defenders": after_d,
-                     "power_a": power_before_a,
-                     "power_d": power_before_d,
-                     "formation_a": formation(a), "formation_d": formation(d),
-                     "formation_state_a": state.formation_a, "formation_state_d": state.formation_d,
-                     "flank_a": state.flanks_a.__dict__.copy(), "flank_d": state.flanks_d.__dict__.copy(),
-                     "sector_losses_a": sector_losses_a, "sector_losses_d": sector_losses_d,
-                     "rear_open_a": state.flanks_a.rear in ("под угрозой", "окружён"),
-                     "rear_open_d": state.flanks_d.rear in ("под угрозой", "окружён"),
-                     # Сколько воинов выбыло именно за этот ход: по этому числу
-                     # отчёт говорит, где у рати сломался строй, а не только
-                     # «сколько всего уцелело». Изменение строя считает сам ход
-                     # (before − after), а не оценка на глаз.
-                     "dead_a": max(0, start_a - after_a),
-                     "dead_d": max(0, start_d - after_d)})
-        # Передний строй смят: ни пехоты, ни конницы, ни птиц, а у врага он есть
-        # — стрелкам и тылу некого прикрывать. Такой рати дают пару ходов
-        # (FRONTLESS_ROUNDS), чтобы собраться, а потом она оставляет поле.
-        # Витязь «Крепит строй» держит рать в строю: покуда он с ратью, счёт
-        # ходов без переднего ряда не идёт вовсе.
-        for side, own, foe in (("a", a, d), ("d", d, a)):
-            flags = a_flags if side == "a" else d_flags
-            rounds_without_front = getattr(state, "frontless_" + side)
-            if combat_count(own) and not _has_front(own) and _has_front(foe) \
-                    and "spirit" not in flags:
-                rounds_without_front += 1
-            else:
-                rounds_without_front = 0
-            setattr(state, "frontless_" + side, rounds_without_front)
-        if wall_intact and objective in WALL_GATE_KINDS \
-                and round_no >= WALL_ASSAULT_PATIENCE:
-            # Приступ захлебнулся: пролома нет, а гарнизон за стеной держится.
-            # Рать отходит, не дожидаясь, пока её выбьют под стеной до последнего.
-            wall_gave_up = True
-            break
-        # Покуда стена цела, гарнизон с поля не уходит: его держит сама стена,
-        # а не число уцелевших. Город берут проломом — либо выбивают гарнизон
-        # подчистую, и тогда держать стену уже некому.
-        wall_stands = bool(wall_intact and objective in WALL_GATE_KINDS)
-        keep_a_now, keep_d_now = _kept_share(a, initial_a), _kept_share(d, initial_d)
-        why_a = _rout_reason(a, initial_a, state.frontless_a, keep_d_now)
-        why_d = None if wall_stands else _rout_reason(d, initial_d, state.frontless_d,
-                                                     keep_a_now)
-        if why_a or why_d:
-            retreat_round = round_no
-            retreat_why_a, retreat_why_d = why_a, why_d
-            break
+    return _BattleCtx(
+        a=a, d=d, initial_a=initial_a, initial_d=initial_d,
+        atk_power=atk_power, def_power=def_power, objective=objective,
+        is_field=field, coef=coef, shield_a=shield_a, shield_d=shield_d,
+        disorg_a=disorg_a, disorg_d=disorg_d, a_flags=a_flags, d_flags=d_flags,
+        atk_undisciplined=atk_undisciplined,
+        def_undisciplined=def_undisciplined, wall=wall, wall_perks=wall_perks,
+        wall_hp_left=wall_hp_left, wall_breach_round=wall_breach_round,
+        wall_ladder_kills=wall_ladder_kills, wall_sap_rounds=wall_sap_rounds,
+        wall_gave_up=wall_gave_up, ram=ram, crew_share=crew_share, state=state,
+        rows=rows, mercenary_lost_a=mercenary_lost_a,
+        mercenary_lost_d=mercenary_lost_d, carry_a=carry_a, carry_d=carry_d,
+        pre_loss_a=pre_loss_a, pre_loss_d=pre_loss_d,
+        shot_kills_a=shot_kills_a, shot_kills_d=shot_kills_d,
+        shot_phases=shot_phases, hunt_kills_a=hunt_kills_a,
+        hunt_kills_d=hunt_kills_d, hunt_keep_a=hunt_keep_a,
+        hunt_keep_d=hunt_keep_d, retreat_round=retreat_round,
+        retreat_why_a=retreat_why_a, retreat_why_d=retreat_why_d)
+
+
+
+def _wall_round(ctx: _BattleCtx) -> None:
+    """Стена на этот ход: цела ли она и что даёт лучникам."""
+    # Цела ли стена на этот ход. Пока цела — она укрытие для лучников и
+    # защита для строя; после пролома от неё остаётся только «Крытый ход»
+    # (IX уровень): лучники ещё несколько ходов бьют со стены.
+    # Пустая стена не защищает: без живого гарнизона на валу она уже не
+    # держит ни лучников, ни строй.
+    ctx.wall_intact = bool(ctx.wall) and ctx.wall_hp_left > 0 and combat_count(ctx.d) > 0
+    ctx.wall_hold = int(ctx.wall_perks.get("hold", 0) or 0)
+    ctx.on_wall = ctx.wall_intact or (ctx.wall_breach_round is not None
+                              and ctx.round_no - ctx.wall_breach_round <= ctx.wall_hold)
+    ctx.wall_shot = float(ctx.wall_perks.get("shot", 0.0) or 0.0) if ctx.on_wall else 0.0
+    ctx.wall_cover = float(ctx.wall_perks.get("cover", 0.0) or 0.0) if ctx.on_wall else 0.0
+
+
+def _ranged_phase(ctx: _BattleCtx) -> None:
+    """Залп: стрельба и наёмники до сближения, с учётом стены."""
+    # Стрелки бьют каждый ход, но дальность решает: пока рати сходятся —
+    # в полную силу, на сближении — шесть десятых, в свалке вплотную —
+    # треть. «Двойной залп» Горазда удваивает только первый удар и сразу
+    # ломает чужое построение.
+    shot_mult = RANGED_SHOT_COLLISION_MULT if ctx.state.phase == "столкновение" \
+        else RANGED_SHOT_CLOSING_MULT if ctx.state.phase == "сближение" else 1.0
+    volley_a = HERO_VOLLEY_STRIKES if "volley" in ctx.a_flags and ctx.round_no == 1 else 1
+    volley_d = HERO_VOLLEY_STRIKES if "volley" in ctx.d_flags and ctx.round_no == 1 else 1
+    # Лучники на стене бьют сильнее, а по ним самим хуже — они стоят
+    # за бруствером.
+    wall_up = (1 + ctx.wall_shot) if ctx.on_wall else 1.0
+    wall_down = max(0.1, 1 - ctx.wall_cover) if ctx.on_wall else 1.0
+    # Отдельно — только залп лучников (без наёмников): его работу и покажем
+    # в отчёте по фазам. Стена укрывает и от соколов: за бруствером птице
+    # лучника не достать.
+    ranged_d = _ranged_damage(ctx.a, shot_mult) * volley_a * wall_down
+    ranged_a = _ranged_damage(ctx.d, shot_mult) * volley_d * wall_up
+    strike_d = ranged_d + _mercenary_damage(ctx.a) * volley_a * wall_down
+    strike_a = ranged_a + _mercenary_damage(ctx.d) * volley_d * wall_up
+    # Залп до сближения — тоже настоящие потери: их нужно учитывать в отчёте,
+    # иначе наёмники, убитые встречным залпом, «пропадают» из летописи.
+    # Бьёт он по строю — по коннице, летунам и пехоте, которые идут впереди;
+    # стрелков во втором эшелоне заслоняет строй, как и задумано. Раньше залп
+    # падал на самых хрупких (обоз, следом стрелки), и получалась дичь:
+    # встречный залп выкашивал стрелков обеих ратей в первом же ходу.
+    if strike_d or strike_a:
+        before_pre_a, before_pre_d = dict(ctx.a), dict(ctx.d)
+        if strike_d:
+            _volley_damage(ctx.d, strike_d)
+        if strike_a:
+            _volley_damage(ctx.a, strike_a)
+        killed_d = sum(cnt - ctx.d.get(code, 0) for code, cnt in before_pre_d.items())
+        killed_a = sum(cnt - ctx.a.get(code, 0) for code, cnt in before_pre_a.items())
+        for code, cnt in before_pre_a.items():
+            delta = cnt - ctx.a.get(code, 0)
+            if delta > 0:
+                ctx.pre_loss_a[code] = ctx.pre_loss_a.get(code, 0) + delta
+        for code, cnt in before_pre_d.items():
+            delta = cnt - ctx.d.get(code, 0)
+            if delta > 0:
+                ctx.pre_loss_d[code] = ctx.pre_loss_d.get(code, 0) + delta
+        # Вклад лучников в этих потерях — их доля в общем ударе (остальное
+        # забрали наёмники, что тоже видно в отчёте отдельной строкой).
+        bucket = _shot_bucket(ctx.state.phase)
+        if (killed_d and ranged_d) or (killed_a and ranged_a):
+            if bucket not in ctx.shot_phases:
+                ctx.shot_phases.append(bucket)
+        if strike_d and killed_d and ranged_d:
+            ctx.shot_kills_a[bucket] = ctx.shot_kills_a.get(bucket, 0) + round(killed_d * ranged_d / strike_d)
+        if strike_a and killed_a and ranged_a:
+            ctx.shot_kills_d[bucket] = ctx.shot_kills_d.get(bucket, 0) + round(killed_a * ranged_a / strike_a)
+
+
+def _hunt_phase(ctx: _BattleCtx) -> None:
+    """Соколиная охота: птицы снимают чужих лучников."""
+    # Соколиная охота: птицы бьют не строй, а чужую батарею — за ход снимают
+    # лучников с их же счёта. Лучников за стеной (в фазе приступа) они не
+    # достают: там свои стрелки за бруствером, и это видно в отчёте.
+    hunt_d = 0.0 if ctx.on_wall else _flying_hunt(ctx.a, ctx.d, "suppress" in ctx.a_flags)
+    hunt_a = 0.0 if ctx.on_wall else _flying_hunt(ctx.d, ctx.a, "suppress" in ctx.d_flags)
+    if hunt_d or hunt_a:
+        bucket = _shot_bucket(ctx.state.phase)
+        if hunt_d:
+            ctx.hunt_keep_d += hunt_d
+            take = min(int(ctx.hunt_keep_d), int(ctx.d.get("ranged", 0) or 0))
+            if take:
+                ctx.hunt_keep_d -= take
+                ctx.d["ranged"] -= take
+                ctx.hunt_kills_a[bucket] = ctx.hunt_kills_a.get(bucket, 0) + take
+                # Сбитые птицами лучники — настоящие потери: без этой строки
+                # они пропали бы из счёта (и раненые вернулись бы в строй).
+                ctx.pre_loss_d["ranged"] = ctx.pre_loss_d.get("ranged", 0) + take
+        if hunt_a:
+            ctx.hunt_keep_a += hunt_a
+            take = min(int(ctx.hunt_keep_a), int(ctx.a.get("ranged", 0) or 0))
+            if take:
+                ctx.hunt_keep_a -= take
+                ctx.a["ranged"] -= take
+                ctx.hunt_kills_d[bucket] = ctx.hunt_kills_d.get(bucket, 0) + take
+                ctx.pre_loss_a["ranged"] = ctx.pre_loss_a.get("ranged", 0) + take
+
+
+def _mercenary_first_strike(ctx: _BattleCtx) -> None:
+    """Стеклянная пушка: наёмники гибнут целиком в первом ударе."""
+    # Стеклянная пушка: наёмники вложили всю атаку в первый удар и гибнут целиком.
+    # Торвальд «Не всё решает смерть»: 25% наёмников переживают первый удар.
+    if ctx.round_no == 1:
+        if "survive" in ctx.a_flags and ctx.a.get("mercenary"):
+            survived = round(ctx.a["mercenary"] * HERO_MERCENARY_SURVIVE_SHARE)
+            ctx.mercenary_lost_a += ctx.a.pop("mercenary") - survived
+            if survived:
+                ctx.a["mercenary"] = survived
+        else:
+            ctx.mercenary_lost_a += ctx.a.pop("mercenary", 0)
+        if "survive" in ctx.d_flags and ctx.d.get("mercenary"):
+            survived = round(ctx.d["mercenary"] * HERO_MERCENARY_SURVIVE_SHARE)
+            ctx.mercenary_lost_d += ctx.d.pop("mercenary") - survived
+            if survived:
+                ctx.d["mercenary"] = survived
+        else:
+            ctx.mercenary_lost_d += ctx.d.pop("mercenary", 0)
+
+
+def _siege_phase(ctx: _BattleCtx) -> None:
+    """Осадная работа: сапёры и таран бьют стену до пролома."""
+    # Осадная работа: пехота с топорами и обоз бьют стену, пока она стоит.
+    # В фазе сближения работа идёт вполсилы — штурмующие ещё подходят.
+    if ctx.wall_intact and ctx.state.phase in ("сближение", "столкновение"):
+        sap = ctx.a.get("melee", 0) * WALL_SAP_PER_MAN
+        if ctx.state.phase == "сближение":
+            sap *= WALL_SAP_CLOSING_SHARE
+        sap *= _wall_train_mult(ctx.wall, ctx.wall_perks, ctx.wall_sap_rounds, ctx.crew_share)
+        ctx.wall_sap_rounds += 1
+        # Таран катят с перевесом в боевой мощи (см. `_ram_edge`), а не по
+        # счёту воинов: стену берёт та рать, которая и без него сильнее.
+        # Множитель стены из обороны убираем — своё у неё в прочности и перках.
+        wall_mult = float(ctx.wall.get("defense_mult", 1.0) or 1.0)
+        sap *= _ram_work(ctx.ram, ctx.wall_perks, _ram_edge(
+            ctx.a, ctx.d, ctx.atk_power, ctx.def_power / max(1e-6, wall_mult),
+            ctx.initial_a, ctx.initial_d) >= SIEGE_RAM_EDGE, ctx.state.phase)
+        # Пролом делают с перевесом в силах: при равенстве сапёры почти не
+        # работают, полуторный перевес даёт полную работу (см. balance.py).
+        edge = (combat_count(ctx.a) / max(1, combat_count(ctx.d)) - 1.0) * WALL_EDGE_SPAN
+        sap *= max(WALL_EDGE_FLOOR, min(WALL_EDGE_CAP, edge))
+        ctx.wall_hp_left = max(0.0, ctx.wall_hp_left - sap)
+        if ctx.wall_hp_left <= 0:
+            ctx.wall_breach_round = ctx.round_no
+            ctx.wall_intact = False
+            ctx.on_wall = ctx.wall_hold > 0
+
+
+def _ladder_phase(ctx: _BattleCtx) -> None:
+    """Лестницы: штурмующие гибнут на лестницах, пока стена держится."""
+    # «Котлы со смолой»: штурмующие гибнут на лестницах, пока стена держится.
+    ladder_share = float(ctx.wall_perks.get("ladder", 0.0) or 0.0)
+    if ctx.wall_intact and ladder_share and ctx.state.phase != "стрельба" and combat_count(ctx.a):
+        want = max(1, round(ladder_share * combat_count(ctx.a)))
+        before_ladder = dict(ctx.a)
+        _kill_by_health(ctx.a, want * WALL_LADDER_HP_PER_MAN)
+        for code, cnt in before_ladder.items():
+            delta = cnt - ctx.a.get(code, 0)
+            if delta > 0:
+                ctx.pre_loss_a[code] = ctx.pre_loss_a.get(code, 0) + delta
+                ctx.wall_ladder_kills += delta
+
+
+def _melee_phase(ctx: _BattleCtx) -> None:
+    """Рукопашная: урон, крылья, сектора — и строка хода в летописи."""
+    # Бонус стены к обороне тает вместе с самой стеной: пробитая стена
+    # укрывает хуже целой, а после пролома не даёт ничего. Иначе бой
+    # решался бы одним порогом — «пробили сразу или не пробили вовсе».
+    def_now = ctx.def_power
+    if ctx.wall:
+        full = max(1e-6, float(ctx.wall.get("defense_mult", 1.0) or 1.0))
+        share = (ctx.wall_hp_left / ctx.wall["hp"]) if ctx.wall.get("hp") else 0.0
+        share = max(0.0, min(1.0, share))
+        def_now = ctx.def_power / full * (1 + (full - 1) * share)
+    ratio = max(1, ctx.atk_power + def_now)
+    # Урон остаётся дробным: целые воины гибнут по накопленному урону, а
+    # дробный остаток добивает одного с шансом по его доле. Округление до
+    # целых раньше гарантировало каждой стороне по убийству за ход и для
+    # малых ратей затирало всякое соотношение сил.
+    hp_a, hp_d = _hp_pool(ctx.a), _hp_pool(ctx.d)
+    damage_to_a = hp_a * def_now / ratio * ctx.coef
+    damage_to_d = hp_d * ctx.atk_power / ratio * ctx.coef
+    if ctx.wall_breach_round is not None:
+        # Пролом открыт — удар по городу идёт через него.
+        damage_to_d *= 1 + WALL_BREACH_DAMAGE_BONUS
+    if ctx.round_no == 1:
+        if ctx.a.get("cavalry", 0) > ctx.d.get("cavalry", 0):
+            damage_to_d *= (1 - ctx.disorg_a)
+        if ctx.d.get("cavalry", 0) > ctx.a.get("cavalry", 0):
+            damage_to_a *= (1 - ctx.disorg_d)
+    if ctx.a.get("melee", 0) * SHIELD_MELEE_RATIO >= ctx.d.get("cavalry", 0):
+        damage_to_a *= (1 - ctx.shield_a)
+    if ctx.d.get("melee", 0) * SHIELD_MELEE_RATIO >= ctx.a.get("cavalry", 0):
+        damage_to_d *= (1 - ctx.shield_d)
+    # Удар по крыльям зависит от фактического перевеса конницы и летунов.
+    # «Башня» (VI уровень) глушит обход: за стеной крыло не обойти.
+    wing_a = ctx.a.get("cavalry", 0) + ctx.a.get("flying", 0)
+    wing_d = ctx.d.get("cavalry", 0) + ctx.d.get("flying", 0)
+    if not ctx.atk_undisciplined and wing_a > wing_d * WING_SUPERIORITY and wing_a:
+        wing_bonus = WING_DAMAGE_BONUS
+        if ctx.wall_intact and ctx.wall_perks.get("wing"):
+            wing_bonus = 1 + (wing_bonus - 1) * float(ctx.wall_perks["wing"])
+        damage_to_d *= wing_bonus
+    if not ctx.def_undisciplined and wing_d > wing_a * WING_SUPERIORITY and wing_d:
+        damage_to_a *= WING_DAMAGE_BONUS
+    before_a, before_d = sum(ctx.a.values()), sum(ctx.d.values())
+    power_before_a = round(_side_power(ctx.a, "atk") * ctx.atk_power / max(1, _side_power(ctx.initial_a, "atk")))
+    power_before_d = round(_side_power(ctx.d, "def") * ctx.def_power / max(1, _side_power(ctx.initial_d, "def")))
+    flank_a = ctx.state.flanks_a
+    flank_d = ctx.state.flanks_d
+    target_d = ("левое крыло", "центр", "правое крыло")
+    target_a = ("левое крыло", "центр", "правое крыло")
+    if flank_a.rear in ("под угрозой", "окружён"):
+        target_a += ("тыл", "глубокий тыл")
+    if flank_d.rear in ("под угрозой", "окружён"):
+        target_d += ("тыл", "глубокий тыл")
+    sector_losses_a = _sector_damage(ctx.a, damage_to_a, target_a, ctx.carry_a)
+    sector_losses_d = _sector_damage(ctx.d, damage_to_d, target_d, ctx.carry_d)
+    after_a, after_d = sum(ctx.a.values()), sum(ctx.d.values())
+    loss_a, loss_d = before_a - after_a, before_d - after_d
+    ctx.state.formation_a = _formation_state(ctx.a, ctx.initial_a)
+    ctx.state.formation_d = _formation_state(ctx.d, ctx.initial_d)
+    _flank_status(ctx.a, ctx.d, ctx.state.flanks_a)
+    _flank_status(ctx.d, ctx.a, ctx.state.flanks_d)
+    ctx.rows.append({"turn": ctx.round_no, "phase": ctx.state.phase, "distance": ctx.state.distance,
+                 "attackers": after_a, "defenders": after_d,
+                 "power_a": power_before_a,
+                 "power_d": power_before_d,
+                 "formation_a": formation(ctx.a), "formation_d": formation(ctx.d),
+                 "formation_state_a": ctx.state.formation_a, "formation_state_d": ctx.state.formation_d,
+                 "flank_a": ctx.state.flanks_a.__dict__.copy(), "flank_d": ctx.state.flanks_d.__dict__.copy(),
+                 "sector_losses_a": sector_losses_a, "sector_losses_d": sector_losses_d,
+                 "rear_open_a": ctx.state.flanks_a.rear in ("под угрозой", "окружён"),
+                 "rear_open_d": ctx.state.flanks_d.rear in ("под угрозой", "окружён"),
+                 # Сколько воинов выбыло именно за этот ход: по этому числу
+                 # отчёт говорит, где у рати сломался строй, а не только
+                 # «сколько всего уцелело». Изменение строя считает сам ход
+                 # (before − after), а не оценка на глаз.
+                 "dead_a": max(0, ctx.start_a - after_a),
+                 "dead_d": max(0, ctx.start_d - after_d)})
+
+
+def _frontless_update(ctx: _BattleCtx) -> None:
+    """Крылья: счётчик ходов без переднего строя."""
+    # Передний строй смят: ни пехоты, ни конницы, ни птиц, а у врага он есть
+    # — стрелкам и тылу некого прикрывать. Такой рати дают пару ходов
+    # (FRONTLESS_ROUNDS), чтобы собраться, а потом она оставляет поле.
+    # Витязь «Крепит строй» держит рать в строю: покуда он с ратью, счёт
+    # ходов без переднего ряда не идёт вовсе.
+    for side, own, foe in (("a", ctx.a, ctx.d), ("d", ctx.d, ctx.a)):
+        flags = ctx.a_flags if side == "a" else ctx.d_flags
+        rounds_without_front = getattr(ctx.state, "frontless_" + side)
+        if combat_count(own) and not _has_front(own) and _has_front(foe) \
+                and "spirit" not in flags:
+            rounds_without_front += 1
+        else:
+            rounds_without_front = 0
+        setattr(ctx.state, "frontless_" + side, rounds_without_front)
+
+
+def _rout_phase(ctx: _BattleCtx) -> tuple[object, object]:
+    """Перелом: стоит ли рати держать поле, или она отходит."""
+    # Покуда стена цела, гарнизон с поля не уходит: его держит сама стена,
+    # а не число уцелевших. Город берут проломом — либо выбивают гарнизон
+    # подчистую, и тогда держать стену уже некому.
+    wall_stands = bool(ctx.wall_intact and ctx.objective in WALL_GATE_KINDS)
+    keep_a_now, keep_d_now = _kept_share(ctx.a, ctx.initial_a), _kept_share(ctx.d, ctx.initial_d)
+    why_a = _rout_reason(ctx.a, ctx.initial_a, ctx.state.frontless_a, keep_d_now)
+    why_d = None if wall_stands else _rout_reason(ctx.d, ctx.initial_d, ctx.state.frontless_d,
+                                                 keep_a_now)
+    return why_a, why_d
+
+
+def _finish_engine(ctx: _BattleCtx) -> dict:
+    """Финал боя: кто удержал поле, преследование, возврат летописи."""
     # Стена ещё стоит — значит есть кому её держать: защитники остаются на
     # валу, пока не сделан пролом или не кончилось терпение штурмующих.
-    wall_holds = bool(wall and wall_hp_left > 0 and combat_count(d) > 0
-                      and objective in WALL_GATE_KINDS)
-    if wall_gave_up:
-        retreat_why_a = retreat_why_a or "приступ"
-    final_a, final_d = _kept_share(a, initial_a), _kept_share(d, initial_d)
-    retreat_why_a = retreat_why_a or _rout_reason(a, initial_a, state.frontless_a, final_d)
+    wall_holds = bool(ctx.wall and ctx.wall_hp_left > 0 and combat_count(ctx.d) > 0
+                      and ctx.objective in WALL_GATE_KINDS)
+    if ctx.wall_gave_up:
+        ctx.retreat_why_a = ctx.retreat_why_a or "приступ"
+    final_a, final_d = _kept_share(ctx.a, ctx.initial_a), _kept_share(ctx.d, ctx.initial_d)
+    ctx.retreat_why_a = ctx.retreat_why_a or _rout_reason(ctx.a, ctx.initial_a, ctx.state.frontless_a, final_d)
     if not wall_holds:
-        retreat_why_d = retreat_why_d or _rout_reason(d, initial_d, state.frontless_d,
+        ctx.retreat_why_d = ctx.retreat_why_d or _rout_reason(ctx.d, ctx.initial_d, ctx.state.frontless_d,
                                                      final_a)
-    retreat_a = bool(retreat_why_a)
-    retreat_d = bool(retreat_why_d)
-    if (retreat_why_a or retreat_why_d) and retreat_round is None and rows:
+    retreat_a = bool(ctx.retreat_why_a)
+    retreat_d = bool(ctx.retreat_why_d)
+    if (ctx.retreat_why_a or ctx.retreat_why_d) and ctx.retreat_round is None and ctx.rows:
         # Рать вышла из строя сама, а бой кончился на последнем записанном ходу:
         # по нему причина и называет перелом.
-        retreat_round = rows[-1]["turn"]
+        ctx.retreat_round = ctx.rows[-1]["turn"]
     decided_by_score = False
-    keep_a = _kept_share(a, initial_a)
-    keep_d = _kept_share(d, initial_d)
+    keep_a = _kept_share(ctx.a, ctx.initial_a)
+    keep_d = _kept_share(ctx.d, ctx.initial_d)
     # Кто удержал поле. Дрогнула одна рать — исход ясен, тут поле и город
     # не отличаются.
     if retreat_a and not retreat_d:
         winner_a = False
     elif retreat_d and not retreat_a:
         winner_a = True
-    elif field:
+    elif ctx.is_field:
         # Полевой бой (перехват рати или каравана, лагерь, встреча):
         # держаться не за что — ни стен, ни ворот. Коли никто не сломил
         # соперника — дрогнули обе рати или никто не дрогнул до конца ходов, —
@@ -1026,37 +1117,104 @@ def _battle_engine(atk: dict, deff: dict, atk_power: float, def_power: float,
         # равенстве позиция остаётся за обороной. Если же у города стоит целая
         # стена и пролома так и не сделали — города не взяли: оборону берут
         # проломом: целая стена с живым гарнизоном держит город (WALL_GATE_KINDS).
-        winner_a = combat_count(a) > combat_count(d) * CITY_STORM_EDGE
-        if (wall and wall_breach_round is None and combat_count(d) > 0
-                and objective in WALL_GATE_KINDS):
+        winner_a = combat_count(ctx.a) > combat_count(ctx.d) * CITY_STORM_EDGE
+        if (ctx.wall and ctx.wall_breach_round is None and combat_count(ctx.d) > 0
+                and ctx.objective in WALL_GATE_KINDS):
             # Стена устояла, и есть кому её держать — города не взяли.
             winner_a = False
-    pursuit = (retreat_a or retreat_d) and bool(a.get("cavalry", 0) or d.get("cavalry", 0))
+    pursuit = (retreat_a or retreat_d) and bool(ctx.a.get("cavalry", 0) or ctx.d.get("cavalry", 0))
     if pursuit:
-        state.pursuit = True
-        winner = a if winner_a else d
-        fleeing = d if winner_a else a
+        ctx.state.pursuit = True
+        winner = ctx.a if winner_a else ctx.d
+        fleeing = ctx.d if winner_a else ctx.a
         cavalry = winner.get("cavalry", 0)
         # «Таран» Всеслава: погоня выкашивает вдвое больше бегущих.
-        pursuit_mult = PURSUIT_DISORG_MULT if "disorg" in (d_flags if winner_a else a_flags) else 1
+        pursuit_mult = PURSUIT_DISORG_MULT if "disorg" in (ctx.d_flags if winner_a else ctx.a_flags) else 1
         extra = min(sum(fleeing.values()), max(0, round(cavalry * PURSUIT_SHARE * pursuit_mult)))
         if extra:
             _kill_by_health(fleeing, extra * PURSUIT_HP_PER_MAN)
-    return {"turns": rows, "state": state, "attackers_left": combat_count(a),
-            "defenders_left": combat_count(d), "retreat_a": retreat_a,
-            "retreat_round": retreat_round,
+    return {"turns": ctx.rows, "state": ctx.state, "attackers_left": combat_count(ctx.a),
+            "defenders_left": combat_count(ctx.d), "retreat_a": retreat_a,
+            "retreat_round": ctx.retreat_round,
             "decided_by_score": decided_by_score, "keep_a": keep_a, "keep_d": keep_d,
-            "retreat_why_a": retreat_why_a, "retreat_why_d": retreat_why_d,
-            "wall_hp_left": round(wall_hp_left), "wall_breach_round": wall_breach_round,
-            "ram": _ram_report(ram),
-            "wall_ladder_kills": wall_ladder_kills, "wall_gave_up": wall_gave_up,
+            "retreat_why_a": ctx.retreat_why_a, "retreat_why_d": ctx.retreat_why_d,
+            "wall_hp_left": round(ctx.wall_hp_left), "wall_breach_round": ctx.wall_breach_round,
+            "ram": _ram_report(ctx.ram),
+            "wall_ladder_kills": ctx.wall_ladder_kills, "wall_gave_up": ctx.wall_gave_up,
             "retreat_d": retreat_d, "winner_a": winner_a, "pursuit": pursuit,
-            "mercenary_lost_a": mercenary_lost_a,
-            "mercenary_lost_d": mercenary_lost_d,
-            "pre_loss_a": pre_loss_a, "pre_loss_d": pre_loss_d,
-            "shot_kills_a": shot_kills_a, "shot_kills_d": shot_kills_d,
-            "shot_phases": shot_phases,
-            "hunt_kills_a": hunt_kills_a, "hunt_kills_d": hunt_kills_d}
+            "mercenary_lost_a": ctx.mercenary_lost_a,
+            "mercenary_lost_d": ctx.mercenary_lost_d,
+            "pre_loss_a": ctx.pre_loss_a, "pre_loss_d": ctx.pre_loss_d,
+            "shot_kills_a": ctx.shot_kills_a, "shot_kills_d": ctx.shot_kills_d,
+            "shot_phases": ctx.shot_phases,
+            "hunt_kills_a": ctx.hunt_kills_a, "hunt_kills_d": ctx.hunt_kills_d}
+
+
+
+def _battle_engine(atk: dict, deff: dict, atk_power: float, def_power: float,
+                   max_rounds: int = MAX_ROUNDS, objective: str = "поход",
+                   atk_support: dict | None = None,
+                   atk_flags: set | None = None, def_flags: set | None = None,
+                   damage_coef: float | None = None,
+                   def_support: dict | None = None,
+                   field: bool = False,
+                   atk_undisciplined: bool = False,
+                   def_undisciplined: bool = False,
+                   wall: dict | None = None) -> dict:
+    """Движок боя: сборка контекста, цикл фаз, финал — механика та же."""
+
+    # Летальность можно переопределить для отдельного вида боя: у орды
+    # Архикургана своя калибровка — это массовая сеча, а не полевой бой.
+    # field=True — бой в чистом поле: там нечего удерживать, поэтому при полном
+    # равенстве исход решает жребий, а не молчаливое преимущество обороны.
+    # undisciplined=True — сторона дерётся толпой без строя: у неё не работают
+    # счётчики родов, крылья, щиты и разгон конницы (орда Архикургана).
+    # wall — стена городища (game/wall.py): прочность, перки уровня, есть ли
+    # осадный обоз. Пока она цела, за ней держатся лучники, её бонус работает
+    # в обороне, а штурмующие бьют пролом; пала — оборона осталась без стены.
+    ctx = _new_battle_ctx(
+        atk, deff, atk_power, def_power, objective=objective,
+        atk_support=atk_support, atk_flags=atk_flags, def_flags=def_flags,
+        damage_coef=damage_coef, def_support=def_support, field=field,
+        atk_undisciplined=atk_undisciplined,
+        def_undisciplined=def_undisciplined, wall=wall)
+    for round_no in range(1, max(1, min(MAX_ROUNDS, max_rounds)) + 1):
+        ctx.round_no = round_no
+        ctx.state.round = round_no
+        ctx.state.distance = max(0, BATTLE_START_DISTANCE - round_no * BATTLE_DISTANCE_STEP)
+        ctx.state.phase = _phase(ctx.state.distance, round_no, ctx.a)
+        if combat_count(ctx.a) <= 0 or combat_count(ctx.d) <= 0:
+            break
+        # Численность строя на начало хода. Считаем её до первого удара: залп
+        # и бросок наёмников бьют ещё до сближения, и без этого «выбыло за ход»
+        # не видело бы самого начала боя — того самого, где рать и ломается.
+        ctx.start_a, ctx.start_d = sum(ctx.a.values()), sum(ctx.d.values())
+        _wall_round(ctx)
+        _ranged_phase(ctx)
+        _hunt_phase(ctx)
+        _mercenary_first_strike(ctx)
+        if combat_count(ctx.a) <= 0 or combat_count(ctx.d) <= 0:
+            # Первый удар успел решить исход — всё равно записываем этот ход,
+            # чтобы летопись не оказалась пустой (напр. атака одними наёмниками).
+            if ctx.rows:
+                break
+        _siege_phase(ctx)
+        _ladder_phase(ctx)
+        _melee_phase(ctx)
+        _frontless_update(ctx)
+        if ctx.wall_intact and ctx.objective in WALL_GATE_KINDS \
+                and round_no >= WALL_ASSAULT_PATIENCE:
+            # Приступ захлебнулся: пролома нет, а гарнизон за стеной держится.
+            # Рать отходит, не дожидаясь, пока её выбьют под стеной до последнего.
+            ctx.wall_gave_up = True
+            break
+        why_a, why_d = _rout_phase(ctx)
+        if why_a or why_d:
+            ctx.retreat_round = round_no
+            ctx.retreat_why_a, ctx.retreat_why_d = why_a, why_d
+            break
+    return _finish_engine(ctx)
+
 
 
 def _apply_hero_loss_nerf(losses: dict, flags: set) -> dict:
