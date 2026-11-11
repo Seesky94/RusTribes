@@ -43,7 +43,7 @@ _PURE = {"_path", "_default_levels"}
 
 def _db_function_names() -> set:
     names = set()
-    for fname in ("db_queries.py", "db_schema.py"):
+    for fname in sorted(p.name for p in ROOT.glob("db_*.py")):
         tree = ast.parse((ROOT / fname).read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if isinstance(node, (ast.AsyncFunctionDef, ast.FunctionDef)):

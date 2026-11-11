@@ -24,7 +24,7 @@ if str(ROOT) not in sys.path:
 SNAPSHOTS_DIR = ROOT / "backups" / "snapshots"
 KEEP_LAST = 20
 
-CODE_FILES = ["main.py", "db.py", "db_core.py", "db_schema.py", "db_queries.py", "config.py", "requirements.txt", "requirements.lock", "README.md", "runtime.py", ".env.example"]
+CODE_FILES = ["main.py", "db.py", "db_core.py", "db_schema.py", "db_queries.py", "db_common.py", "db_notifications.py", "db_army.py", "db_sciences.py", "db_expeditions.py", "db_market.py", "db_estates.py", "db_world.py", "db_marches.py", "db_clans.py", "db_keep.py", "db_meta.py", "db_garrisons.py", "db_rallies.py", "db_patrol.py", "config.py", "requirements.txt", "requirements.lock", "README.md", "runtime.py", ".env.example"]
 CODE_DIRS = ["game", "scripts", "screens", "docs"]
 
 

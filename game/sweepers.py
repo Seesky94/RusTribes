@@ -46,6 +46,46 @@ BOT_VK_CHECK_SEC = 60
 # суточный лог не должен превращаться в одну повторяющуюся строку.
 BOT_VK_OFFLINE_REMIND_SEC = 600
 
+# Реестр здоровья свиперов: сколько падений подряд у каждого, когда в
+# последний раз работал и чем упал в последний раз. Зачем: свиперы раньше
+# молча логировали каждое падение и шли дальше — один неработающий свипер
+# неделями терял стройки/найм/караваны в тишине. Теперь третье падение
+# подряд — ошибка в логе, а после восстановления — сообщение, что свипер
+# снова работает. Данные только в памяти: после перезапуска счёт с нуля.
+_SWEEP_HEALTH: dict = {}
+SWEEP_FAIL_ALERT = 3  # столько падений подряд — уже алерт
+
+
+def sweeper_health(name: str) -> dict:
+    """Текущее здоровье свипера: fails, last_ok, last_error."""
+    return dict(_SWEEP_HEALTH.get(name, {"fails": 0, "last_ok": 0.0,
+                                         "last_error": ""}))
+
+
+def note_sweep_ok(name: str) -> None:
+    """Свипер отработал очередной проход целиком (вызывать в конце try)."""
+    health = _SWEEP_HEALTH.setdefault(
+        name, {"fails": 0, "last_ok": 0.0, "last_error": ""})
+    if health["fails"]:
+        log.info("sweeper %s: снова работает после %d падений подряд",
+                 name, health["fails"])
+    health["fails"] = 0
+    health["last_ok"] = time.time()
+    health["last_error"] = ""
+
+
+def note_sweep_fail(name: str, exc: BaseException) -> None:
+    """Свипер упал: считаем серию, на пороге — алерт."""
+    health = _SWEEP_HEALTH.setdefault(
+        name, {"fails": 0, "last_ok": 0.0, "last_error": ""})
+    health["fails"] += 1
+    health["last_error"] = "{}: {}".format(type(exc).__name__, exc)
+    if health["fails"] == SWEEP_FAIL_ALERT:
+        log.error("sweeper %s: %d падений подряд (%s) — проверь!",
+                  name, health["fails"], health["last_error"])
+
+
+
 
 def _touch_pulse(path):
     """Отметка времени последнего признака жизни (доли секунды не нужны)."""
@@ -88,10 +128,12 @@ async def heartbeat_sweeper():
                 log.info("пульс: ВК снова отвечает (молчал %d мин)",
                          int((last_vk_ok - offline_since) / 60))
                 offline_since = 0
+            note_sweep_ok("heartbeat_sweeper")
         except asyncio.CancelledError:
             raise
         except Exception as exc:
             log.exception("heartbeat_sweeper: %s", exc)
+            note_sweep_fail("heartbeat_sweeper", exc)
 
 
 async def build_sweeper():
@@ -102,10 +144,12 @@ async def build_sweeper():
             for vk_id, codes in done.items():
                 await notify(vk_id, "🏗 Стройка завершена: {}".format(
                     ", ".join(BUILDING_BY_CODE.get(code, type("Building", (), {"title": code})()).title for code in codes)))
+            note_sweep_ok("build_sweeper")
         except asyncio.CancelledError:
             raise
         except Exception as exc:
             log.exception("build_sweeper: %s", exc)
+            note_sweep_fail("build_sweeper", exc)
 
 
 async def training_sweeper():
@@ -116,10 +160,12 @@ async def training_sweeper():
             # повторный add_army здесь УДВАИВАЛ найм (нанял 2 → прибавилось 4).
             for vk_id, slot, count in await db.finish_trainings_due(int(time.time())):
                 await notify(vk_id, "⚔ Найм завершён: {} ×{}".format(ru_name(slot), count))
+            note_sweep_ok("training_sweeper")
         except asyncio.CancelledError:
             raise
         except Exception as exc:
             log.exception("training_sweeper: %s", exc)
+            note_sweep_fail("training_sweeper", exc)
 
 
 async def research_sweeper():
@@ -130,10 +176,12 @@ async def research_sweeper():
                 await db.learn_science(vk_id, code)
                 await notify(vk_id, "📜 Исследование завершено: {}".format(
                     SCIENCE_BY_CODE.get(code, type("S", (), {"title": code})()).title))
+            note_sweep_ok("research_sweeper")
         except asyncio.CancelledError:
             raise
         except Exception as exc:
             log.exception("research_sweeper: %s", exc)
+            note_sweep_fail("research_sweeper", exc)
 
 
 async def keep_sweeper():
@@ -156,10 +204,12 @@ async def keep_sweeper():
                 text = done_text(code, level)
                 if text:
                     await notify_clan_members(clan_id, text)
+            note_sweep_ok("keep_sweeper")
         except asyncio.CancelledError:
             raise
         except Exception as exc:
             log.exception("keep_sweeper: %s", exc)
+            note_sweep_fail("keep_sweeper", exc)
 
 
 async def _bg_tick_player(vk_id: int) -> None:
@@ -247,10 +297,12 @@ async def expedition_sweeper():
             # перебирает всю базу каждые 5 секунд при росте аудитории.
             for vk_id in await db.get_players_with_pending(int(time.time())):
                 await _bg_tick_player(vk_id)
+            note_sweep_ok("expedition_sweeper")
         except asyncio.CancelledError:
             raise
         except Exception as exc:
             log.exception("expedition_sweeper: %s", exc)
+            note_sweep_fail("expedition_sweeper", exc)
 
 
 async def scout_sweeper():
@@ -264,10 +316,12 @@ async def scout_sweeper():
                 await db.add_scouted_locations(vk_id, [(lx, ly)])
                 report = await build_scout_report(vk_id, x, y)
                 await notify(vk_id, report, kind="scout")
+            note_sweep_ok("scout_sweeper")
         except asyncio.CancelledError:
             raise
         except Exception as exc:
             log.exception("scout_sweeper: %s", exc)
+            note_sweep_fail("scout_sweeper", exc)
 
 
 async def _patrol_kurgans(vk_id, locations, cx, cy) -> int:
@@ -388,10 +442,12 @@ async def patrol_sweeper():
                 # Патруль открывает тракты для дозора «Походов».
                 await db.add_scouted_locations(vk_id, list(locations))
                 await notify(vk_id, _patrol_report(found, finds, left))
+            note_sweep_ok("patrol_sweeper")
         except asyncio.CancelledError:
             raise
         except Exception as exc:
             log.exception("patrol_sweeper: %s", exc)
+            note_sweep_fail("patrol_sweeper", exc)
 
 
 async def _return_road(march) -> tuple:
@@ -506,10 +562,12 @@ async def spy_sweeper():
                     await notify(target["vk_id"],
                                  "👁 Тебя разведали: лазутчики «{}» снимали твой город.".format(
                                      await _agent_name(vk_id)))
+            note_sweep_ok("spy_sweeper")
         except asyncio.CancelledError:
             raise
         except Exception as exc:
             log.exception("spy_sweeper: %s", exc)
+            note_sweep_fail("spy_sweeper", exc)
 
 
 async def wild_estate_sweeper():
@@ -522,10 +580,12 @@ async def wild_estate_sweeper():
         try:
             await asyncio.sleep(300)
             await _replenish_wild_estates()
+            note_sweep_ok("wild_estate_sweeper")
         except asyncio.CancelledError:
             raise
         except Exception as exc:
             log.exception("wild_estate_sweeper: %s", exc)
+            note_sweep_fail("wild_estate_sweeper", exc)
 
 
 async def _replenish_wild_estates():
@@ -584,10 +644,12 @@ async def estate_expiry_sweeper():
                 _typ = TYPE_BY_CODE.get(item.get("type"))
                 await notify(item["vk_id"], "🏞 Владение «{}» ({}, {}) истекло; гарнизон вернулся домой.".format(
                     _typ.title if _typ else "владение", item["x"], item["y"]))
+            note_sweep_ok("estate_expiry_sweeper")
         except asyncio.CancelledError:
             raise
         except Exception as exc:
             log.exception("estate_expiry_sweeper: %s", exc)
+            note_sweep_fail("estate_expiry_sweeper", exc)
 
 
 async def site_sweeper():
@@ -602,10 +664,12 @@ async def site_sweeper():
         try:
             await asyncio.sleep(300)
             await _replenish_sites()
+            note_sweep_ok("site_sweeper")
         except asyncio.CancelledError:
             raise
         except Exception as exc:
             log.exception("site_sweeper: %s", exc)
+            note_sweep_fail("site_sweeper", exc)
 
 
 async def _replenish_sites(force: bool = False):
@@ -768,10 +832,12 @@ async def heroes_sweeper():
             freed = await db.release_heroes_stale()
             if freed:
                 log.info("heroes_sweeper: освобождено витязей: %s", freed)
+            note_sweep_ok("heroes_sweeper")
         except asyncio.CancelledError:
             raise
         except Exception as exc:
             log.exception("heroes_sweeper: %s", exc)
+            note_sweep_fail("heroes_sweeper", exc)
 
 
 async def march_sweeper():
@@ -780,10 +846,12 @@ async def march_sweeper():
             await asyncio.sleep(5)
             for march in await db.finish_marches_due(int(time.time())):
                 await _process_march(march)
+            note_sweep_ok("march_sweeper")
         except asyncio.CancelledError:
             raise
         except Exception as exc:
             log.exception("march_sweeper: %s", exc)
+            note_sweep_fail("march_sweeper", exc)
 
 
 async def _resolve_arch_rally(rally):
@@ -1032,10 +1100,12 @@ async def rally_sweeper():
                     await _refund_rally(campaign)
                     await notify_clan_members(campaign["clan_id"],
                                               "🏳 Общий поход распущен из-за сбоя. Войско возвращается домой.")
+            note_sweep_ok("rally_sweeper")
         except asyncio.CancelledError:
             raise
         except Exception as exc:
             log.exception("rally_sweeper: %s", exc)
+            note_sweep_fail("rally_sweeper", exc)
 
 
 async def _deliver_caravan(item) -> None:
@@ -1145,10 +1215,12 @@ async def transfer_sweeper():
             await asyncio.sleep(10)
             for item in await db.finish_transfers_due(int(time.time())):
                 await _deliver_transfer(item)
+            note_sweep_ok("transfer_sweeper")
         except asyncio.CancelledError:
             raise
         except Exception as exc:
             log.exception("transfer_sweeper: %s", exc)
+            note_sweep_fail("transfer_sweeper", exc)
 
 
 async def _camp_raid(ox: int, oy: int, now: int):
@@ -1276,10 +1348,12 @@ async def raid_sweeper():
         try:
             await asyncio.sleep(raid_mod.RAID_CHECK_INTERVAL_SEC)
             await _raid_tick()
+            note_sweep_ok("raid_sweeper")
         except asyncio.CancelledError:
             raise
         except Exception as exc:
             log.exception("raid_sweeper: %s", exc)
+            note_sweep_fail("raid_sweeper", exc)
 
 
 BACKUP_DIR = Path("data/backups")
@@ -1352,10 +1426,12 @@ async def backup_sweeper():
                 if battle_gone:
                     log.info("janitor: старых записей вести битв убрано %s", battle_gone)
             first_run = False
+            note_sweep_ok("backup_sweeper")
         except asyncio.CancelledError:
             raise
         except Exception as exc:
             log.exception("backup_sweeper: %s", exc)
+            note_sweep_fail("backup_sweeper", exc)
 
 
 async def market_sweeper():
@@ -1370,10 +1446,12 @@ async def market_sweeper():
             await db.cleanup_old_pending(now)
             # Молчание закрывшим сообщения — со сроком: истёкшее убираем здесь.
             await db.purge_expired_notify_mutes(now)
+            note_sweep_ok("market_sweeper")
         except asyncio.CancelledError:
             raise
         except Exception as exc:
             log.exception("market_sweeper: %s", exc)
+            note_sweep_fail("market_sweeper", exc)
 
 
 async def _fire_event(vk_id, now):
@@ -1442,10 +1520,12 @@ async def event_sweeper():
             expired = await db.cleanup_expired_caravans(now)
             if expired:
                 log.info("event_sweeper: %s караванов ушли неразграбленными", expired)
+            note_sweep_ok("event_sweeper")
         except asyncio.CancelledError:
             raise
         except Exception as exc:
             log.exception("event_sweeper: %s", exc)
+            note_sweep_fail("event_sweeper", exc)
 
 async def compute_server_arch_power() -> int:
     """Мощь орды Архикургана: 40% суммарной боевой мощи сервера.
@@ -1542,7 +1622,9 @@ async def arch_kurgan_sweeper():
         try:
             await asyncio.sleep(300)
             await _arch_kurgan_tick()
+            note_sweep_ok("arch_kurgan_sweeper")
         except asyncio.CancelledError:
             raise
         except Exception as exc:
             log.exception("arch_kurgan_sweeper: %s", exc)
+            note_sweep_fail("arch_kurgan_sweeper", exc)

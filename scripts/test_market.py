@@ -2,7 +2,7 @@ from pathlib import Path
 main = Path('main.py').read_text(encoding='utf-8')
 market = Path('screens/market.py').read_text(encoding='utf-8')
 schema = Path('db_schema.py').read_text(encoding='utf-8')
-queries = Path('db_queries.py').read_text(encoding='utf-8')
+queries = Path("db_market.py").read_text(encoding='utf-8')
 assert '🛒 Рынок' in market or '🛒 Рынок' in main
 # Экран рынка вынесен в screens/market.py; main.py подключает его импортом.
 assert 'async def send_market_menu' in market

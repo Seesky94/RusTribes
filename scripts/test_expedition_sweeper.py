@@ -10,7 +10,7 @@ assert 'field=sent_army, home=vk_id)' in tick
 # Сбой разбора возвращает рать целиком, без потерь и добычи.
 assert 'return_expedition_army(vk_id, done.get("army") or {}' in tick
 
-db_text = Path('db_queries.py').read_text(encoding='utf-8')
+db_text = Path("db_expeditions.py").read_text(encoding='utf-8')
 # Возврат по rowid (не по vk_id) и атомарный выбор DELETE…RETURNING —
 # миграция заберёт ровно одну миссию, даже если тик и фоновый задачник гонятся.
 assert 'DELETE FROM expeditions WHERE rowid IN' in db_text
