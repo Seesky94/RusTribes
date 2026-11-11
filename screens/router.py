@@ -667,6 +667,1083 @@ async def route_message(message):
         return await _route_message(message)
 
 
+async def _cmd_dismiss_all(message, player, command, raw, head, parts, vk_id):
+    """Ответ «все» на вопрос «Сколько распустить?»."""
+    # «все» — ответ на вопрос «Сколько распустить?» (кнопка в kb_dismiss).
+    if command == "все":
+        menu = str(player.get("menu") or "")
+        if menu.startswith("dismiss:"):
+            u = UNIT_BY_CODE.get(menu.split(":", 1)[1])
+            if u:
+                await try_dismiss(message, player, u.code, 10 ** 9)
+                return True
+        await message.answer("Распустить войско можно командой «распустить <род> <число>» — "
+                             "например, «распустить пехота 20»; весь род разом — «распустить все пехота».")
+        return True
+    return False
+
+
+async def _cmd_top_level(message, player, command, raw, head, parts, vk_id):
+    """Разделы верхнего уровня и справка («инфо», «журнал», «курганы»)."""
+    low = command.lower()
+    if (command in TOP_LEVEL_COMMANDS or command in MENU_ALIASES
+            or command.startswith("инфо ")  # «инфо карта» — раздел справки
+            or command.startswith("журнал")  # «журнал вернуть 12», «журнал Игрок»
+            or command.startswith("⛏ ") or command.startswith(worldmap.KEEP_MARK)
+            or command.startswith(("🏘 ", "🌫 ", "🕯 ", "💎 ",
+                                   "⚔ разорить деревню ",
+                                   "⚔ обезвредить засаду ",
+                                   "📜 взять знание ", "💰 взять золото ",
+                                   "⛏ добыть "))
+            or low.startswith("📜 изучить")
+            or low.startswith("🎁") or low.startswith("дар ")
+            or low.startswith("✉")
+            or low.startswith("крепость ")
+            or command == "указ" or command.startswith("указ ")
+            or command in ("исследовать", "курганы")):
+        if player and await handle_navigation_command(message, player, raw):
+            return True
+    return False
+
+
+async def _cmd_estates_page(message, player, command, raw, head, parts, vk_id):
+    """Листание списка владений по номеру страницы."""
+    # Листание списка владений: кнопка несёт номер страницы в своей подписи.
+    _page = resolve_estates_page(command)
+    if _page is not None:
+        await send_estates_menu(message, player, _page)
+        return True
+    return False
+
+
+async def _cmd_heroes(message, player, command, raw, head, parts, vk_id):
+    """Витязи: список, детали, выкуп павших."""
+    # Витязи: список, детали, выкуп павших (кнопка в разделе «Армия»).
+    if command in ("витязи", "⚔ витязи", "дружина", "⚔ дружина"):
+        from screens.heroes import send_heroes_screen
+        await send_heroes_screen(message, player)
+        return True
+    if command.startswith("витязь выкупить "):
+        from screens.heroes import handle_hero_ransom
+        await handle_hero_ransom(message, player, command[len("витязь выкупить "):].strip())
+        return True
+    if command == "💫 выкупить (12 💠)":
+        # Кнопка в карточке павшего витязя — шаг подтверждения.
+        from screens.heroes import send_hero_ransom_confirm
+        await send_hero_ransom_confirm(message, player)
+        return True
+    if command == "✅ да, выкупить":
+        # Подтверждение выкупа: списываем серебро и оживляем витязя.
+        from screens.heroes import do_hero_ransom_confirm
+        await do_hero_ransom_confirm(message, player)
+        return True
+    if command.startswith("витязь "):
+        from screens.heroes import send_hero_detail
+        await send_hero_detail(message, player, command[len("витязь "):].strip())
+        return True
+    return False
+
+
+async def _cmd_bonuses_artefacts(message, player, command, raw, head, parts, vk_id):
+    """Бонусы и артефакты."""
+    if command.startswith("⚔ "):
+        # Инлайн-кнопка витязя на экране «Дружина»: «⚔ Хотен» и т.п.
+        from game.heroes import resolve_hero_code
+        code = resolve_hero_code(command[2:].strip())
+        if code:
+            from screens.heroes import send_hero_detail
+            await send_hero_detail(message, player, code)
+            return True
+    if command in ("⚡ бонусы", "бонусы"):
+        # Кнопка «Меню»: все активные усиления игрока одним списком.
+        from screens.bonuses import send_bonuses_menu
+        await send_bonuses_menu(message, player)
+        return True
+    if command in ("🧿 артефакты", "артефакты"):
+        # Инлайн-кнопка на главном экране: список артефактов и их эффекты.
+        from screens.artefacts import send_artefacts_menu
+        await send_artefacts_menu(message, player)
+        return True
+    return False
+
+
+async def _cmd_marches_intercept(message, player, command, raw, head, parts, vk_id):
+    """Походы, караваны и перехват."""
+    # «Походы»: дозор Гильдии разведчиков — чужие караваны и рати в пути.
+    if command in ("походы", "🗺 походы", "караваны", "🐎 караваны"):
+        from screens.hunts import send_hunts_screen
+        await send_hunts_screen(message, player)
+        return True
+    if command.startswith("перехват "):
+        parts = command[len("перехват "):].split()
+        if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
+            rest = parts[2:]
+            full = "всей" in rest or "армией" in rest
+            if full:
+                rest = [w for w in rest if w not in ("всей", "армией")]
+            count = int(rest[0]) if rest and rest[0].isdigit() else None
+            if count is not None and count <= 0:
+                await message.answer("Число воинов должно быть больше нуля.")
+                return True
+            # Караван догоняет конница («перехват X Y [N]»), чужую рать бьют
+            # всей армией или выбранным отрядом («перехват X Y пехота 10 …»).
+            requested = {}
+            if rest and not full:
+                from game.units import resolve_unit
+                for i in range(0, len(rest) - 1, 2):
+                    u = resolve_unit(rest[i])
+                    if u and rest[i + 1].isdigit():
+                        requested[u.code] = int(rest[i + 1])
+            from screens.hunts import try_intercept
+            await try_intercept(message, player, parts[0], parts[1], count=count,
+                                selected=requested, full=full)
+        else:
+            await message.answer(
+                "Формат: «перехват X Y» — вся конница на караван;\n"
+                "«перехват X Y N» — N всадников;\n"
+                "«перехват X Y всей армией» — вся армия на чужую рать;\n"
+                "«перехват X Y пехота 10 обозники 2» — выбранный отряд.")
+        return True
+    return False
+
+
+async def _cmd_research_page(message, player, command, raw, head, parts, vk_id):
+    """Раздел исследований по группе."""
+    # Раздел исследований: «исследования <название группы>».
+    if command.startswith("исследования "):
+        key = command.split(" ", 1)[1]
+        group = next((g for g, t in SCIENCE_GROUPS
+                      if g == key
+                      or key == t.split(" ", 1)[-1].lower()
+                      or key in t.split(" ", 1)[-1].lower().split()), None)
+        if group:
+            if player:
+                await send_science_group_menu(message, player, group)
+            return True
+    return False
+
+
+async def _cmd_caravan(message, player, command, raw, head, parts, vk_id):
+    """Караван: разграбить и отправить."""
+    # Разграбление купеческого каравана конницей.
+    if command == "караван разграбить":
+        if player:
+            await handle_caravan_raid(message, player)
+        return True
+    # Караван другому игроку: «караван X Y дерево 500 обозники 6 пехота 20».
+    # Груз несут обозники, при них идёт охрана; кнопка карточки несёт одни
+    # координаты — тогда открывается экран сбора.
+    if command.startswith("караван ") or command == "караван" \
+            or command.startswith("📦 караван"):
+        # Метка кнопки идёт перед словом («📦 караван 34 34»), команда —
+        # после («караван 34 34 дерево 500»): координаты стоят сразу за ним.
+        words = command.split()
+        rest = words[words.index("караван") + 1:]
+        if len(rest) >= 2 and rest[0].isdigit() and rest[1].isdigit():
+            await try_caravan(message, player, int(rest[0]), int(rest[1]), rest[2:])
+        else:
+            await message.answer("Формат: «караван X Y дерево 500 обозники 6».")
+        return True
+    return False
+
+
+async def _cmd_clear_notifications(message, player, command, raw, head, parts, vk_id):
+    """Очистка вестей."""
+    # Очистка известий («Вести»).
+    if command == "очистить вести":
+        if player:
+            # Чистим и известия, и летопись — «Вести» показывают оба раздела,
+            # иначе записи об экспедициях/походах оставались после «очистить».
+            await db.clear_notifications(vk_id)
+            await db.clear_history(vk_id)
+            kb = Keyboard().row().add(Text("🏠 Главная")).add(Text("Назад")).get_json()
+            await message.answer("🧹 Известия и летопись очищены.", keyboard=kb)
+            await db.set_menu(vk_id, "notifications")
+        return True
+    return False
+
+
+async def _cmd_input_journal(message, player, command, raw, head, parts, vk_id):
+    """Ввод: возврат займа из журнала."""
+    # Номер записи журнала: владелец называет его ответом на вопрос бота.
+    if player.get("menu") == "input:journal_refund":
+        from screens.journal import handle_refund_input
+        await handle_refund_input(message, player, raw)
+        return True
+    return False
+
+
+async def _cmd_input_clan_create(message, player, command, raw, head, parts, vk_id):
+    """Ввод: название новой братчины."""
+    # Имя братчины вводится отдельным сообщением после кнопки «Создать братчину».
+    if player.get("menu") in ("clan:create", "input:clan_name"):
+        await _try_create_clan(message, player, raw)
+        return True
+    return False
+
+
+async def _cmd_input_keep_found(message, player, command, raw, head, parts, vk_id):
+    """Ввод: крепость, найденная в разведке."""
+    # Крепость братчины: имя и клетка вводятся ответом на вопрос бота.
+    if player.get("menu") == "input:keep_found":
+        from screens.keep import handle_found_input
+        await handle_found_input(message, player, raw)
+        return True
+    return False
+
+
+async def _cmd_input_campaign_target(message, player, command, raw, head, parts, vk_id):
+    """Ввод: цель похода братчины."""
+    # Общий поход из крепости: цель похода вводится ответом на вопрос бота.
+    if player.get("menu") == "input:campaign_target":
+        from screens.rally import handle_campaign_input
+        await handle_campaign_input(message, player, raw)
+        return True
+    return False
+
+
+async def _cmd_input_keep_coords(message, player, command, raw, head, parts, vk_id):
+    """Ввод: координаты крепости братчины."""
+    if str(player.get("menu") or "").startswith("input:keep_coords:"):
+        from screens.keep import handle_coords_input
+        name = str(player["menu"]).split(":", 2)[2]
+        await handle_coords_input(message, player, name, raw)
+        return True
+    return False
+
+
+async def _cmd_input_city_name(message, player, command, raw, head, parts, vk_id):
+    """Ввод: название городища."""
+    if player.get("menu") == "input:city_name":
+        if not raw:
+            await message.answer("Напиши название городища. Или «дальше»: оставлю «Новое городище».")
+            return True
+        if command == "дальше":
+            name = "Новое городище"
+        else:
+            name = raw[:40]
+        await db.set_city_name(vk_id, name)
+        await db.set_menu(vk_id, "main")
+        # Заодно подсказываем про имя игрока: у всех новичков оно безликое
+        # («Игрок»), а меняется только вручную.
+        await message.answer(
+            "✏ Городище названо «{}».\n"
+            "👤 Своё имя в игре можно задать так: «ник <имя>» или в «⚙ Настройках»."
+            .format(name), keyboard=kb_main())
+        await send_profile(message, _as_dict(await db.get_player(vk_id)))
+        return True
+    return False
+
+
+async def _cmd_input_nick(message, player, command, raw, head, parts, vk_id):
+    """Ввод: имя игрока."""
+    # Новый ник: игрок вводит имя после кнопки «👤 Сменить имя» или «ник».
+    if player.get("menu") == "input:nick":
+        from screens.profile import try_set_nick
+        tokens = raw.split()
+        # Вместо имени игрок мог написать саму команду («ник Волк») — берём
+        # второе слово, иначе «ник» уехал бы в ник.
+        if tokens and norm(tokens[0]) == "ник":
+            raw = " ".join(tokens[1:])
+        await try_set_nick(message, player, raw)
+        return True
+    return False
+
+
+async def _cmd_input_dismiss(message, player, command, raw, head, parts, vk_id):
+    """Ввод: сколько войска распустить."""
+    # Роспуск войска: игрок вводит количество после «распустить <род>».
+    if player.get("menu") and str(player["menu"]).startswith("dismiss:"):
+        code = str(player["menu"]).split(":", 1)[1]
+        u = UNIT_BY_CODE.get(code)
+        if not u:
+            await db.set_menu(vk_id, "army")
+            return True
+        if command.isdigit() and int(command) > 0:
+            await try_dismiss(message, player, u.code, int(command))
+        else:
+            await message.answer("Сколько «{}» распустить? Введи число или «все».".format(u.title), keyboard=kb_dismiss())
+        return True
+    return False
+
+
+async def _cmd_build_digit(message, player, command, raw, head, parts, vk_id):
+    """Стройка текстом, снос и цифра из меню."""
+    if command.startswith("🏗 улучшить "):
+        label = " ".join(command.split()[2:])
+        building = BUILDING_BY_CODE.get(label) or BUILDING_BY_TITLE.get(label)
+        if not building:
+            await message.answer("Здание не найдено.")
+        else:
+            await try_build(message, player, building)
+        return True
+    if command.startswith("🧱 снести "):
+        await message.answer("🧱 Снос зданий убрали: постройка окончательна.")
+        return True
+    if command.isdigit():
+        await menu_select(message, player, int(command))
+        return True
+    return False
+
+
+async def _cmd_kurgans(message, player, command, raw, head, parts, vk_id):
+    """Вход в курганы из кнопки экрана."""
+    if player.get("menu", "").startswith("kurgans") and command.startswith("⛏ "):
+        try:
+            button_parts = command.split()
+            coords = button_parts[-1].strip("()") if ";" in button_parts[-1] else "{};{}".format(button_parts[-2], button_parts[-1])
+            bx, by = (int(v.strip("(;")) for v in coords.split(";"))
+            await show_kurgan_card(message, player, bx, by, back="kurgans")
+        except (ValueError, IndexError):
+            await message.answer("Не понял, о каком кургане речь.")
+        return True
+    return False
+
+
+async def _cmd_map(message, player, command, raw, head, parts, vk_id):
+    """Команды карты: разведка, атака, штурм, владения, походы."""
+    if head in ("карта", "разведка", "атака", "курган",
+                "деревня", "засада", "капище", "залежь") and len(parts) >= 3:
+        try:
+            x, y = int(parts[-2]), int(parts[-1])
+        except ValueError:
+            await message.answer("Формат: команда X Y")
+            return True
+        if parts[0] == "карта":
+            await send_map(message, player, x, y)
+        elif parts[0] == "разведка":
+            await try_scout(message, player, x, y)
+        elif parts[0] == "атака":
+            await show_attack_planner(message, player, x, y)
+        elif head in ("деревня", "засада", "капище", "залежь"):
+            from screens.site import show_site_card
+            await show_site_card(message, player, x, y)
+        else:
+            # Карточка кургана по команде «курган X Y»: «Назад» — на карту.
+            await show_kurgan_card(message, player, x, y, back="map")
+        return True
+    if command.startswith("⏳ текущие дела"):
+        await send_tasks_menu(message, player)
+        return True
+    if not command.startswith("⛏ добыть ") and (
+            command.startswith("⛏ ")
+            or (player.get("menu", "").startswith("kurgans") and "⛏" in command)):
+        try:
+            coord = parts[-1].strip("()") if ";" in parts[-1] else "{};{}".format(parts[-2], parts[-1])
+            x, y = (int(v.strip("(;")) for v in coord.split(";"))
+            await show_kurgan_card(message, player, x, y, back="kurgans" if player.get("menu", "").startswith("kurgans") else "map")
+        except (ValueError, IndexError):
+            await message.answer("Не понял, о каком кургане речь.")
+        return True
+    elif raw.startswith("🏞 "):
+        try:
+            await handle_estate_card(message, player, int(parts[-2]), int(parts[-1]))
+        except (ValueError, IndexError):
+            await message.answer("Не понял, о каком владении речь.")
+        return True
+    if parts and parts[0] == "👁":
+        try:
+            await try_scout(message, player, int(parts[-2]), int(parts[-1]))
+        except (ValueError, IndexError):
+            await message.answer("Формат: «разведка X Y».")
+        return True
+    if parts and parts[0] == "🛡" and not command.startswith(("🛡 отправить гарнизон", "🛡 гарнизон всей армией")):
+        full = "всей армией" in command
+        try:
+            await try_reinforce(message, player, int(parts[-2]), int(parts[-1]), full=full)
+        except (ValueError, IndexError):
+            await message.answer("Формат: «подмога X Y».")
+        return True
+    if command in ("⚔ атаковать архикурган", "атаковать архикурган"):
+        from screens.map import try_archkurgan_attack
+        await try_archkurgan_attack(message, player, full=True)
+        return True
+    # Состав штурма Архикургана: экран подбора, вся рать или роды текстом —
+    # тем же путём, что у похода на город и на лагерь.
+    if command in ("⚔ выбрать войско", "выбрать войско", "⚔ выбрать отряд", "выбрать отряд"):
+        await show_archkurgan_compose(message, player)
+        return True
+    if command.startswith(("⚔ вся армия: архикурган", "вся армия: архикурган",
+                           "⚔ атаковать архикурган всей армией", "атаковать архикурган всей армией")):
+        from screens.map import try_archkurgan_attack
+        await try_archkurgan_attack(message, player, full=True)
+        return True
+    if head in ("штурм", "⚔ штурм") or (parts and parts[0] == "штурм"):
+        rest = parts[1:]
+        requested = {}
+        for i in range(0, len(rest) - 1, 2):
+            unit = __import__("game.units", fromlist=["resolve_unit"]).resolve_unit(rest[i])
+            if unit and rest[i + 1].isdigit():
+                requested[unit.code] = int(rest[i + 1])
+        from screens.map import try_archkurgan_attack
+        if not requested:
+            await message.answer("Формат: «штурм пехота 10 обозники 5».")
+            return True
+        await try_archkurgan_attack(message, player, requested=requested)
+        return True
+    if command.startswith(("⚔ атака ", "⚔ атаковать город ", "⚔ атаковать ")) and not command.startswith("⚔ атаковать владение "):
+        if len(parts) < 3 or not parts[-2].isdigit() or not parts[-1].isdigit():
+            await message.answer("Формат: «атака X Y».")
+            return True
+        await show_attack_planner(message, player, int(parts[-2]), int(parts[-1]))
+        return True
+    if command.startswith("🏰 "):
+        try:
+            coord = parts[-1].strip("()") if ";" in parts[-1] else "{};{}".format(parts[-2], parts[-1])
+            x, y = (int(v.strip("(;")) for v in coord.split(";"))
+            await show_city_card(message, player, x, y)
+        except (ValueError, IndexError):
+            await message.answer("Не понял, о каком городе речь.")
+        return True
+    if command.startswith("🔥 лагерь "):
+        try:
+            await show_camp_card(message, player, int(parts[-2]), int(parts[-1]))
+        except (ValueError, IndexError):
+            await message.answer("Формат: «лагерь X Y».")
+        return True
+    if command.startswith(("🏘 ", "🌫 ", "🕯 ", "💎 ")):
+        try:
+            from screens.site import show_site_card
+            await show_site_card(message, player, int(parts[-2]), int(parts[-1]))
+        except (ValueError, IndexError):
+            await message.answer("Не понял, о каком месте речь.")
+        return True
+    if command.startswith(("⚔ разорить деревню ", "⚔ обезвредить засаду ",
+                           "📜 взять знание ", "💰 взять золото ", "⛏ добыть ")):
+        from screens.site import try_site_action
+        if command.startswith("⚔ разорить деревню "):
+            action = "raid"
+        elif command.startswith("⚔ обезвредить засаду "):
+            action = "clear"
+        elif command.startswith("📜 взять знание "):
+            action = "science"
+        elif command.startswith("💰 взять золото "):
+            action = "gold"
+        else:
+            action = "mine"
+        try:
+            await try_site_action(message, player, int(parts[-2]), int(parts[-1]), action)
+        except (ValueError, IndexError):
+            await message.answer("Формат: команда X Y")
+        return True
+    if command.startswith("⚔ выбрать войско "):
+        try:
+            await show_camp_compose(message, player, int(parts[-2]), int(parts[-1]))
+        except (ValueError, IndexError):
+            await message.answer("Формат: «выбрать войско X Y».")
+        return True
+    if command.startswith("лагерь поход "):
+        try:
+            x, y = int(parts[2]), int(parts[3])
+            requested = {}
+            for i in range(4, len(parts) - 1, 2):
+                unit = __import__("game.units", fromlist=["resolve_unit"]).resolve_unit(parts[i])
+                if unit and parts[i + 1].isdigit():
+                    requested[unit.code] = int(parts[i + 1])
+            await try_destroy_camp(message, player, x, y, selected=requested)
+        except (ValueError, IndexError):
+            await message.answer("Формат: «лагерь поход X Y пехота 10 обозники 5».")
+        return True
+    if command.startswith("⚔ вся армия: лагерь "):
+        try:
+            await try_destroy_camp(message, player, int(parts[-2]), int(parts[-1]), full=True)
+        except (ValueError, IndexError):
+            await message.answer("Не понял, о каком походе речь.")
+        return True
+    if command.startswith("разорить лагерь ") or command.startswith("⚔ разорить лагерь "):
+        try:
+            await try_destroy_camp(message, player, int(parts[-2]), int(parts[-1]), full=True)
+        except (ValueError, IndexError):
+            await message.answer("Формат: «разорить лагерь X Y».")
+        return True
+    for prefix, kind in (("💰 грабёж всей армией ", "rob"), ("⛓ рабы всей армией ", "slaves"),
+                         ("⚔ поход всей армией ", "attack")):
+        if command.startswith(prefix):
+            try:
+                await try_attack(message, player, int(parts[-2]), int(parts[-1]), march_kind=kind, full=True)
+            except (ValueError, IndexError):
+                await message.answer("Не понял, куда идёт рать.")
+            return True
+    for prefix, kind in (("⚔ поход ", "attack"), ("💰 грабёж ", "rob"), ("⛓ рабы ", "slaves")):
+        if command.startswith(prefix):
+            try:
+                await show_attack_compose(message, player, int(parts[-2]), int(parts[-1]), kind)
+            except (ValueError, IndexError):
+                await message.answer("Не понял, куда идёт рать.")
+            return True
+    if command.startswith("⚔ захватить владение ") or command.startswith("⚔ атаковать владение "):
+        try:
+            await handle_estate_capture(message, player, int(parts[-2]), int(parts[-1]))
+        except (ValueError, IndexError):
+            await message.answer("Формат: «захватить владение X Y».")
+        return True
+    if command.startswith("⚔ захватить всей армией "):
+        try:
+            await handle_estate_capture(message, player, int(parts[-2]), int(parts[-1]), full=True)
+        except (ValueError, IndexError):
+            await message.answer("Формат: «владение захват X Y всей армией».")
+        return True
+    if command.startswith("⚔ захватить отрядом "):
+        # Кнопка карточки: стандартный отряд на владение без гарнизона.
+        try:
+            await handle_estate_capture(message, player, int(parts[-2]), int(parts[-1]), quick=True)
+        except (ValueError, IndexError):
+            await message.answer("Не понял, на какое владение идёт отряд.")
+        return True
+    if command.startswith("🛡 подмога "):
+        try:
+            await try_reinforce(message, player, int(parts[-2]), int(parts[-1]))
+        except (ValueError, IndexError):
+            await message.answer("Формат: «подмога X Y».")
+        return True
+    return False
+
+
+async def _cmd_expedition(message, player, command, raw, head, parts, vk_id):
+    """Экспедиция на курган: отправить отряд."""
+    # Экспедиция на курган: кнопка («🚩 отправить отряд X Y») и текстовая команда
+    # («отправить отряд X Y»). Хвост «всей армией» отправляет всю свободную рать.
+    if command.startswith(("🚩 отправить отряд ", "отправить отряд ")):
+        tokens = command.split()
+        coords = [t for t in tokens if t.isdigit()]
+        if len(coords) < 2:
+            await message.answer("Формат: «отправить отряд X Y».")
+            return True
+        x, y = int(coords[0]), int(coords[1])
+        d = next((row for row in await db.get_discoveries(player["vk_id"])
+                  if int(row["x"]) == x and int(row["y"]) == y), None)
+        if not d:
+            from game.archkurgan import ARCHKURGAN_X, ARCHKURGAN_Y
+            if (x, y) == (int(ARCHKURGAN_X), int(ARCHKURGAN_Y)):
+                await message.answer("Это Архикурган.")
+                return True
+            if await db.get_estate_at(x, y):
+                await message.answer("Это владение.")
+                return True
+            await message.answer("Этот курган не найден среди разведанных.")
+            return True
+        full = "всей" in tokens or "армией" in tokens
+        await try_expedition(message, player, int(d["tier"]), x, y,
+                             discovery_id=d["id"],
+                             selected=await db.get_army(player["vk_id"]) if full else None)
+        return True
+    if command.startswith("⚔ всей армией "):
+        try:
+            parts = command.split()
+            d = next((row for row in await db.get_discoveries(player["vk_id"]) if int(row["x"]) == int(parts[-2]) and int(row["y"]) == int(parts[-1])), None)
+            if not d:
+                await message.answer("Этот курган не найден среди разведанных.")
+                return True
+            await try_expedition(message, player, int(d["tier"]), int(parts[-2]), int(parts[-1]), discovery_id=d["id"], selected=await db.get_army(player["vk_id"]))
+        except (ValueError, IndexError):
+            await message.answer("Не понял, куда идёт отряд.")
+        return True
+    return False
+
+
+async def _cmd_estate_speedup(message, player, command, raw, head, parts, vk_id):
+    """Продлить владение, достроить здание."""
+    # Стоки серебра: продлить обычное владение, достроить здание. Найм не
+    # ускоряем — очередь найма идёт своим ходом.
+    if command.startswith("⏳ продлить владение ") or command.startswith("продлить владение "):
+        try:
+            await handle_estate_extend(message, player, int(parts[-2]), int(parts[-1]))
+        except (ValueError, IndexError):
+            await message.answer("Формат: «продлить владение X Y».")
+        return True
+    if command.startswith("⚡ достроить ") or command.startswith("достроить "):
+        target = BUILDING_BY_TITLE.get(" ".join(parts[1:]))
+        if not target:
+            await message.answer("Нет такого здания. Формат: «достроить <название>».")
+            return True
+        await handle_speedup_building(message, player, target)
+        return True
+    return False
+
+
+async def _cmd_garrisons(message, player, command, raw, head, parts, vk_id):
+    """Гарнизоны и их отзыв."""
+    if command.startswith("🛡 отправить гарнизон "):
+        try:
+            await handle_estate_garrison(message, player, int(parts[-2]), int(parts[-1]))
+        except (ValueError, IndexError):
+            await message.answer("Формат: «отправить гарнизон X Y».")
+        return True
+    if parts and parts[0] == "гарнизон" and len(parts) >= 3:
+        try:
+            x, y = int(parts[1]), int(parts[2])
+            requested = {}
+            for i in range(3, len(parts) - 1, 2):
+                unit = __import__("game.units", fromlist=["resolve_unit"]).resolve_unit(parts[i])
+                if unit and parts[i + 1].isdigit():
+                    requested[unit.code] = int(parts[i + 1])
+            await handle_estate_garrison(message, player, x, y, selected=requested)
+        except (ValueError, IndexError):
+            await message.answer("Формат: «гарнизон X Y пехота 10 обозники 2».")
+        return True
+    if command.startswith("🛡 гарнизон всей армией ") or command.startswith("гарнизон всей армией "):
+        try:
+            await handle_estate_garrison(message, player, int(parts[-2]), int(parts[-1]), full=True)
+        except (ValueError, IndexError):
+            await message.answer("Формат: «гарнизон всей армией X Y».")
+        return True
+    # Отзыв гарнизона: и кнопкой (с домиком), и текстом без него — так, как
+    # написано в справке.
+    if command in ("🏠 вернуть гарнизон", "вернуть гарнизон",
+                   "🏠 вернуть все гарнизоны", "вернуть все гарнизоны"):
+        await handle_estate_garrison_return(message, player)
+        return True
+    if command.startswith("🏠 вернуть гарнизон ") or command.startswith("вернуть гарнизон "):
+        try:
+            await handle_estate_garrison_return(message, player, int(parts[-2]), int(parts[-1]))
+        except (ValueError, IndexError):
+            await message.answer("Формат: «вернуть гарнизон X Y».")
+        return True
+    # Та же отзывка, но по-дружески: на карточке союзного города кнопка
+    # подписана «моя подмога», потому что там рать и стоит подмогой.
+    if command.startswith("🏠 вернуть мою подмогу ") or command.startswith("вернуть мою подмогу "):
+        try:
+            await handle_estate_garrison_return(message, player, int(parts[-2]), int(parts[-1]))
+        except (ValueError, IndexError):
+            await message.answer("Формат: «вернуть мою подмогу X Y».")
+        return True
+    return False
+
+
+async def _cmd_scrolls(message, player, command, raw, head, parts, vk_id):
+    """Свитки: купить."""
+    if command.startswith("📜 свиток ") or command.startswith("свиток "):
+        from game.scrolls import SCROLLS
+        try:
+            await try_buy_scroll(message, player, SCROLLS[int(parts[-1]) - 1])
+        except (ValueError, IndexError):
+            await message.answer("Выбери свиток цифрой.")
+        return True
+    return False
+
+
+async def _cmd_build_hire(message, player, command, raw, head, parts, vk_id):
+    """Стройка и найм текстом, роспуск войска."""
+    if head in ("строить", "улучшить") and len(parts) >= 2:
+        code = BUILDING_BY_TITLE.get(" ".join(parts[1:]))
+        if code is None:
+            code = BUILDING_BY_CODE.get(parts[1])
+        if code:
+            await try_build(message, player, code)
+        else:
+            await message.answer("Не знаю такого здания.")
+        return True
+    if head in ("нанять", "найм") and len(parts) >= 2:
+        from game.units import resolve_unit
+        count = int(parts[-1]) if parts[-1].isdigit() else 1
+        query = " ".join(parts[1:-1]) if parts[-1].isdigit() else " ".join(parts[1:])
+        u = resolve_unit(query) if query else None
+        if not u:
+            # «Нанять 50» после выбора юнита в «Армии» — нанимаем выбранный род.
+            menu = player.get("menu") or ""
+            if menu.startswith("unit:"):
+                u = UNIT_BY_CODE.get(menu.split(":", 1)[1])
+        if u:
+            await try_hire(message, player, u, count)
+        else:
+            await message.answer("Кого нанять? Назови род войск.")
+        return True
+    # Роспуск — только командой: «распустить пехота 10» / «распустить все пехота».
+    # Кнопок роспуска на экране «Найм» больше нет.
+    if command.startswith("💸 распустить") or (parts and parts[0] == "распустить"):
+        from game.units import resolve_unit
+        tokens = command.split()
+        query = tokens[2:] if tokens and tokens[0] == "💸" else tokens[1:]
+        count = None
+        if query and query[-1].isdigit():
+            count = int(query.pop())
+        if query and query[0] == "все":
+            count = 10 ** 9
+            query = query[1:]
+        u = resolve_unit(" ".join(query)) if query else None
+        if not u:
+            await message.answer("Кого распустить? Укажи род войск, например «распустить пехота 10».")
+            return True
+        if count is not None:
+            await try_dismiss(message, player, u.code, count)
+        else:
+            await db.set_menu(player["vk_id"], "dismiss:{}".format(u.code))
+            await message.answer("Сколько «{}» распустить? Введи число или «все». За распущенных вернётся 20% затрат.".format(u.title), keyboard=kb_dismiss())
+        return True
+    return False
+
+
+async def _cmd_research_full(message, player, command, raw, head, parts, vk_id):
+    """Исследование и разбор боя из вестей."""
+    if head == "исследование" and len(parts) >= 2:
+        await try_research(message, player, parts[1])
+        return True
+    # «📜 Разбор боя N» — открывает сохранённую летопись конкретного боя.
+    # Старое «📜 Полный отчёт N» принимается тоже: кнопки в уже отправленных
+    # вестях никуда не делись, и игрок по ним ещё будет жать.
+    if command.startswith("📜 разбор боя") or command.startswith("📜 полный отчёт"):
+        tokens = command.split()
+        entry_id = int(tokens[-1]) if len(tokens) >= 3 and tokens[-1].isdigit() else None
+        if entry_id:
+            await send_history_entry(message, player, entry_id)
+        else:
+            await send_notifications_menu(message, player)
+        return True
+    return False
+
+
+async def _cmd_patrol_spy(message, player, command, raw, head, parts, vk_id):
+    """Патруль и шпионаж."""
+    if head == "патруль":
+        if len(parts) < 3 or not parts[1].isdigit() or not parts[2].isdigit():
+            await message.answer("Формат: «патруль X Y».")
+            return True
+        x, y = int(parts[1]), int(parts[2])
+        await try_patrol(message, player, x, y)
+        return True
+    elif command == "шпионаж":
+        await message.answer("Формат: «шпионаж X Y».")
+        return True
+    if head == "шпионаж" and len(parts) >= 3:
+        # Координаты обязаны быть числами: «шпионаж 1e999 5» раньше роняло
+        # обработчик прямо в int().
+        if not parts[1].isdigit() or not parts[2].isdigit():
+            await message.answer("Формат: «шпионаж X Y».")
+            return True
+        await try_spy(message, player, int(parts[1]), int(parts[2]))
+        return True
+    return False
+
+
+async def _cmd_reinforce_meet(message, player, command, raw, head, parts, vk_id):
+    """Подмога и встречный бой."""
+    if head == "подмога":
+        if len(parts) >= 2 and parts[1] == "отзыв":
+            await handle_estate_garrison_return(message, player)
+        elif len(parts) >= 3 and parts[1].isdigit() and parts[2].isdigit():
+            x, y = int(parts[1]), int(parts[2])
+            rest = parts[3:]
+            if not rest:
+                await show_reinforce_compose(message, player, x, y)
+            elif "всей" in rest or "армией" in rest:
+                await try_reinforce(message, player, x, y, full=True)
+            else:
+                requested = {}
+                for i in range(0, len(rest) - 1, 2):
+                    unit = __import__("game.units", fromlist=["resolve_unit"]).resolve_unit(rest[i])
+                    if unit and rest[i + 1].isdigit():
+                        requested[unit.code] = int(rest[i + 1])
+                await try_reinforce(message, player, x, y, selected=requested)
+        else:
+            # Кривая команда не должна уходить в пустоту: игрок ждёт ответа.
+            await message.answer("Формат: «подмога X Y».")
+        return True
+    # Встречный бой: «встреча» — всей свободной ратью навстречу врагу,
+    # «встреча X Y» — к конкретной точке, «встреча N» (и кнопка с экрана
+    # «Походы» — «⚔ Встретить N») — по номеру рати из дозора,
+    # «встреча пехота 50 …» — выбранным отрядом.
+    if (parts and parts[0] in ("встреча", "встретить")) \
+            or command.startswith("⚔ встретить"):
+        from game.meet import try_meet
+        from game.units import resolve_unit
+        # Кнопка несёт эмодзи-префикс: «⚔ встретить 12» → кнопка, остальное — команда.
+        _by_button = not (parts and parts[0] in ("встреча", "встретить"))
+        rest = command.split()[2:] if _by_button else parts[1:]
+        x = y = None
+        march_id = None
+        if len(rest) >= 2 and rest[0].isdigit() and rest[1].isdigit():
+            x, y = int(rest[0]), int(rest[1])
+            rest = rest[2:]
+        elif len(rest) == 1 and rest[0].isdigit():
+            # Одно число — не координаты, а номер рати в «Походах».
+            march_id = int(rest[0])
+            rest = []
+        rest = [w for w in rest if w not in ("всей", "армией")]
+        requested = {}
+        for i in range(0, len(rest) - 1, 2):
+            unit = resolve_unit(rest[i])
+            if unit and rest[i + 1].isdigit():
+                requested[unit.code] = int(rest[i + 1])
+        await try_meet(message, player, x, y, selected=requested or None,
+                       full=not requested, march_id=march_id)
+        return True
+    return False
+
+
+async def _cmd_estate(message, player, command, raw, head, parts, vk_id):
+    """Владение: карточка, захват, гарнизон."""
+    if head == "владение":
+        if len(parts) >= 4 and parts[1] == "захват":
+            try:
+                x, y = int(parts[2]), int(parts[3])
+                rest = parts[4:]
+                if "всей" in rest or "армией" in rest:
+                    await handle_estate_capture(message, player, x, y, full=True)
+                elif rest:
+                    requested = {}
+                    for i in range(0, len(rest) - 1, 2):
+                        unit = __import__("game.units", fromlist=["resolve_unit"]).resolve_unit(rest[i])
+                        if unit and rest[i + 1].isdigit():
+                            requested[unit.code] = int(rest[i + 1])
+                    await handle_estate_capture(message, player, x, y, selected=requested)
+                else:
+                    await handle_estate_capture(message, player, x, y)
+            except (ValueError, IndexError):
+                await message.answer("Формат: «владение захват X Y пехота 10 обозники 2».")
+            return True
+        elif len(parts) >= 2 and parts[1] == "гарнизон" and "возврат" in parts[2:]:
+            # «владение гарнизон возврат» — отозвать гарнизоны из владений.
+            await handle_estate_garrison_return(message, player)
+        elif len(parts) >= 4 and parts[1] == "гарнизон":
+            try:
+                await handle_estate_garrison(message, player, int(parts[-2]), int(parts[-1]))
+            except ValueError:
+                await message.answer("Формат: «владение гарнизон X Y».")
+        elif len(parts) >= 3:
+            try:
+                await handle_estate_card(message, player, int(parts[-2]), int(parts[-1]))
+            except ValueError:
+                await message.answer("Формат: «владение X Y».")
+        return True
+    return False
+
+
+async def _cmd_market(message, player, command, raw, head, parts, vk_id):
+    """Рынок и продажа дани."""
+    if command.startswith("рынок выставить "):
+        await handle_market_sell(message, player, parts[2:])
+        return True
+    if command.startswith("рынок купить "):
+        await handle_market_buy(message, player, parts[2:])
+        return True
+    if command.startswith("рынок снять ") or command.startswith("рынок отменить "):
+        await handle_market_cancel(message, player, parts[2:])
+        return True
+    if head == "продать":
+        await try_sell_dump(message, player, parts[1:])
+        return True
+    if head == "дань":
+        await try_transfer(message, player, parts)
+        return True
+    return False
+
+
+async def _cmd_clan_rally(message, player, command, raw, head, parts, vk_id):
+    """Игрок, братчина, сбор, рынок."""
+    # «игрок <имя>» — карточка чужого городища по названию города или имени
+    # игрока. В беседах команда молчит (см. проверку peer_id выше), в личке
+    # ничего не выдаёт сверх того, что видно на карте.
+    if parts and parts[0] == "игрок" and len(parts) >= 2:
+        query = " ".join(parts[1:])
+        target = await db.find_player_by_name(query)
+        if not target:
+            await message.answer("Не нашёл городища или игрока «{}». Уточни имя.".format(query))
+            return True
+        if int(target["vk_id"]) == int(vk_id):
+            await send_profile(message, player)
+            return True
+        if target.get("map_x") is None:
+            await message.answer("У этого игрока ещё нет города на карте.")
+            return True
+        await show_city_card(message, player, int(target["map_x"]), int(target["map_y"]))
+        return True
+    if head == "братчина":
+        await handle_clan(message, player, command)
+        return True
+    if parts and parts[0] == "сбор":
+        await handle_rally(message, player, command)
+        return True
+    if parts and parts[0] == "рынок":
+        await send_market_menu(message, player)
+        return True
+    return False
+
+
+async def _cmd_far_spot(message, player, command, raw, head, parts, vk_id):
+    """Подбор свободной клетки для города."""
+    if head == "дальше":
+        for _ in range(20):
+            x, y = await _pick_free_city_spot()
+            result = await db.claim_city_coords(vk_id, x, y)
+            if result == "ok":
+                await message.answer("📍 Место подобрано: ({}, {})".format(x, y), keyboard=kb_main())
+                return True
+            if result not in ("city", "estate", "camp", "keep"):
+                break
+        await message.answer("Свободная клетка не найдена.")
+        return True
+    return False
+
+
+async def _cmd_raid_squad(message, player, command, raw, head, parts, vk_id):
+    """Грабёж, рабы, налёт и отряд текстом."""
+    if parts and parts[0] in ("грабёж", "рабы", "налёт") and len(parts) >= 3 and parts[1].isdigit() and parts[2].isdigit():
+        kind = {"грабёж": "rob", "рабы": "slaves", "налёт": "raid"}[parts[0]]
+        x, y = int(parts[1]), int(parts[2])
+        rest = parts[3:]
+        if not rest:
+            await show_attack_compose(message, player, x, y, kind)
+            return True
+        if "всей" in rest or "армией" in rest:
+            await try_attack(message, player, x, y, march_kind=kind, full=True)
+            return True
+        requested = {}
+        for i in range(0, len(rest) - 1, 2):
+            unit = __import__("game.units", fromlist=["resolve_unit"]).resolve_unit(rest[i])
+            if unit and rest[i + 1].isdigit():
+                requested[unit.code] = int(rest[i + 1])
+        await try_attack(message, player, x, y, requested=requested, march_kind=kind)
+        return True
+    if parts and parts[0] == "отряд" and len(parts) >= 5:
+        try:
+            x, y = int(parts[1]), int(parts[2])
+            requested = {}
+            for i in range(3, len(parts) - 1, 2):
+                unit = __import__("game.units", fromlist=["resolve_unit"]).resolve_unit(parts[i])
+                if unit:
+                    requested[unit.code] = int(parts[i + 1])
+            # Курган и владение — не город: у них своя дорога. Раньше «отряд»
+            # уходил прямо в try_attack, а тот знает только город, лагерь и
+            # крепость, — на насыпи и на даче игрок читал «Там глушь».
+            kurgan = next((row for row in await db.get_discoveries(player["vk_id"])
+                           if int(row["x"]) == x and int(row["y"]) == y), None)
+            if kurgan:
+                await try_expedition(message, player, int(kurgan["tier"]), x, y,
+                                     discovery_id=kurgan["id"], selected=requested)
+                return True
+            if await db.get_estate_at(x, y):
+                await handle_estate_capture(message, player, x, y, selected=requested)
+                return True
+            await try_attack(message, player, x, y, requested=requested)
+        except (ValueError, IndexError):
+            await message.answer("Формат: «отряд X Y пехота 10 обозники 2».")
+        return True
+    return False
+
+
+async def _cmd_names(message, player, command, raw, head, parts, vk_id):
+    """Ник, переименование и перенос городища."""
+    # Ник: «ник Волк» — сразу, «ник» без имени — бот спросит и подождёт ввода.
+    if head == "ник":
+        from screens.profile import prompt_nick, try_set_nick
+        tokens = raw.split()
+        # Имя берём из исходного текста (norm() не сохраняет регистр), но только
+        # если игрок написал саму команду: кнопка «👤 Сменить имя» тоже
+        # нормализуется в «ник», а её слова именем не являются.
+        name = (" ".join(tokens[1:]).strip()
+                if tokens and norm(tokens[0]) == "ник" else "")
+        if not name:
+            await prompt_nick(message, player)
+            return True
+        await try_set_nick(message, player, name)
+        return True
+    if head == "переименовать":
+        if len(parts) < 2:
+            await begin_input(message, player, "city_name", "✏ Напиши новое название городища (1–40 символов).", kb_settings())
+            return True
+        # Имя берём из исходного текста: norm() приводит к нижнему регистру.
+        name = " ".join(raw.split()[1:]).strip()
+        await db.set_city_name(vk_id, name[:40])
+        await message.answer("✏ Городище переименовано в «{}».".format(name[:40]), keyboard=kb_main())
+        return True
+    if head == "перенести":
+        if len(parts) < 3 or not parts[1].isdigit() or not parts[2].isdigit():
+            await message.answer("Формат: «перенести X Y» — 15 серебра.")
+            return True
+        x, y = int(parts[1]), int(parts[2])
+        if not (0 <= x < worldmap.SIZE and 0 <= y < worldmap.SIZE):
+            await message.answer("Координаты вне карты (0–199).")
+            return True
+        # Особые клетки, на которые селиться нельзя: углы карты, Архикурган,
+        # чужие города, владения и лагеря ватаг.
+        if x in (0, worldmap.SIZE - 1) and y in (0, worldmap.SIZE - 1):
+            await message.answer("Нельзя перенести город в угол карты.")
+            return True
+        from game.archkurgan import ARCHKURGAN_X, ARCHKURGAN_Y
+        if x == ARCHKURGAN_X and y == ARCHKURGAN_Y:
+            await message.answer("Там Архикурган.")
+            return True
+        result = await db.claim_city_coords(vk_id, x, y, silver_cost=15)
+        if result == "city":
+            await message.answer("Там уже занятая клетка.")
+            return True
+        if result == "estate":
+            await message.answer("Там владение.")
+            return True
+        if result == "camp":
+            await message.answer("Там лагерь ватаги.")
+            return True
+        if result == "keep":
+            await message.answer("Там крепость братчины.")
+            return True
+        if result == "invalid":
+            await message.answer("На эту клетку нельзя перенести городище.")
+            return True
+        if result == "poor":
+            await message.answer("Не хватает серебра: перенос стоит 15.")
+            return True
+        if result != "ok":
+            await message.answer("Городище не перенесено.")
+            return True
+        await message.answer("🏰 Городище перенесено на ({}, {}).".format(x, y), keyboard=kb_main())
+        return True
+    return False
+
+
+async def _cmd_unit_button(message, player, command, raw, head, parts, vk_id):
+    """Кнопки родов войск на экране найма."""
+    # Кнопки экрана «Найм» подписаны родами войск: тап по «Пехоте», равно как
+    # и короткая команда («птицы», «обоз», «лекари»), открывает карточку рода —
+    # оттуда и найм. Строгое совпадение, чтобы свободный текст не перехватывать.
+    if command:
+        from game.units import resolve_unit_button
+        _unit = resolve_unit_button(command)
+        if _unit:
+            await send_unit_card(message, player, _unit.code)
+            return True
+    return False
+
+
+# Порядок важен: как в исходной цепочке _route_message.
+_ROUTE_HANDLERS = [
+    _cmd_dismiss_all,
+    _cmd_top_level,
+    _cmd_estates_page,
+    _cmd_heroes,
+    _cmd_bonuses_artefacts,
+    _cmd_marches_intercept,
+    _cmd_research_page,
+    _cmd_caravan,
+    _cmd_clear_notifications,
+    _cmd_input_journal,
+    _cmd_input_clan_create,
+    _cmd_input_keep_found,
+    _cmd_input_campaign_target,
+    _cmd_input_keep_coords,
+    _cmd_input_city_name,
+    _cmd_input_nick,
+    _cmd_input_dismiss,
+    _cmd_build_digit,
+    _cmd_kurgans,
+    _cmd_map,
+    _cmd_expedition,
+    _cmd_estate_speedup,
+    _cmd_garrisons,
+    _cmd_scrolls,
+    _cmd_build_hire,
+    _cmd_research_full,
+    _cmd_patrol_spy,
+    _cmd_reinforce_meet,
+    _cmd_estate,
+    _cmd_market,
+    _cmd_clan_rally,
+    _cmd_far_spot,
+    _cmd_raid_squad,
+    _cmd_names,
+    _cmd_unit_button,
+]
+
+
 async def _route_message(message):
     raw = (message.text or "").strip()
     command = norm(raw)
@@ -742,873 +1819,16 @@ async def _route_message(message):
     if ev.get("expedition"):
         from game.kurgans import format_report
         await message.answer(format_report(ev["expedition"]))
-    # «все» — ответ на вопрос «Сколько распустить?» (кнопка в kb_dismiss).
-    if command == "все":
-        menu = str(player.get("menu") or "")
-        if menu.startswith("dismiss:"):
-            u = UNIT_BY_CODE.get(menu.split(":", 1)[1])
-            if u:
-                await try_dismiss(message, player, u.code, 10 ** 9)
-                return
-        await message.answer("Распустить войско можно командой «распустить <род> <число>» — "
-                             "например, «распустить пехота 20»; весь род разом — «распустить все пехота».")
-        return
-    low = command.lower()
-    if (command in TOP_LEVEL_COMMANDS or command in MENU_ALIASES
-            or command.startswith("инфо ")  # «инфо карта» — раздел справки
-            or command.startswith("журнал")  # «журнал вернуть 12», «журнал Игрок»
-            or command.startswith("⛏ ") or command.startswith(worldmap.KEEP_MARK)
-            or command.startswith(("🏘 ", "🌫 ", "🕯 ", "💎 ",
-                                   "⚔ разорить деревню ",
-                                   "⚔ обезвредить засаду ",
-                                   "📜 взять знание ", "💰 взять золото ",
-                                   "⛏ добыть "))
-            or low.startswith("📜 изучить")
-            or low.startswith("🎁") or low.startswith("дар ")
-            or low.startswith("✉")
-            or low.startswith("крепость ")
-            or command == "указ" or command.startswith("указ ")
-            or command in ("исследовать", "курганы")):
-        if player and await handle_navigation_command(message, player, raw):
-            return
-    # Листание списка владений: кнопка несёт номер страницы в своей подписи.
-    _page = resolve_estates_page(command)
-    if _page is not None:
-        await send_estates_menu(message, player, _page)
-        return
-    # Витязи: список, детали, выкуп павших (кнопка в разделе «Армия»).
-    if command in ("витязи", "⚔ витязи", "дружина", "⚔ дружина"):
-        from screens.heroes import send_heroes_screen
-        await send_heroes_screen(message, player)
-        return
-    if command.startswith("витязь выкупить "):
-        from screens.heroes import handle_hero_ransom
-        await handle_hero_ransom(message, player, command[len("витязь выкупить "):].strip())
-        return
-    if command == "💫 выкупить (12 💠)":
-        # Кнопка в карточке павшего витязя — шаг подтверждения.
-        from screens.heroes import send_hero_ransom_confirm
-        await send_hero_ransom_confirm(message, player)
-        return
-    if command == "✅ да, выкупить":
-        # Подтверждение выкупа: списываем серебро и оживляем витязя.
-        from screens.heroes import do_hero_ransom_confirm
-        await do_hero_ransom_confirm(message, player)
-        return
-    if command.startswith("витязь "):
-        from screens.heroes import send_hero_detail
-        await send_hero_detail(message, player, command[len("витязь "):].strip())
-        return
-    if command.startswith("⚔ "):
-        # Инлайн-кнопка витязя на экране «Дружина»: «⚔ Хотен» и т.п.
-        from game.heroes import resolve_hero_code
-        code = resolve_hero_code(command[2:].strip())
-        if code:
-            from screens.heroes import send_hero_detail
-            await send_hero_detail(message, player, code)
-            return
-    if command in ("⚡ бонусы", "бонусы"):
-        # Кнопка «Меню»: все активные усиления игрока одним списком.
-        from screens.bonuses import send_bonuses_menu
-        await send_bonuses_menu(message, player)
-        return
-    if command in ("🧿 артефакты", "артефакты"):
-        # Инлайн-кнопка на главном экране: список артефактов и их эффекты.
-        from screens.artefacts import send_artefacts_menu
-        await send_artefacts_menu(message, player)
-        return
-    # «Походы»: дозор Гильдии разведчиков — чужие караваны и рати в пути.
-    if command in ("походы", "🗺 походы", "караваны", "🐎 караваны"):
-        from screens.hunts import send_hunts_screen
-        await send_hunts_screen(message, player)
-        return
-    if command.startswith("перехват "):
-        parts = command[len("перехват "):].split()
-        if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
-            rest = parts[2:]
-            full = "всей" in rest or "армией" in rest
-            if full:
-                rest = [w for w in rest if w not in ("всей", "армией")]
-            count = int(rest[0]) if rest and rest[0].isdigit() else None
-            if count is not None and count <= 0:
-                await message.answer("Число воинов должно быть больше нуля.")
-                return
-            # Караван догоняет конница («перехват X Y [N]»), чужую рать бьют
-            # всей армией или выбранным отрядом («перехват X Y пехота 10 …»).
-            requested = {}
-            if rest and not full:
-                from game.units import resolve_unit
-                for i in range(0, len(rest) - 1, 2):
-                    u = resolve_unit(rest[i])
-                    if u and rest[i + 1].isdigit():
-                        requested[u.code] = int(rest[i + 1])
-            from screens.hunts import try_intercept
-            await try_intercept(message, player, parts[0], parts[1], count=count,
-                                selected=requested, full=full)
-        else:
-            await message.answer(
-                "Формат: «перехват X Y» — вся конница на караван;\n"
-                "«перехват X Y N» — N всадников;\n"
-                "«перехват X Y всей армией» — вся армия на чужую рать;\n"
-                "«перехват X Y пехота 10 обозники 2» — выбранный отряд.")
-        return
-    # Раздел исследований: «исследования <название группы>».
-    if command.startswith("исследования "):
-        key = command.split(" ", 1)[1]
-        group = next((g for g, t in SCIENCE_GROUPS
-                      if g == key
-                      or key == t.split(" ", 1)[-1].lower()
-                      or key in t.split(" ", 1)[-1].lower().split()), None)
-        if group:
-            if player:
-                await send_science_group_menu(message, player, group)
-            return
-    # Разграбление купеческого каравана конницей.
-    if command == "караван разграбить":
-        if player:
-            await handle_caravan_raid(message, player)
-        return
-    # Караван другому игроку: «караван X Y дерево 500 обозники 6 пехота 20».
-    # Груз несут обозники, при них идёт охрана; кнопка карточки несёт одни
-    # координаты — тогда открывается экран сбора.
-    if command.startswith("караван ") or command == "караван" \
-            or command.startswith("📦 караван"):
-        # Метка кнопки идёт перед словом («📦 караван 34 34»), команда —
-        # после («караван 34 34 дерево 500»): координаты стоят сразу за ним.
-        words = command.split()
-        rest = words[words.index("караван") + 1:]
-        if len(rest) >= 2 and rest[0].isdigit() and rest[1].isdigit():
-            await try_caravan(message, player, int(rest[0]), int(rest[1]), rest[2:])
-        else:
-            await message.answer("Формат: «караван X Y дерево 500 обозники 6».")
-        return
-    # Очистка известий («Вести»).
-    if command == "очистить вести":
-        if player:
-            # Чистим и известия, и летопись — «Вести» показывают оба раздела,
-            # иначе записи об экспедициях/походах оставались после «очистить».
-            await db.clear_notifications(vk_id)
-            await db.clear_history(vk_id)
-            kb = Keyboard().row().add(Text("🏠 Главная")).add(Text("Назад")).get_json()
-            await message.answer("🧹 Известия и летопись очищены.", keyboard=kb)
-            await db.set_menu(vk_id, "notifications")
-        return
-    # Номер записи журнала: владелец называет его ответом на вопрос бота.
-    if player.get("menu") == "input:journal_refund":
-        from screens.journal import handle_refund_input
-        await handle_refund_input(message, player, raw)
-        return
-    # Имя братчины вводится отдельным сообщением после кнопки «Создать братчину».
-    if player.get("menu") in ("clan:create", "input:clan_name"):
-        await _try_create_clan(message, player, raw)
-        return
-    # Крепость братчины: имя и клетка вводятся ответом на вопрос бота.
-    if player.get("menu") == "input:keep_found":
-        from screens.keep import handle_found_input
-        await handle_found_input(message, player, raw)
-        return
-    # Общий поход из крепости: цель похода вводится ответом на вопрос бота.
-    if player.get("menu") == "input:campaign_target":
-        from screens.rally import handle_campaign_input
-        await handle_campaign_input(message, player, raw)
-        return
-    if str(player.get("menu") or "").startswith("input:keep_coords:"):
-        from screens.keep import handle_coords_input
-        name = str(player["menu"]).split(":", 2)[2]
-        await handle_coords_input(message, player, name, raw)
-        return
-    if player.get("menu") == "input:city_name":
-        if not raw:
-            await message.answer("Напиши название городища. Или «дальше»: оставлю «Новое городище».")
-            return
-        if command == "дальше":
-            name = "Новое городище"
-        else:
-            name = raw[:40]
-        await db.set_city_name(vk_id, name)
-        await db.set_menu(vk_id, "main")
-        # Заодно подсказываем про имя игрока: у всех новичков оно безликое
-        # («Игрок»), а меняется только вручную.
-        await message.answer(
-            "✏ Городище названо «{}».\n"
-            "👤 Своё имя в игре можно задать так: «ник <имя>» или в «⚙ Настройках»."
-            .format(name), keyboard=kb_main())
-        await send_profile(message, _as_dict(await db.get_player(vk_id)))
-        return
-    # Новый ник: игрок вводит имя после кнопки «👤 Сменить имя» или «ник».
-    if player.get("menu") == "input:nick":
-        from screens.profile import try_set_nick
-        tokens = raw.split()
-        # Вместо имени игрок мог написать саму команду («ник Волк») — берём
-        # второе слово, иначе «ник» уехал бы в ник.
-        if tokens and norm(tokens[0]) == "ник":
-            raw = " ".join(tokens[1:])
-        await try_set_nick(message, player, raw)
-        return
-    # Роспуск войска: игрок вводит количество после «распустить <род>».
-    if player.get("menu") and str(player["menu"]).startswith("dismiss:"):
-        code = str(player["menu"]).split(":", 1)[1]
-        u = UNIT_BY_CODE.get(code)
-        if not u:
-            await db.set_menu(vk_id, "army")
-            return
-        if command.isdigit() and int(command) > 0:
-            await try_dismiss(message, player, u.code, int(command))
-        else:
-            await message.answer("Сколько «{}» распустить? Введи число или «все».".format(u.title), keyboard=kb_dismiss())
-        return
-    if command.startswith("🏗 улучшить "):
-        label = " ".join(command.split()[2:])
-        building = BUILDING_BY_CODE.get(label) or BUILDING_BY_TITLE.get(label)
-        if not building:
-            await message.answer("Здание не найдено.")
-        else:
-            await try_build(message, player, building)
-        return
-    if command.startswith("🧱 снести "):
-        await message.answer("🧱 Снос зданий убрали: постройка окончательна.")
-        return
-    if command.isdigit():
-        await menu_select(message, player, int(command))
-        return
-    if player.get("menu", "").startswith("kurgans") and command.startswith("⛏ "):
-        try:
-            button_parts = command.split()
-            coords = button_parts[-1].strip("()") if ";" in button_parts[-1] else "{};{}".format(button_parts[-2], button_parts[-1])
-            bx, by = (int(v.strip("(;")) for v in coords.split(";"))
-            await show_kurgan_card(message, player, bx, by, back="kurgans")
-        except (ValueError, IndexError):
-            await message.answer("Не понял, о каком кургане речь.")
-        return
+
     parts = command.split()
     # Первое слово команды. У пустого ввода (пробелы, перевод строки, невидимые
     # знаки) parts пустой — раньше `parts[0]` в ветках ниже роняло обработчик
     # с IndexError, и игрок вместо «Не понял команду» получал внутреннюю ошибку.
     head = parts[0] if parts else ""
-    if head in ("карта", "разведка", "атака", "курган",
-                "деревня", "засада", "капище", "залежь") and len(parts) >= 3:
-        try:
-            x, y = int(parts[-2]), int(parts[-1])
-        except ValueError:
-            await message.answer("Формат: команда X Y")
-            return
-        if parts[0] == "карта":
-            await send_map(message, player, x, y)
-        elif parts[0] == "разведка":
-            await try_scout(message, player, x, y)
-        elif parts[0] == "атака":
-            await show_attack_planner(message, player, x, y)
-        elif head in ("деревня", "засада", "капище", "залежь"):
-            from screens.site import show_site_card
-            await show_site_card(message, player, x, y)
-        else:
-            # Карточка кургана по команде «курган X Y»: «Назад» — на карту.
-            await show_kurgan_card(message, player, x, y, back="map")
-        return
-    if command.startswith("⏳ текущие дела"):
-        await send_tasks_menu(message, player)
-        return
-    if not command.startswith("⛏ добыть ") and (
-            command.startswith("⛏ ")
-            or (player.get("menu", "").startswith("kurgans") and "⛏" in command)):
-        try:
-            coord = parts[-1].strip("()") if ";" in parts[-1] else "{};{}".format(parts[-2], parts[-1])
-            x, y = (int(v.strip("(;")) for v in coord.split(";"))
-            await show_kurgan_card(message, player, x, y, back="kurgans" if player.get("menu", "").startswith("kurgans") else "map")
-        except (ValueError, IndexError):
-            await message.answer("Не понял, о каком кургане речь.")
-        return
-    elif raw.startswith("🏞 "):
-        try:
-            await handle_estate_card(message, player, int(parts[-2]), int(parts[-1]))
-        except (ValueError, IndexError):
-            await message.answer("Не понял, о каком владении речь.")
-        return
-    if parts and parts[0] == "👁":
-        try:
-            await try_scout(message, player, int(parts[-2]), int(parts[-1]))
-        except (ValueError, IndexError):
-            await message.answer("Формат: «разведка X Y».")
-        return
-    if parts and parts[0] == "🛡" and not command.startswith(("🛡 отправить гарнизон", "🛡 гарнизон всей армией")):
-        full = "всей армией" in command
-        try:
-            await try_reinforce(message, player, int(parts[-2]), int(parts[-1]), full=full)
-        except (ValueError, IndexError):
-            await message.answer("Формат: «подмога X Y».")
-        return
-    if command in ("⚔ атаковать архикурган", "атаковать архикурган"):
-        from screens.map import try_archkurgan_attack
-        await try_archkurgan_attack(message, player, full=True)
-        return
-    # Состав штурма Архикургана: экран подбора, вся рать или роды текстом —
-    # тем же путём, что у похода на город и на лагерь.
-    if command in ("⚔ выбрать войско", "выбрать войско", "⚔ выбрать отряд", "выбрать отряд"):
-        await show_archkurgan_compose(message, player)
-        return
-    if command.startswith(("⚔ вся армия: архикурган", "вся армия: архикурган",
-                           "⚔ атаковать архикурган всей армией", "атаковать архикурган всей армией")):
-        from screens.map import try_archkurgan_attack
-        await try_archkurgan_attack(message, player, full=True)
-        return
-    if head in ("штурм", "⚔ штурм") or (parts and parts[0] == "штурм"):
-        rest = parts[1:]
-        requested = {}
-        for i in range(0, len(rest) - 1, 2):
-            unit = __import__("game.units", fromlist=["resolve_unit"]).resolve_unit(rest[i])
-            if unit and rest[i + 1].isdigit():
-                requested[unit.code] = int(rest[i + 1])
-        from screens.map import try_archkurgan_attack
-        if not requested:
-            await message.answer("Формат: «штурм пехота 10 обозники 5».")
-            return
-        await try_archkurgan_attack(message, player, requested=requested)
-        return
-    if command.startswith(("⚔ атака ", "⚔ атаковать город ", "⚔ атаковать ")) and not command.startswith("⚔ атаковать владение "):
-        if len(parts) < 3 or not parts[-2].isdigit() or not parts[-1].isdigit():
-            await message.answer("Формат: «атака X Y».")
-            return
-        await show_attack_planner(message, player, int(parts[-2]), int(parts[-1]))
-        return
-    if command.startswith("🏰 "):
-        try:
-            coord = parts[-1].strip("()") if ";" in parts[-1] else "{};{}".format(parts[-2], parts[-1])
-            x, y = (int(v.strip("(;")) for v in coord.split(";"))
-            await show_city_card(message, player, x, y)
-        except (ValueError, IndexError):
-            await message.answer("Не понял, о каком городе речь.")
-        return
-    if command.startswith("🔥 лагерь "):
-        try:
-            await show_camp_card(message, player, int(parts[-2]), int(parts[-1]))
-        except (ValueError, IndexError):
-            await message.answer("Формат: «лагерь X Y».")
-        return
-    if command.startswith(("🏘 ", "🌫 ", "🕯 ", "💎 ")):
-        try:
-            from screens.site import show_site_card
-            await show_site_card(message, player, int(parts[-2]), int(parts[-1]))
-        except (ValueError, IndexError):
-            await message.answer("Не понял, о каком месте речь.")
-        return True
-    if command.startswith(("⚔ разорить деревню ", "⚔ обезвредить засаду ",
-                           "📜 взять знание ", "💰 взять золото ", "⛏ добыть ")):
-        from screens.site import try_site_action
-        if command.startswith("⚔ разорить деревню "):
-            action = "raid"
-        elif command.startswith("⚔ обезвредить засаду "):
-            action = "clear"
-        elif command.startswith("📜 взять знание "):
-            action = "science"
-        elif command.startswith("💰 взять золото "):
-            action = "gold"
-        else:
-            action = "mine"
-        try:
-            await try_site_action(message, player, int(parts[-2]), int(parts[-1]), action)
-        except (ValueError, IndexError):
-            await message.answer("Формат: команда X Y")
-        return True
-    if command.startswith("⚔ выбрать войско "):
-        try:
-            await show_camp_compose(message, player, int(parts[-2]), int(parts[-1]))
-        except (ValueError, IndexError):
-            await message.answer("Формат: «выбрать войско X Y».")
-        return
-    if command.startswith("лагерь поход "):
-        try:
-            x, y = int(parts[2]), int(parts[3])
-            requested = {}
-            for i in range(4, len(parts) - 1, 2):
-                unit = __import__("game.units", fromlist=["resolve_unit"]).resolve_unit(parts[i])
-                if unit and parts[i + 1].isdigit():
-                    requested[unit.code] = int(parts[i + 1])
-            await try_destroy_camp(message, player, x, y, selected=requested)
-        except (ValueError, IndexError):
-            await message.answer("Формат: «лагерь поход X Y пехота 10 обозники 5».")
-        return
-    if command.startswith("⚔ вся армия: лагерь "):
-        try:
-            await try_destroy_camp(message, player, int(parts[-2]), int(parts[-1]), full=True)
-        except (ValueError, IndexError):
-            await message.answer("Не понял, о каком походе речь.")
-        return
-    if command.startswith("разорить лагерь ") or command.startswith("⚔ разорить лагерь "):
-        try:
-            await try_destroy_camp(message, player, int(parts[-2]), int(parts[-1]), full=True)
-        except (ValueError, IndexError):
-            await message.answer("Формат: «разорить лагерь X Y».")
-        return
-    for prefix, kind in (("💰 грабёж всей армией ", "rob"), ("⛓ рабы всей армией ", "slaves"),
-                         ("⚔ поход всей армией ", "attack")):
-        if command.startswith(prefix):
-            try:
-                await try_attack(message, player, int(parts[-2]), int(parts[-1]), march_kind=kind, full=True)
-            except (ValueError, IndexError):
-                await message.answer("Не понял, куда идёт рать.")
-            return
-    for prefix, kind in (("⚔ поход ", "attack"), ("💰 грабёж ", "rob"), ("⛓ рабы ", "slaves")):
-        if command.startswith(prefix):
-            try:
-                await show_attack_compose(message, player, int(parts[-2]), int(parts[-1]), kind)
-            except (ValueError, IndexError):
-                await message.answer("Не понял, куда идёт рать.")
-            return
-    if command.startswith("⚔ захватить владение ") or command.startswith("⚔ атаковать владение "):
-        try:
-            await handle_estate_capture(message, player, int(parts[-2]), int(parts[-1]))
-        except (ValueError, IndexError):
-            await message.answer("Формат: «захватить владение X Y».")
-        return
-    if command.startswith("⚔ захватить всей армией "):
-        try:
-            await handle_estate_capture(message, player, int(parts[-2]), int(parts[-1]), full=True)
-        except (ValueError, IndexError):
-            await message.answer("Формат: «владение захват X Y всей армией».")
-        return
-    if command.startswith("⚔ захватить отрядом "):
-        # Кнопка карточки: стандартный отряд на владение без гарнизона.
-        try:
-            await handle_estate_capture(message, player, int(parts[-2]), int(parts[-1]), quick=True)
-        except (ValueError, IndexError):
-            await message.answer("Не понял, на какое владение идёт отряд.")
-        return
-    if command.startswith("🛡 подмога "):
-        try:
-            await try_reinforce(message, player, int(parts[-2]), int(parts[-1]))
-        except (ValueError, IndexError):
-            await message.answer("Формат: «подмога X Y».")
-        return
-    # Экспедиция на курган: кнопка («🚩 отправить отряд X Y») и текстовая команда
-    # («отправить отряд X Y»). Хвост «всей армией» отправляет всю свободную рать.
-    if command.startswith(("🚩 отправить отряд ", "отправить отряд ")):
-        tokens = command.split()
-        coords = [t for t in tokens if t.isdigit()]
-        if len(coords) < 2:
-            await message.answer("Формат: «отправить отряд X Y».")
-            return
-        x, y = int(coords[0]), int(coords[1])
-        d = next((row for row in await db.get_discoveries(player["vk_id"])
-                  if int(row["x"]) == x and int(row["y"]) == y), None)
-        if not d:
-            from game.archkurgan import ARCHKURGAN_X, ARCHKURGAN_Y
-            if (x, y) == (int(ARCHKURGAN_X), int(ARCHKURGAN_Y)):
-                await message.answer("Это Архикурган.")
-                return
-            if await db.get_estate_at(x, y):
-                await message.answer("Это владение.")
-                return
-            await message.answer("Этот курган не найден среди разведанных.")
-            return
-        full = "всей" in tokens or "армией" in tokens
-        await try_expedition(message, player, int(d["tier"]), x, y,
-                             discovery_id=d["id"],
-                             selected=await db.get_army(player["vk_id"]) if full else None)
-        return
-    if command.startswith("⚔ всей армией "):
-        try:
-            parts = command.split()
-            d = next((row for row in await db.get_discoveries(player["vk_id"]) if int(row["x"]) == int(parts[-2]) and int(row["y"]) == int(parts[-1])), None)
-            if not d:
-                await message.answer("Этот курган не найден среди разведанных.")
-                return
-            await try_expedition(message, player, int(d["tier"]), int(parts[-2]), int(parts[-1]), discovery_id=d["id"], selected=await db.get_army(player["vk_id"]))
-        except (ValueError, IndexError):
-            await message.answer("Не понял, куда идёт отряд.")
-        return
-    # Стоки серебра: продлить обычное владение, достроить здание. Найм не
-    # ускоряем — очередь найма идёт своим ходом.
-    if command.startswith("⏳ продлить владение ") or command.startswith("продлить владение "):
-        try:
-            await handle_estate_extend(message, player, int(parts[-2]), int(parts[-1]))
-        except (ValueError, IndexError):
-            await message.answer("Формат: «продлить владение X Y».")
-        return
-    if command.startswith("⚡ достроить ") or command.startswith("достроить "):
-        target = BUILDING_BY_TITLE.get(" ".join(parts[1:]))
-        if not target:
-            await message.answer("Нет такого здания. Формат: «достроить <название>».")
-            return
-        await handle_speedup_building(message, player, target)
-        return
-    if command.startswith("🛡 отправить гарнизон "):
-        try:
-            await handle_estate_garrison(message, player, int(parts[-2]), int(parts[-1]))
-        except (ValueError, IndexError):
-            await message.answer("Формат: «отправить гарнизон X Y».")
-        return
-    if parts and parts[0] == "гарнизон" and len(parts) >= 3:
-        try:
-            x, y = int(parts[1]), int(parts[2])
-            requested = {}
-            for i in range(3, len(parts) - 1, 2):
-                unit = __import__("game.units", fromlist=["resolve_unit"]).resolve_unit(parts[i])
-                if unit and parts[i + 1].isdigit():
-                    requested[unit.code] = int(parts[i + 1])
-            await handle_estate_garrison(message, player, x, y, selected=requested)
-        except (ValueError, IndexError):
-            await message.answer("Формат: «гарнизон X Y пехота 10 обозники 2».")
-        return
-    if command.startswith("🛡 гарнизон всей армией ") or command.startswith("гарнизон всей армией "):
-        try:
-            await handle_estate_garrison(message, player, int(parts[-2]), int(parts[-1]), full=True)
-        except (ValueError, IndexError):
-            await message.answer("Формат: «гарнизон всей армией X Y».")
-        return
-    # Отзыв гарнизона: и кнопкой (с домиком), и текстом без него — так, как
-    # написано в справке.
-    if command in ("🏠 вернуть гарнизон", "вернуть гарнизон",
-                   "🏠 вернуть все гарнизоны", "вернуть все гарнизоны"):
-        await handle_estate_garrison_return(message, player)
-        return
-    if command.startswith("🏠 вернуть гарнизон ") or command.startswith("вернуть гарнизон "):
-        try:
-            await handle_estate_garrison_return(message, player, int(parts[-2]), int(parts[-1]))
-        except (ValueError, IndexError):
-            await message.answer("Формат: «вернуть гарнизон X Y».")
-        return
-    # Та же отзывка, но по-дружески: на карточке союзного города кнопка
-    # подписана «моя подмога», потому что там рать и стоит подмогой.
-    if command.startswith("🏠 вернуть мою подмогу ") or command.startswith("вернуть мою подмогу "):
-        try:
-            await handle_estate_garrison_return(message, player, int(parts[-2]), int(parts[-1]))
-        except (ValueError, IndexError):
-            await message.answer("Формат: «вернуть мою подмогу X Y».")
-        return
-    if command.startswith("📜 свиток ") or command.startswith("свиток "):
-        from game.scrolls import SCROLLS
-        try:
-            await try_buy_scroll(message, player, SCROLLS[int(parts[-1]) - 1])
-        except (ValueError, IndexError):
-            await message.answer("Выбери свиток цифрой.")
-        return
-    if head in ("строить", "улучшить") and len(parts) >= 2:
-        code = BUILDING_BY_TITLE.get(" ".join(parts[1:]))
-        if code is None:
-            code = BUILDING_BY_CODE.get(parts[1])
-        if code:
-            await try_build(message, player, code)
-        else:
-            await message.answer("Не знаю такого здания.")
-        return
-    if head in ("нанять", "найм") and len(parts) >= 2:
-        from game.units import resolve_unit
-        count = int(parts[-1]) if parts[-1].isdigit() else 1
-        query = " ".join(parts[1:-1]) if parts[-1].isdigit() else " ".join(parts[1:])
-        u = resolve_unit(query) if query else None
-        if not u:
-            # «Нанять 50» после выбора юнита в «Армии» — нанимаем выбранный род.
-            menu = player.get("menu") or ""
-            if menu.startswith("unit:"):
-                u = UNIT_BY_CODE.get(menu.split(":", 1)[1])
-        if u:
-            await try_hire(message, player, u, count)
-        else:
-            await message.answer("Кого нанять? Назови род войск.")
-        return
-    # Роспуск — только командой: «распустить пехота 10» / «распустить все пехота».
-    # Кнопок роспуска на экране «Найм» больше нет.
-    if command.startswith("💸 распустить") or (parts and parts[0] == "распустить"):
-        from game.units import resolve_unit
-        tokens = command.split()
-        query = tokens[2:] if tokens and tokens[0] == "💸" else tokens[1:]
-        count = None
-        if query and query[-1].isdigit():
-            count = int(query.pop())
-        if query and query[0] == "все":
-            count = 10 ** 9
-            query = query[1:]
-        u = resolve_unit(" ".join(query)) if query else None
-        if not u:
-            await message.answer("Кого распустить? Укажи род войск, например «распустить пехота 10».")
-            return
-        if count is not None:
-            await try_dismiss(message, player, u.code, count)
-        else:
-            await db.set_menu(player["vk_id"], "dismiss:{}".format(u.code))
-            await message.answer("Сколько «{}» распустить? Введи число или «все». За распущенных вернётся 20% затрат.".format(u.title), keyboard=kb_dismiss())
-        return
-    if head == "исследование" and len(parts) >= 2:
-        await try_research(message, player, parts[1])
-        return
-    # «📜 Разбор боя N» — открывает сохранённую летопись конкретного боя.
-    # Старое «📜 Полный отчёт N» принимается тоже: кнопки в уже отправленных
-    # вестях никуда не делись, и игрок по ним ещё будет жать.
-    if command.startswith("📜 разбор боя") or command.startswith("📜 полный отчёт"):
-        tokens = command.split()
-        entry_id = int(tokens[-1]) if len(tokens) >= 3 and tokens[-1].isdigit() else None
-        if entry_id:
-            await send_history_entry(message, player, entry_id)
-        else:
-            await send_notifications_menu(message, player)
-        return
-    if head == "патруль":
-        if len(parts) < 3 or not parts[1].isdigit() or not parts[2].isdigit():
-            await message.answer("Формат: «патруль X Y».")
-            return
-        x, y = int(parts[1]), int(parts[2])
-        await try_patrol(message, player, x, y)
-        return
-    elif command == "шпионаж":
-        await message.answer("Формат: «шпионаж X Y».")
-        return
-    if head == "шпионаж" and len(parts) >= 3:
-        # Координаты обязаны быть числами: «шпионаж 1e999 5» раньше роняло
-        # обработчик прямо в int().
-        if not parts[1].isdigit() or not parts[2].isdigit():
-            await message.answer("Формат: «шпионаж X Y».")
-            return
-        await try_spy(message, player, int(parts[1]), int(parts[2]))
-        return
-    if head == "подмога":
-        if len(parts) >= 2 and parts[1] == "отзыв":
-            await handle_estate_garrison_return(message, player)
-        elif len(parts) >= 3 and parts[1].isdigit() and parts[2].isdigit():
-            x, y = int(parts[1]), int(parts[2])
-            rest = parts[3:]
-            if not rest:
-                await show_reinforce_compose(message, player, x, y)
-            elif "всей" in rest or "армией" in rest:
-                await try_reinforce(message, player, x, y, full=True)
-            else:
-                requested = {}
-                for i in range(0, len(rest) - 1, 2):
-                    unit = __import__("game.units", fromlist=["resolve_unit"]).resolve_unit(rest[i])
-                    if unit and rest[i + 1].isdigit():
-                        requested[unit.code] = int(rest[i + 1])
-                await try_reinforce(message, player, x, y, selected=requested)
-        else:
-            # Кривая команда не должна уходить в пустоту: игрок ждёт ответа.
-            await message.answer("Формат: «подмога X Y».")
-        return
-    # Встречный бой: «встреча» — всей свободной ратью навстречу врагу,
-    # «встреча X Y» — к конкретной точке, «встреча N» (и кнопка с экрана
-    # «Походы» — «⚔ Встретить N») — по номеру рати из дозора,
-    # «встреча пехота 50 …» — выбранным отрядом.
-    if (parts and parts[0] in ("встреча", "встретить")) \
-            or command.startswith("⚔ встретить"):
-        from game.meet import try_meet
-        from game.units import resolve_unit
-        # Кнопка несёт эмодзи-префикс: «⚔ встретить 12» → кнопка, остальное — команда.
-        _by_button = not (parts and parts[0] in ("встреча", "встретить"))
-        rest = command.split()[2:] if _by_button else parts[1:]
-        x = y = None
-        march_id = None
-        if len(rest) >= 2 and rest[0].isdigit() and rest[1].isdigit():
-            x, y = int(rest[0]), int(rest[1])
-            rest = rest[2:]
-        elif len(rest) == 1 and rest[0].isdigit():
-            # Одно число — не координаты, а номер рати в «Походах».
-            march_id = int(rest[0])
-            rest = []
-        rest = [w for w in rest if w not in ("всей", "армией")]
-        requested = {}
-        for i in range(0, len(rest) - 1, 2):
-            unit = resolve_unit(rest[i])
-            if unit and rest[i + 1].isdigit():
-                requested[unit.code] = int(rest[i + 1])
-        await try_meet(message, player, x, y, selected=requested or None,
-                       full=not requested, march_id=march_id)
-        return
-    if head == "владение":
-        if len(parts) >= 4 and parts[1] == "захват":
-            try:
-                x, y = int(parts[2]), int(parts[3])
-                rest = parts[4:]
-                if "всей" in rest or "армией" in rest:
-                    await handle_estate_capture(message, player, x, y, full=True)
-                elif rest:
-                    requested = {}
-                    for i in range(0, len(rest) - 1, 2):
-                        unit = __import__("game.units", fromlist=["resolve_unit"]).resolve_unit(rest[i])
-                        if unit and rest[i + 1].isdigit():
-                            requested[unit.code] = int(rest[i + 1])
-                    await handle_estate_capture(message, player, x, y, selected=requested)
-                else:
-                    await handle_estate_capture(message, player, x, y)
-            except (ValueError, IndexError):
-                await message.answer("Формат: «владение захват X Y пехота 10 обозники 2».")
-            return
-        elif len(parts) >= 2 and parts[1] == "гарнизон" and "возврат" in parts[2:]:
-            # «владение гарнизон возврат» — отозвать гарнизоны из владений.
-            await handle_estate_garrison_return(message, player)
-        elif len(parts) >= 4 and parts[1] == "гарнизон":
-            try:
-                await handle_estate_garrison(message, player, int(parts[-2]), int(parts[-1]))
-            except ValueError:
-                await message.answer("Формат: «владение гарнизон X Y».")
-        elif len(parts) >= 3:
-            try:
-                await handle_estate_card(message, player, int(parts[-2]), int(parts[-1]))
-            except ValueError:
-                await message.answer("Формат: «владение X Y».")
-        return
-    if command.startswith("рынок выставить "):
-        await handle_market_sell(message, player, parts[2:])
-        return
-    if command.startswith("рынок купить "):
-        await handle_market_buy(message, player, parts[2:])
-        return
-    if command.startswith("рынок снять ") or command.startswith("рынок отменить "):
-        await handle_market_cancel(message, player, parts[2:])
-        return
-    if head == "продать":
-        await try_sell_dump(message, player, parts[1:])
-        return
-    if head == "дань":
-        await try_transfer(message, player, parts)
-        return
-    # «игрок <имя>» — карточка чужого городища по названию города или имени
-    # игрока. В беседах команда молчит (см. проверку peer_id выше), в личке
-    # ничего не выдаёт сверх того, что видно на карте.
-    if parts and parts[0] == "игрок" and len(parts) >= 2:
-        query = " ".join(parts[1:])
-        target = await db.find_player_by_name(query)
-        if not target:
-            await message.answer("Не нашёл городища или игрока «{}». Уточни имя.".format(query))
-            return
-        if int(target["vk_id"]) == int(vk_id):
-            await send_profile(message, player)
-            return
-        if target.get("map_x") is None:
-            await message.answer("У этого игрока ещё нет города на карте.")
-            return
-        await show_city_card(message, player, int(target["map_x"]), int(target["map_y"]))
-        return
-    if head == "братчина":
-        await handle_clan(message, player, command)
-        return
-    if parts and parts[0] == "сбор":
-        await handle_rally(message, player, command)
-        return
-    if parts and parts[0] == "рынок":
-        await send_market_menu(message, player)
-        return
-    if head == "дальше":
-        for _ in range(20):
-            x, y = await _pick_free_city_spot()
-            result = await db.claim_city_coords(vk_id, x, y)
-            if result == "ok":
-                await message.answer("📍 Место подобрано: ({}, {})".format(x, y), keyboard=kb_main())
-                return
-            if result not in ("city", "estate", "camp", "keep"):
-                break
-        await message.answer("Свободная клетка не найдена.")
-        return
-    if parts and parts[0] in ("грабёж", "рабы", "налёт") and len(parts) >= 3 and parts[1].isdigit() and parts[2].isdigit():
-        kind = {"грабёж": "rob", "рабы": "slaves", "налёт": "raid"}[parts[0]]
-        x, y = int(parts[1]), int(parts[2])
-        rest = parts[3:]
-        if not rest:
-            await show_attack_compose(message, player, x, y, kind)
-            return
-        if "всей" in rest or "армией" in rest:
-            await try_attack(message, player, x, y, march_kind=kind, full=True)
-            return
-        requested = {}
-        for i in range(0, len(rest) - 1, 2):
-            unit = __import__("game.units", fromlist=["resolve_unit"]).resolve_unit(rest[i])
-            if unit and rest[i + 1].isdigit():
-                requested[unit.code] = int(rest[i + 1])
-        await try_attack(message, player, x, y, requested=requested, march_kind=kind)
-        return
-    if parts and parts[0] == "отряд" and len(parts) >= 5:
-        try:
-            x, y = int(parts[1]), int(parts[2])
-            requested = {}
-            for i in range(3, len(parts) - 1, 2):
-                unit = __import__("game.units", fromlist=["resolve_unit"]).resolve_unit(parts[i])
-                if unit:
-                    requested[unit.code] = int(parts[i + 1])
-            # Курган и владение — не город: у них своя дорога. Раньше «отряд»
-            # уходил прямо в try_attack, а тот знает только город, лагерь и
-            # крепость, — на насыпи и на даче игрок читал «Там глушь».
-            kurgan = next((row for row in await db.get_discoveries(player["vk_id"])
-                           if int(row["x"]) == x and int(row["y"]) == y), None)
-            if kurgan:
-                await try_expedition(message, player, int(kurgan["tier"]), x, y,
-                                     discovery_id=kurgan["id"], selected=requested)
-                return
-            if await db.get_estate_at(x, y):
-                await handle_estate_capture(message, player, x, y, selected=requested)
-                return
-            await try_attack(message, player, x, y, requested=requested)
-        except (ValueError, IndexError):
-            await message.answer("Формат: «отряд X Y пехота 10 обозники 2».")
-        return
-    # Ник: «ник Волк» — сразу, «ник» без имени — бот спросит и подождёт ввода.
-    if head == "ник":
-        from screens.profile import prompt_nick, try_set_nick
-        tokens = raw.split()
-        # Имя берём из исходного текста (norm() не сохраняет регистр), но только
-        # если игрок написал саму команду: кнопка «👤 Сменить имя» тоже
-        # нормализуется в «ник», а её слова именем не являются.
-        name = (" ".join(tokens[1:]).strip()
-                if tokens and norm(tokens[0]) == "ник" else "")
-        if not name:
-            await prompt_nick(message, player)
-            return
-        await try_set_nick(message, player, name)
-        return
-    if head == "переименовать":
-        if len(parts) < 2:
-            await begin_input(message, player, "city_name", "✏ Напиши новое название городища (1–40 символов).", kb_settings())
-            return
-        # Имя берём из исходного текста: norm() приводит к нижнему регистру.
-        name = " ".join(raw.split()[1:]).strip()
-        await db.set_city_name(vk_id, name[:40])
-        await message.answer("✏ Городище переименовано в «{}».".format(name[:40]), keyboard=kb_main())
-        return
-    if head == "перенести":
-        if len(parts) < 3 or not parts[1].isdigit() or not parts[2].isdigit():
-            await message.answer("Формат: «перенести X Y» — 15 серебра.")
-            return
-        x, y = int(parts[1]), int(parts[2])
-        if not (0 <= x < worldmap.SIZE and 0 <= y < worldmap.SIZE):
-            await message.answer("Координаты вне карты (0–199).")
-            return
-        # Особые клетки, на которые селиться нельзя: углы карты, Архикурган,
-        # чужие города, владения и лагеря ватаг.
-        if x in (0, worldmap.SIZE - 1) and y in (0, worldmap.SIZE - 1):
-            await message.answer("Нельзя перенести город в угол карты.")
-            return
-        from game.archkurgan import ARCHKURGAN_X, ARCHKURGAN_Y
-        if x == ARCHKURGAN_X and y == ARCHKURGAN_Y:
-            await message.answer("Там Архикурган.")
-            return
-        result = await db.claim_city_coords(vk_id, x, y, silver_cost=15)
-        if result == "city":
-            await message.answer("Там уже занятая клетка.")
-            return
-        if result == "estate":
-            await message.answer("Там владение.")
-            return
-        if result == "camp":
-            await message.answer("Там лагерь ватаги.")
-            return
-        if result == "keep":
-            await message.answer("Там крепость братчины.")
-            return
-        if result == "invalid":
-            await message.answer("На эту клетку нельзя перенести городище.")
-            return
-        if result == "poor":
-            await message.answer("Не хватает серебра: перенос стоит 15.")
-            return
-        if result != "ok":
-            await message.answer("Городище не перенесено.")
-            return
-        await message.answer("🏰 Городище перенесено на ({}, {}).".format(x, y), keyboard=kb_main())
-        return
-    # Кнопки экрана «Найм» подписаны родами войск: тап по «Пехоте», равно как
-    # и короткая команда («птицы», «обоз», «лекари»), открывает карточку рода —
-    # оттуда и найм. Строгое совпадение, чтобы свободный текст не перехватывать.
-    if command:
-        from game.units import resolve_unit_button
-        _unit = resolve_unit_button(command)
-        if _unit:
-            await send_unit_card(message, player, _unit.code)
-            return
+
+    for handler in _ROUTE_HANDLERS:
+        if await handler(message, player, command, raw, head, parts, vk_id):
+            return True
     await message.answer("Не понял команду.")
 
 
