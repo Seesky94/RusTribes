@@ -53,15 +53,18 @@ def level_cost(level: int) -> dict:
 
 
 def candidate_cell(rng: random.Random, occupied: set,
-                   players: list, need_dist: int):
-    """Случайная клетка на краях мира, дальше размещения от городов игроков.
+                   players: list, need_dist: int, edge: int = None):
+    """Случайная клетка на краях мира, подальше от городов игроков.
 
     AI-города держатся друг от друга на 30 клеток (их влияние не
-    пересекается), а от живых городов — на ``need_dist``, чтобы не
-    душить стартовые точки игроков.
+    пересекается), а от живых городов — на ``need_dist`` (в живых
+    миралах стартовые дистанции недостижимы: игроки разошлись по
+    всему миру, поэтому порог снижен до 30/20/10). ``edge`` задаёт
+    сторону, чтобы шесть городов не встали кучей на одном краю.
     """
     for _ in range(400):
-        edge = rng.randrange(4)
+        if edge is None:
+            edge = rng.randrange(4)
         y = rng.randrange(SIZE)
         if edge == 0:
             x = rng.randrange(10, 41)
@@ -90,8 +93,9 @@ async def seed_cities(cities: list, occupied: set, now: int,
     while len(cities) + created < AI_CITY_COUNT:
         idx = len(cities) + created
         placed = False
-        for need_dist in (100, 80, 60):
-            cell = candidate_cell(rng, occupied, players, need_dist)
+        edge = idx % 4
+        for need_dist in (30, 20, 10):
+            cell = candidate_cell(rng, occupied, players, need_dist, edge=edge)
             if cell:
                 name = NAMES[idx % len(NAMES)]
                 nation = NATIONS[idx % len(NATIONS)]
