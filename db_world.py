@@ -304,8 +304,11 @@ async def get_occupied_world_cells() -> set:
 
     Нужно при выборе места для нового города (спавн, «дальше», рестарт),
     чтобы город не оказался поверх владения или лагеря.
+    Клетки AI-городов тоже заняты: город игрока поверх них не встанет.
     """
     cells = {tuple(v) for v in (await get_all_city_coords()).values()}
+    for city in await get_all_ai_cities():
+        cells.add((city["map_x"], city["map_y"]))
     for c in await get_camps():
         cells.add((c["x"], c["y"]))
     async with _session() as db:
@@ -380,3 +383,37 @@ async def finish_scouts_due(now: int) -> list:
             out.append((r["vk_id"], r["x"], r["y"]))
         await db.commit()
     return out
+
+async def get_all_ai_cities() -> list:
+    """Все AI-города мира. В этих городах нет человека: это фон мировой
+    карты (своя таблица, поэтому им не шлются уведомления и не читаются
+    чужие механики вроде захвата)."""
+    async with _session() as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "SELECT * FROM ai_cities ORDER BY id")
+        return [dict(r) for r in await cur.fetchall()]
+
+
+async def create_ai_city(name: str, nation: str, x: int, y: int, now: int) -> int:
+    """Посадить новый AI-город в пустую клетку."""
+    async with _session() as db:
+        cur = await db.execute(
+            "INSERT INTO ai_cities (name, nation, map_x, map_y, level,"
+            " gold, wood, grain, stone, iron, income_at)"
+            " VALUES (?, ?, ?, ?, 1, 300, 300, 300, 300, 300, ?)",
+            (name, nation, int(x), int(y), int(now)))
+        await db.commit()
+        return cur.lastrowid
+
+
+async def bump_ai_city(city_id: int, level: int, amounts: dict, now: int) -> None:
+    """Движение AI-города после прохода свипера: уровень и добро."""
+    async with _session() as db:
+        await db.execute(
+            "UPDATE ai_cities SET level = ?, gold = ?, wood = ?, grain = ?,"
+            " stone = ?, iron = ?, income_at = ? WHERE id = ?",
+            (int(level), int(amounts.get("gold", 0)), int(amounts.get("wood", 0)),
+             int(amounts.get("grain", 0)), int(amounts.get("stone", 0)),
+             int(amounts.get("iron", 0)), int(now), int(city_id)))
+        await db.commit()

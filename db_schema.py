@@ -236,6 +236,26 @@ CREATE TABLE IF NOT EXISTS clan_diplomacy (
 );
 """
 
+_CREATE_AI_CITIES = """
+CREATE TABLE IF NOT EXISTS ai_cities ( 
+    id INTEGER PRIMARY KEY AUTOINCREMENT, 
+    name TEXT NOT NULL, 
+    nation TEXT NOT NULL, 
+    map_x INTEGER NOT NULL, 
+    map_y INTEGER NOT NULL, 
+    level INTEGER NOT NULL DEFAULT 1, 
+    gold INTEGER NOT NULL DEFAULT 200, 
+    wood INTEGER NOT NULL DEFAULT 200, 
+    grain INTEGER NOT NULL DEFAULT 200, 
+    stone INTEGER NOT NULL DEFAULT 200, 
+    iron INTEGER NOT NULL DEFAULT 200, 
+    built_code TEXT, 
+    built_ready_at INTEGER NOT NULL DEFAULT 0, 
+    income_at INTEGER NOT NULL DEFAULT 0, 
+    UNIQUE(map_x, map_y) 
+);
+"""
+
 _CREATE_BUFFS = """
 CREATE TABLE IF NOT EXISTS buffs (
     vk_id INTEGER NOT NULL,
@@ -563,6 +583,7 @@ async def init_db() -> None:
         await db.execute(_CREATE_MARCHES)
         await db.execute(_CREATE_TRANSFERS)
         await db.execute(_CREATE_CLANS)
+        await db.execute(_CREATE_AI_CITIES)
         await db.execute(_CREATE_ARCH_KURGAN)
         await db.execute(_CREATE_CLAN_MEMBERS)
         await db.execute(_CREATE_DIPLOMACY)
@@ -757,6 +778,9 @@ async def init_db() -> None:
         if kcols and "build_level" not in kcols:
             await db.execute(
                 "ALTER TABLE clan_keeps ADD COLUMN build_level INTEGER NOT NULL DEFAULT 0")
+        if kcols and "income_at" not in kcols:
+            await db.execute(
+                "ALTER TABLE clan_keeps ADD COLUMN income_at INTEGER NOT NULL DEFAULT 0")
         cur = await db.execute("PRAGMA table_info(clan_keep_built)")
         bcols = {row[1] for row in await cur.fetchall()}
         if bcols and "level" not in bcols:

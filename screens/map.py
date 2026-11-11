@@ -70,6 +70,8 @@ async def send_map(message, player, cx=None, cy=None):
     my_y = py if py is not None else 100
 
     cities = {(c['map_x'], c['map_y']): True for c in foreign}
+    for ai in await db.get_all_ai_cities():
+        cities[(ai['map_x'], ai['map_y'])] = True
     kurgans = {(d['x'], d['y']): True for d in discoveries if bx0 <= d['x'] <= bx1 and by0 <= d['y'] <= by1}
     # Соляной промысел помечен на карте особо: его видно всем, и за него дерутся.
     from game.estates import TYPE_BY_CODE as _ETYPES

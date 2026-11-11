@@ -394,3 +394,12 @@ async def diplomacy_list(clan_id: int) -> list:
             " ORDER BY CASE d.kind WHEN 'war' THEN 0 WHEN 'alliance' THEN 1 ELSE 2 END, c.name",
             (clan_id, clan_id, clan_id))
         return [dict(r) for r in await cur.fetchall()]
+
+
+async def bump_keep_income(clan_id: int, now: int) -> None:
+    """Починить часы «Волов»: расчёт почасового дохода крепости."""
+    async with _session() as db:
+        await db.execute(
+            "UPDATE clan_keeps SET income_at = ? WHERE clan_id = ?",
+            (int(now), int(clan_id)))
+        await db.commit()

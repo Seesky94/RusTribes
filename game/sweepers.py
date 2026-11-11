@@ -184,13 +184,35 @@ async def research_sweeper():
             note_sweep_fail("research_sweeper", exc)
 
 
+async def ai_sweeper():
+    """Проращивает AI-города: доход, уровни, подсевы до AI_CITY_COUNT.
+
+    Отдельный свипер (а не внутри keep_sweeper), чтобы падение в нём
+    не ломало дела крепостей. Интервал — раз в три минуты: доход
+    считается по часам, чаще незачем.
+    """
+    from game.ai_cities import sweep_ai
+
+    while True:
+        try:
+            await asyncio.sleep(180)
+            now = int(time.time())
+            await sweep_ai(now)
+            note_sweep_ok("ai_sweeper")
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log.exception("ai_sweeper: %s", exc)
+            note_sweep_fail("ai_sweeper", exc)
+
+
 async def keep_sweeper():
     """Доводит дела крепостей братчин: исследования и стройки.
 
     О том же деле может спросить и экран крепости (ленивая проверка):
     заявку забирает один из двух, поэтому ступень не поднимется дважды.
     """
-    from game.keep import done_text, research_done_text
+    from game.keep import done_text, research_done_text, voly_income
 
     while True:
         try:
@@ -204,6 +226,20 @@ async def keep_sweeper():
                 text = done_text(code, level)
                 if text:
                     await notify_clan_members(clan_id, text)
+            # Волы: поля приносят в казну дерева и зерна каждый час, одна
+            # заявка на крепость. Часы чинятся в том же проходе, чтобы ни
+            # одна крепость не получила доход дважды между проходами.
+            for keep in await db.get_all_keeps():
+                voly = voly_income(await db.get_keep_built(keep["clan_id"]))
+                if not voly:
+                    continue
+                last = int(keep.get("income_at") or now)
+                delta_h = min(24.0, max(0.0, (now - last) / 3600.0))
+                if delta_h > 0:
+                    due = {k: int(v * delta_h) for k, v in voly.items()}
+                    if any(due.values()):
+                        await db.clan_receive(int(keep["clan_id"]), due)
+                await db.bump_keep_income(int(keep["clan_id"]), now)
             note_sweep_ok("keep_sweeper")
         except asyncio.CancelledError:
             raise
