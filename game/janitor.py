@@ -22,6 +22,8 @@ backups/snapshots (их делает scripts/backup_project.py), разовые 
   ``tests.log`` (туда пишут тесты, чтобы не сыпаться в боевой лог игры);
 * журнал движений ресурсов игрока (``KEEP_RES_LOG_DAYS``): одна строка на
   каждое движение добра, нужна для разбора и возврата — месяц;
+* уведомления и вести битв (``KEEP_NOTIFICATIONS_DAYS``,
+  ``KEEP_BATTLE_HISTORY_DAYS``): квартал памяти, дальше только вес;
 * журнал казны братчины — десятина (``KEEP_TITHE_DAYS``): это единственная
   запись журнала, которая пишется десятками в час (каждый род каждого
   грабежа — своя строка), а нужна лишь для суточной сводки, поэтому старое
@@ -43,6 +45,8 @@ KEEP_SNAPSHOTS = 8      # снимки кода в backups/snapshots
 LOGS_SCRATCH_AGE = 24 * 3600
 KEEP_TITHE_DAYS = 30    # десятина в журнале казны братчины; сводка — 7 суток
 KEEP_RES_LOG_DAYS = 30  # журнал движений ресурсов: месяц разбора и хватит
+KEEP_NOTIFICATIONS_DAYS = 90  # уведомления: дольше квартала игрокам не нужны
+KEEP_BATTLE_HISTORY_DAYS = 90  # вести битв: дольше квартала не нужны
 
 # Что в logs/ трогать нельзя: без этих файлов бот не поднимется или потеряет
 # связь с тем, кто за ним следит.
@@ -106,6 +110,18 @@ def res_log_cutoff(now=None) -> int:
     """
     moment = time.time() if now is None else now
     return int(moment) - KEEP_RES_LOG_DAYS * 86400
+
+
+def notifications_cutoff(now=None) -> int:
+    """Граница уведомлений: старше — уже не нужны."""
+    moment = time.time() if now is None else now
+    return int(moment) - KEEP_NOTIFICATIONS_DAYS * 86400
+
+
+def battle_history_cutoff(now=None) -> int:
+    """Граница вести битв: старше — уже не нужны."""
+    moment = time.time() if now is None else now
+    return int(moment) - KEEP_BATTLE_HISTORY_DAYS * 86400
 
 
 def plan(root=ROOT, now=None) -> list:

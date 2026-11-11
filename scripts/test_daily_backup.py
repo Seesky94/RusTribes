@@ -86,8 +86,10 @@ def test_backup_creates_real_copy():
         # Копия читается и содержит данные игрока.
         conn = sqlite3.connect(files[0])
         cnt = conn.execute("SELECT COUNT(*) FROM players WHERE vk_id=501").fetchone()[0]
+        intact = conn.execute("PRAGMA integrity_check").fetchone()[0]
         conn.close()
         assert cnt == 1, cnt
+        assert intact == "ok", intact
         print("3. бэкап создан и читается:", files[0].name)
 
         # Повторный запуск в тот же день не плодит копии (has_today = True).

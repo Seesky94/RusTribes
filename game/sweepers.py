@@ -6,6 +6,7 @@
 
 import asyncio
 import random
+import shutil
 import time
 from math import ceil
 from pathlib import Path
@@ -1284,6 +1285,7 @@ async def raid_sweeper():
 BACKUP_DIR = Path("data/backups")
 BACKUP_HOUR = 4  # локальное время суток, когда делается ежедневный снимок
 BACKUP_KEEP = 30  # храним месяц ежедневных бэкапов
+BACKUP_MIN_FREE_BYTES = 200 * 1024 * 1024  # предупреждение, если диска меньше
 
 
 def _backup_due(now: time.struct_time, has_today: bool, first_run: bool) -> bool:
@@ -1319,6 +1321,9 @@ async def backup_sweeper():
             has_today = any(p.name.startswith("game_" + today)
                             for p in BACKUP_DIR.glob("game_*.db"))
             if _backup_due(now, has_today, first_run):
+                free = shutil.disk_usage(BACKUP_DIR).free
+                if free < BACKUP_MIN_FREE_BYTES:
+                    log.warning("backup_sweeper: на диске мало места — свободно %s МБ", int(free / 1024 / 1024))
                 await db.backup_to(str(BACKUP_DIR / ("game_" + time.strftime("%Y%m%d_%H%M") + ".db")))
                 log.info("backup_sweeper: создан бэкап %s", time.strftime("%Y%m%d_%H%M"))
                 _prune_backups(BACKUP_DIR)
@@ -1340,6 +1345,12 @@ async def backup_sweeper():
                 if log_gone:
                     log.info("janitor: старых записей журнала ресурсов убрано %s",
                              log_gone)
+                notif_gone = await db.prune_notifications(janitor.notifications_cutoff())
+                if notif_gone:
+                    log.info("janitor: старых уведомлений убрано %s", notif_gone)
+                battle_gone = await db.prune_battle_history(janitor.battle_history_cutoff())
+                if battle_gone:
+                    log.info("janitor: старых записей вести битв убрано %s", battle_gone)
             first_run = False
         except asyncio.CancelledError:
             raise

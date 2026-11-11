@@ -166,6 +166,17 @@ def main() -> int:
     assert janitor.res_log_cutoff(stamp + DAY) - janitor.res_log_cutoff(stamp) == DAY
     print("10. граница журнала ресурсов — месяц назад: OK")
 
+    # 11. Уведомления и вести битв держат квартал: дольше — только вес базы.
+    assert janitor.KEEP_NOTIFICATIONS_DAYS == 90, janitor.KEEP_NOTIFICATIONS_DAYS
+    assert janitor.notifications_cutoff(stamp) == stamp - 90 * DAY, \
+        janitor.notifications_cutoff(stamp)
+    print("11. граница уведомлений — квартал назад: OK")
+
+    assert janitor.KEEP_BATTLE_HISTORY_DAYS == 90, janitor.KEEP_BATTLE_HISTORY_DAYS
+    assert janitor.battle_history_cutoff(stamp) == stamp - 90 * DAY, \
+        janitor.battle_history_cutoff(stamp)
+    print("12. граница вести битв — квартал назад: OK")
+
     print("Уборка мусора: проверки пройдены.")
     return 0
 

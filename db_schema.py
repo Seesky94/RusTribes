@@ -548,6 +548,7 @@ async def init_db() -> None:
         # целостности (журнал в WAL переживает падение без потери транзакций).
         await db.execute("PRAGMA synchronous=NORMAL")
         await db.execute("PRAGMA busy_timeout=5000")
+        await db.execute("PRAGMA foreign_keys=ON")
         await db.execute(_CREATE_PLAYERS)
         await db.execute(_CREATE_BUILDINGS)
         await db.execute(_CREATE_ARMIES)
@@ -839,6 +840,9 @@ async def init_db() -> None:
         await db.execute("CREATE INDEX IF NOT EXISTS idx_transfers_vk ON transfers(vk_from, id)")
         await db.execute("CREATE INDEX IF NOT EXISTS idx_garrisons_owner ON garrisons(owner_vk_id)")
         await db.execute("CREATE INDEX IF NOT EXISTS idx_clan_members_vk ON clan_members(vk_id)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_res_log_ts ON res_log(ts)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_notifications_created ON notifications(created_at)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_battle_history_created ON battle_history(created_at)")
         await db.commit()
 
 
@@ -1057,11 +1061,22 @@ async def backup_to(path: str) -> None:
     import sqlite3
 
     src = sqlite3.connect(_path())
+    # Склеить WAL в основной файл перед копией: иначе бэкап может уехать без свежих страниц.
+    src.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     dst = sqlite3.connect(path)
     with dst:
         src.backup(dst)
     src.close()
     dst.close()
+    # Свежий бэкап проверяем тем же вопросом, что и живую базу: пустая копия
+    # без integrity_check — не бэкап, а надежда.
+    check = sqlite3.connect(path)
+    try:
+        result = check.execute("PRAGMA integrity_check").fetchone()
+        if not result or result[0] != "ok":
+            raise RuntimeError(f"backup integrity_check failed: {result}")
+    finally:
+        check.close()
 
 
 # Таблицы со ссылкой на игрока: (таблица, колонка-владелец, минимальный vk_id).

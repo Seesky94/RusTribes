@@ -10,6 +10,7 @@ logs/
 backups/
 .freebuff/
 .vkbottle/
+.cloud-attachments/
 *.log
 pyc_structure.txt
 .parts/
