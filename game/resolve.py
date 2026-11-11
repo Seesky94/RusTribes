@@ -658,6 +658,14 @@ async def resolve_rally(rally):
         rel = await db.get_diplomacy(rally["clan_id"], tclan["id"])
         if rel and rel["kind"] == "war":
             war_bonus = config.WAR_ATTACK_BONUS
+    # Ратный двор крепости: дружина знает, как биться одной ратью, и сбор
+    # бьёт крепче. Крепость братчины в этом случае — часть сбора: она
+    # выводит дружину из своих ворот.
+    rally_mult = 1.0
+    _keep = await db.get_keep(int(rally["clan_id"]))
+    if _keep:
+        from game.keep import rally_power_mult
+        rally_mult = rally_power_mult(await db.get_keep_built(int(_keep["clan_id"])))
     report = resolve_pvp(
         combat, support, defender,
         tlevels.get("chastokol", {}).get("level", 0),
@@ -668,7 +676,7 @@ async def resolve_rally(rally):
         # город, и оборона у города та же, что против одиночного похода.
         def_power_mult=_decrees.defense_mult(await _decrees.active(target["vk_id"])),
         march_kind="rally",
-        atk_power_mult=war_bonus,
+        atk_power_mult=war_bonus * rally_mult,
         # Ратный сбор братчины идёт на город со всем осадным снарядом:
         # обоз, прислуга и таран.
         siege_train=True,

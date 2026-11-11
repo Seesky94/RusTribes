@@ -29,7 +29,7 @@ from game.keep import (CLAN_STORE_BASE, CLAN_STORE_PER_LEVEL, KEEP_TECHS,
                        build_lack, clan_store_cap, keep_facts, lack_text,
                        level_cost, level_of, max_level_of, research_done_text,
                        science_bonus, step_effect, tech_problem, zaseka_defense,
-                       zaseka_glance, zaseka_intel, zaseka_line)
+                       rally_power_mult, zaseka_glance, zaseka_intel, zaseka_line)
 from game.wall import wall_hp as city_wall_hp
 
 # Знак крепости — тот же, что рисует карта и зовут её кнопки.
@@ -965,6 +965,27 @@ async def main():
     await tick.collect(dict(await db.get_player(va)))
     assert int((await treasury(clan["id"]))["gold"]) == CLAN_STORE_BASE, await treasury(clan["id"])
     print("31б. торговый двор приносит пошлину в казну и знает её потолок: OK")
+
+    # 31в. Ратный двор: дружина учится биться одной ратью — ратный сбор братчины
+    # бьётся крепче, а не одиночный поход. Прибавка идёт в бой (resolve_rally),
+    # а не только в строку: тот же бой с двором даёт сбору больше силы.
+    import inspect as _inspect
+    from game.resolve import resolve_rally as _resolve_rally
+    for lvl, mult in ((1, 1.10), (2, 1.20), (3, 1.30)):
+        test_built = {"ratny_dvor": lvl}
+        assert abs(rally_power_mult(test_built) - mult) < 1e-9, (lvl, rally_power_mult(test_built))
+        assert keep_facts(keep_now, test_built)["ratny"].startswith(
+            "Ратный двор {} ур.".format(lvl))
+    assert rally_power_mult({}) == 1.0
+    base = resolve_pvp({"melee": 100}, {}, {"melee": 100}, 3)
+    strong = resolve_pvp({"melee": 100}, {}, {"melee": 100}, 3,
+                         atk_power_mult=rally_power_mult({"ratny_dvor": 2}))
+    assert strong["power_a"] == base["power_a"] * rally_power_mult({"ratny_dvor": 2}), \
+        (base["power_a"], strong["power_a"])
+    # Структурный сторож: сбор обязан умножать войну на двор — иначе двор
+    # останется строкой на экране.
+    assert "atk_power_mult=war_bonus * rally_mult" in _inspect.getsource(_resolve_rally)
+    print("31в. ратный двор усиливает ратный сбор в бою: OK")
 
     # 32. Общий поход из крепости: дружина сходится в ней, а по сроку выходит
     # оттуда на цель одной ратью —, и бой ведёт тот же движок сбора.
