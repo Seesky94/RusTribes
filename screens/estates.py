@@ -7,6 +7,7 @@ from vkbottle import Keyboard, Text
 
 import config
 import db
+from game import detach
 from game.units import UNIT_BY_CODE
 from game.textfmt import headed, warriors
 from screens.common import (
@@ -18,9 +19,9 @@ from screens.expeditions import select_army
 
 
 # Стандартный выход на захват владения — десяток пехоты: тем же одним тапом,
-# что «🚩 Отправить отряд» у кургана. Ничейное владение без гарнизона держит
-# только дикая ватага слабого тира, и десятка пехоты ей хватает; большее
-# войско игрок шлёт кнопкой «всей армией» или называет состав сам.
+# что «🚩 Отправить отряд» у кургана. Слабому становищу десятка хватает;
+# на острог и гнездо ватага крепче, и отряд растёт под неё (`_quick_sortie`),
+# но не до всей рати — город с войском остаётся.
 STANDARD_CAPTURE = {"melee": 10}
 
 
@@ -34,6 +35,20 @@ def _guard_line(tier, owner, total_g):
         return "🛡 Гарнизон: {}".format(warriors(total_g))
     from game.estates import wild_guard_word
     return "🛡 Охрана: дикая ватага ({})".format(wild_guard_word(tier))
+
+
+def _quick_sortie(free: dict, estate) -> dict:
+    """Отряд на ничейное владение: под силу дикой ватаги, а не вся рать.
+
+    Основа — тот же десяток пехоты, и его хватает на слабое становище.
+    На племенной острог и разбойничье гнездо ватага крепче, поэтому бойцов
+    больше ровно настолько, чтобы побить её худший жребий тира.
+    """
+    from game.estates import CAPTURE_TIERS, attack_power
+    tier = next((t for t in CAPTURE_TIERS
+                 if t.tier == int(estate.get("tier") or 1)), CAPTURE_TIERS[0])
+    return detach.pick(free, need_power=tier.guard[1], margin=1.0,
+                       power=attack_power, floor=STANDARD_CAPTURE)
 
 
 async def handle_estate_card(message, player, x, y):
@@ -154,14 +169,13 @@ async def handle_estate_capture(message, player, x, y, full=False, selected=None
             await message.answer("🤝 Это владение союзной братчины.")
             return
     if quick:
-        # Кнопка «отрядом»: малый отряд идёт на владение без гарнизона. Если
+        # Кнопка «отрядом»: отряд под дикую ватагу этого владения. Если
         # гарнизон успел встать, пока экран был открыт, — открываем выбор
-        # состава, а не бросаем десяток пехоты под стену.
+        # состава, а не бросаем малый отряд под стену.
         if sum(sum(g.get("army", {}).values()) for g in await db.get_garrisons_at(int(x), int(y))):
             await show_estate_capture_planner(message, player, x, y)
             return
-        selected = dict(STANDARD_CAPTURE)
-    if not full and selected is None:
+    elif not full and selected is None:
         await show_estate_capture_planner(message, player, x, y)
         return
     army = await db.get_army(player["vk_id"])
@@ -170,7 +184,10 @@ async def handle_estate_capture(message, player, x, y, full=False, selected=None
     # поэтому свободная рать — ровно та, что лежит в городе. busy остаётся
     # только для диагностики в отказе ниже.
     free = {s: c for s, c in army.items() if c > 0}
-    if full:
+    if quick:
+        sent = _quick_sortie(free, estate)
+        auto_full = False
+    elif full:
         sent = dict(free)
         auto_full = False
     else:

@@ -139,6 +139,39 @@ async def main():
     assert "курган" not in text.lower(), text
     print("11. кнопка залежи не уходит в курган: OK")
 
+    # Залежь: уходят носильщики под груз, а не вся рать, и состав виден
+    # в вести о выступлении.
+    await db.add_army(vk, "carrier", 40)
+    await db.spawn_site("deposit", 57, 57, 0, {"iron": 200, "gold": 100}, 0, 0,
+                        now + 3600)
+    msg = Msg()
+    msg.text = "⛏ Добыть 57 57"
+    await _route_message(msg)
+    text = "\n".join(msg.answers)
+    mined = [x for x in await db.get_marches(vk)
+             if x["kind"] == "site_mine" and (x["x"], x["y"]) == (57, 57)]
+    assert mined, text
+    assert mined[-1]["army"] == {"carrier": 3}, mined[-1]["army"]
+    assert "Обозники ×3" in text, text
+    print("12. залежь: носильщики под груз, состав в вести: OK")
+
+    # Засада: бойцы с перевесом над охраной и обоз за добычей, а не вся рать.
+    await db.add_army(vk, "melee", 3000)
+    await db.spawn_site("ambush", 74, 74, 130, {"gold": 200, "iron": 40}, 0, 0,
+                        now + 3600)
+    msg = Msg()
+    msg.text = "⚔ Обезвредить засаду 74 74"
+    await _route_message(msg)
+    text = "\n".join(msg.answers)
+    cleared = [x for x in await db.get_marches(vk)
+               if x["kind"] == "site_clear" and (x["x"], x["y"]) == (74, 74)]
+    assert cleared, text
+    squad = cleared[-1]["army"]
+    assert squad.get("melee", 0) > 0, squad
+    assert squad.get("carrier", 0) > 0, squad
+    assert sum(squad.values()) < 400, squad
+    print("13. засада: отряд против охраны, а не вся рать: OK")
+
     print("\nВСЁ: события на карте работают")
     await db.close_sessions()
 

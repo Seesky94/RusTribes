@@ -3,7 +3,8 @@
 
 1. Карточка владения без гарнизона даёт два прямых дела — «отрядом»
    (десяток пехоты) и «всей армией»; за гарнизоном остаётся выбор состава.
-2. Тап «⚔ Захватить отрядом X Y» отправляет поход ровно десятью пехотой.
+2. Тап «⚔ Захватить отрядом X Y» отправляет поход ровно десятью пехотой
+   на слабое становище; на крепкую ватагу отряд больше, но не вся рать.
 3. Дикая ватага дерётся: десяток пехоты берёт слабое становище, пара воинов
    отступает и уходит домой обратным маршем, а разбойничье гнездо малым
    отрядом не берут вовсе.
@@ -145,12 +146,29 @@ async def check_race_with_garrison(vk):
     print("4. гарнизон встал, пока экран был открыт — открыт выбор состава: OK")
 
 
+async def check_strong_guard_sortie(vk):
+    # На разбойничье гнездо десятка пехоты мало: отряд растёт под ватагу,
+    # но город не пустеет.
+    assert await db.create_wild_estate(114, 114, "vyrubka", 3, int(time.time()) + 86400)
+    player = dict(await db.get_player(vk))
+    msg = Msg(vk)
+    await m.handle_estate_capture(msg, player, 114, 114, quick=True)
+    marches = [x for x in await db.get_marches(vk)
+               if x["kind"] == "estate_capture" and (x["x"], x["y"]) == (114, 114)]
+    assert marches, "\n".join(msg.answers)
+    squad = marches[-1]["army"]
+    assert squad.get("melee", 0) > 10, squad
+    assert sum(squad.values()) < 40, squad
+    print("5. на гнездо идёт отряд под ватагу, а не вся рать: OK")
+
+
 async def main():
     vk = await _fresh()
     await check_card_buttons(vk)
     await check_button_sends_ten(vk)
     await check_wild_guard_fights(vk)
     await check_race_with_garrison(vk)
+    await check_strong_guard_sortie(vk)
     print("\nВСЁ: кнопка захвата и бой с дикой ватагой")
 
 

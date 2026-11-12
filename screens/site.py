@@ -5,11 +5,11 @@ import time
 from vkbottle import Keyboard, Text
 
 import db
-from game import march
+from game import detach, march
 from game.sites import site_type
 from game.textfmt import headed, warriors
 from game.units import UNIT_BY_CODE
-from screens.common import RES_TITLES, fmt_duration, fmt_wait
+from screens.common import RES_TITLES, fmt_army, fmt_duration, fmt_wait
 
 
 def _one_unit(army: dict) -> dict:
@@ -22,6 +22,31 @@ def _one_unit(army: dict) -> dict:
 def _loot_text(loot: dict) -> str:
     return ", ".join("{} +{}".format(RES_TITLES.get(r, r), v)
                      for r, v in loot.items() if v)
+
+
+def _loot_total(loot: dict) -> int:
+    """Сколько всего везут с места: по этой цифре считается обоз."""
+    return sum(int(v or 0) for v in (loot or {}).values())
+
+
+def _sortie(free: dict, kind: str, site, learned) -> dict:
+    """Отряд под место: носильщики за грузом, бойцы против охраны.
+
+    Капище отдаёт дар одному воину, залежь не держит охраны — к ней идут
+    носильщики под груз, а деревню и засаду берут бойцы с перевесом над
+    охраной, при них обоз за добычей. Вся рать не уходит: город остаётся
+    с войском.
+    """
+    if kind == "shrine":
+        return _one_unit(free)
+    cargo = _loot_total(site.get("loot"))
+    if kind == "deposit":
+        return detach.pick(free, cargo=cargo, learned=learned)
+    from game.raids import camp_army
+    from game.units import army_strength
+
+    need = army_strength(camp_army(int(site.get("guards") or 0)))
+    return detach.pick(free, need_power=need, cargo=cargo, learned=learned)
 
 
 async def show_site_card(message, player, x, y):
@@ -89,9 +114,10 @@ async def try_site_action(message, player, x, y, action):
     if not free:
         await message.answer("Нет свободного войска.")
         return
-    if kind == "shrine":
-        sent = _one_unit(free)
-    else:
+    sent = _sortie(free, kind, site, await db.get_sciences(player["vk_id"]))
+    if not sent:
+        # Отряд не собрался (нести груз некому, охрана сильнее всего войска) —
+        # идём тем, что есть: пустое место лучше не оставлять.
         sent = dict(free)
     if not sent:
         await message.answer("Нужен хотя бы один воин.")
@@ -112,8 +138,9 @@ async def try_site_action(message, player, x, y, action):
         await message.answer("Не удалось отправить отряд. Войско осталось дома.")
         return
     typ = site_type(kind)
-    await message.answer("{} Отряд выступил ({},{}). Путь {}.".format(
-        typ.icon, x, y, fmt_duration(max(0, eta - int(time.time())))))
+    await message.answer("{} Отряд выступил ({},{}): {}.\nПуть {}.".format(
+        typ.icon, x, y, fmt_army(sent),
+        fmt_duration(max(0, eta - int(time.time())))))
 
 
 def _capped_loot(loot: dict, army: dict, learned) -> dict:
