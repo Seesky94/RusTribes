@@ -79,6 +79,9 @@ async def check_card_buttons(vk):
     assert "⚔ Захватить отрядом 70 70" in kb, kb
     assert "⚔ Захватить всей армией 70 70" in kb, kb
     assert "дикая ватага (небольшая)" in msg.answers[-1], msg.answers[-1]
+    # Состав виден до нажатия, а не в вести о выступлении.
+    assert "Пойдёт отряд" in msg.answers[-1], msg.answers[-1]
+    assert "Пехота ×10" in msg.answers[-1], msg.answers[-1]
 
     # Владение с чужим гарнизоном прямого малого хода не предлагает — только
     # выбор состава: десяток пехоты под стену не бросают.
@@ -151,6 +154,10 @@ async def check_strong_guard_sortie(vk):
     # но город не пустеет.
     assert await db.create_wild_estate(114, 114, "vyrubka", 3, int(time.time()) + 86400)
     player = dict(await db.get_player(vk))
+    # Карточка обещает отряд ещё до нажатия.
+    card = Msg(vk)
+    await m.handle_estate_card(card, player, 114, 114)
+    assert "Пойдёт отряд" in card.answers[-1], card.answers[-1]
     msg = Msg(vk)
     await m.handle_estate_capture(msg, player, 114, 114, quick=True)
     marches = [x for x in await db.get_marches(vk)

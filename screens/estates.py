@@ -47,7 +47,10 @@ def _quick_sortie(free: dict, estate) -> dict:
     from game.estates import CAPTURE_TIERS, attack_power
     tier = next((t for t in CAPTURE_TIERS
                  if t.tier == int(estate.get("tier") or 1)), CAPTURE_TIERS[0])
-    return detach.pick(free, need_power=tier.guard[1], margin=1.0,
+    # Ватага держит только ничейное владение: у чужого хозяина без гарнизона
+    # охраны на клетке нет, и десятка пехоты хватает.
+    need = 0 if estate.get("vk_id") else tier.guard[1]
+    return detach.pick(free, need_power=need, margin=1.0,
                        power=attack_power, floor=STANDARD_CAPTURE)
 
 
@@ -100,6 +103,11 @@ async def handle_estate_card(message, player, x, y):
         # за стеной гарнизона нужен выбор состава — там открывается планировщик.
         kb.row().add(Text("⚔ Захватить отрядом {} {}".format(x, y)))
         kb.row().add(Text("⚔ Захватить всей армией {} {}".format(x, y)))
+        # Состав виден до нажатия: один расчёт с `handle_estate_capture`.
+        army = await db.get_army(player["vk_id"])
+        squad = _quick_sortie({s: c for s, c in army.items() if c > 0}, estate)
+        if squad:
+            lines.append(headed("⚔ Пойдёт отряд:", army_lines(squad)))
     else:
         kb.row().add(Text("⚔ Атаковать владение {} {}".format(x, y)))
     kb.row().add(Text("🏠 Главная")).add(Text("Назад"))

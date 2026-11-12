@@ -172,6 +172,20 @@ async def main():
     assert sum(squad.values()) < 400, squad
     print("13. засада: отряд против охраны, а не вся рать: OK")
 
+    # Карточка называет отряд заранее — тем же расчётом, что и отправка.
+    from screens.site import show_site_card
+
+    await db.spawn_site("shrine", 53, 53, 0, {}, 7, 90, now + 3600)
+    player = dict(await db.get_player(vk))
+    for coords, want in (((53, 53), "Пехота ×1"), ((57, 57), "Обозники ×3"),
+                         ((74, 74), "Пехота ×")):
+        msg = Msg()
+        await show_site_card(msg, player, *coords)
+        card = "\n".join(msg.answers)
+        assert "Пойдёт отряд" in card, card
+        assert want in card, card
+    print("14. карточка места говорит состав до нажатия: OK")
+
     print("\nВСЁ: события на карте работают")
     await db.close_sessions()
 
