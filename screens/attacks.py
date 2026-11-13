@@ -6,7 +6,7 @@ from vkbottle import Keyboard, Text
 
 import config
 import db
-from game import worldmap
+from game import detach, worldmap
 from game.nations import NATIONS
 from game.buildings import spy_speed_mult
 from game.military import protection_left
@@ -679,18 +679,24 @@ async def show_reinforce_compose(message, player, x, y):
     where = "«{}»".format(target["city_name"]) if target else keep_label(keep)
     army = await db.get_army(player["vk_id"])
     army_line = headed("⚔ Доступно войска:", army_lines(army)) if any(army.values()) else "⚠ Доступного войска нет — всё в походах и гарнизонах."
+    squad = detach.half({s: c for s, c in army.items() if c > 0})
     kb = Keyboard()
+    if squad:
+        kb.row().add(Text("🛡 Подмога отрядом {} {}".format(x, y)))
     kb.row().add(Text("🛡 Подмога всей армией {} {}".format(x, y)))
     kb.row().add(Text("🏠 Главная")).add(Text("Назад"))
+    # Состав подмоги виден до нажатия — тот же расчёт, что у кнопки «отрядом».
+    squad_line = ("\n" + headed("🛡 Пойдёт подмога:", army_lines(squad))) if squad else ""
     await message.answer(
-        "🛡 Подмога {} ({},{})\n{}\nСостав: «подмога {} {} пехота 10 обозники 2»\nили всей армией:".format(
-            where, x, y, army_line, x, y),
+        "🛡 Подмога {} ({},{})\n{}{}\nСостав: «подмога {} {} пехота 10 обозники 2»".format(
+            where, x, y, army_line, squad_line, x, y),
         keyboard=kb.get_json())
     vp = _menu_map_viewport(player)
     await db.set_menu(player["vk_id"], "reinforce:{}:{}{}".format(x, y, ":map={}:{}".format(*vp) if vp else ""))
 
 
-async def try_reinforce(message, player, x, y, full=False, selected=None):
+async def try_reinforce(message, player, x, y, full=False, selected=None,
+                        quick=False):
     target = await db.get_city_at(int(x), int(y))
     if not target:
         keep, keep_rel = await _keep_target(player, x, y)
@@ -713,11 +719,16 @@ async def try_reinforce(message, player, x, y, full=False, selected=None):
         if rel == "war":
             await message.answer("🔥 С «{}» война.".format(cname))
             return
-    if selected is None and not full:
+    if selected is None and not full and not quick:
         await show_reinforce_compose(message, player, x, y)
         return
     army = await db.get_army(player["vk_id"])
-    sent = dict(army) if full else select_army(army, selected or {}, True)
+    if full:
+        sent = dict(army)
+    elif quick:
+        sent = detach.half({s: c for s, c in army.items() if c > 0})
+    else:
+        sent = select_army(army, selected or {}, True)
     if not sent:
         await message.answer("Нет войска для подмоги.")
         return

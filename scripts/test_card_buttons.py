@@ -105,7 +105,8 @@ async def main():
     out = await send(vk, "🏞 Копи ур.1 54 54")
     assert "🏞 Копи" in out and "Гарнизон" in out and "уровень" not in out, out
     out = await send(vk, "🛡 Отправить гарнизон 54 54")
-    assert "Выбери состав гарнизона" in out, out
+    # Выбор состава — с готовым гарнизоном и форматом, а не пустой строкой.
+    assert "Пойдёт гарнизон" in out and "Формат: «гарнизон 54 54" in out, out
     out = await send(vk, "гарнизон 54 54 пехота 5 обозники 2")
     assert "Гарнизон выступил" in out, out
     march = await db.get_march(vk)

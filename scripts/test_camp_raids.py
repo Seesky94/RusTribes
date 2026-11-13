@@ -106,8 +106,8 @@ async def main():
     assert p["menu"] == "camp:50:52", p["menu"]
     print("5. карточка лагеря с радиусом угрозы: OK")
 
-    # 6. Поход на лагерь кнопкой с карточки: всё войско, бой, лагерь исчезает.
-    # Десятина с добычи уходит в казну братчины и видна в отчёте.
+    # 6. Поход на лагерь кнопкой с карточки: отряд под ватагу, бой, лагерь
+    # исчезает. Десятина с добычи уходит в казну братчины и видна в отчёте.
     await db.create_clan(vk, "Дружина")
     army = {"melee": 60, "carrier": 40}
     await db.set_army(vk, army)
@@ -115,8 +115,9 @@ async def main():
     assert "выступило к лагерю" in out, out
     march = await db.get_march(vk)
     assert march and march["kind"] == "camp_destroy", march
-    # Войско списано.
-    assert await db.get_army(vk) == {}
+    # Отряд идёт под ватагу, а не всей ратью: город остаётся с войском.
+    assert sum(march["army"].values()) < sum(army.values()), march["army"]
+    assert sum((await db.get_army(vk)).values()) > 0, "город остался без войска"
     # Прибытие: сильный отряд (60 пехоты ≈ 150 атаки против 300×1.25=375 обороны — нет).
     strong_march =    strong_march = await db.start_march(vk, 50, 52, {"melee": 300, "carrier": 100}, int(time.time()) - 1, kind="camp_destroy")
     await m.resolve_camp_destroy(strong_march)

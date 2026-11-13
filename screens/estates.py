@@ -25,6 +25,16 @@ from screens.expeditions import select_army
 STANDARD_CAPTURE = {"melee": 10}
 
 
+def _garrison_squad(army: dict) -> dict:
+    """Гарнизон в один тап: половина строя и до пяти обозников.
+
+    Тот же расчёт — `detach.half`: город остаётся с войском, а владение
+    получает столько, чтобы отбить малый отряд. Считает то же, что
+    показывает карточка, поэтому обещанное и ушедшее сходятся.
+    """
+    return detach.half(army)
+
+
 def _guard_line(tier, owner, total_g):
     """Строка об охране владения: за гарнизоном — счёт, у дикой ватаги — слово.
 
@@ -94,10 +104,18 @@ async def handle_estate_card(message, player, x, y):
         lines.append("👑 Владелец: никто")
     kb = Keyboard()
     if owner and int(owner) == int(player["vk_id"]):
-        kb.row().add(Text("🛡 Отправить гарнизон {} {}".format(x, y)))
+        # Состав гарнизона виден до нажатия — тот же расчёт, что и у кнопки.
+        army = await db.get_army(player["vk_id"])
+        squad = _garrison_squad({s: c for s, c in army.items() if c > 0})
+        if squad:
+            lines.append(headed("🛡 Пойдёт гарнизон:", army_lines(squad)))
+        else:
+            lines.append("⚠ Свободного войска нет — всё в походах и гарнизонах.")
+        kb.row().add(Text("🛡 Гарнизон отрядом {} {}".format(x, y)))
+        kb.row().add(Text("🛡 Другим отрядом {} {}".format(x, y)))
         own_g = sum(sum(g.get("army", {}).values()) for g in garrisons if g["owner_vk_id"] == player["vk_id"])
         if own_g:
-            kb.add(Text("🏠 Вернуть гарнизон {} {}".format(x, y)))
+            kb.row().add(Text("🏠 Вернуть гарнизон {} {}".format(x, y)))
         kb.row().add(Text("🛡 Гарнизон всей армией {} {}".format(x, y)))
         # Продление срока — сток серебра, но только для обычных владений:
         # промысел живёт своим сроком.
@@ -277,32 +295,40 @@ async def handle_estate_capture(message, player, x, y, full=False, selected=None
     await message.answer("⚔ Отряд выступил на захват владения «{}» ({}, {}).\n{} {}.\n🏠 В городе осталось: {}.\n⏳ В пути {}.".format(_title, x, y, head, sent_txt, remain_txt, fmt_duration(dur)))
 
 
-async def handle_estate_garrison(message, player, x, y, full=False, selected=None):
+async def handle_estate_garrison(message, player, x, y, full=False, selected=None,
+                                quick=False):
     estate = await db.get_estate_at(int(x), int(y))
     if not estate or int(estate.get("vk_id") or -1) != int(player["vk_id"]):
         await message.answer("Это не твоё владение или оно исчезло.")
         return
     army = await db.get_army(player["vk_id"])
-    if selected is None and not full:
-        combat, support = split_army_local(army)
-        suggested = {}
-        for slot, count in combat.items():
-            if count > 0:
-                suggested[slot] = max(1, count // 2)
-        if support.get("carrier", 0):
-            suggested["carrier"] = min(support["carrier"], 5)
-        kb = Keyboard().row().add(Text("🛡 Гарнизон всей армией {} {}".format(x, y)))
+    free = {s: c for s, c in army.items() if c > 0}
+    if selected is None and not full and not quick:
+        # Выбор состава: что есть в городе, что уйдёт гарнизоном по умолчанию
+        # и как назвать своё число.
+        lines = ["🛡 Гарнизон владения ({},{})".format(x, y)]
+        squad = _garrison_squad(free)
+        if squad:
+            lines.append(headed("🛡 Пойдёт гарнизон:", army_lines(squad)))
+        if free:
+            lines.append(headed("⚔ Доступно войска:", army_lines(free)))
+        else:
+            lines.append("⚠ Доступного войска нет — всё в походах и гарнизонах.")
+        lines.append("\nФормат: «гарнизон {} {} пехота 10 обозники 2»".format(x, y))
+        kb = Keyboard()
+        if squad:
+            kb.row().add(Text("🛡 Гарнизон отрядом {} {}".format(x, y)))
+        kb.row().add(Text("🛡 Гарнизон всей армией {} {}".format(x, y)))
         kb.row().add(Text("🏠 Главная")).add(Text("Назад"))
-        await message.answer(
-            "🛡 Выбери состав гарнизона командой:\n«гарнизон {} {} пехота 10 обозники 2»".format(x, y),
-            keyboard=kb.get_json())
+        await message.answer("\n".join(lines), keyboard=kb.get_json())
         vp = _menu_map_viewport(player)
         await db.set_menu(player["vk_id"], "estate_garrison:{}:{}{}".format(x, y, ":map={}:{}".format(*vp) if vp else ""))
         return
     # Войско в походах уже списано из армии города — свободны все, кто дома.
-    free = {s: c for s, c in army.items() if c > 0}
     if full:
         sent = dict(free)
+    elif quick:
+        sent = _garrison_squad(free)
     else:
         requested = selected or {}
         sent = select_army(free, requested, True)

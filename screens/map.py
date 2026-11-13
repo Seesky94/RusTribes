@@ -8,9 +8,9 @@ from vkbottle import Keyboard, Text
 import db
 from game.buildings import city_storage_cap
 from game.kurgans import TIERS, carry_capacity, recommend_expedition_army
-from game.textfmt import warriors
+from game.textfmt import headed, warriors
 from game.units import UNIT_BY_CODE
-from screens.common import split_army_local
+from screens.common import army_lines, split_army_local
 from screens.expeditions import select_army
 
 
@@ -189,11 +189,43 @@ async def show_kurgan_card(message, player, x, y, back="map"):
     if rec and not rec.get("carrier"):
         # Честное предупреждение: без обозников груз несут только бойцы, а это немного.
         text.append("⚠ Обозников нет: больше {} добычи отряд не унесёт.".format(carry))
-    keyboard = Keyboard().row().add(Text("🚩 Отправить отряд {} {}".format(x, y))).add(Text("⚔ Всей армией {} {}".format(x, y))).row().add(Text("🏠 Главная")).add(Text("Назад"))
+    keyboard = Keyboard().row().add(Text("🚩 Отправить отряд {} {}".format(x, y))).add(Text("⚔ Всей армией {} {}".format(x, y)))
+    keyboard.row().add(Text("🚩 Другим отрядом {} {}".format(x, y)))
+    keyboard.row().add(Text("🏠 Главная")).add(Text("Назад"))
     await message.answer("\n".join(text), keyboard=keyboard.get_json())
     # Источник открытия карточки: список курганов или карта.
     vp = _menu_map_viewport(player)
     await db.set_menu(player["vk_id"], "kurgan:{}:{}:{}{}".format(x, y, back if back == "kurgans" else "map", ":map={}:{}".format(*vp) if vp else ""))
+
+
+async def show_kurgan_compose(message, player, x, y, back="map"):
+    """Выбор состава на курган: свой отряд вместо готового."""
+    discoveries = await db.get_discoveries(player["vk_id"])
+    d = next((row for row in discoveries
+              if row["x"] == int(x) and row["y"] == int(y)), None)
+    if not d:
+        await message.answer("Курган не найден среди разведанных. Отправь патруль.")
+        return
+    tier = next((t for t in TIERS if t.tier == d["tier"]), TIERS[0])
+    army = await db.get_army(player["vk_id"])
+    free = {s: c for s, c in army.items() if int(c or 0) > 0}
+    lines = ["⛏ {} ({},{}) — состав".format(tier.title, x, y),
+             "Минимум воинов: {}".format(tier.min_army)]
+    if free:
+        lines.append(headed("⚔ Доступно войска:", army_lines(free)))
+    else:
+        lines.append("⚠ Доступного войска нет — всё в походах и гарнизонах.")
+    lines.append("\nФормат: «отправить отряд {} {} пехота 10 обозники 2»".format(
+        int(x), int(y)))
+    kb = Keyboard()
+    kb.row().add(Text("🚩 Отправить отряд {} {}".format(x, y)))
+    kb.row().add(Text("⚔ Всей армией {} {}".format(x, y)))
+    kb.row().add(Text("🏠 Главная")).add(Text("Назад"))
+    await message.answer("\n".join(lines), keyboard=kb.get_json())
+    vp = _menu_map_viewport(player)
+    await db.set_menu(player["vk_id"], "kurgancompose:{}:{}:{}{}".format(
+        x, y, back if back == "kurgans" else "map",
+        ":map={}:{}".format(*vp) if vp else ""))
 
 
 async def send_kurgans_menu(message, player):

@@ -194,6 +194,12 @@ async def handle_navigation_command(message, player, command):
             return True
         if menu == "main" or menu.startswith("map:"):
             await show_main_menu(message, player)
+        elif menu.startswith("kurgancompose:"):
+            # Выбор состава на курган: назад к карточке кургана.
+            rest = menu[len("kurgancompose:"):].split(":map=", 1)[0].split(":")
+            back = rest[2] if len(rest) > 2 and rest[2] == "kurgans" else "map"
+            from screens.map import show_kurgan_card
+            await show_kurgan_card(message, player, int(rest[0]), int(rest[1]), back=back)
         elif menu.startswith("kurgan:"):
             # Карточка кургана: вернуться туда, откуда она открыта.
             if ":kurgans" in menu:
@@ -1088,7 +1094,19 @@ async def _cmd_map(message, player, command, raw, head, parts, vk_id):
         except (ValueError, IndexError):
             await message.answer("Формат: «разведка X Y».")
         return True
-    if parts and parts[0] == "🛡" and not command.startswith(("🛡 отправить гарнизон", "🛡 гарнизон всей армией")):
+    if command.startswith("🛡 подмога отрядом "):
+        try:
+            # Половина строя и до пяти обозников — тот же расчёт, что в карточке.
+            await try_reinforce(message, player, int(parts[-2]), int(parts[-1]),
+                                quick=True)
+        except (ValueError, IndexError):
+            await message.answer("Формат: «подмога отрядом X Y».")
+        return True
+    if parts and parts[0] == "🛡" and not command.startswith(("🛡 отправить гарнизон",
+                                                             "🛡 гарнизон всей армией",
+                                                             "🛡 гарнизон отрядом",
+                                                             "🛡 другим отрядом",
+                                                             "🛡 подмога отрядом")):
         full = "всей армией" in command
         try:
             await try_reinforce(message, player, int(parts[-2]), int(parts[-1]), full=full)
@@ -1228,7 +1246,10 @@ async def _cmd_map(message, player, command, raw, head, parts, vk_id):
         return True
     if command.startswith("разорить лагерь ") or command.startswith("⚔ разорить лагерь "):
         try:
-            await try_destroy_camp(message, player, int(parts[-2]), int(parts[-1]), full=True)
+            # Отряд под ватагу, а не вся рать: состав считает `camp._sortie`,
+            # и тот же состав показан в карточке лагеря до нажатия.
+            await try_destroy_camp(message, player, int(parts[-2]), int(parts[-1]),
+                                   auto=True)
         except (ValueError, IndexError):
             await message.answer("Формат: «разорить лагерь X Y».")
         return True
@@ -1279,6 +1300,13 @@ async def _cmd_expedition(message, player, command, raw, head, parts, vk_id):
     """Экспедиция на курган: отправить отряд."""
     # Экспедиция на курган: кнопка («🚩 отправить отряд X Y») и текстовая команда
     # («отправить отряд X Y»). Хвост «всей армией» отправляет всю свободную рать.
+    if command.startswith("🚩 другим отрядом "):
+        try:
+            from screens.map import show_kurgan_compose
+            await show_kurgan_compose(message, player, int(parts[-2]), int(parts[-1]))
+        except (ValueError, IndexError):
+            await message.answer("Формат: «другим отрядом X Y».")
+        return True
     if command.startswith(("🚩 отправить отряд ", "отправить отряд ")):
         tokens = command.split()
         coords = [t for t in tokens if t.isdigit()]
@@ -1344,6 +1372,20 @@ async def _cmd_garrisons(message, player, command, raw, head, parts, vk_id):
             await handle_estate_garrison(message, player, int(parts[-2]), int(parts[-1]))
         except (ValueError, IndexError):
             await message.answer("Формат: «отправить гарнизон X Y».")
+        return True
+    if command.startswith("🛡 гарнизон отрядом "):
+        try:
+            # Половина строя и до пяти обозников — тот же расчёт, что в карточке.
+            await handle_estate_garrison(message, player, int(parts[-2]), int(parts[-1]),
+                                        quick=True)
+        except (ValueError, IndexError):
+            await message.answer("Формат: «гарнизон отрядом X Y».")
+        return True
+    if command.startswith("🛡 другим отрядом "):
+        try:
+            await handle_estate_garrison(message, player, int(parts[-2]), int(parts[-1]))
+        except (ValueError, IndexError):
+            await message.answer("Формат: «другим отрядом X Y».")
         return True
     if parts and parts[0] == "гарнизон" and len(parts) >= 3:
         try:

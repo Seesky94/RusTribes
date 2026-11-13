@@ -6,12 +6,32 @@ from vkbottle import Keyboard, Text
 
 import config
 import db
-from game import worldmap
+from game import detach, worldmap
 from game.textfmt import headed, warriors
 from game.units import UNIT_BY_CODE
 from game.raids import raid_candidates as _raid_candidates
-from screens.common import RES_TITLES, fmt_duration, kb_map_nav
+from screens.common import RES_TITLES, army_lines, fmt_army, fmt_duration, kb_map_nav
 from screens.map import _menu_map_viewport
+
+
+def _sortie(free: dict, camp, learned=None) -> dict:
+    """Отряд на лагерь: бойцы под ватагу и обозники под её казну.
+
+    Ватага дерётся тем же движком, что потом посчитает бой, поэтому отряд
+    проверяется на победу до выхода — как у деревни и засады. Пустой ответ
+    значит «ватага сильнее всего войска»: заведомо проигранный поход не идёт.
+    """
+    from game import raids as raid_mod
+
+    guards = raid_mod.camp_army(camp["power"])
+    squad = detach.beat(free, guards, learned=learned)
+    if not squad:
+        return {}
+    cargo = sum(int(v or 0) for v in raid_mod.camp_loot(camp["power"]).values())
+    for code, count in detach.haul(detach.left(free, squad), cargo,
+                                   learned=learned).items():
+        squad[code] = squad.get(code, 0) + count
+    return squad
 
 
 async def show_camp_card(message, player, x, y):
@@ -40,9 +60,17 @@ async def show_camp_card(message, player, x, y):
         "   городов в зоне: {}".format(density),
         "⚔ Набег в среднем: каждые {}".format(fmt_duration(avg_gap)),
     ]
+    army = await db.get_army(player["vk_id"])
+    free = {s: c for s, c in army.items() if int(c or 0) > 0}
+    squad = _sortie(free, camp, await db.get_sciences(player["vk_id"]))
+    if squad:
+        lines.append(headed("⚔ Пойдёт отряд:", army_lines(squad)))
+    else:
+        lines.append("⚔ Ватага сильнее всего войска.")
     kb = Keyboard()
     kb.row().add(Text("⚔ Разорить лагерь {} {}".format(x, y)))
     kb.row().add(Text("⚔ Выбрать войско {} {}".format(x, y)))
+    kb.row().add(Text("⚔ Вся армия: лагерь {} {}".format(x, y)))
     kb.row().add(Text("🏠 Главная")).add(Text("Назад"))
     await message.answer("\n".join(lines), keyboard=kb.get_json())
     vp = _menu_map_viewport(player)
@@ -73,8 +101,13 @@ async def show_camp_compose(message, player, x, y):
     await db.set_menu(player["vk_id"], "camp_compose:{}:{}{}".format(x, y, ":map={}:{}".format(*vp) if vp else ""))
 
 
-async def try_destroy_camp(message, player, x, y, selected=None, full=False):
-    """Поход на лагерь ватаги с выбранным составом войска."""
+async def try_destroy_camp(message, player, x, y, selected=None, full=False,
+                           auto=False):
+    """Поход на лагерь ватаги.
+
+    Без состава и без full отряд считается под ватагу — тот же расчёт, что
+    в карточке лагеря; selected — состав игрока, full — вся рать города.
+    """
     from game import raids as raid_mod
     camp = await db.get_camp_at(int(x), int(y))
     if not camp:
@@ -92,8 +125,13 @@ async def try_destroy_camp(message, player, x, y, selected=None, full=False):
         return
     if full:
         sent = dict(free)
+    elif selected:
+        sent = {slot: min(int(count), free.get(slot, 0)) for slot, count in selected.items() if int(count) > 0}
     else:
-        sent = {slot: min(int(count), free.get(slot, 0)) for slot, count in (selected or {}).items() if int(count) > 0}
+        sent = _sortie(free, camp, await db.get_sciences(player["vk_id"]))
+        if not sent:
+            await message.answer("Ватага сильнее всего войска.")
+            return
     if not sent:
         await message.answer("Нужен хотя бы один боец.")
         return
@@ -115,5 +153,7 @@ async def try_destroy_camp(message, player, x, y, selected=None, full=False):
         await message.answer("Не удалось отправить поход: войско осталось дома.")
         return
     guards = raid_mod.camp_guards(camp["power"])
-    await message.answer("🔥 Войско выступило к лагерю ватаги ({},{}). Охрана лагеря ~{}. Путь {}.".format(
-        x, y, warriors(guards), fmt_duration(dur)))
+    await message.answer(
+        "🔥 Войско выступило к лагерю ватаги ({},{}). Отряд: {}.\n"
+        "Охрана лагеря ~{}. Путь {}.".format(
+            x, y, fmt_army(sent), warriors(guards), fmt_duration(dur)))

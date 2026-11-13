@@ -36,6 +36,27 @@ def _least(limit: int, enough) -> int:
     return lo
 
 
+# Обоз при гарнизоне и подмоге: пятёрка носильщиков на довольствие и добро.
+SUPPORT_CAP = 5
+
+
+def half(army: dict) -> dict:
+    """Половина строя и до пяти обозников — гарнизон или подмога в один тап.
+
+    Половина — не «сколько получится»: город остаётся с войском, которым
+    можно отбиться самому. Число берётся от того, что лежит дома, поэтому
+    обещанное в карточке и ушедшее — одно и то же.
+    """
+    from game.battle import split_army
+
+    combat, support = split_army(army)
+    squad = {code: max(1, int(count) // 2) for code, count in combat.items()
+             if int(count) > 0}
+    if int(support.get("carrier", 0) or 0) > 0:
+        squad["carrier"] = min(int(support["carrier"]), SUPPORT_CAP)
+    return squad
+
+
 def left(free: dict, taken: dict) -> dict:
     """Свободное войско за вычетом уже взятых в отряд."""
     out = {}
