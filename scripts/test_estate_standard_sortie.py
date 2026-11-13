@@ -152,6 +152,7 @@ async def check_race_with_garrison(vk):
 async def check_strong_guard_sortie(vk):
     # На разбойничье гнездо десятка пехоты мало: отряд растёт под ватагу,
     # но город не пустеет.
+    await db.add_army(vk, "melee", 60)
     assert await db.create_wild_estate(114, 114, "vyrubka", 3, int(time.time()) + 86400)
     player = dict(await db.get_player(vk))
     # Карточка обещает отряд ещё до нажатия.
@@ -165,8 +166,31 @@ async def check_strong_guard_sortie(vk):
     assert marches, "\n".join(msg.answers)
     squad = marches[-1]["army"]
     assert squad.get("melee", 0) > 10, squad
-    assert sum(squad.values()) < 40, squad
+    assert sum(squad.values()) < 70, squad
     print("5. на гнездо идёт отряд под ватагу, а не вся рать: OK")
+
+
+async def check_weak_army_refused():
+    # Слабому войску ватага не по силам: отряд не выходит, а карточка говорит
+    # это до нажатия.
+    weak = 998832
+    await db.create_player(weak, "Слабый", "polyane")
+    await db.set_coords(weak, 60, 61)
+    async with aiosqlite.connect(db.DB_PATH) as d:
+        await d.execute("DELETE FROM armies WHERE vk_id=?", (weak,))
+        await d.commit()
+    await db.add_army(weak, "melee", 5)
+    assert await db.create_wild_estate(106, 106, "vyrubka", 3, int(time.time()) + 86400)
+    player = dict(await db.get_player(weak))
+    card = Msg(weak)
+    await m.handle_estate_card(card, player, 106, 106)
+    assert "Ватага сильнее всего войска" in card.answers[-1], card.answers[-1]
+    assert "Пойдёт отряд" not in card.answers[-1], card.answers[-1]
+    msg = await send(weak, "⚔ Захватить отрядом 106 106")
+    joined = "\n".join(msg.answers)
+    assert "Ватага сильнее всего войска" in joined, joined
+    assert not [x for x in await db.get_marches(weak)], await db.get_marches(weak)
+    print("6. слабому войску ватага не по силам — отряд не выходит: OK")
 
 
 async def main():
@@ -176,6 +200,7 @@ async def main():
     await check_wild_guard_fights(vk)
     await check_race_with_garrison(vk)
     await check_strong_guard_sortie(vk)
+    await check_weak_army_refused()
     print("\nВСЁ: кнопка захвата и бой с дикой ватагой")
 
 

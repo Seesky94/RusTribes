@@ -40,21 +40,28 @@ def _sortie(free: dict, kind: str, site, learned) -> dict:
     с войском.
 
     Один расчёт на карточку и на нажатие: что обещано в карточке, то и уйдёт.
-    Не собралось ничего (нести груз некому, охрана сильнее всего войска) —
-    идём тем, что есть.
+    Для охраняемого места пустой ответ значит «сил не хватает»: заведомо
+    проигранный бой не отправляется.
     """
     if kind == "shrine":
-        sent = _one_unit(free)
-    elif kind == "deposit":
-        sent = detach.pick(free, cargo=_loot_total(site.get("loot")), learned=learned)
-    else:
-        from game.raids import camp_army
-        from game.units import army_strength
+        return _one_unit(free)
+    cargo = _loot_total(site.get("loot"))
+    if kind == "deposit":
+        return detach.pick(free, cargo=cargo, learned=learned) or dict(free)
+    from game.raids import camp_army
 
-        need = army_strength(camp_army(int(site.get("guards") or 0)))
-        sent = detach.pick(free, need_power=need,
-                           cargo=_loot_total(site.get("loot")), learned=learned)
-    return sent or dict(free)
+    # Деревню и засаду берёт только тот отряд, который в бою побеждает
+    # охрану: проверяет тот же движок, что посчитает бой. Не хватило
+    # всего войска — отряд не выходит (пустой ответ).
+    guards = camp_army(int(site.get("guards") or 0))
+    squad = detach.beat(free, guards, learned=learned,
+                        def_resources=site.get("loot"))
+    if not squad:
+        return {}
+    for code, count in detach.haul(detach.left(free, squad), cargo,
+                                   learned=learned).items():
+        squad[code] = squad.get(code, 0) + count
+    return squad
 
 
 async def show_site_card(message, player, x, y):
@@ -87,6 +94,8 @@ async def show_site_card(message, player, x, y):
     sent = _sortie(free, site["kind"], site, await db.get_sciences(player["vk_id"]))
     if sent:
         lines.append(headed("⚔ Пойдёт отряд:", army_lines(sent)))
+    elif site.get("guards"):
+        lines.append("🛡 Охрана сильнее всего войска.")
 
     kb = Keyboard()
     if site["kind"] == "shrine":
@@ -129,7 +138,8 @@ async def try_site_action(message, player, x, y, action):
         return
     sent = _sortie(free, kind, site, await db.get_sciences(player["vk_id"]))
     if not sent:
-        await message.answer("Нужен хотя бы один воин.")
+        await message.answer("Охрана сильнее всего войска." if site.get("guards")
+                             else "Нужен хотя бы один воин.")
         return
     if not await db.take_army(player["vk_id"], sent):
         await message.answer("Войско уже ушло.")

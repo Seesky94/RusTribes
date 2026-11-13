@@ -186,6 +186,28 @@ async def main():
         assert want in card, card
     print("14. карточка места говорит состав до нажатия: OK")
 
+    # Слабому войску охраняемое место не по силам: отряд не выходит вовсе,
+    # а карточка говорит это до нажатия.
+    weak = 999801
+    await db.create_player(weak, "Слабый", "polyane")
+    await db.add_army(weak, "melee", 5)
+    await db.spawn_site("ambush", 76, 76, 170, {"gold": 10}, 0, 0, now + 3600)
+    from screens.site import show_site_card as _card
+
+    weak_player = dict(await db.get_player(weak))
+    card = Msg()
+    await _card(card, weak_player, 76, 76)
+    text = "\n".join(card.answers)
+    assert "Охрана сильнее всего войска" in text, text
+    assert "Пойдёт отряд" not in text, text
+    tap = Msg()
+    tap.from_id = weak
+    tap.text = "⚔ Обезвредить засаду 76 76"
+    await _route_message(tap)
+    assert "Охрана сильнее всего войска" in "\n".join(tap.answers), tap.answers
+    assert not await db.get_marches(weak), await db.get_marches(weak)
+    print("15. слабому войску охраняемое место не по силам — отряд не выходит: OK")
+
     print("\nВСЁ: события на карте работают")
     await db.close_sessions()
 

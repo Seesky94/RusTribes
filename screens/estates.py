@@ -50,8 +50,13 @@ def _quick_sortie(free: dict, estate) -> dict:
     # Ватага держит только ничейное владение: у чужого хозяина без гарнизона
     # охраны на клетке нет, и десятка пехоты хватает.
     need = 0 if estate.get("vk_id") else tier.guard[1]
-    return detach.pick(free, need_power=need, margin=1.0,
-                       power=attack_power, floor=STANDARD_CAPTURE)
+    squad = detach.pick(free, need_power=need, margin=1.0,
+                        power=attack_power, floor=STANDARD_CAPTURE)
+    # Ватага бросает жребий до верхней границы тира: не перекрыли её —
+    # отряд не выходит, иначе бой проигран заранее.
+    if need and attack_power(squad) < need:
+        return {}
+    return squad
 
 
 async def handle_estate_card(message, player, x, y):
@@ -108,6 +113,8 @@ async def handle_estate_card(message, player, x, y):
         squad = _quick_sortie({s: c for s, c in army.items() if c > 0}, estate)
         if squad:
             lines.append(headed("⚔ Пойдёт отряд:", army_lines(squad)))
+        elif not estate.get("vk_id"):
+            lines.append("🛡 Ватага сильнее всего войска.")
     else:
         kb.row().add(Text("⚔ Атаковать владение {} {}".format(x, y)))
     kb.row().add(Text("🏠 Главная")).add(Text("Назад"))
@@ -227,6 +234,10 @@ async def handle_estate_capture(message, player, x, y, full=False, selected=None
             busy_txt = ", ".join("{} ×{}".format(_UBC[c].title if _UBC.get(c) else c, n)
                                  for c, n in sorted(busy.items()) if n) or "нет"
             await message.answer("Всё войско уже в походе.\nВне города сейчас: {}.".format(busy_txt))
+        elif (quick and not estate.get("vk_id")
+              and any(free.get(c) for c in ("melee", "cavalry", "ranged",
+                                            "flying", "mercenary"))):
+            await message.answer("Ватага сильнее всего войска.")
         else:
             await message.answer("В городе нет боевых воинов для захвата.")
         return

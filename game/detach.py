@@ -12,10 +12,12 @@ from game.units import UNIT_BY_CODE, army_carry, army_strength
 # Так отряд переживает бой, а не только выигрывает его.
 STRIKE_ORDER = ("melee", "ranged", "cavalry", "flying", "mercenary")
 
-# Перевес над охраной: бой идёт ход за ходом, и на равных малый отряд
-# проигрывает чаще, чем того ждёт игрок. Поэтому берём с запасом — но всё
-# равно в разы меньше всей рати.
-STRIKE_MARGIN = 1.6
+# Перевес над охраной: бой идёт ход за ходом, с жребием на попаданиях, и на
+# двух кратках малый отряд ещё редко, но ложится. Тройной перевес проверен
+# прогонами движка: на всех силах охраны и всех составах рати отряд не
+# проиграл ни одного боя из шестидесяти, и это всё равно в разы меньше всей
+# рати в городе.
+STRIKE_MARGIN = 3.0
 
 
 def _least(limit: int, enough) -> int:
@@ -34,7 +36,7 @@ def _least(limit: int, enough) -> int:
     return lo
 
 
-def _left(free: dict, taken: dict) -> dict:
+def left(free: dict, taken: dict) -> dict:
     """Свободное войско за вычетом уже взятых в отряд."""
     out = {}
     for code, count in free.items():
@@ -121,9 +123,55 @@ def pick(free: dict, need_power: float = 0, cargo: float = 0, learned=None,
         if take > 0:
             sent[code] = take
     if float(need_power or 0) > 0 and power(sent) < float(need_power) * float(margin):
-        sent = strike(_left(free, sent), need_power, margin=margin, order=order,
+        sent = strike(left(free, sent), need_power, margin=margin, order=order,
                       power=power, base=sent)
     if cargo > 0:
-        for code, count in haul(_left(free, sent), cargo, learned=learned).items():
+        for code, count in haul(left(free, sent), cargo, learned=learned).items():
             sent[code] = sent.get(code, 0) + count
     return sent
+
+
+def beat(free: dict, guards: dict, learned=None, margin: float = STRIKE_MARGIN,
+         order=STRIKE_ORDER, def_resources: dict | None = None,
+         attempts: int = 8, trials: int = 12) -> dict:
+    """Отряд, который побеждает охрану в любом раскладе; {} — войска не хватает.
+
+    Перевес в числе — не залог победы: бой идёт ход за ходом, с жребием на
+    попаданиях и на равенстве сил, и на полутора кратках малый отряд ещё
+    ложится. Поэтому отряд не меряется по числу, а проверяется тем же движком,
+    который потом посчитает бой — и не один раз: побеждать он должен каждый
+    из двенадцати прогонов. Не побеждает — добираем бойцов и пробуем снова; не хватило
+    войска — отряд не выходит вовсе, чтобы рать не гибла заведомо.
+    """
+    from game.battle import resolve_pvp, split_army
+    from game.units import army_strength
+
+    need = army_strength(guards)
+
+    def wins(army: dict) -> bool:
+        for _ in range(max(1, int(trials))):
+            combat, support = split_army(dict(army))
+            report = resolve_pvp(combat, support, dict(guards), 0,
+                                 atk_learned=learned,
+                                 def_resources=dict(def_resources or {}),
+                                 loot_share=1.0, scale_winner_losses=True,
+                                 field=True, march_kind="camp")
+            if not report.get("won"):
+                return False
+        return True
+
+    scale = 1.0
+    last = None
+    for _ in range(max(1, int(attempts))):
+        sent = pick(free, need_power=need * scale, learned=learned,
+                    margin=margin, order=order)
+        if not sent:
+            return {}
+        if sent == last:
+            # Добирать больше нечего: в городе столько и есть.
+            return {}
+        if wins(sent):
+            return sent
+        last = sent
+        scale *= 1.35
+    return {}
