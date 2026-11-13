@@ -177,14 +177,61 @@ async def main():
 
     await db.spawn_site("shrine", 53, 53, 0, {}, 7, 90, now + 3600)
     player = dict(await db.get_player(vk))
-    for coords, want in (((53, 53), "Пехота ×1"), ((57, 57), "Обозники ×3"),
-                         ((74, 74), "Пехота ×")):
+    for coords, want in (((53, 53), "Пехота ×1"), ((74, 74), "Пехота ×")):
         msg = Msg()
         await show_site_card(msg, player, *coords)
         card = "\n".join(msg.answers)
         assert "Пойдёт отряд" in card, card
         assert want in card, card
+    # Залежь называет два пути: обоз и обоз с провожатыми.
+    msg = Msg()
+    await show_site_card(msg, player, 57, 57)
+    card = "\n".join(msg.answers)
+    assert "⚔ Без охраны:" in card and "⚔ С охраной:" in card, card
+    assert "Обозники ×3" in card, card
+    assert "Охрана" not in card, card
     print("14. карточка места говорит состав до нажатия: OK")
+
+    # «С охраной» ведёт обоз с провожатыми.
+    msg = Msg()
+    msg.text = "⚔ Отправить отряд с охраной 57 57"
+    await _route_message(msg)
+    guarded = [x for x in await db.get_marches(vk)
+               if x["kind"] == "site_mine" and (x["x"], x["y"]) == (57, 57)]
+    assert guarded, msg.answers
+    assert guarded[-1]["army"] == {"carrier": 3, "melee": 10}, guarded[-1]["army"]
+    print("15. «с охраной» ведёт обоз с провожатыми: OK")
+
+    # Свой состав: сколько назвал игрок, столько и уходит.
+    await db.spawn_site("deposit", 59, 59, 0, {"iron": 100}, 0, 0, now + 3600)
+    msg = Msg()
+    msg.text = "залежь 59 59 обозники 2 пехота 3"
+    await _route_message(msg)
+    mine = [x for x in await db.get_marches(vk)
+            if x["kind"] == "site_mine" and (x["x"], x["y"]) == (59, 59)]
+    assert mine, msg.answers
+    assert mine[-1]["army"] == {"carrier": 2, "melee": 3}, mine[-1]["army"]
+    print("16. свой состав на место уходит как назван: OK")
+
+    # «Другим отрядом» открывает выбор состава.
+    msg = Msg()
+    msg.text = "⚔ Другим отрядом 59 59"
+    await _route_message(msg)
+    text = "\n".join(msg.answers)
+    assert "состав" in text, text
+    assert "Формат:" in text and "залежь 59 59" in text, text
+    print("17. «другим отрядом» открывает выбор состава: OK")
+
+    # «Вся рать» — старый путь: уходит всё свободное войско.
+    free_before = {s: c for s, c in (await db.get_army(vk)).items() if c > 0}
+    msg = Msg()
+    msg.text = "залежь 59 59 вся рать"
+    await _route_message(msg)
+    full = [x for x in await db.get_marches(vk)
+            if x["kind"] == "site_mine" and (x["x"], x["y"]) == (59, 59)]
+    assert len(full) >= 2, msg.answers
+    assert full[-1]["army"] == free_before, (full[-1]["army"], free_before)
+    print("18. «вся рать» уводит всё свободное войско: OK")
 
     # Слабому войску охраняемое место не по силам: отряд не выходит вовсе,
     # а карточка говорит это до нажатия.
@@ -206,7 +253,7 @@ async def main():
     await _route_message(tap)
     assert "Охрана сильнее всего войска" in "\n".join(tap.answers), tap.answers
     assert not await db.get_marches(weak), await db.get_marches(weak)
-    print("15. слабому войску охраняемое место не по силам — отряд не выходит: OK")
+    print("19. слабому войску охраняемое место не по силам — отряд не выходит: OK")
 
     print("\nВСЁ: события на карте работают")
     await db.close_sessions()

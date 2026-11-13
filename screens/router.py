@@ -212,6 +212,12 @@ async def handle_navigation_command(message, player, command):
         elif menu.startswith("camp:"):
             # Карточка лагеря: назад на карту (тот же кадр).
             await _back_to_map(message, player, menu, prefix="camp:")
+        elif menu.startswith("sitecompose:"):
+            # Выбор состава для места: назад к его карточке.
+            rest = menu[len("sitecompose:"):].split(":map=", 1)[0]
+            x, y = (int(v) for v in rest.split(":")[:2])
+            from screens.site import show_site_card
+            await show_site_card(message, player, x, y)
         elif menu.startswith("site:"):
             # Карточка события на карте: назад на тот же кадр.
             await _back_to_map(message, player, menu, prefix="site:")
@@ -1000,10 +1006,48 @@ async def _cmd_kurgans(message, player, command, raw, head, parts, vk_id):
     return False
 
 
+# Места на карте: слово команды и вид места.
+_SITE_HEADS = {"деревня": "village", "засада": "ambush",
+              "капище": "shrine", "залежь": "deposit"}
+
+
+async def _cmd_site(message, player, head, parts):
+    """Место на карте: «залежь 57 57» — карточка, «… обозники 3» — свой отряд."""
+    from screens.site import (action_for, show_site_card, show_site_compose,
+                              try_site_action)
+
+    if not (parts[1].isdigit() and parts[2].isdigit()):
+        await message.answer(
+            "Формат: «{} X Y» или «{} X Y пехота 10 обозники 3».".format(head, head))
+        return
+    x, y = int(parts[1]), int(parts[2])
+    rest = parts[3:]
+    if not rest:
+        await show_site_card(message, player, x, y)
+        return
+    action = action_for(_SITE_HEADS[head])
+    if any(w in ("вся", "всей", "рать", "ратью", "армия", "армией") for w in rest):
+        await try_site_action(message, player, x, y, action, full=True)
+        return
+    from game.units import resolve_unit
+
+    requested = {}
+    for i in range(0, len(rest) - 1, 2):
+        unit = resolve_unit(rest[i])
+        if unit and rest[i + 1].isdigit():
+            requested[unit.code] = int(rest[i + 1])
+    if not requested:
+        await show_site_compose(message, player, x, y)
+        return
+    await try_site_action(message, player, x, y, action, selected=requested)
+
+
 async def _cmd_map(message, player, command, raw, head, parts, vk_id):
     """Команды карты: разведка, атака, штурм, владения, походы."""
-    if head in ("карта", "разведка", "атака", "курган",
-                "деревня", "засада", "капище", "залежь") and len(parts) >= 3:
+    if head in _SITE_HEADS and len(parts) >= 3:
+        await _cmd_site(message, player, head, parts)
+        return True
+    if head in ("карта", "разведка", "атака", "курган") and len(parts) >= 3:
         try:
             x, y = int(parts[-2]), int(parts[-1])
         except ValueError:
@@ -1015,9 +1059,6 @@ async def _cmd_map(message, player, command, raw, head, parts, vk_id):
             await try_scout(message, player, x, y)
         elif parts[0] == "атака":
             await show_attack_planner(message, player, x, y)
-        elif head in ("деревня", "засада", "капище", "залежь"):
-            from screens.site import show_site_card
-            await show_site_card(message, player, x, y)
         else:
             # Карточка кургана по команде «курган X Y»: «Назад» — на карту.
             await show_kurgan_card(message, player, x, y, back="map")
@@ -1105,6 +1146,41 @@ async def _cmd_map(message, player, command, raw, head, parts, vk_id):
         try:
             from screens.site import show_site_card
             await show_site_card(message, player, int(parts[-2]), int(parts[-1]))
+        except (ValueError, IndexError):
+            await message.answer("Не понял, о каком месте речь.")
+        return True
+    if command.startswith(("⚔ отправить отряд без охраны ",
+                           "⚔ отправить отряд с охраной ")):
+        from screens.site import action_for, try_site_action
+        escort = command.startswith("⚔ отправить отряд с охраной ")
+        try:
+            x, y = int(parts[-2]), int(parts[-1])
+            site = await db.get_site_at(x, y)
+            if not site:
+                await message.answer("Здесь уже пусто.")
+            else:
+                await try_site_action(message, player, x, y,
+                                      action_for(site["kind"]), escort=escort)
+        except (ValueError, IndexError):
+            await message.answer("Не понял, о каком месте речь.")
+        return True
+    if command.startswith("⚔ другим отрядом "):
+        from screens.site import show_site_compose
+        try:
+            await show_site_compose(message, player, int(parts[-2]), int(parts[-1]))
+        except (ValueError, IndexError):
+            await message.answer("Не понял, о каком месте речь.")
+        return True
+    if command.startswith("⚔ вся рать "):
+        from screens.site import action_for, try_site_action
+        try:
+            x, y = int(parts[-2]), int(parts[-1])
+            site = await db.get_site_at(x, y)
+            if not site:
+                await message.answer("Здесь уже пусто.")
+            else:
+                await try_site_action(message, player, x, y,
+                                      action_for(site["kind"]), full=True)
         except (ValueError, IndexError):
             await message.answer("Не понял, о каком месте речь.")
         return True

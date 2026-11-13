@@ -31,7 +31,49 @@ def _loot_total(loot: dict) -> int:
     return sum(int(v or 0) for v in (loot or {}).values())
 
 
-def _sortie(free: dict, kind: str, site, learned) -> dict:
+# Провожатые обоза: десяток бойцов — тот же малый отряд, что у владения.
+ESCORT = 10
+
+# Слово места в командах и дело, которое там делают.
+SITE_WORDS = {"village": "деревня", "ambush": "засада",
+              "shrine": "капище", "deposit": "залежь"}
+SITE_ACTIONS = {"village": "raid", "ambush": "clear",
+                "shrine": "science", "deposit": "mine"}
+
+
+def action_for(kind: str) -> str:
+    """Дело для места по его виду — для кнопок и команд."""
+    return SITE_ACTIONS.get(kind, "mine")
+
+
+def _escort(free: dict) -> dict:
+    """Провожатые: десяток бойцов того рода, какой первым есть в городе."""
+    for code in detach.STRIKE_ORDER:
+        have = int(free.get(code, 0) or 0)
+        if have > 0:
+            return {code: min(ESCORT, have)}
+    return {}
+
+
+def _guard_block(site) -> str:
+    """Строки об охране места; пусто, если охраны нет."""
+    from game.raids import camp_army
+
+    if int(site.get("guards") or 0) <= 0:
+        # `camp_army` на нуле всё равно соберёт минимальную ватагу —
+        # у капища и залежи охраны нет вовсе, и строки о ней быть не должно.
+        return ""
+    guards = camp_army(int(site.get("guards") or 0))
+    if not guards:
+        return ""
+    rows = ["{} {}".format(
+        UNIT_BY_CODE.get(s).title if UNIT_BY_CODE.get(s) else s, n)
+        for s, n in guards.items() if n]
+    return headed("🛡 Охрана — около {}:".format(
+        warriors(sum(guards.values()))), rows)
+
+
+def _sortie(free: dict, kind: str, site, learned, escort: bool = False) -> dict:
     """Отряд под место: носильщики за грузом, бойцы против охраны.
 
     Капище отдаёт дар одному воину, залежь не держит охраны — к ней идут
@@ -47,7 +89,10 @@ def _sortie(free: dict, kind: str, site, learned) -> dict:
         return _one_unit(free)
     cargo = _loot_total(site.get("loot"))
     if kind == "deposit":
-        return detach.pick(free, cargo=cargo, learned=learned) or dict(free)
+        # Залежь не держит охраны: либо один обоз, либо обоз с провожатыми.
+        floor = _escort(free) if escort else None
+        return detach.pick(free, cargo=cargo, learned=learned,
+                           floor=floor) or dict(free)
     from game.raids import camp_army
 
     # Деревню и засаду берёт только тот отряд, который в бою побеждает
@@ -76,14 +121,9 @@ async def show_site_card(message, player, x, y):
     left = int(site.get("expires_at") or 0) - int(time.time())
     if left > 0:
         lines.append("⏳ Осталось: {}.".format(fmt_wait(left)))
-    if site.get("guards"):
-        from game.raids import camp_army
-        guards = camp_army(site["guards"])
-        guard_txt = ["{} {}".format(
-            UNIT_BY_CODE.get(s).title if UNIT_BY_CODE.get(s) else s, n)
-            for s, n in guards.items() if n]
-        lines.append(headed("🛡 Охрана — около {}:".format(
-            warriors(sum(guards.values()))), guard_txt))
+    block = _guard_block(site)
+    if block:
+        lines.append(block)
     if site.get("loot"):
         lines.append("💰 Добыча: {}".format(_loot_text(site["loot"])))
     if site["kind"] == "shrine":
@@ -91,20 +131,31 @@ async def show_site_card(message, player, x, y):
         lines.append("💰 Золото: +{}".format(site.get("gold") or 0))
     army = await db.get_army(player["vk_id"])
     free = {s: c for s, c in army.items() if int(c or 0) > 0}
-    sent = _sortie(free, site["kind"], site, await db.get_sciences(player["vk_id"]))
-    if sent:
-        lines.append(headed("⚔ Пойдёт отряд:", army_lines(sent)))
-    elif site.get("guards"):
-        lines.append("🛡 Охрана сильнее всего войска.")
+    learned = await db.get_sciences(player["vk_id"])
+    if site["kind"] == "deposit":
+        # Два пути до одной залежи — с провожатыми и без.
+        for title, escort in (("⚔ Без охраны:", False), ("⚔ С охраной:", True)):
+            squad = _sortie(free, "deposit", site, learned, escort=escort)
+            if squad:
+                lines.append(headed(title, army_lines(squad)))
+    else:
+        sent = _sortie(free, site["kind"], site, learned)
+        if sent:
+            lines.append(headed("⚔ Пойдёт отряд:", army_lines(sent)))
+        elif site.get("guards"):
+            lines.append("🛡 Охрана сильнее всего войска.")
 
     kb = Keyboard()
     if site["kind"] == "shrine":
         kb.row().add(Text("📜 Взять знание {} {}".format(x, y)))
         kb.row().add(Text("💰 Взять золото {} {}".format(x, y)))
     elif site["kind"] == "deposit":
-        kb.row().add(Text("⛏ Добыть {} {}".format(x, y)))
+        kb.row().add(Text("⚔ Отправить отряд без охраны {} {}".format(x, y)))
+        kb.row().add(Text("⚔ Отправить отряд с охраной {} {}".format(x, y)))
+        kb.row().add(Text("⚔ Другим отрядом {} {}".format(x, y)))
     else:
         kb.row().add(Text("⚔ {} {} {}".format(typ.action_title, x, y)))
+        kb.row().add(Text("⚔ Другим отрядом {} {}".format(x, y)))
     kb.row().add(Text("🏠 Главная")).add(Text("Назад"))
     await message.answer("\n".join(lines), keyboard=kb.get_json())
     vp = _menu_map_viewport(player)
@@ -112,8 +163,14 @@ async def show_site_card(message, player, x, y):
         x, y, ":map={}:{}".format(*vp) if vp else ""))
 
 
-async def try_site_action(message, player, x, y, action):
-    """Отправить отряд к событию: рать, один жрец или обоз за залежью."""
+async def try_site_action(message, player, x, y, action, selected=None,
+                          full=False, escort=False):
+    """Отправить отряд к событию.
+
+    Без selected уходит рассчитанный отряд (залежь — обоз, с escort — обоз
+    с провожатыми; деревня и засада — бойцы, что побеждают охрану).
+    selected — состав, названный игроком; full — вся рать города.
+    """
     site = await db.get_site_at(int(x), int(y))
     if not site:
         await message.answer("Здесь уже пусто.")
@@ -136,7 +193,18 @@ async def try_site_action(message, player, x, y, action):
     if not free:
         await message.answer("Нет свободного войска.")
         return
-    sent = _sortie(free, kind, site, await db.get_sciences(player["vk_id"]))
+    if full:
+        sent = dict(free)
+    elif selected is not None:
+        from screens.expeditions import select_army
+
+        sent = select_army(free, selected, True)
+        if not sent:
+            await message.answer("В выбранном составе нет доступных воинов.")
+            return
+    else:
+        sent = _sortie(free, kind, site, await db.get_sciences(player["vk_id"]),
+                       escort=escort)
     if not sent:
         await message.answer("Охрана сильнее всего войска." if site.get("guards")
                              else "Нужен хотя бы один воин.")
@@ -160,6 +228,38 @@ async def try_site_action(message, player, x, y, action):
     await message.answer("{} Отряд выступил ({},{}): {}.\nПуть {}.".format(
         typ.icon, x, y, fmt_army(sent),
         fmt_duration(max(0, eta - int(time.time())))))
+
+
+async def show_site_compose(message, player, x, y):
+    """Выбор состава для места: свой отряд вместо готового."""
+    from screens.map import _menu_map_viewport
+
+    site = await db.get_site_at(int(x), int(y))
+    if not site:
+        await message.answer("Здесь уже пусто.")
+        return
+    typ = site_type(site["kind"])
+    army = await db.get_army(player["vk_id"])
+    free = {s: c for s, c in army.items() if int(c or 0) > 0}
+    lines = ["{} {} ({},{}) — состав".format(typ.icon, typ.title, x, y)]
+    block = _guard_block(site)
+    if block:
+        lines.append(block)
+    if site.get("loot"):
+        lines.append("💰 Добыча: {}".format(_loot_text(site["loot"])))
+    if free:
+        lines.append(headed("⚔ Доступно войска:", army_lines(free)))
+    else:
+        lines.append("⚠ Доступного войска нет — всё в походах и гарнизонах.")
+    lines.append("\nФормат: «{} {} {} пехота 10 обозники 3»".format(
+        SITE_WORDS.get(site["kind"], "место"), int(x), int(y)))
+    kb = Keyboard()
+    kb.row().add(Text("⚔ Вся рать {} {}".format(x, y)))
+    kb.row().add(Text("🏠 Главная")).add(Text("Назад"))
+    await message.answer("\n".join(lines), keyboard=kb.get_json())
+    vp = _menu_map_viewport(player)
+    await db.set_menu(player["vk_id"], "sitecompose:{}:{}{}".format(
+        x, y, ":map={}:{}".format(*vp) if vp else ""))
 
 
 def _capped_loot(loot: dict, army: dict, learned) -> dict:
