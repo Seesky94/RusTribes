@@ -116,13 +116,13 @@ async def handle_estate_card(message, player, x, y):
             lines.append(headed("🛡 Пойдёт гарнизон:", army_lines(squad)))
         else:
             lines.append("⚠ Свободного войска нет — всё в походах и гарнизонах.")
-        kb.row().add(Text("🛡 Гарнизон отрядом {} {}".format(x, y)))
-        kb.row().add(Text("🛡 Другим отрядом {} {}".format(x, y)))
+        kb.row().add(Text("🛡 Гарнизон отрядом {} {}".format(x, y)))\
+            .add(Text("🛡 Другим отрядом {} {}".format(x, y)))
+        kb.row().add(Text("🛡 Гарнизон всей армией {} {}".format(x, y)))
         own_g = sum(sum(g.get("army", {}).values()) for g in garrisons if g["owner_vk_id"] == player["vk_id"])
         if own_g:
-            kb.row().add(Text("🏠 Вернуть гарнизон {} {}".format(x, y)))
-            kb.row().add(Text("🏠 Вернуть половину {} {}".format(x, y)))
-        kb.row().add(Text("🛡 Гарнизон всей армией {} {}".format(x, y)))
+            kb.row().add(Text("🏠 Вернуть гарнизон {} {}".format(x, y)))\
+                .add(Text("🏠 Вернуть половину {} {}".format(x, y)))
         # Продление срока — сток серебра, но только для обычных владений:
         # промысел живёт своим сроком.
         if typ.resource != "silver":

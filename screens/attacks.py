@@ -669,7 +669,7 @@ async def show_attack_compose(message, player, x, y, kind):
         cart_line = "🧺 Обозников нет: добычу понесут бойцы, до {}.".format(cap)
     kb = Keyboard()
     kb.row().add(Text("{} {} всей армией {} {}".format(emoji, cmd.capitalize(), x, y)))
-    kb.row().add(Text("{} {} без витязей {} {}".format(emoji, cmd, x, y)))
+    kb.row().add(Text("{} {} без витязей {} {}".format(emoji, cmd.capitalize(), x, y)))
     kb.row().add(Text("🏠 Главная")).add(Text("Назад"))
     await message.answer(
         "{} {} {} ({},{})\n{}\n{}\n\nСостав текстом:\n«{} {} {} пехота 10 обозники 2»".format(
