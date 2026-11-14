@@ -1253,6 +1253,16 @@ async def _cmd_map(message, player, command, raw, head, parts, vk_id):
         except (ValueError, IndexError):
             await message.answer("Формат: «разорить лагерь X Y».")
         return True
+    for prefix, kind in (("⚔ поход без витязей ", "attack"),
+                         ("💰 грабёж без витязей ", "rob"),
+                         ("⛓ рабы без витязей ", "slaves")):
+        if command.startswith(prefix):
+            try:
+                await try_attack(message, player, int(parts[-2]), int(parts[-1]),
+                                 march_kind=kind, full=True, no_heroes=True)
+            except (ValueError, IndexError):
+                await message.answer("Не понял, куда идёт рать.")
+            return True
     for prefix, kind in (("💰 грабёж всей армией ", "rob"), ("⛓ рабы всей армией ", "slaves"),
                          ("⚔ поход всей армией ", "attack")):
         if command.startswith(prefix):
@@ -1411,6 +1421,13 @@ async def _cmd_garrisons(message, player, command, raw, head, parts, vk_id):
                    "🏠 вернуть все гарнизоны", "вернуть все гарнизоны"):
         await handle_estate_garrison_return(message, player)
         return True
+    if command.startswith("🏠 вернуть половину ") or command.startswith("вернуть половину "):
+        try:
+            await handle_estate_garrison_return(message, player,
+                                               int(parts[-2]), int(parts[-1]), half=True)
+        except (ValueError, IndexError):
+            await message.answer("Формат: «вернуть половину X Y».")
+        return True
     if command.startswith("🏠 вернуть гарнизон ") or command.startswith("вернуть гарнизон "):
         try:
             await handle_estate_garrison_return(message, player, int(parts[-2]), int(parts[-1]))
@@ -1567,6 +1584,10 @@ async def _cmd_reinforce_meet(message, player, command, raw, head, parts, vk_id)
         # Кнопка несёт эмодзи-префикс: «⚔ встретить 12» → кнопка, остальное — команда.
         _by_button = not (parts and parts[0] in ("встреча", "встретить"))
         rest = command.split()[2:] if _by_button else parts[1:]
+        # «⚔ Встретить отрядом N» — половиной рати, остальное держит стены.
+        half = "отрядом" in rest
+        if half:
+            rest = [w for w in rest if w != "отрядом"]
         x = y = None
         march_id = None
         if len(rest) >= 2 and rest[0].isdigit() and rest[1].isdigit():
@@ -1583,7 +1604,7 @@ async def _cmd_reinforce_meet(message, player, command, raw, head, parts, vk_id)
             if unit and rest[i + 1].isdigit():
                 requested[unit.code] = int(rest[i + 1])
         await try_meet(message, player, x, y, selected=requested or None,
-                       full=not requested, march_id=march_id)
+                       full=not requested, march_id=march_id, half=half)
         return True
     return False
 

@@ -102,6 +102,11 @@ async def handle_estate_card(message, player, x, y):
         lines.append("👑 Владелец: {}".format("ты" if int(owner) == int(player["vk_id"]) else "другой игрок"))
     else:
         lines.append("👑 Владелец: никто")
+    # Чужая рать в пути: об этом стоит знать до боя, а не из вести о потере.
+    inbound = await _incoming_siege(x, y, player["vk_id"])
+    if inbound:
+        lines.append("⚠ Рать в пути: будет через {}.".format(
+            fmt_duration(max(0, inbound - int(time.time())))))
     kb = Keyboard()
     if owner and int(owner) == int(player["vk_id"]):
         # Состав гарнизона виден до нажатия — тот же расчёт, что и у кнопки.
@@ -116,6 +121,7 @@ async def handle_estate_card(message, player, x, y):
         own_g = sum(sum(g.get("army", {}).values()) for g in garrisons if g["owner_vk_id"] == player["vk_id"])
         if own_g:
             kb.row().add(Text("🏠 Вернуть гарнизон {} {}".format(x, y)))
+            kb.row().add(Text("🏠 Вернуть половину {} {}".format(x, y)))
         kb.row().add(Text("🛡 Гарнизон всей армией {} {}".format(x, y)))
         # Продление срока — сток серебра, но только для обычных владений:
         # промысел живёт своим сроком.
@@ -376,7 +382,17 @@ async def handle_estate_garrison(message, player, x, y, full=False, selected=Non
         x, y, ", ".join("{} ×{}".format(UNIT_BY_CODE[k].title, v) for k, v in sent.items()), fmt_duration(dur)))
 
 
-async def handle_estate_garrison_return(message, player, x=None, y=None):
+async def _incoming_siege(x, y, vk_id) -> int:
+    """Когда дойдёт чужая рать на захват этой клетки; 0 — никого нет в пути."""
+    now = int(time.time())
+    soon = [int(m["ready_at"]) for m in await db.get_active_marches(now)
+            if (int(m["x"]), int(m["y"])) == (int(x), int(y))
+            and m["kind"] == "estate_capture"
+            and int(m["vk_id"]) != int(vk_id)]
+    return min(soon) if soon else 0
+
+
+async def handle_estate_garrison_return(message, player, x=None, y=None, half=False):
     # Без координат — старое поведение (вернуть ВСЕ гарнизоны); с координатами —
     # только гарнизон конкретного владения: игрок жалался, что «вернуть» из одной
     # вотчины отзывает войска из всех разом.
@@ -389,6 +405,14 @@ async def handle_estate_garrison_return(message, player, x=None, y=None):
     # Возврат и удаление строк — одной транзакцией: краш между ними не
     # оставит «двойной» гарнизон, который вернул бы войско ещё раз.
     if x is not None and y is not None:
+        if half:
+            taken = await db.return_garrison_half(player["vk_id"], int(x), int(y))
+            if not taken:
+                await message.answer("🏠 Делить нечего: в гарнизоне по одному воину.")
+                return
+            await message.answer("🏠 Гарнизон ({}, {}): домой ушла половина — {}.".format(
+                x, y, warriors(sum(taken.values()))))
+            return
         total = await db.return_garrison_at(player["vk_id"], int(x), int(y))
         await message.answer("🏠 Гарнизон ({}, {}) возвращён домой: {}.".format(
             x, y, warriors(total)))

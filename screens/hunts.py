@@ -122,8 +122,11 @@ async def send_hunts_screen(message, player):
         lines.append("   … и ещё {} {} на подходе.".format(
             extra, plural(extra, "рать", "рати", "ратей")))
     kb = Keyboard(inline=True)
+    # Навстречу можно выйти всей ратью или половиной: вторая половина держит
+    # стены, пока первая бьётся в поле.
     for t in order[:MEET_BUTTONS_MAX]:
         kb.row().add(Text("⚔ Встретить {}".format(t["id"])))
+        kb.row().add(Text("⚔ Встретить отрядом {}".format(t["id"])))
     await message.answer("\n".join(lines), keyboard=kb.get_json() if incoming else None)
 
 

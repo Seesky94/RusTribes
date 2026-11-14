@@ -121,8 +121,12 @@ async def test_two_raids_pick_exact():
     msg = await send(B, "🗺 Походы")
     text = " ".join(msg.answers)
     assert "Тестилка" in text, text
-    # У каждой рати своя кнопка встречи — в клавиатуре.
-    assert len([x for x in labels(msg.keyboards) if x.startswith("⚔ Встретить")]) == 2, \
+    # У каждой рати своя кнопка встречи всей ратью — в клавиатуре (рядом
+    # стоят кнопки «отрядом», их в этот счёт не берём).
+    meets_all = [x for x in labels(msg.keyboards)
+                 if x.startswith("⚔ Встретить") and "отрядом" not in x]
+    assert len(meets_all) == 2, labels(msg.keyboards)
+    assert len([x for x in labels(msg.keyboards) if "отрядом" in x]) == 2, \
         labels(msg.keyboards)
 
     # Жмём кнопку второй рати: вылазка должна пойти за ней, а не за первой.
@@ -179,6 +183,21 @@ async def test_stale_button():
     print("6. кнопка от старого сообщения: рать никуда не ушла — ок")
 
 
+async def test_half_meet():
+    """«⚔ Встретить отрядом N» — навстречу идёт половина рати."""
+    await fresh()
+    march = await attack(A, B_POS, {"melee": 200})
+    await db.set_army(B, {"melee": 60, "carrier": 4})
+    await send(B, "⚔ Встретить отрядом {}".format(march["id"]))
+    meet = next((x for x in await db.get_active_marches(int(time.time()) + 10)
+                 if x["kind"] == "meet"), None)
+    assert meet is not None
+    assert meet["army"] == {"melee": 30, "carrier": 4}, meet["army"]
+    left = await db.get_army(B)
+    assert left.get("melee", 0) == 30, left
+    print("7. «встретить отрядом» ведёт половину рати — ок")
+
+
 async def main():
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
@@ -188,6 +207,7 @@ async def main():
     await test_friendly_not_offered()
     await test_no_guild_no_button()
     await test_stale_button()
+    await test_half_meet()
     print("\nТЕСТЫ КНОПКИ ВСТРЕЧИ ПРОЙДЕНЫ")
 
 

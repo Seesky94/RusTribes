@@ -139,6 +139,62 @@ async def return_garrison_at(vk_id: int, x: int, y: int) -> int:
     return total
 
 
+async def return_garrison_half(vk_id: int, x: int, y: int) -> dict:
+    """Забирает домой половину гарнизона в точке, остальное остаётся служить.
+
+    Половина — по каждому роду отдельно, с округлением вниз: род из одного
+    воина остаётся целиком. Строка гарнизона читается и переписывается под
+    замком (`BEGIN IMMEDIATE`), поэтому второе нажатие не вернёт ту же рать
+    дважды. Витязи остаются с оставшейся половиной; если не осталось никого,
+    гарнизон удаляется вместе с привязкой витязей.
+    """
+    taken: dict = {}
+    async with _session(isolation_level=None) as db:
+        await db.execute("BEGIN IMMEDIATE")
+        try:
+            db.row_factory = aiosqlite.Row
+            cur = await db.execute(
+                "SELECT id, army_json FROM garrisons"
+                " WHERE owner_vk_id = ? AND x = ? AND y = ?",
+                (vk_id, x, y),
+            )
+            for g in await cur.fetchall():
+                army = json.loads(g["army_json"])
+                part, rest = {}, {}
+                for slot, count in army.items():
+                    count = int(count or 0)
+                    take = count // 2
+                    if take > 0:
+                        part[slot] = take
+                    if count - take > 0:
+                        rest[slot] = count - take
+                if not part:
+                    continue
+                for slot, count in part.items():
+                    await db.execute(
+                        "INSERT INTO armies (vk_id, slot, count) VALUES (?, ?, ?) "
+                        "ON CONFLICT(vk_id, slot) DO UPDATE SET count = count + excluded.count",
+                        (vk_id, slot, count),
+                    )
+                    taken[slot] = taken.get(slot, 0) + count
+                if rest:
+                    await db.execute(
+                        "UPDATE garrisons SET army_json = ? WHERE id = ?",
+                        (json.dumps(rest), g["id"]),
+                    )
+                else:
+                    await db.execute("DELETE FROM garrisons WHERE id = ?", (g["id"],))
+                    await db.execute(
+                        "UPDATE heroes SET state = 'home', busy_ref = NULL WHERE busy_ref = ?",
+                        ("garrison:{}".format(g["id"]),),
+                    )
+            await db.execute("COMMIT")
+        except Exception:
+            await db.execute("ROLLBACK")
+            raise
+    return taken
+
+
 async def update_garrison_army(garrison_id: int, army: dict) -> None:
     """Перезаписывает состав гарнизона (после потерь в бою)."""
     async with _session() as db:

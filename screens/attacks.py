@@ -129,13 +129,14 @@ def _city_shield_left(target, now: int | None = None) -> int:
     return protection_left(created_at, int(time.time()) if now is None else int(now))
 
 
-async def try_attack(message, player, x, y, requested=None, march_kind="attack", full=False):
+async def try_attack(message, player, x, y, requested=None, march_kind="attack",
+                     full=False, no_heroes=False):
     # Сначала проверяем город, затем лагерь ватаги в этой точке, затем —
     # крепость братчины: у неё свой бой, но поход идёт обычным маршем.
     from screens.camp import try_destroy_camp
     camp = await db.get_camp_at(int(x), int(y))
     if camp:
-        await try_destroy_camp(message, player, x, y, requested=requested, full=full)
+        await try_destroy_camp(message, player, x, y, selected=requested, full=full)
         return
     landmark, row = await landmark_at(player, x, y)
     if landmark:
@@ -236,7 +237,8 @@ async def try_attack(message, player, x, y, requested=None, march_kind="attack",
         await message.answer("Не удалось отправить поход: войско осталось дома.")
         return
     # Именные витязи уходят только в PvP-походы (атака, грабёж, рабы, подмога).
-    if march_kind in ("attack", "rob", "slaves", "reinforce"):
+    # Поход без витязей — их ход на экране состава: рать идёт, витязи остаются.
+    if march_kind in ("attack", "rob", "slaves", "reinforce") and not no_heroes:
         from game.heroes import heroes_for_army
         codes = heroes_for_army(await db.get_heroes(player["vk_id"]), sent)
         if codes:
@@ -654,13 +656,25 @@ async def show_attack_compose(message, player, x, y, kind):
     emoji, title, cmd = KIND_LABELS.get(kind, KIND_LABELS["attack"])
     army = await db.get_army(player["vk_id"])
     army_line = headed("⚔ Доступно войска:", army_lines(army)) if any(army.values()) else "⚠ Доступного войска нет — всё в походах и гарнизонах."
+    # Обоз — до нажатия: без обозников груз тянут сами бойцы, и добыча
+    # остаётся на месте.
+    from game.kurgans import carry_capacity
+
+    carriers = int((army or {}).get("carrier", 0) or 0)
+    cap = carry_capacity({s: c for s, c in (army or {}).items() if c > 0},
+                         learned=await db.get_sciences(player["vk_id"]))
+    if carriers:
+        cart_line = "🧺 Обоз: Обозники ×{} — увезут {}.".format(carriers, cap)
+    else:
+        cart_line = "🧺 Обозников нет: добычу понесут бойцы, до {}.".format(cap)
     kb = Keyboard()
     kb.row().add(Text("{} {} всей армией {} {}".format(emoji, cmd.capitalize(), x, y)))
+    kb.row().add(Text("{} {} без витязей {} {}".format(emoji, cmd, x, y)))
     kb.row().add(Text("🏠 Главная")).add(Text("Назад"))
     await message.answer(
-        "{} {} {} ({},{})\n{}\n\nСостав текстом:\n«{} {} {} пехота 10 обозники 2»".format(
+        "{} {} {} ({},{})\n{}\n{}\n\nСостав текстом:\n«{} {} {} пехота 10 обозники 2»".format(
             emoji, title, keep_label(keep) if keep else "«{}»".format(target["city_name"]),
-            x, y, army_line, cmd, x, y),
+            x, y, army_line, cart_line, cmd, x, y),
         keyboard=kb.get_json())
     vp = _menu_map_viewport(player)
     await db.set_menu(player["vk_id"], "attackcompose:{}:{}:{}{}".format(x, y, kind, ":map={}:{}".format(*vp) if vp else ""))

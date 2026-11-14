@@ -42,6 +42,22 @@ def _rally_army(army: dict) -> dict:
     return {code: count for code, count in (army or {}).items() if count > 0}
 
 
+# Что остаётся дома, когда рать идёт в сбор: десяток пехоты. Город без
+# войска открыт любому, кто подойдёт, поэтому «всё в сбор» — не единственный
+# путь: вступить можно и оставив десяток у стен.
+HOME_GUARD = {"melee": 10}
+
+
+def _without_home_guard(chosen: dict) -> dict:
+    """Рать за вычетом десятка, что остаётся дома."""
+    out = {code: int(count) for code, count in chosen.items()}
+    for code, count in HOME_GUARD.items():
+        keep = min(out.get(code, 0), count)
+        if keep:
+            out[code] -= keep
+    return {code: count for code, count in out.items() if count > 0}
+
+
 def _minutes(raw) -> int:
     try:
         value = int(raw)
@@ -147,6 +163,7 @@ async def send_rally_menu(message, player, clan, rally=None):
             lines.append("⚠ Дружина уже выступила.")
         else:
             kb.row().add(Text("⚔ Вступить в сбор"))
+            kb.row().add(Text("⚔ Вступить, оставив десяток"))
             if lead or int(arch_rally["initiator"]) == int(player["vk_id"]):
                 kb.row().add(Text("⚔ Выступить сейчас"))
         if lead:
@@ -182,6 +199,7 @@ async def send_rally_menu(message, player, clan, rally=None):
             lines.append("⚠ Дружина уже выступила к точке.")
         else:
             kb.row().add(Text("⚔ Вступить войском"))
+            kb.row().add(Text("⚔ Вступить, оставив десяток"))
             if lead or int(rally["initiator"]) == int(player["vk_id"]):
                 kb.row().add(Text("⚔ Выступить сейчас"))
         if lead:
@@ -504,6 +522,11 @@ async def _join_rally_march(message, player, clan, rally, target_kind, x, y, res
         await message.answer("Твоя рать уже идёт к точке сбора.")
         return
     army = await db.get_army(player["vk_id"])
+    # «… оставив десяток» — рать идёт не всем городом: десяток стоит у стен.
+    keep_home = any(w in ("оставив", "оставить") for w in (rest or []))
+    if keep_home:
+        rest = [w for w in rest
+                if w not in ("оставив", "оставить", "десяток", "десятка")] or None
     chosen = {}
     if rest:
         for i in range(0, len(rest) - 1, 2):
@@ -513,6 +536,11 @@ async def _join_rally_march(message, player, clan, rally, target_kind, x, y, res
     else:
         chosen = {code: count for code, count in army.items() if count > 0}
     chosen = {code: count for code, count in chosen.items() if count > 0}
+    if keep_home:
+        chosen = _without_home_guard(chosen)
+        if not chosen:
+            await message.answer("Оставить десяток не из чего: войска и так немного.")
+            return
     if not chosen:
         await message.answer("Нет свободного войска для участия.")
         return

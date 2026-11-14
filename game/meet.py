@@ -446,7 +446,7 @@ async def meet_sweeper() -> None:
 
 async def try_meet(message, player, x: int | None = None, y: int | None = None,
                    selected: dict | None = None, full: bool = True,
-                   march_id: int | None = None) -> None:
+                   march_id: int | None = None, half: bool = False) -> None:
     """Выйти своей ратью навстречу идущему на город врагу."""
     from game import worldmap
     from game.units import UNIT_BY_CODE
@@ -487,7 +487,12 @@ async def try_meet(message, player, x: int | None = None, y: int | None = None,
     target = min(targets, key=lambda t: max(abs(t["cx"] - px), abs(t["cy"] - py)))
 
     army = await db.get_army(vk_id)
-    if full or not selected:
+    if half:
+        # Половина рати выходит навстречу, половина держит стены.
+        from game import detach
+
+        sent = detach.half({s: c for s, c in army.items() if c > 0})
+    elif full or not selected:
         sent = {s: c for s, c in army.items() if c > 0}
     else:
         from screens.expeditions import select_army
