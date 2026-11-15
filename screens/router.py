@@ -1254,8 +1254,11 @@ async def _cmd_map(message, player, command, raw, head, parts, vk_id):
             await message.answer("Формат: «разорить лагерь X Y».")
         return True
     for prefix, kind in (("⚔ поход без витязей ", "attack"),
+                         ("поход без витязей ", "attack"),
                          ("💰 грабёж без витязей ", "rob"),
-                         ("⛓ рабы без витязей ", "slaves")):
+                         ("грабёж без витязей ", "rob"),
+                         ("⛓ рабы без витязей ", "slaves"),
+                         ("рабы без витязей ", "slaves")):
         if command.startswith(prefix):
             try:
                 await try_attack(message, player, int(parts[-2]), int(parts[-1]),
