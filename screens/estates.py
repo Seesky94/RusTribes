@@ -141,6 +141,9 @@ async def handle_estate_card(message, player, x, y):
             lines.append("🛡 Ватага сильнее всего войска.")
     else:
         kb.row().add(Text("⚔ Атаковать владение {} {}".format(x, y)))
+    if not (owner and int(owner) == int(player["vk_id"])):
+        # Чужое владение: кто хозяин и что стоит в гарнизоне, знают птицы.
+        kb.row().add(Text("👁 Разведка {} {}".format(x, y)))
     kb.row().add(Text("🏠 Главная")).add(Text("Назад"))
     await message.answer("\n".join(lines), keyboard=kb.get_json())
     vp = _menu_map_viewport(player)

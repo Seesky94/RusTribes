@@ -69,6 +69,10 @@ async def build_scout_report(vk_id, x, y):
             from game.keep_war import scout_lines
             lines += await scout_lines(vk_id, keep)
             return "\n".join(lines)
+        estate = await db.get_estate_at(x, y)
+        if estate:
+            lines += await _estate_scout_lines(vk_id, estate, x, y)
+            return "\n".join(lines)
         lines.append("Жилья не видно.")
         return "\n".join(lines)
     city = _as_dict(city)
@@ -117,6 +121,52 @@ async def build_scout_report(vk_id, x, y):
     tier = "богато" if wealth >= 6000 else ("средне" if wealth >= 1500 else "бедно")
     lines.append("Амбары: {}".format(tier))
     return "\n".join(lines)
+
+
+async def _estate_scout_lines(vk_id, estate, x, y) -> list:
+    """Что птицы видят на владении: чьё оно и что в нём стоит.
+
+    Владение защищает только гарнизон, поэтому дозор и говорит о гарнизоне:
+    сколько воинов и каких родов — живой оценкой (`game/intel`), потому что
+    точных чисел о чужом войске в игре не даёт никто. У ничейного владения
+    гарнизона нет вовсе — его держит дикая ватага, и она зовётся словом.
+    """
+    from game.estates import TYPE_BY_CODE, wild_guard_word
+
+    typ = TYPE_BY_CODE.get(estate.get("type"))
+    lines = ["🏞 Владение «{}»".format(typ.title if typ else "без имени")]
+    owner = estate.get("vk_id")
+    if not owner:
+        lines.append("Хозяина нет: дикая ватага ({})".format(
+            wild_guard_word(estate.get("tier", 1))))
+        return lines
+    if int(owner) == int(vk_id):
+        lines.append("Хозяин: ты")
+    else:
+        _p = await db.get_player(owner)
+        if _p:
+            p = dict(_p)
+            lines.append("Хозяин: «{}» из «{}»".format(
+                p.get("name", "Игрок"), p.get("city_name") or "Новое городище"))
+    army = {}
+    for g in await db.get_garrisons_at(x, y):
+        for slot, count in (g.get("army") or {}).items():
+            if count:
+                army[slot] = army.get(slot, 0) + int(count)
+    if not army:
+        lines.append("🛡 Гарнизона не видно.")
+        return lines
+    from game import intel
+    spread = intel.spread_of(await intel.viewer_intel(vk_id),
+                             await intel.target_deception(owner))
+    # Донесение перебрасывается раз в час, а не на каждом открытии: иначе
+    # оценку можно усреднить до точного счёта (см. game/intel.report_rng).
+    seen_rng = intel.report_rng("estate", estate.get("id"))
+    guess, total = intel.approx_army_lines(army, spread, rng=seen_rng)
+    lines.append("🛡 Гарнизон — {}:".format(intel.living_total(total, spread)))
+    lines.extend("  • {}".format(unit) for unit in intel.living_units(guess, spread))
+    lines.append("  {}".format(intel.intel_phrase(spread).capitalize()))
+    return lines
 
 
 async def try_patrol(message, player, cx, cy):
