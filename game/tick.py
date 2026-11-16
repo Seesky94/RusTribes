@@ -510,13 +510,27 @@ async def collect(player):
             exp_report["losses"] = final_losses
             if saved:
                 exp_report["saved"] = saved
-            # Войско было списано при отправке. Возвращаем выживших именно из
-            # отправленного состава, а не заменяем ими армию города: потери
-            # и возврат — общим помощником (game/outcome).
+            # Войско было списано при отправке. Потери считаем по отправленному
+            # составу (не по городской рати!), а выжившие не телепортируются
+            # домой: они идут обратным маршем с добычей в обозе. Склад и
+            # десятина — по возвращении, как у похода и штурма орды.
             from game import outcome
             await outcome.apply_battle_outcome(exp_report.get("losses") or {},
-                                               field=sent_army, home=vk_id)
-            fresh_p = await db.apply_expedition_rewards(vk_id, exp_report)
+                                               field=sent_army)
+            await db.grant_expedition_finds(vk_id, exp_report)
+            loot = dict(exp_report.get("resources") or {})
+            if exp_report.get("silver"):
+                loot["silver"] = int(exp_report["silver"])
+            from game.resolve import _schedule_returns
+            if done.get("x") is None or done.get("y") is None:
+                # Старая запись без клетки: идти некуда — считаем, что отряд
+                # уже дома, но теми же путями, что и дорога.
+                exp_x = int(player["map_x"] if player.get("map_x") is not None else 100)
+                exp_y = int(player["map_y"] if player.get("map_y") is not None else 100)
+            else:
+                exp_x, exp_y = int(done["x"]), int(done["y"])
+            await _schedule_returns([(vk_id, sent_army)], exp_x, exp_y,
+                                    loot_by_owner={vk_id: loot} if loot else None)
             # Курган разграблен по-настоящему: насыпь исчезает у ВСЕХ игроков.
             # Здесь, а не при отправке отряда — иначе второй игрок не успел бы
             # побороться за холм, пока первый ещё в пути.

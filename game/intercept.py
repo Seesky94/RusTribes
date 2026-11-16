@@ -9,6 +9,7 @@
 """
 
 import time
+from contextlib import asynccontextmanager
 
 import config
 import db
@@ -68,6 +69,16 @@ async def _caravan_retreat(target: dict, report: dict, loot: dict,
                             kind="caravan_return")
 
 
+@asynccontextmanager
+async def _party_guard(exp_id: int, ready_at: int):
+    """Бой под отложенным сроком отряда к кургану (своя таблица, не марш)."""
+    try:
+        yield
+    except Exception:
+        await db.release_expedition(exp_id, ready_at)
+        raise
+
+
 async def _loot_for(res: dict, cavalry: int) -> dict:
     """30% груза, но не больше, чем унесут всадники."""
     cap = cavalry * config.HUNT_CARRY_PER_CAVALRY
@@ -120,7 +131,22 @@ async def resolve_intercept(march) -> None:
                 (dict(_o)["map_y"] if dict(_o).get("map_y") is not None else 100))
             target = {"type": "march", "item": mch,
                       "army": {s: c for s, c in (mch.get("army") or {}).items() if c},
-                      "owner_vk": mch["vk_id"], "res": {}}
+                      "owner_vk": mch["vk_id"],
+                      # Груз в обозе: у возвращающейся из похода рати он есть,
+                      # и конница берёт с него свою долю.
+                      "res": {r: v for r, v in (mch.get("loot") or {}).items() if v}}
+    elif kind == "expedition":
+        # Отряд, идущий к кургану: в поле это такая же рать, только живёт
+        # в своей таблице. Добычи с него взять нечего — насыпь ещё не копана.
+        exp = await db.expedition_by_id(tid)
+        if exp:
+            _o = await db.get_player(exp["vk_id"])
+            o = dict(_o) if _o else {}
+            exp["from_x"] = o.get("map_x") if o.get("map_x") is not None else 100
+            exp["from_y"] = o.get("map_y") if o.get("map_y") is not None else 100
+            target = {"type": "expedition", "item": exp,
+                      "army": {s: c for s, c in (exp.get("army") or {}).items() if c},
+                      "owner_vk": exp["vk_id"], "res": {}}
     if target is not None:
         cx, cy = position_of(target["item"], now)
         if abs(cx - x) + abs(cy - y) > config.INTERCEPT_RADIUS:
@@ -133,9 +159,15 @@ async def resolve_intercept(march) -> None:
     # Заявка на цель: бой идёт десятки `await`, и за это время обоз мог доехать,
     # а рать — дойти до места. Взятую строку задачник под боем не заберёт, а
     # вторую заявку на ту же цель получит ровно один.
-    enemy = await claim.take("transfer" if target["type"] == "caravan" else "march",
-                             int(tid), int(target["item"].get("ready_at") or 0),
-                             vk_id=target["owner_vk"], now=now)
+    if target["type"] == "expedition":
+        # Срок отряда отодвигается на время сечи: иначе задачник разрешил бы
+        # его прямо под боем, и мы дрались бы с призраком.
+        enemy = await db.hold_expedition(int(tid), now + config.CLAIM_HOLD_SEC)
+    else:
+        enemy = await claim.take(
+            "transfer" if target["type"] == "caravan" else "march",
+            int(tid), int(target["item"].get("ready_at") or 0),
+            vk_id=target["owner_vk"], now=now)
     if enemy is None:
         # Цель разрешилась своим ходом (задачник забрал строку раньше нас):
         # бой против призрака не ведём, и добычи тут взять нечего.
@@ -166,7 +198,9 @@ async def resolve_intercept(march) -> None:
                                          target["army"], "def")
 
     # Бой идёт под заявкой: сбой отпустит цель — она пойдёт своим путём.
-    async with claim.guard(enemy):
+    guard_cm = (claim.guard(enemy) if target["type"] != "expedition"
+                else _party_guard(int(tid), int(enemy["ready_at"])))
+    async with guard_cm:
         report = resolve_pvp(
             combat, support, target["army"], 0,
             atk_learned=atk_learned,
@@ -197,10 +231,16 @@ async def resolve_intercept(march) -> None:
     # кто-то другой: тогда ни добычи, ни остатков — иначе и то и другое выпало
     # бы дважды.
     if report.get("won"):
-        claimed = await claim.settle(enemy)
+        # Разбитый отряд забирается из очереди целиком: насыпь остаётся целой
+        # для других, а его люди идут домой.
+        claimed = (bool(await db.take_expedition(int(tid)))
+                   if target["type"] == "expedition" else await claim.settle(enemy))
     else:
         claimed = False
-        await claim.release(enemy)
+        if target["type"] == "expedition":
+            await db.release_expedition(int(tid), int(enemy["ready_at"]))
+        else:
+            await claim.release(enemy)
     # Разбор сечи — каждой стороне свой: перехват идёт в чистом поле, где нет ни
     # города, ни стен, поэтому вердикт у отчёта про поле, а не про городище.
     label = "поле у ({},{})".format(x, y)
@@ -212,7 +252,7 @@ async def resolve_intercept(march) -> None:
     # другой: тогда весть была бы про бой, которого в базе нет.
     d_id, d_card = 0, ""
     # Жертва узнаёт о бое, что её касался: рать в поле и караван с охраной.
-    if (target["type"] == "march" or target.get("escort")) \
+    if (target["type"] in ("march", "expedition") or target.get("escort")) \
             and (claimed or not report.get("won")):
         d_id, _d_full, d_card = await field_report(
             target["owner_vk"], report, label, False, "intercept",
@@ -222,14 +262,22 @@ async def resolve_intercept(march) -> None:
     if report.get("won"):
         # Добыча считается отдельно: только конница, 30%, потолок на всадника.
         loot = await _loot_for(target["res"], cavalry) if claimed else {}
-        if claimed and target["type"] == "march":
-            # Остатки разбитой рати возвращаются владельцу домой.
+        if claimed and target["type"] in ("march", "expedition"):
+            # Остатки разбитой рати возвращаются владельцу домой, а груз,
+            # который не взяла конница, едет вместе с ними.
             def_army = dict(target["army"])
             await outcome.apply_battle_outcome(report.get("losses_d"), field=def_army)
+            left_cargo = {r: max(0, int(v) - int(loot.get(r, 0)))
+                          for r, v in (target["res"] or {}).items()}
+            left_cargo = {r: v for r, v in left_cargo.items() if v > 0}
             await _schedule_returns([(target["owner_vk"], def_army)],
-                                    target["item"].get("x", x), target["item"].get("y", y))
-            await _heroes_outcome_after_battle(target["owner_vk"], "march:{}".format(tid),
-                                               target["army"], False, release=True)
+                                    target["item"].get("x", x), target["item"].get("y", y),
+                                    loot_by_owner={target["owner_vk"]: left_cargo}
+                                    if left_cargo else None)
+            if target["type"] == "march":
+                await _heroes_outcome_after_battle(target["owner_vk"],
+                                                   "march:{}".format(tid),
+                                                   target["army"], False, release=True)
         elif claimed and target["type"] == "caravan":
             await _caravan_retreat(target, report, loot, x, y)
         await db.add_win(vk_id)
@@ -278,6 +326,12 @@ async def resolve_intercept(march) -> None:
                     victim = ("🐎 Караван разграблен в пути: потеряно {}. "
                               "Разбойник: «{}».".format(res_txt, who_did))
                 await notify(target["owner_vk"], victim)
+            elif target["type"] == "expedition":
+                await notify(target["owner_vk"],
+                             "⛏ Отряд к кургану разбит в поле у ({},{}). Разбойник: «{}». "
+                             "Насыпь не раскопана, остатки идут домой.\n{}".format(
+                                 x, y, player.get("name", "Игрок") if player else "Игрок", d_card),
+                             kind="battle", keyboard=kb_battle_detail(d_id))
             else:
                 await notify(target["owner_vk"],
                              "⚔ Рать разбита в поле у ({},{}). Разбойник: «{}». "
@@ -287,7 +341,7 @@ async def resolve_intercept(march) -> None:
     else:
         if march_ref:
             await _heroes_outcome_after_battle(vk_id, march_ref, march["army"], False, release=True)
-        if target["type"] == "march":
+        if target["type"] in ("march", "expedition"):
             await db.add_win(target["owner_vk"])
             # Отбитый перехват — победа жертвы: подвиг по родам защитника.
             from game.resolve import _heroes_outcome_home

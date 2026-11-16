@@ -88,8 +88,9 @@ async def send_hunts_screen(message, player):
                 t["army"] or {}, spread, rng=intel.report_rng("march", t["id"]))
             # Донесение — живая оценка: «около тысячи всадников», а не «~1360 (±30%)».
             units = intel.living_units(guess, spread)
-            lines.append("{}. ⚔ Рать «{}» → ({},{})".format(
-                i, t["owner_name"], t["tx"], t["ty"]))
+            head = "⛏ Отряд" if t["kind"] == "expedition" else "⚔ Рать"
+            lines.append("{}. {} «{}» → ({},{})".format(
+                i, head, t["owner_name"], t["tx"], t["ty"]))
             lines.append("   сейчас у ({},{})".format(t["cx"], t["cy"]))
             lines.append("   {}".format(intel.intel_phrase(spread)))
             lines.append("   всего {}{}".format(
@@ -203,7 +204,8 @@ async def try_intercept(message, player, x, y, count=None, selected=None, full=F
     army_txt = ", ".join("{} ×{}".format(UNIT_BY_CODE[s].title if UNIT_BY_CODE.get(s) else s, c)
                          for s, c in sent.items())
     what = "караван «{}»".format(target["owner_name"]) if target["kind"] == "caravan" \
-        else "рать «{}»".format(target["owner_name"])
+        else ("отряд «{}»".format(target["owner_name"]) if target["kind"] == "expedition"
+              else "рать «{}»".format(target["owner_name"]))
     if target["kind"] == "caravan":
         await message.answer(
             "🐎 Конница ×{} вышла на перехват {} к ({},{}). Прибудет через {}.".format(

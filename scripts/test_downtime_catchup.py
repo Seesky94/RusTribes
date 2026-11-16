@@ -153,10 +153,22 @@ async def check_expedition():
             await tick_mod.collect(await db.get_player(v))
     assert not await db.get_expeditions(vk), await db.get_expeditions(vk)
 
+    # Домой рать идёт обратным маршем с добычей в обозе — и ровно одним:
+    # повторный тик второго марша не заводит, а склад ждёт её прихода.
+    back_marches = [m for m in await db.get_marches(vk) if m.get("kind") == "return"]
+    assert len(back_marches) == 1, back_marches
+    home = (await db.get_army(vk)).get("melee", 0)
+    twin_home = (await db.get_army(twin)).get("melee", 0)
+    assert home - base[vk] == twin_home - base[twin], \
+        "рать пришла раньше обоза: склад должен ждать возвращения"
+
+    from game import sweepers
+    for march in await db.finish_marches_due(int(time.time()) + 10 ** 6):
+        await sweepers._process_march(march)
     back = ((await db.get_army(vk)).get("melee", 0) - base[vk]
             - ((await db.get_army(twin)).get("melee", 0) - base[twin]))
     assert 0 < back <= 20, (back, base)
-    print("4. экспедиция разрешилась одна, рать вернулась один раз: OK")
+    print("4. экспедиция разрешилась одна, рать вернулась обозом один раз: OK")
 
 
 # --- 5. Догон добычи и потолок простоя ------------------------------------

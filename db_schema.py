@@ -87,7 +87,8 @@ CREATE TABLE IF NOT EXISTS expeditions (
     ready_at INTEGER NOT NULL,
     army_json TEXT NOT NULL DEFAULT '{}',
     x INTEGER,
-    y INTEGER
+    y INTEGER,
+    created_at INTEGER NOT NULL DEFAULT 0
 );
 """
 
@@ -734,6 +735,9 @@ async def init_db() -> None:
             await db.execute("DROP TABLE expeditions_legacy")
         if ecols and "army_json" not in ecols:
             await db.execute("ALTER TABLE expeditions ADD COLUMN army_json TEXT NOT NULL DEFAULT '{}'")
+        # Дозор считает, где отряд сейчас: без времени выхода путь не построить.
+        if ecols and "created_at" not in ecols:
+            await db.execute("ALTER TABLE expeditions ADD COLUMN created_at INTEGER NOT NULL DEFAULT 0")
         cur = await db.execute("PRAGMA table_info(battle_history)")
         hcols = {row[1] for row in await cur.fetchall()}
         if hcols and "full_text" not in hcols:

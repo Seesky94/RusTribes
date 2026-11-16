@@ -79,37 +79,36 @@ async def main():
     assert loss_rate > 0.3, loss_rate
     print(f"6. малое войско у царского кургана: потери в {loss_rate:.0%} случаев")
 
-    report = next(r for r in reports if r["silver"] > 0 and r["resources"])
-    await db.apply_expedition_rewards(vk, report)
+    # 7. В момент раскопки начисляются только находки — добро едет домой
+    # обозом и сдаётся на склад по возвращении (см. test_kurgan_party_route).
+    report = next(r for r in reports if r["resources"])
+    before = await db.get_player(vk)
+    await db.grant_expedition_finds(vk, report)
     p = await db.get_player(vk)
-    assert p["silver"] >= report["silver"]
+    assert p["silver"] == before["silver"], (before["silver"], p["silver"])
     for res_name, amount in report["resources"].items():
-        assert p[res_name] >= amount - 400
-    print(f"7. награда применена: серебро={p['silver']}, отчёт:\n{format_report(report)}")
+        assert p[res_name] == before[res_name], (res_name, before[res_name], p[res_name])
+    print(f"7. раскопка не кладёт добро на склад — оно в обозе:\n{format_report(report)}")
 
     lucky = next((r for r in reports if r["artefact"]), None)
     if lucky:
-        await db.apply_expedition_rewards(vk, lucky)
+        await db.grant_expedition_finds(vk, lucky)
         arts = await db.get_artefacts(vk)
         print(f"8. артефакты после находки: {arts}")
     else:
         arts = await db.get_artefacts(vk)
         print(f"8. артефактов в этой серии не выпало, артефакты: {arts}")
 
-    # 9. Десятина: 10% добычи кургана уходит в казну братчины и видна в отчёте.
-    await db.create_clan(vk, "Дружина")
-    clan = await db.get_member_clan(vk)
-    gold_before = (await db.get_clan(clan["id"]))["gold"] or 0
+    # 9. Весть о раскопке больше не обещает склад и десятину: и то и другое
+    # будет в вести о возвращении — её пишет дорога (test_kurgan_party_route).
     rep = resolve_expedition(TIERS[0], army, 0)
     rep["resources"] = {"gold": 200}
     rep["silver"] = 5
     rep["losses"] = {}
-    await db.apply_expedition_rewards(vk, rep)
     txt = format_report(rep)
-    assert "Десятина" in txt and "золото ×20" in txt, txt
-    gold_after = (await db.get_clan(clan["id"]))["gold"] or 0
-    assert gold_after == gold_before + 20, (gold_before, gold_after)
-    print("9. десятина с добычи кургана видна в отчёте и уходит в казну: OK")
+    assert "добыча в обозе" in txt and "золото +200" in txt, txt
+    assert "сдана на склад" not in txt and "Десятина" not in txt, txt
+    print("9. весть о раскопке: добыча в обозе, без склада и десятины: OK")
 
     # 10. В личку идёт короткая весть (исход, добыча и потери), а полная
     # (описание находки, вышедшие лекарями) ложится в «Вести» — как у боёв.

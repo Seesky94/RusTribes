@@ -392,6 +392,8 @@ async def get_march_by_id(mid: int):
             return None
         d = dict(r)
         d["army"] = json.loads(d.get("army_json") or "{}")
+        # Груз обратного марша: перехватчику есть что взять с обоза.
+        d["loot"] = json.loads(d.get("loot_json") or "{}")
         return d
 
 

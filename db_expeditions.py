@@ -5,13 +5,12 @@
 Вынесено из db_queries.py; db.py остаётся фасадом.
 """
 import json
+import time
+
 import aiosqlite
 
 
 from db_core import _session  # noqa: F401 — соединения живут в ядре
-
-from db_common import get_player
-from db_clans import apply_robbery_loot
 
 
 async def get_expedition(vk_id: int):
@@ -50,10 +49,11 @@ async def start_expedition(vk_id: int, tier: int, ready_at: int, army: dict | No
                 if await cur.fetchone():
                     await db.execute("ROLLBACK")
                     return False
+            now = int(time.time())
             await db.execute(
-                "INSERT INTO expeditions (vk_id, tier, ready_at, army_json, x, y)"
-                " VALUES (?, ?, ?, ?, ?, ?)",
-                (vk_id, tier, ready_at, army_json, x, y),
+                "INSERT INTO expeditions (vk_id, tier, ready_at, army_json, x, y, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (vk_id, tier, ready_at, army_json, x, y, now),
             )
             await db.execute("COMMIT")
         except Exception:
@@ -132,25 +132,90 @@ async def return_expedition_army(vk_id: int, army: dict, losses: dict) -> None:
         await db.commit()
 
 
-async def apply_expedition_rewards(vk_id: int, report: dict) -> dict:
-    """Применяет добычу экспедиции к игроку (10% — в казну братчины).
+async def grant_expedition_finds(vk_id: int, report: dict) -> None:
+    """Находки из холма, которые нельзя потерять в дороге: оберег и артефакт.
 
-    Возвращает свежего игрока.
+    Добро — ресурсы и серебро — начисляется не здесь, а по возвращении отряда:
+    оно едет домой обозом (`game.tick` кладёт его в обратный марш), а десятину
+    снимает тот же путь, что у похода и штурма орды.
     """
-    res = dict(report.get("resources", {}))
-    if report.get("silver"):
-        res["silver"] = res.get("silver", 0) + report["silver"]
-    tithe, left = await apply_robbery_loot(vk_id, res, kind="kurgan",
-                                           note="курган раскопан")
-    if tithe:
-        report["tithe"] = tithe
-    if left:
-        report["overflow"] = left
     if report.get("obereg"):
         await add_artefact(vk_id, "obereg_rod")
     if report.get("artefact"):
         await add_artefact(vk_id, report["artefact"])
-    # Потери применяются к составу экспедиции в tick/expedition_sweeper.
-    # Здесь нельзя списывать их из текущей армии города: это уничтожало
-    # войско, нанятое после отправки похода.
-    return await get_player(vk_id)
+
+
+# --- Отряд в пути -----------------------------------------------------------
+# Курган теперь берут настоящим отрядом в поле: его видно в дозоре «Походов»
+# и можно перехватить, как любую чужую рать. Пока отряд идёт, он живёт строкой
+# `expeditions`; перехват отдаляет срок (`hold_expedition`), чтобы задачник не
+# разрешил его посреди боя, а гибель отряда забирает строку целиком
+# (`take_expedition`) — насыпь при этом остаётся целой для других.
+
+
+def _exp_row(row) -> dict:
+    """Строка отряда в том же виде, что у остальных дел в пути."""
+    out = dict(row)
+    out["army"] = json.loads(out.get("army_json") or "{}")
+    out["kind"] = "expedition"
+    return out
+
+
+async def get_active_expeditions(now: int) -> list:
+    """Отряды, которые ещё идут к кургану (созревшие уже не в пути)."""
+    async with _session() as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "SELECT * FROM expeditions WHERE ready_at > ? ORDER BY ready_at",
+            (int(now),))
+        return [_exp_row(r) for r in await cur.fetchall()]
+
+
+async def expedition_by_id(exp_id: int) -> dict | None:
+    async with _session() as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute("SELECT * FROM expeditions WHERE id = ?",
+                               (int(exp_id),))
+        row = await cur.fetchone()
+        return _exp_row(row) if row else None
+
+
+async def hold_expedition(exp_id: int, until: int) -> dict | None:
+    """Отложить приход отряда на время боя: `{id, ready_at}` или None.
+
+    ready_at — прежний срок: по нему отряд идёт дальше, если бой отбит
+    (`release_expedition`). Задачник забирает только созревшие строки, поэтому
+    сдвинутый срок держит отряд от разрешения, пока идёт сеча.
+    """
+    async with _session() as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute("SELECT ready_at FROM expeditions WHERE id = ?",
+                               (int(exp_id),))
+        row = await cur.fetchone()
+        if not row:
+            return None
+        was = int(row["ready_at"])
+        await db.execute(
+            "UPDATE expeditions SET ready_at = CASE WHEN ready_at < ? THEN ? ELSE ready_at END"
+            " WHERE id = ?", (int(until), int(until), int(exp_id)))
+        await db.commit()
+        return {"id": int(exp_id), "ready_at": was}
+
+
+async def release_expedition(exp_id: int, ready_at: int) -> None:
+    """Бой не состоялся: отряд идёт прежним сроком."""
+    async with _session() as db:
+        await db.execute("UPDATE expeditions SET ready_at = ? WHERE id = ?",
+                         (int(ready_at), int(exp_id)))
+        await db.commit()
+
+
+async def take_expedition(exp_id: int) -> dict | None:
+    """Забрать разбитый отряд из очереди. None — его уже нет (дошёл или ушёл)."""
+    async with _session() as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute("DELETE FROM expeditions WHERE id = ? RETURNING *",
+                               (int(exp_id),))
+        row = await cur.fetchone()
+        await db.commit()
+        return _exp_row(row) if row else None

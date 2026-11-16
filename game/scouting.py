@@ -17,7 +17,8 @@ RES_TITLES_RU = {"gold": "золото", "wood": "дерево", "grain": "ед�
                  "stone": "камень", "iron": "железо", "silver": "серебро"}
 
 # Кто показывается в «Походах»: любые войска игроков, кроме своих.
-# Экспедиции (курганы) идут отдельной таблицей и в дозор не попадают.
+# Отряды к курганам живут своей таблицей (`expeditions`) и добавляются
+# отдельно — в поле это такие же рати: их видно и можно перехватить.
 VISIBLE_KINDS = {"attack", "rob", "slaves", "reinforce",
                  "intercept", "estate_capture", "estate_garrison",
                  "camp_destroy", "return",
@@ -138,8 +139,8 @@ async def _enrich(items: list) -> list:
 async def visible_movements(vk_id: int, player: dict | None = None, now: int = 0):
     """Цели «Походов»: чужие караваны и марши в зоне обзора игрока.
 
-    Возвращает список словарей: {id, kind: 'caravan'|'march', owner_name,
-    res, army, cx, cy, tx, ty, eta, in_zone_left, reachable}.
+    Возвращает список словарей: {id, kind: 'caravan'|'march'|'expedition',
+    owner_name, res, army, cx, cy, tx, ty, eta, in_zone_left, reachable}.
     """
     import time as _t
     now = now or int(_t.time())
@@ -167,6 +168,10 @@ async def visible_movements(vk_id: int, player: dict | None = None, now: int = 0
     transfers = await _enrich(await db.get_active_transfers(now))
     marches = await _enrich([m for m in await db.get_active_marches(now)
                              if m["kind"] in VISIBLE_KINDS])
+    # Отряд, идущий к кургану, — такая же рать в поле: дозор видит его путь
+    # и его можно перехватить. У самой насыпи он всё равно объявится сам
+    # (вести о выходе нет — о ней игроку говорят только его же отряды).
+    parties = await _enrich(await db.get_active_expeditions(now))
     my_clan = None
     from db_queries import get_member_clan as _get_clan
     _mc = await _get_clan(vk_id)
@@ -201,7 +206,8 @@ async def visible_movements(vk_id: int, player: dict | None = None, now: int = 0
             "in_zone_left": time_left_in_zone(tr, rects, now),
             "reachable": reachable,
         })
-    for mch in marches:
+    for mch in marches + parties:
+        party = mch.get("kind") == "expedition"
         if mch["vk_id"] == vk_id:
             continue
         cx, cy = position_of(mch, now)
@@ -219,7 +225,8 @@ async def visible_movements(vk_id: int, player: dict | None = None, now: int = 0
                 reachable = False
         army_txt = {s: c for s, c in (mch.get("army") or {}).items() if c}
         out.append({
-            "id": mch["id"], "kind": "march", "owner_name": mch["owner_name"],
+            "id": mch["id"], "kind": "expedition" if party else "march",
+            "owner_name": mch["owner_name"],
             "owner_vk_id": int(mch["vk_id"]),
             "res": {}, "army": army_txt,
             "cx": cx, "cy": cy, "tx": mch["x"], "ty": mch["y"],

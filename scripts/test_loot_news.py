@@ -111,14 +111,22 @@ async def main() -> None:
 
     # 4. Добыча кургана. Амбары полны снова: события выше могли что-то потратить.
     await _full()
-    report = resolve_expedition(TIERS[0], {"melee": 10, "oboz": 5}, 0)
-    report["resources"] = {"gold": 500}
-    report["silver"] = 0
-    await db.apply_expedition_rewards(VK, report)
-    kurgan_news = format_report(report)
-    assert "добыча сдана на склад" in kurgan_news, kurgan_news
+    # Отряд копает и идёт домой с добычей: склад и весть о нём — по возвращении.
+    import main as game_main
+    await db.add_army(VK, "melee", 10)
+    await db.add_army(VK, "carrier", 5)
+    await db.start_expedition(VK, 1, int(time.time()) - 1,
+                              {"melee": 10, "carrier": 5}, 51, 52)
+    await game_main._bg_tick_player(VK)
+    back = [m for m in await db.get_marches(VK)
+            if m.get("kind") == "return" and (m.get("loot") or {})]
+    assert back, await db.get_marches(VK)
+    await _full()
+    await sweepers._process_march(dict(back[0]))
+    kurgan_news = await _news()
+    assert "Обоз сдал на склад" in kurgan_news, kurgan_news
     assert "📦 Амбары полны" in kurgan_news, kurgan_news
-    print("4. добыча кургана: отчёт говорит о полных амбарах: OK")
+    print("4. добыча кургана: весть о возвращении говорит о полных амбарах: OK")
 
     # 5. Набег на купеческий караван.
     await _full()

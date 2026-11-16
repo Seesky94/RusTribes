@@ -137,25 +137,18 @@ def format_report(report: dict, ru_names: dict | None = None, brief: bool = Fals
     haul = [f"{names_res.get(r, r)} +{v}" for r, v in report["resources"].items()]
     if report["silver"]:
         haul.append(f"серебро +{report['silver']}")
-    # Зачин — заголовок вести: добыча сдана, вернулись ни с чем или ушли
-    # с голыми щитами (когда добыча была, а унести её не смогли).
+    # Зачин — заголовок вести: добыча на возу, вернулись ни с чем или ушли
+    # с голыми щитами (когда добыча была, а унести её не смогли). Добыча едет
+    # домой обозом и сдаётся на склад только по возвращении — поэтому ни
+    # склада, ни десятины здесь нет: оба будут в вести о возвращении.
     title = report["title"]
     if haul:
-        lines = [f"⛏ Отряд вернулся с «{title}» — добыча сдана на склад:"]
+        lines = [f"⛏ Отряд раскопал «{title}» — добыча в обозе:"]
         lines += bullets(haul).splitlines()
-        # Амбары могли не принять всё — говорим об этом здесь же, а не в журнале.
-        from game.messaging import overflow_line
-        over = overflow_line(report.get("overflow") or {})
-        if over:
-            lines.append("  " + over)
     elif losses:
         lines = [f"⛏ Вернулись с «{title}» с голыми щитами:"]
     else:
-        lines = [f"⛏ Отряд вернулся с «{title}» ни с чем:"]
-    if report.get("tithe"):
-        lines += headed("💰 Десятина в казну братчины:",
-                        [f"{names_res.get(r, r)} ×{v}" for r, v in report["tithe"].items()]
-                        ).splitlines()
+        lines = [f"⛏ Отряд раскопал «{title}» ни с чем:"]
     if report.get("artefact"):
         a = ARTEFACT_BY_CODE[report["artefact"]]
         lines.append(f"🧿 Найдена находка: «{a.title}»" if brief
