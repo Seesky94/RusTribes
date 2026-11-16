@@ -132,6 +132,25 @@ async def main():
     assert "🏗 Стройка завершена" in listing, listing
     print("5. разовые вести рядом со свёрткой: OK")
 
+    # 6. В чат свёртка идёт общим ключом частоты, а не своим: иначе у неё
+    #    появился бы собственный лимит и чата стало бы больше, а не меньше.
+    from game import messaging
+    sent = []
+    real_push = messaging.push
+
+    async def _spy(vk_id, text, kind="general", keyboard=None):
+        sent.append(kind)
+        return True
+
+    messaging.push = _spy
+    try:
+        await digest.raid(VK, "Тестград", _raid(True))
+        await digest.kurgan(VK, _dig({"resources": {"wood": 1}}))
+    finally:
+        messaging.push = real_push
+    assert sent == ["general", "general"], sent
+    print("6. свёртка в чат — общим лимитом: OK")
+
     print("ТЕСТ «СВЁРТКА ВЕСТЕЙ ДНЯ» ПРОЙДЕН")
 
 

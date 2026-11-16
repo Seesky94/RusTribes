@@ -134,11 +134,16 @@ def should_digest(report: dict) -> bool:
 
 
 async def _store(vk_id, kind: str, text: str, agg: dict, keyboard: str) -> None:
-    """Записать весть дня: обновить прежнюю строку или завести новую, и в чат."""
+    """Записать весть дня: обновить прежнюю строку или завести новую, и в чат.
+
+    В чат свёртка идёт общим ключом частоты (`general`), как шли набеги до неё:
+    свой ключ на каждый вид подарил бы свёртке собственный лимит, и чата стало
+    бы больше, хотя вся затея — чтобы его стало меньше.
+    """
     row = await db.get_digest(vk_id, kind, day_start())
     await db.save_digest(vk_id, kind, text, json.dumps(agg, ensure_ascii=False),
                          row["id"] if row else None)
-    await messaging.push(vk_id, text, kind=kind, keyboard=keyboard)
+    await messaging.push(vk_id, text, kind="general", keyboard=keyboard)
 
 
 async def raid(vk_id, city_name: str, report: dict, entry_id: int = 0) -> str:
