@@ -10,7 +10,7 @@ import config
 import db
 from game import outcome, tick
 from game.textfmt import plural, silver, warriors
-from game.units import UNIT_BY_CODE
+from game.units import UNIT_BY_CODE, ru_name
 from game.messaging import (notify, notify_battle, notify_clan_members,
                             notify_rally_participants, overflow_line)
 from screens.common import RES_TITLES, RES_ORDER, fmt_wait
@@ -780,6 +780,9 @@ async def handle_estate_capture_arrival(march):
     from game.estates import (CAPTURE_TIERS, resolve_player_capture, TYPE_BY_CODE,
                               format_capture, wild_guard_power)
     tier = CAPTURE_TIERS[min(2, max(0, estate.get("tier", 1) - 1))]
+    # Имя владения для вестей обеим сторонам: у защитника в вести о потере
+    # оно должно быть, иначе он читает «твоё владение» и идёт искать какое.
+    _est_title = getattr(TYPE_BY_CODE.get(estate.get("type")), "title", None) or "владение"
     defender = {}
     for g in await db.get_garrisons_at(march["x"], march["y"]):
         for slot, count in g.get("army", {}).items():
@@ -883,8 +886,12 @@ async def handle_estate_capture_arrival(march):
                     if alive:
                         for slot, cnt in alive.items():
                             await db.add_army(g["owner_vk_id"], slot, cnt)
-                        await notify(g["owner_vk_id"], "🏞 Твоё владение отбито. Уцелевший гарнизон вернулся домой: "
-                                     + ", ".join("{} ×{}".format(s, n) for s, n in alive.items()))
+                        await notify(g["owner_vk_id"],
+                                     "🏞 Твоё владение «{}» ({},{}) отбито. "
+                                     "Уцелевший гарнизон вернулся домой: {}.".format(
+                                         _est_title, march["x"], march["y"],
+                                         ", ".join("{} ×{}".format(ru_name(s), n)
+                                                   for s, n in alive.items())))
                     # Строка старого гарнизона удаляется, иначе «Вернуть гарнизон»
                     # вернул бы эти же воины домой ВТОРОЙ раз.
                     await db.delete_garrison(g["id"])

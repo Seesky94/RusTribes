@@ -1001,11 +1001,12 @@ async def _cleanup_estate_location_overflow(db) -> int:
         import logging
         logging.getLogger(__name__).info("estate overflow cleanup removed %d records", len(remove))
         # Уведомления — после закрытия транзакции чистки, чтобы не держать блокировку.
+        from game.units import ru_name
         for vk_id, army in refunds.items():
             await _dbmod.add_notification(
                 vk_id,
                 "🏞 Владение было утрачено. Гарнизон вернулся домой: "
-                + ", ".join("{} ×{}".format(s, n) for s, n in army.items()),
+                + ", ".join("{} ×{}".format(ru_name(s), n) for s, n in army.items()),
             )
     return len(remove)
 
@@ -1072,11 +1073,12 @@ async def _thin_wild_estates(db, cap: int = WILD_ESTATE_BUDGET) -> int:
         import logging
         logging.getLogger(__name__).info("wild estates thinned: removed %d", len(remove))
         # Уведомления — после закрытия транзакции, чтобы не держать блокировку.
+        from game.units import ru_name
         for vk_id, army in refunds.items():
             await _dbmod.add_notification(
                 vk_id,
                 "🏞 Владение было утрачено. Гарнизон вернулся домой: "
-                + ", ".join("{} ×{}".format(s, n) for s, n in army.items()),
+                + ", ".join("{} ×{}".format(ru_name(s), n) for s, n in army.items()),
             )
     return len(remove)
 

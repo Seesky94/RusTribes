@@ -82,6 +82,23 @@ async def main():
     assert army_va.get("melee", 0) > 1000, f"гарнизон не вернулся владельцу: {army_va}"
     print("4. Сильная рать взяла владение, уцелевший гарнизон вернулся владельцу: OK")
 
+    # 5. Весть о потере называет, какое именно владение и где, а рода войск
+    #    зовутся по-русски: раньше приходило «Твоё владение отбито … melee ×300»,
+    #    и владелец с десятком дач не знал ни какую потерял, ни где искать.
+    from game.estates import TYPE_BY_CODE
+
+    estate_title = TYPE_BY_CODE["pastbische"].title
+    notes = await db.get_notifications(va)
+    lost = [n["text"] for n in notes if "отбито" in n["text"]]
+    assert lost, [n["text"] for n in notes]
+    text = lost[-1]
+    assert "«{}»".format(estate_title) in text, text
+    assert "(50,50)" in text, text
+    assert "пехота" in text, text
+    for eng in ("melee", "ranged", "cavalry", "carrier", "flying"):
+        assert eng not in text, text
+    print("5. Весть о потере: имя владения, клетка и рода по-русски: OK")
+
     print("ТЕСТ «ГАРНИЗОН — ЕДИНСТВЕННЫЙ ЗАЩИТНИК ВЛАДЕНИЯ» ПРОЙДЕН")
 
 

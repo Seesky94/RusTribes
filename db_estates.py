@@ -13,6 +13,7 @@ import aiosqlite
 from db_core import _session  # noqa: F401 — соединения живут в ядре
 
 from db_notifications import add_notification
+from game.units import ru_name
 
 
 async def get_estates(vk_id: int) -> list:
@@ -279,7 +280,7 @@ async def cleanup_estates_in_area(x0: int, y0: int, x1: int, y1: int) -> int:
         await add_notification(
             vk_id,
             "🏞 Владение было утрачено. Гарнизон вернулся домой: "
-            + ", ".join("{} ×{}".format(s, n) for s, n in army.items()),
+            + ", ".join("{} ×{}".format(ru_name(s), n) for s, n in army.items()),
         )
     return len(remove)
 
