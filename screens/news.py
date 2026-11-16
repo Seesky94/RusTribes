@@ -2,10 +2,13 @@
 
 Вынесено из main.py: список летописи/известий и полный отчёт конкретной записи.
 """
+import time
+
 from vkbottle import Keyboard, Text
 
 import config
 import db
+from game import textfmt
 
 # Виды записей, у которых полный текст — разбор сечи. У курганов, набегов
 # ватаг и захвата владений он свой, и звать его «разбором боя» нельзя: в вести
@@ -72,6 +75,38 @@ async def send_notifications_menu(message, player):
     # Важно: выставляем собственное меню, иначе «Назад» (например, после просмотра
     # полного отчёта — menu осталось history:N) зацикливалось на самих «Вестях».
     await db.set_menu(player["vk_id"], "notifications")
+
+
+async def send_digest_details(message, player, kind):
+    """Раскрыть свёрнутую весть дня: каждый случай целиком.
+
+    В «Вестях» такой случай — одна строка (`game/digest`), но за ней стоят
+    настоящие бои и раскопки: игрок нажал «Разобрать» и читает их подряд,
+    как читал бы отдельные вести. Время у каждой — местное, без даты: это
+    всё сегодняшнее.
+    """
+    from game import digest
+    since = digest.day_start()
+    entries = [h for h in await db.get_history(player["vk_id"], 50)
+               if h.get("kind") == kind
+               and int(h.get("created_at") or 0) >= since]
+    if not entries:
+        await message.answer("За сегодня таких вестей нет.")
+        return
+    head = ("🛡 Набеги ватаги за день" if kind == digest.RAID
+            else "⛏ Курганы за день")
+    lines = ["{} — {}".format(head, len(entries))]
+    for h in reversed(entries):
+        when = time.strftime("%H:%M", time.localtime(int(h["created_at"])))
+        lines.append("\n{} {} {}".format(when, h.get("icon", "•"), h["title"]))
+        body = h.get("full_text") or h.get("result") or ""
+        if body:
+            lines.append(body)
+    kb = Keyboard().row().add(Text("🏠 Главная")).add(Text("Назад")).get_json()
+    parts = textfmt.split_message("\n".join(lines))
+    for i, part in enumerate(parts):
+        await message.answer(part, keyboard=kb if i == len(parts) - 1 else "")
+    await db.set_menu(player["vk_id"], "digest:{}".format(kind))
 
 
 async def send_history_entry(message, player, entry_id):

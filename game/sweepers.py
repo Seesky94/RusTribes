@@ -302,11 +302,8 @@ async def _bg_tick_player(vk_id: int) -> None:
             await db.add_notification(vk_id, "⚔ К тебе пришёл витязь: «{}»!".format(title))
     if ev.get("expedition"):
         _exp = ev["expedition"]
-        # В уведомление идёт короткая весть (исход, добыча и потери), а полная
-        # (с описанием находки и вышедшими лекарями) ложится в «Вести» — тем же
-        # порядком, что у боёв: карточка в личку, разбор за кнопкой.
         from game.kurgans import format_report as kurgan_report
-        await notify(vk_id, kurgan_report(_exp, brief=True), kind="expedition")
+        from game import digest as _digest
         _res = []
         if _exp.get("resources"):
             _res.append("добыча: " + ", ".join("{} +{}".format(
@@ -319,10 +316,16 @@ async def _bg_tick_player(vk_id: int) -> None:
         if _exp.get("losses"):
             _res.append("потери: " + ", ".join("{} −{}".format(
                 ru_name(c), n) for c, n in _exp["losses"].items()))
-        await db.add_history(vk_id, "expedition", "⛏",
-                             "Экспедиция «{}»".format(_exp.get("title", "курган")),
-                             "; ".join(_res) if _res else "курган пуст",
-                             full=kurgan_report(_exp))
+        _entry = await db.add_history(vk_id, "expedition", "⛏",
+                                      "Экспедиция «{}»".format(_exp.get("title", "курган")),
+                                      "; ".join(_res) if _res else "курган пуст",
+                                      full=kurgan_report(_exp))
+        # Рядовые раскопки копятся в весть дня, а находка (артефакт, оберег)
+        # остаётся своей вестью: в свёртке она потерялась бы между цифрами.
+        if _digest.should_digest(_exp):
+            await _digest.kurgan(vk_id, _exp, _entry)
+        else:
+            await notify(vk_id, kurgan_report(_exp, brief=True), kind="expedition")
 
 
 async def expedition_sweeper():
@@ -1363,17 +1366,19 @@ async def _raid_tick():
         # условие «50 побед над соседями» должно означать ровно это.
         await _heroes_defeat(vk_id, army, _raid_won)
         fresh = await db.apply_raid_result(vk_id, report)
-        # Короткая весть в личку, полная — в «Вести»: как у боёв.
-        await notify(vk_id, raid_mod.format_raid(report, player["city_name"], brief=True))
+        # Набеги идут пачками: в «Вестях» они копятся одной строкой за день,
+        # а каждый случай целиком остаётся в летописи (кнопка «Разобрать набеги»).
         _v = "отбит" if report["won"] else "разграблен"
         _res = "ватага {} против обороны {}".format(ceil(report["raid_power"]), ceil(report["defense"]))
         _losts = report.get("losses") or {}
         if _losts:
             _res += "; потери: " + ", ".join(
                 "{} −{}".format(ru_name(c), n) for c, n in _losts.items())
-        await db.add_history(vk_id, "raid", "🔥",
-                             "Набег ватаги на «{}» — {}".format(player["city_name"], _v),
-                             _res, full=raid_mod.format_raid(report, player["city_name"]))
+        _entry = await db.add_history(vk_id, "raid", "🔥",
+                                     "Набег ватаги на «{}» — {}".format(player["city_name"], _v),
+                                     _res, full=raid_mod.format_raid(report, player["city_name"]))
+        from game import digest as _digest
+        await _digest.raid(vk_id, player["city_name"], report, _entry)
         if fresh.get("lost_estate"):
             await notify(vk_id, raid_mod.format_estate_loss(fresh["lost_estate"]))
 

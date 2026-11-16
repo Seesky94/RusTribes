@@ -123,7 +123,9 @@ async def main():
     assert "⚔ Потери:" in short and "пехота −2" in short, short
     assert len(short.splitlines()) < len(long_.splitlines()), (short, long_)
 
-    # Живой прогон: тик отправляет короткую весть, а полную кладёт в летопись.
+    # Живой прогон: рядовая раскопка идёт вестью дня (`game/digest`), находка —
+    # своей вестью; в обоих случаях в чат уходит короткое, а полный отчёт
+    # с лекарями кладётся в летопись.
     import main as m
     await db.start_expedition(vk, 1, int(time.time()) - 1,
                               {"melee": 30, "carrier": 20, "healer": 8}, 51, 52)
@@ -133,9 +135,10 @@ async def main():
     entry = next(h for h in await db.get_history(vk) if h["kind"] == "expedition")
     assert entry.get("full_text"), entry
     assert "💚" not in note["text"], note["text"]
-    assert note["text"].splitlines()[0] == entry["full_text"].splitlines()[0], (note, entry)
+    assert ("раскопано 1" in note["text"]
+            or note["text"].startswith("⛏ Отряд раскопал")), note["text"]
     assert len(note["text"].splitlines()) <= len(entry["full_text"].splitlines()), (note, entry)
-    print("10. в личку — короткая весть, в «Вестях» — полная: OK")
+    print("10. в чат — короткая весть (или весть дня), в летописи — полная: OK")
 
     await reset(vk)
     print("\nТЕСТЫ КУРГАНОВ ПРОЙДЕНЫ")

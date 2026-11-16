@@ -61,12 +61,56 @@ async def add_notification(vk_id: int, text: str) -> int:
         return cur.lastrowid
 
 
+async def get_digest(vk_id: int, digest: str, since: int) -> dict | None:
+    """Последняя свёрнутая весть этого вида за срок (None — свёртки нет)."""
+    async with _session() as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "SELECT * FROM notifications WHERE vk_id = ? AND digest = ?"
+            " AND created_at >= ? ORDER BY id DESC LIMIT 1",
+            (int(vk_id), digest, int(since)))
+        row = await cur.fetchone()
+        return dict(row) if row else None
+
+
+async def save_digest(vk_id: int, digest: str, text: str, payload: str,
+                      row_id: int | None = None) -> int:
+    """Записать свёрнутую весть дня: обновить прежнюю строку или завести новую.
+
+    Строка одна на вид и день: новый случай того же вида не плодит запись,
+    а поднимает прежнюю наверх (`created_at`) и снова делает её непрочитанной.
+    """
+    now = int(time.time())
+    async with _session() as db:
+        if row_id:
+            await db.execute(
+                "UPDATE notifications SET text = ?, digest_json = ?,"
+                " created_at = ?, is_read = 0 WHERE id = ?",
+                (text, payload, now, int(row_id)))
+            await db.commit()
+            return int(row_id)
+        cur = await db.execute(
+            "INSERT INTO notifications (vk_id, text, created_at, digest, digest_json)"
+            " VALUES (?, ?, ?, ?, ?)", (int(vk_id), text, now, digest, payload))
+        await db.execute(
+            "DELETE FROM notifications WHERE vk_id = ? AND id NOT IN "
+            "(SELECT id FROM notifications WHERE vk_id = ? ORDER BY id DESC LIMIT 100)",
+            (int(vk_id), int(vk_id)),
+        )
+        await db.commit()
+        return int(cur.lastrowid)
+
+
 async def get_notifications(vk_id: int, limit: int = 20) -> list:
     limit = max(1, min(limit, 100))
     async with _session() as db:
         db.row_factory = aiosqlite.Row
         cur = await db.execute(
-            "SELECT * FROM notifications WHERE vk_id = ? ORDER BY id DESC LIMIT ?",
+            # Свёрнутая весть дня обновляется на месте, поэтому порядок — по
+            # времени правки, а не по id: иначе утренняя сводка висела бы
+            # в середине списка, хотя в ней весь сегодняшний вечер.
+            "SELECT * FROM notifications WHERE vk_id = ?"
+            " ORDER BY created_at DESC, id DESC LIMIT ?",
             (vk_id, limit),
         )
         return [dict(row) for row in await cur.fetchall()]

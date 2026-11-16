@@ -478,7 +478,9 @@ CREATE TABLE IF NOT EXISTS notifications (
     vk_id INTEGER NOT NULL,
     text TEXT NOT NULL,
     created_at INTEGER NOT NULL,
-    is_read INTEGER NOT NULL DEFAULT 0
+    is_read INTEGER NOT NULL DEFAULT 0,
+    digest TEXT NOT NULL DEFAULT '',
+    digest_json TEXT NOT NULL DEFAULT ''
 );
 """
 
@@ -647,6 +649,18 @@ async def init_db() -> None:
         await db.execute(
             "CREATE UNIQUE INDEX IF NOT EXISTS sites_cell ON sites (x, y)")
         await db.execute(_CREATE_NOTIFICATIONS)
+        cur = await db.execute("PRAGMA table_info(notifications)")
+        note_cols = {row[1] for row in await cur.fetchall()}
+        if note_cols and "digest" not in note_cols:
+            # Свёрнутые вести дня (`game/digest`): у строки появляется вид
+            # свёртки, чтобы новый случай обновлял её, а не плодил рядом.
+            await db.execute(
+                "ALTER TABLE notifications ADD COLUMN digest TEXT NOT NULL DEFAULT ''"
+            )
+        if note_cols and "digest_json" not in note_cols:
+            await db.execute(
+                "ALTER TABLE notifications ADD COLUMN digest_json TEXT NOT NULL DEFAULT ''"
+            )
         await db.execute(_CREATE_NOTIFY_MUTES)
         await db.execute(_CREATE_BATTLE_HISTORY)
         await db.execute(_CREATE_TOP_SNAPSHOT)

@@ -1,0 +1,138 @@
+# -*- coding: utf-8 -*-
+"""Свёртка однотипных вестей: ночь набегов и раскопок — одна строка дня.
+
+1. Два набега за день — одна весть: числа и потери сложены, непрочитанная
+   весть одна, а не две.
+2. Весть дня кончается вместе с днём: назавтра у набега своя строка.
+3. Курганы копятся так же, а находка (артефакт, оберег) идёт своей вестью —
+   в свёртке она потерялась бы между цифрами.
+4. «Разобрать набеги» раскрывает каждый случай из летописи.
+5. Разовые вести (стройка) остаются отдельными строками и не тонут в свёртке.
+"""
+import asyncio
+import json
+import os
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+os.environ.setdefault("PYTHONIOENCODING", "utf-8")
+os.environ["MY_RPG_SILENT"] = "1"
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import aiosqlite
+
+import db
+from game import digest
+from screens.news import send_digest_details, send_notifications_menu
+
+VK = 995001
+
+
+class _Msg:
+    """Заглушка сообщения: собирает ответы и подписи кнопок."""
+
+    def __init__(self):
+        self.answers = []
+        self.buttons = []
+
+    async def answer(self, text, **kwargs):
+        self.answers.append(text)
+        raw = kwargs.get("keyboard") or {}
+        data = json.loads(raw) if isinstance(raw, str) else raw
+        self.buttons.append([b["action"]["label"]
+                             for row in data.get("buttons", []) for b in row])
+
+
+def _raid(won, losses=None, loot=None):
+    return {"won": won, "losses": losses or {}, "loot": loot or {},
+            "raid_power": 100, "defense": 150}
+
+
+def _dig(report):
+    return report
+
+
+async def sql(query, params=()):
+    async with aiosqlite.connect(db.DB_PATH) as conn:
+        await conn.execute(query, params)
+        await conn.commit()
+
+
+async def main():
+    db.DB_PATH = os.path.join(tempfile.mkdtemp(), "test_digest.db")
+    await db.init_db()
+    await db.create_player(VK, "Сторож", "polyane")
+    player = dict(await db.get_player(VK))
+
+    # 1. Два набега за день — одна весть, числа сложены.
+    await digest.raid(VK, "Тестград", _raid(True, {"melee": 4}, {}))
+    await digest.raid(VK, "Тестград", _raid(False, {"carrier": 2}, {"grain": 340}))
+    rows = await db.get_notifications(VK)
+    assert len(rows) == 1, [r["text"] for r in rows]
+    text = rows[0]["text"]
+    assert "Набеги ватаги на «Тестград» за день: 2" in text, text
+    assert "1 отбит" in text and "1 прорвался" in text, text
+    assert "еда 340" in text, text
+    assert "пехота −4" in text and "обозник" in text, text
+    assert await db.unread_notifications_count(VK) == 1, "свёртка — одна весть"
+    assert "👁" not in text
+    print("1. два набега — одна весть дня:\n{}".format(text))
+
+    # 2. Назавтра — своя строка: весть дня кончается вместе с днём.
+    await sql("UPDATE notifications SET created_at = created_at - 86400")
+    await digest.raid(VK, "Тестград", _raid(True))
+    rows = await db.get_notifications(VK)
+    assert len(rows) == 2, [r["text"] for r in rows]
+    assert "за день: 1 " in rows[0]["text"], rows[0]["text"]
+    print("2. новый день — новая весть: OK")
+
+    # 3. Курганы копятся так же, а находка идёт своей вестью.
+    await digest.kurgan(VK, _dig({"title": "Мелкий курган", "resources": {"wood": 100},
+                                  "silver": 3, "losses": {"melee": 2}}))
+    await digest.kurgan(VK, _dig({"title": "Мелкий курган", "resources": {"wood": 50},
+                                  "silver": 3, "losses": {}}))
+    digs = [r for r in await db.get_notifications(VK, 100)
+            if r["text"].startswith("⛏ Курганы")]
+    assert len(digs) == 1, [r["text"] for r in digs]
+    assert "раскопано 2" in digs[0]["text"], digs[0]["text"]
+    assert "дерево +150" in digs[0]["text"], digs[0]["text"]
+    assert "серебро +6" in digs[0]["text"], digs[0]["text"]
+    assert digest.should_digest({"artefact": "klyuch_ot_zamka"}) is False, \
+        "артефакт — своя весть, не свёртка"
+    assert digest.should_digest({"obereg": True}) is False, "оберег — своя весть"
+    assert digest.should_digest({"resources": {"wood": 10}}) is True
+    print("3. курганы свёрнуты, находка осталась своей вестью: OK")
+
+    # 4. «Разобрать набеги» раскрывает каждый случай из летописи.
+    for i in range(2):
+        await db.add_history(VK, "raid", "🔥", "Набег ватаги на «Тестград» — {}".format(
+            "отбит" if i == 0 else "разграблен"), "ватага 100 против обороны 150",
+            full="🛡 Нападение отбито!\nНаша оборона: 150 · ватага: 100")
+    screen = _Msg()
+    await send_digest_details(screen, player, digest.RAID)
+    body = "\n".join(screen.answers)
+    assert "🛡 Набеги ватаги за день — 2" in body, body
+    assert body.count("Набег ватаги на «Тестград»") == 2, body
+    assert "Наша оборона: 150" in body, body
+    assert "🏠 Главная" in screen.buttons[-1], screen.buttons[-1]
+    print("4. раскрытие из летописи: 2 случая из 2: OK")
+
+    # 5. Разовая весть не вливается в свёртку и не теряется рядом с ней.
+    await db.add_notification(VK, "🏗 Стройка завершена: Амбары")
+    rows = await db.get_notifications(VK)
+    assert any("Стройка завершена" in r["text"] for r in rows), rows
+    raid_row = next(r for r in rows if r["text"].startswith("🛡 Набеги"))
+    assert "Стройка" not in raid_row["text"], raid_row["text"]
+    news = _Msg()
+    await send_notifications_menu(news, player)
+    listing = news.answers[-1]
+    assert listing.count("🛡 Набеги ватаги") == 2, listing
+    assert "🏗 Стройка завершена" in listing, listing
+    print("5. разовые вести рядом со свёрткой: OK")
+
+    print("ТЕСТ «СВЁРТКА ВЕСТЕЙ ДНЯ» ПРОЙДЕН")
+
+
+asyncio.run(main())

@@ -85,7 +85,9 @@ async def main():
             assert int(after[res_name] or 0) == int(before[res_name] or 0), \
                 (res_name, before[res_name], after[res_name], loot)
     news = [n["text"] for n in await db.get_notifications(DIGGER)]
-    assert any(t.startswith("⛏ Отряд раскопал") for t in news), news
+    # Раскопка идёт вестью дня (`game/digest`), а находка — своей вестью.
+    assert any(t.startswith("⛏ Курганы за день")
+               or t.startswith("⛏ Отряд раскопал") for t in news), news
     assert not any("сдана на склад" in t for t in news), news
     print("3. раскопка: добыча в обозе, склад и десятина — по возвращении: OK")
 

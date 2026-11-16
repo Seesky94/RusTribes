@@ -133,10 +133,12 @@ async def _lose_check():
     assert hist and "🔥" in hist[0]["icon"], hist
     assert "разграблен" in hist[0]["title"], hist[0]["title"]
     assert "потери" in hist[0]["result"], hist[0]["result"]
-    # В личку — короткая весть, а в «Вести» лежит полный отчёт о том же набеге.
+    # В «Вестях» набег лежит свёрнутой вестью дня (`game/digest`), а полный
+    # отчёт о нём — в летописи, откуда его раскрывает кнопка «Разобрать».
     note = (await db.get_notifications(3))[0]["text"]
     assert hist[0].get("full_text"), "в летописи должен лежать полный отчёт"
-    assert note.splitlines()[0] == hist[0]["full_text"].splitlines()[0], (note, hist[0])
+    assert "Набеги ватаги" in note and "за день" in note, note
+    assert "прорвался" in note, note
     print("разгром e2e: казна и войско реально списаны, летопись ведётся: OK")
 
 

@@ -34,7 +34,8 @@ from screens.map import (
     show_archkurgan_card, show_archkurgan_compose,
 )
 from screens.quests import send_quests_menu
-from screens.news import send_notifications_menu, send_history_entry
+from screens.news import (send_digest_details, send_history_entry,
+                          send_notifications_menu)
 from screens.achievements import send_achievements_menu
 from screens.tops import (
     send_tops_menu, send_top_cities, send_top_warlords, send_top_clans,
@@ -291,6 +292,9 @@ async def handle_navigation_command(message, player, command):
             await show_main_menu(message, player)
         elif menu.startswith("history:"):
             # Полный отчёт записи: назад к «Вестям».
+            await send_notifications_menu(message, player)
+        elif menu.startswith("digest:"):
+            # Раскрытая весть дня: назад к «Вестям».
             await send_notifications_menu(message, player)
         elif menu == "academy":
             # Учёный двор: назад к разделам исследований.
@@ -1526,6 +1530,14 @@ async def _cmd_research_full(message, player, command, raw, head, parts, vk_id):
             await send_history_entry(message, player, entry_id)
         else:
             await send_notifications_menu(message, player)
+        return True
+    # «📜 Разобрать набеги» / «⛏ Разобрать курганы» — раскрытие вести дня:
+    # свёртка лежит одной строкой в «Вестях», а здесь каждый случай целиком.
+    if command in ("📜 разобрать набеги", "⛏ разобрать курганы"):
+        from game import digest as _digest
+        await send_digest_details(
+            message, player,
+            _digest.RAID if command.startswith("📜") else _digest.KURGAN)
         return True
     return False
 
