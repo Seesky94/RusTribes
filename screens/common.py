@@ -111,6 +111,29 @@ def fmt_duration(sec):
     return f"{sec} с"
 
 
+def fmt_ago(sec):
+    """Срок давности словами: «только что», «5 мин назад», «2 ч назад».
+
+    `fmt_duration` отдаёт все части срока подряд — «2 ч 0 мин», «1 ч 5 мин»:
+    для отсчёта пути это точно, а для доклада птиц — канцелярия. Здесь пустые
+    части выброшены, а всё, что моложе минуты, — «только что»: дозор только
+    вернулся, и мерить это секундами нечего.
+    """
+    sec = max(0, int(sec))
+    if sec < 60:
+        return "только что"
+    mins = sec // 60
+    if mins < 60:
+        return "{} мин назад".format(mins)
+    hours, mins = divmod(mins, 60)
+    if hours < 24:
+        return ("{} ч назад".format(hours) if not mins
+                else "{} ч {} мин назад".format(hours, mins))
+    days, hours = divmod(hours, 24)
+    return ("{} д. назад".format(days) if not hours
+            else "{} д. {} ч назад".format(days, hours))
+
+
 def fmt_wait(sec):
     """Срок в днях, когда он измеряется днями: «3 д. 4 ч» вместо «76 ч 0 мин»."""
     sec = int(sec)

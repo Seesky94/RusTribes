@@ -112,7 +112,7 @@ async def main():
     await build_scout_report(VIEWER, 55, 55)
     seen = _Msg()
     await handle_estate_card(seen, viewer, 55, 55)
-    assert "👑 Владелец: «Сосед» из «Новое городище» · дозор" in seen.answers[-1], \
+    assert "👑 Владелец: «Сосед» из «Новое городище» · дозор только что" in seen.answers[-1], \
         seen.answers[-1]
     print("6. карточка называет хозяина из доклада: OK")
 
@@ -122,8 +122,10 @@ async def main():
         " WHERE vk_id = ? AND x = ? AND y = ?", (VIEWER, 55, 55))
     old = _Msg()
     await handle_estate_card(old, viewer, 55, 55)
-    assert "дозор 2 ч" in old.answers[-1], old.answers[-1]
-    print("7. у старого доклада виден срок: OK")
+    assert "· дозор 2 ч назад" in old.answers[-1], old.answers[-1]
+    # Срок без пустых частей: «2 ч», а не «2 ч 0 мин».
+    assert "0 мин" not in old.answers[-1], old.answers[-1]
+    print("7. у старого доклада виден срок без пустых частей: OK")
 
     # 8. Владение сменило хозяина — старая запись не выдаётся за правду.
     await db.create_player(NEWBIE, "Новик", "polyane")

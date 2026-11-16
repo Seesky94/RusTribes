@@ -11,8 +11,8 @@ from game import detach
 from game.units import UNIT_BY_CODE
 from game.textfmt import headed, warriors
 from screens.common import (
-    RES_TITLES, army_lines, city_of, fmt_duration, fmt_wait, kb_main, measures,
-    split_army_local,
+    RES_TITLES, army_lines, city_of, fmt_ago, fmt_duration, fmt_wait, kb_main,
+    measures, split_army_local,
 )
 from screens.map import _menu_map_viewport
 from screens.expeditions import select_army
@@ -64,8 +64,10 @@ async def _owner_text(player, owner, x, y) -> str:
         return "другой игрок"
     if int(note.get("owner_vk") or 0) != int(owner):
         return "сменился после дозора"
-    age = fmt_duration(max(0, int(time.time()) - int(note.get("seen_at") or 0)))
-    return "{} · дозор {} назад".format(
+    # Давность доклада — словами и без пустых частей: «дозор 2 ч назад»,
+    # а не «дозор 2 ч 0 мин назад» (см. `fmt_ago`).
+    age = fmt_ago(max(0, int(time.time()) - int(note.get("seen_at") or 0)))
+    return "{} · дозор {}".format(
         note.get("owner_line") or "другой игрок", age)
 
 
