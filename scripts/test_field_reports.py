@@ -242,9 +242,10 @@ async def test_live_meet_reports():
         # своей стороны: в поле это «рать врага» у одной и «наша рать» у второй.
         assert "Встречный бой" in my[-1][0], my
         assert "🧭 Расстановка" not in my[-1][0], my
-        # Разбор спрятан — кнопки на него нет, и текст разбора в весть не идёт.
+        # Разбор открыт: к карточке идёт кнопка «📜 Разбор боя N», а текст
+        # разбора в саму весть не вставляется — он за кнопкой.
         labels = [lab for _, labs in my for lab in labs]
-        assert not any("Разбор боя" in lab for lab in labels), my
+        assert any("Разбор боя" in lab for lab in labels), my
     print("6. встречный бой: карточки обеим сторонам, разбор спрятан: OK")
 
 
@@ -293,7 +294,7 @@ async def test_live_intercept_reports():
         assert not SIEGE_WORDS.search(text), (vk, SIEGE_WORDS.search(text).group(0))
         my = [(t, labs) for v, t, labs in sent if v == vk]
         assert my, (vk, sent)
-        assert not any("Разбор боя" in lab for _, labs in my for lab in labs), my
+        assert any("Разбор боя" in lab for _, labs in my for lab in labs), my
     # Жертва узнаёт о бое: раньше набег не удавался — и ей не писали вовсе.
     victim_notes = [t for v, t, _ in sent if v == TRADER]
     assert any("Набег отбит" in t or "разбита" in t for t in victim_notes), victim_notes

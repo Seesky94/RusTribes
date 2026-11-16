@@ -3,13 +3,12 @@
 
 Проверяем:
   * notify_battle шлёт карточку боя — исход, причину, силы, строй, потери
-    и добычу, — а разбор за кнопкой остаётся тем, чего в карточке нет:
-    условиями боя и распорядком ратей;
-  * в сообщение не попадают ни расстановка, ни фазы, ни события;
-  * разбор короток: он дополнение к карточке, а не второй экран о том же;
+    и добычу, — а разбор за кнопкой говорит то, чего в карточке нет: условия,
+    как шёл бой по тактам и распорядок ратей;
+  * в сообщение не попадают ни расстановка, ни картина боя — она за кнопкой;
   * полный текст сохраняется в battle_history.full_text;
-  * разбор спрятан: в «Вестях» и за старыми кнопками «📜 Разбор боя N» его нет
-    (`config.SHOW_FULL_REPORT`), а летопись на месте;
+  * разбор открыт: к вести о бое идёт кнопка «📜 Разбор боя N», а в «Вестях»
+    разбор виден целиком (`config.SHOW_FULL_REPORT`);
   * «Назад» из записи возвращает к «Вестям».
 """
 import asyncio
@@ -68,16 +67,17 @@ async def main():
         await d.execute("UPDATE players SET map_x=10, map_y=10 WHERE vk_id=?", (vk,))
         await d.commit()
 
-    # Бой с потерями и стеной: у разбора будет что сказать (условия и распорядок).
+    # Бой с потерями и стеной: у разбора будет что сказать — условия, такты, строй.
     rep = resolve_pvp({"melee": 200, "cavalry": 100, "ranged": 120, "flying": 60},
                       {"carrier": 300, "healer": 20},
                       {"melee": 250, "cavalry": 80, "ranged": 100, "flying": 40}, 5)
     full = format_for_attacker(rep, "Аморальск", "Дмитрий")
     card = battle_card(rep, True, "Аморальск", "Дмитрий")
-    # Разбор — короткое дополнение к карточке: распорядок ратей и условия боя.
-    assert len(full.splitlines()) <= 16, full
+    # Разбор — дополнение к карточке: условия, как шёл бой, распорядок ратей.
+    assert len(full.splitlines()) <= 26, full
     assert "🧭 Расстановка рати:" in full, full
     assert "⚙ Условия боя:" in full, full
+    assert "⚔ Как шёл бой:" in full and "🛡 Свалка:" in full, full
 
     entry_id = await db.add_history(vk, "attack", "⚔", "Поход на «Аморальск» — победа",
                                     "добыча: золото +100", full=full)
@@ -93,30 +93,29 @@ async def main():
     assert "⚔ Итог: рать уцелела" in short, short
     assert "⚔ Потери:" in short, short
     assert "🏰 Стена ур." in short, short
-    for gone in ("🧭 Расстановка", "📊 Сеча по фазам", "⚑ События боя", "Крепит"):
+    for gone in ("🧭 Расстановка", "⚔ Как шёл бой", "🏹 Залпы", "⚑ События боя", "Крепит"):
         assert gone not in short, (gone, short)
-    # Кнопки на разбор нет вовсе, пока он спрятан.
-    assert m.kb_battle_detail(entry_id) is None
-    assert m.kb_battle_detail() is None
+    # Кнопка на разбор есть: разбор открыт.
+    assert m.kb_battle_detail(entry_id) is not None
+    assert any("Разбор боя" in lab for lab in _kb_labels([m.kb_battle_detail(entry_id)]))
 
-    # 2. «Вести» показывают дело строкой летописи — разбора в них нет.
+    # 2. «Вести» показывают дело и разбор целиком — за кнопкой ходить не нужно.
     msg = Msg(vk)
     msg.text = "вести"
     await m.route_message(msg)
     out_news = msg.answers[-1]
     assert "Поход на «Аморальск»" in out_news, out_news
-    assert "📜 Разбор боя" not in out_news, out_news
-    assert full not in out_news, "разбор боя не должен показываться в «Вестях»"
-    print("2. «Вести» — строка летописи без разбора боя — ок")
+    assert "⚔ Как шёл бой:" in out_news, out_news
+    assert "🧭 Расстановка рати:" in out_news, out_news
+    print("2. «Вести» — дело и разбор целиком — ок")
 
-    # 3. Старая кнопка «📜 Разбор боя N» из отправленной вести тоже молчит
-    # (кнопки в истории VK живы): запись видна, разбора нет.
+    # 3. Кнопка «📜 Разбор боя N» из отправленной вести открывает разбор.
     msg2 = Msg(vk)
     msg2.text = "📜 Разбор боя {}".format(entry_id)
     await m.route_message(msg2)
     assert "Поход на «Аморальск»" in msg2.answers[-1], msg2.answers[-1]
-    assert full not in msg2.answers[-1], "старая кнопка не должна вернуть разбор"
-    print("3. старые кнопки разбора спрятаны вместе с ним — ок")
+    assert "⚔ Как шёл бой:" in msg2.answers[-1], "кнопка должна вернуть разбор"
+    print("3. старая кнопка разбора открывает разбор — ок")
 
     # 4. «Назад» из записи → «Вести».
     msg3 = Msg(vk)

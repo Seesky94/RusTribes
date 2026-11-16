@@ -210,6 +210,117 @@ def _conditions_lines(report: dict, attacker: bool) -> list[str]:
     return (["⚙ Условия боя:"] + lines) if lines else []
 
 
+# Слова о залпах по фазам боя: игроку — где стреляли, а не как эта фаза
+# называется в движке.
+_SHOT_PHASE_WORDS = {"дистанция": "на дистанции", "сближение": "на сближении",
+                     "свалка": "в свалке"}
+
+
+def _kills_sum(kills: dict) -> int:
+    return sum(max(0, int(v or 0)) for v in (kills or {}).values())
+
+
+def _first_turn(turns: list, key: str, value=True) -> int:
+    """Первый ход, когда в отчёте выполнилось условие (0 — не случалось)."""
+    for row in turns:
+        if row.get(key) == value:
+            return int(row.get("turn") or 0)
+    return 0
+
+
+def _shots_line(report: dict, attacker: bool) -> str:
+    """Работа стрелков и птиц — числами, без процентов и множителей."""
+    mine = report.get("ranged_a" if attacker else "ranged_d") or {}
+    foe = report.get("ranged_d" if attacker else "ranged_a") or {}
+    birds_m = _kills_sum(report.get("hunt_a" if attacker else "hunt_d") or {})
+    birds_f = _kills_sum(report.get("hunt_d" if attacker else "hunt_a") or {})
+    parts = []
+    if _kills_sum(mine):
+        parts.append("наши стрелки сняли {} {}".format(
+            _kills_sum(mine), _ru_plural(_kills_sum(mine), "воина", "воинов", "воинов")))
+    if _kills_sum(foe):
+        parts.append("их — {} {}".format(
+            _kills_sum(foe), _ru_plural(_kills_sum(foe), "воина", "воинов", "воинов")))
+    if birds_m:
+        parts.append("наши птицы выбили {} чужих стрелков".format(birds_m))
+    if birds_f:
+        parts.append("их птицы — {} наших".format(birds_f))
+    if not parts:
+        return ""
+    # Раскладка по фазам — только когда она о чём-то говорит: если залпы были
+    # в одной фазе, «на дистанции 40» без второго числа — пустая строка.
+    phases = []
+    for bucket in ("дистанция", "сближение", "свалка"):
+        m, f = int(mine.get(bucket) or 0), int(foe.get(bucket) or 0)
+        if m and f:
+            phases.append("{} {} против {}".format(_SHOT_PHASE_WORDS[bucket], m, f))
+    text = ", ".join(parts)
+    if len(phases) >= 2:
+        text += " ({})".format(", ".join(phases))
+    return text
+
+
+def _fight_line(report: dict, attacker: bool) -> str:
+    """Свалка: когда чей строй просел — по ходам, а не «в какой-то момент».
+
+    Тыл здесь не называем: в движке он открывается от собственного конного
+    перевеса (`_flank_status`), и строка «наш тыл открыт» в победном бою
+    читается как ошибка, а не как факт. Строй же говорит ровно то, что было.
+    """
+    turns = report.get("turns") or []
+    mine_key = "formation_state_a" if attacker else "formation_state_d"
+    foe_key = "formation_state_d" if attacker else "formation_state_a"
+    thin_foe = _first_turn(turns, foe_key, "разрежен")
+    broken_foe = _first_turn(turns, foe_key, "прорван")
+    thin_mine = _first_turn(turns, mine_key, "разрежен")
+    broken_mine = _first_turn(turns, mine_key, "прорван")
+    parts = []
+    if thin_foe and broken_foe and broken_foe != thin_foe:
+        parts.append("их строй разрежен на {}-м ходу и прорван на {}-м".format(
+            thin_foe, broken_foe))
+    elif broken_foe:
+        parts.append("их строй прорван на {}-м ходу".format(broken_foe))
+    elif thin_foe:
+        parts.append("их строй к концу разрежен")
+    if thin_mine and broken_mine and broken_mine != thin_mine:
+        parts.append("наш строй разрежен на {}-м и прорван на {}-м".format(
+            thin_mine, broken_mine))
+    elif broken_mine:
+        parts.append("наш строй прорван на {}-м ходу".format(broken_mine))
+    elif thin_mine:
+        parts.append("наш строй к концу разрежен")
+    if not parts:
+        parts.append("к концу боя оба строя стояли")
+    return " · ".join(parts)
+
+
+def _pursuit_line(report: dict, attacker: bool) -> str:
+    """Погоня: гнали ли бегущих и чья конница это делала."""
+    if not report.get("pursuit"):
+        return "погони не было"
+    won_mine = bool(report.get("won")) if attacker else not report.get("won")
+    return "наша конница гнала бегущих" if won_mine else "их конница гнала наших"
+
+
+def _phases_lines(report: dict, attacker: bool) -> list[str]:
+    """Как шёл бой — три такта: залпы, свалка, погоня.
+
+    Карточка боя говорит, чем кончилось, и стоит сразу после сечи. Здесь —
+    из чего это вышло: кто кого проредил на дистанции, на каком ходу дрогнул
+    чужой строй и открылся тыл, гнали ли бегущих. Все числа — из журнала ходов
+    движка (`game.battle`), а не из пересказа: одно событие — одна строка.
+    """
+    if not report.get("turns"):
+        return []
+    lines = []
+    shots = _shots_line(report, attacker)
+    if shots:
+        lines.append("  🏹 Залпы: " + shots + ".")
+    lines.append("  🛡 Свалка: " + _fight_line(report, attacker) + ".")
+    lines.append("  🐎 Погоня: " + _pursuit_line(report, attacker) + ".")
+    return ["⚔ Как шёл бой:"] + lines
+
+
 def _rules_line(rules: list) -> str:
     """Механики витязей одной строкой — только названия, без объяснений.
 
@@ -854,6 +965,7 @@ def format_for_attacker(report: dict, city_name: str, owner: str,
     # чем бой был задан (условия) и как рати встали.
     lines = [verdict]
     lines += _conditions_lines(report, True)
+    lines += _phases_lines(report, True)
     lines += _deployment_lines(report, True)
     return "\n".join(lines)
 
@@ -886,5 +998,6 @@ def format_for_defender(report: dict, city_name: str) -> str:
     # и распорядок ратей. Всё остальное защитник уже прочитал в вести.
     lines = [verdict]
     lines += _conditions_lines(report, False)
+    lines += _phases_lines(report, False)
     lines += _deployment_lines(report, False)
     return "\n".join(lines)

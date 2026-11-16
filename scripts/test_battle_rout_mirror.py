@@ -107,10 +107,12 @@ def test_pursuit_mirrored_by_winner():
         line = next(ln for ln in text.splitlines() if ln.startswith("⚔ Итог:"))
         assert "конница" in line, line
         assert not [ln for ln in text.splitlines() if ln.startswith("🏇")], text
-        # Погоня — хвост итога и в разборе не повторяется.
+        # Погоня — хвост итога в карточке; в разборе она названа своим тактом
+        # и своим словом, а не повторяет ту же формулировку дважды.
         full = b.format_for_attacker(report_of(ATK_FLEE, SUP_FLEE, DEF_FLEE, seed=9),
                                      "Берестье", "Ратибор")
-        assert "конница" not in full, full
+        assert "бросилась в погоню" not in full, full
+        assert "🐎 Погоня:" in full, full
     print("test_pursuit_mirrored_by_winner: OK")
 
 
