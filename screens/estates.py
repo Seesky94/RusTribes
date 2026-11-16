@@ -47,6 +47,28 @@ def _guard_line(tier, owner, total_g):
     return "🛡 Охрана: дикая ватага ({})".format(wild_guard_word(tier))
 
 
+async def _owner_text(player, owner, x, y) -> str:
+    """Кто хозяин владения: своё — «ты», чужое — имя из последнего дозора.
+
+    Имя чужого хозяина знают только птицы (`screens/expeditions`), и доклад
+    живёт до нового дозора: без него карточка говорит «другой игрок». Дозор
+    стареет — это сказано рядом сроком; если владение с тех пор сменило
+    хозяина, запись не выдаётся за правду.
+    """
+    if not owner:
+        return "никто"
+    if int(owner) == int(player["vk_id"]):
+        return "ты"
+    note = await db.get_intel_note(player["vk_id"], int(x), int(y))
+    if not note:
+        return "другой игрок"
+    if int(note.get("owner_vk") or 0) != int(owner):
+        return "сменился после дозора"
+    age = fmt_duration(max(0, int(time.time()) - int(note.get("seen_at") or 0)))
+    return "{} · дозор {} назад".format(
+        note.get("owner_line") or "другой игрок", age)
+
+
 def _quick_sortie(free: dict, estate) -> dict:
     """Отряд на ничейное владение: под силу дикой ватаги, а не вся рать.
 
@@ -98,10 +120,7 @@ async def handle_estate_card(message, player, x, y):
         from game.estates import HOLD_EXTEND_COST, HOLD_EXTEND_SEC
         lines.append("⏳ Продлить на {} дней — {} серебра.".format(
             HOLD_EXTEND_SEC // 86400, HOLD_EXTEND_COST))
-    if owner:
-        lines.append("👑 Владелец: {}".format("ты" if int(owner) == int(player["vk_id"]) else "другой игрок"))
-    else:
-        lines.append("👑 Владелец: никто")
+    lines.append("👑 Владелец: {}".format(await _owner_text(player, owner, x, y)))
     # Чужая рать в пути: об этом стоит знать до боя, а не из вести о потере.
     inbound = await _incoming_siege(x, y, player["vk_id"])
     if inbound:
@@ -167,7 +186,7 @@ async def show_estate_capture_planner(message, player, x, y):
         return
     garrisons = await db.get_garrisons_at(int(x), int(y))
     total_g = sum(sum(g.get("army", {}).values()) for g in garrisons)
-    owner_txt = "никто" if not owner else "другой игрок"
+    owner_txt = await _owner_text(player, owner, x, y)
     # Доступное войско — то, что лежит в городе (в походах уже списано):
     # игрок видит, что может отправить, и не «щупает» вслепую.
     army = await db.get_army(player["vk_id"])

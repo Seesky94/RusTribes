@@ -141,13 +141,18 @@ async def _estate_scout_lines(vk_id, estate, x, y) -> list:
             wild_guard_word(estate.get("tier", 1))))
         return lines
     if int(owner) == int(vk_id):
-        lines.append("Хозяин: ты")
+        owner_line = "ты"
     else:
+        owner_line = "другой игрок"
         _p = await db.get_player(owner)
         if _p:
             p = dict(_p)
-            lines.append("Хозяин: «{}» из «{}»".format(
-                p.get("name", "Игрок"), p.get("city_name") or "Новое городище"))
+            owner_line = "«{}» из «{}»".format(
+                p.get("name", "Игрок"), p.get("city_name") or "Новое городище")
+    lines.append("Хозяин: {}".format(owner_line))
+    # Доклад помнится: карточка владения потом называет хозяина словами
+    # дозора, а не безликим «другой игрок».
+    await db.save_intel_note(vk_id, x, y, owner, owner_line)
     army = {}
     for g in await db.get_garrisons_at(x, y):
         for slot, count in (g.get("army") or {}).items():

@@ -16,6 +16,37 @@ from db_notifications import add_notification
 from game.units import ru_name
 
 
+async def save_intel_note(vk_id: int, x: int, y: int, owner_vk: int,
+                          owner_line: str) -> None:
+    """Запомнить, кого дозор увидел хозяином клетки.
+
+    Запись одна на смотрящего и клетку: новый доклад затирает старый. Имя
+    хранится готовым (`owner_line`) — это то, что принесли птицы, и чужая
+    смена имени задним числом доклад не переписывает.
+    """
+    async with _session() as db:
+        await db.execute(
+            "INSERT INTO intel_notes (vk_id, x, y, owner_vk, owner_line, seen_at)"
+            " VALUES (?, ?, ?, ?, ?, ?)"
+            " ON CONFLICT (vk_id, x, y) DO UPDATE SET"
+            " owner_vk = excluded.owner_vk, owner_line = excluded.owner_line,"
+            " seen_at = excluded.seen_at",
+            (int(vk_id), int(x), int(y), int(owner_vk or 0), owner_line or "",
+             int(time.time())))
+        await db.commit()
+
+
+async def get_intel_note(vk_id: int, x: int, y: int) -> dict | None:
+    """Последний доклад дозора об этой клетке — или None, если не смотрели."""
+    async with _session() as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute(
+            "SELECT * FROM intel_notes WHERE vk_id = ? AND x = ? AND y = ?",
+            (int(vk_id), int(x), int(y)))
+        row = await cur.fetchone()
+        return dict(row) if row else None
+
+
 async def get_estates(vk_id: int) -> list:
     async with _session() as db:
         db.row_factory = aiosqlite.Row

@@ -537,6 +537,22 @@ CREATE TABLE IF NOT EXISTS raid_log (
 );
 """
 
+# Память дозора: что один игрок видел птицами на клетке. Одна запись на
+# смотрящего и клетку — новый доклад затирает старый, и таблица не пухнет.
+# `owner_line` хранится готовым именем: это доклад, а не справка о живом
+# игроке, и имя в нём такое, каким его принесли птицы.
+_CREATE_INTEL_NOTES = """
+CREATE TABLE IF NOT EXISTS intel_notes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    vk_id INTEGER NOT NULL,
+    x INTEGER NOT NULL,
+    y INTEGER NOT NULL,
+    owner_vk INTEGER NOT NULL DEFAULT 0,
+    owner_line TEXT NOT NULL DEFAULT '',
+    seen_at INTEGER NOT NULL DEFAULT 0
+);
+"""
+
 _CREATE_DISCOVERIES = """
 CREATE TABLE IF NOT EXISTS discoveries (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -611,6 +627,10 @@ async def init_db() -> None:
             "CREATE INDEX IF NOT EXISTS res_log_vk ON res_log (vk_id, id)")
         await db.execute(_CREATE_DISCOVERIES)
         await db.execute(_CREATE_SCOUTED)
+        await db.execute(_CREATE_INTEL_NOTES)
+        # Одна запись на смотрящего и клетку: новый доклад затирает старый.
+        await db.execute("CREATE UNIQUE INDEX IF NOT EXISTS intel_notes_cell"
+                         " ON intel_notes (vk_id, x, y)")
         await db.execute(_CREATE_MARKET_ORDERS)
         await db.execute(_CREATE_RAID_LOG)
         cur = await db.execute("PRAGMA table_info(raid_log)")
@@ -1130,6 +1150,7 @@ _ORPHAN_TABLES = (
     ("buffs", "vk_id", 1),
     ("achievements", "vk_id", 1),
     ("discoveries", "vk_id", 1),
+    ("intel_notes", "vk_id", 1),
 )
 
 

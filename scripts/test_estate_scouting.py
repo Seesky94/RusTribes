@@ -16,12 +16,21 @@ from pathlib import Path
 os.environ.setdefault("PYTHONIOENCODING", "utf-8")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+import aiosqlite
+
 import db
 from screens.estates import handle_estate_card
 from screens.expeditions import build_scout_report, try_scout
 
-SCOUT, OWNER = 991001, 991002
+SCOUT, OWNER, VIEWER, NEWBIE = 991001, 991002, 991003, 991004
 HOLD = 7 * 86400
+
+
+async def sql(query, params=()):
+    """Правка базы напрямую: иначе не подкрутить возраст доклада."""
+    async with aiosqlite.connect(db.DB_PATH) as conn:
+        await conn.execute(query, params)
+        await conn.commit()
 
 
 class _Msg:
@@ -91,6 +100,41 @@ async def main():
     assert not any("Разведка" in label for label in own_card.buttons[-1]), \
         own_card.buttons[-1]
     print("5. в карточке чужого владения есть «Разведка»: OK")
+
+    # 6. Доклад помнится: карточка владения называет хозяина, а до дозора
+    #    чужой игрок безлик.
+    await db.create_player(VIEWER, "Гонец", "polyane")
+    await db.set_coords(VIEWER, 61, 61)
+    viewer = dict(await db.get_player(VIEWER))
+    blind = _Msg()
+    await handle_estate_card(blind, viewer, 55, 55)
+    assert "👑 Владелец: другой игрок" in blind.answers[-1], blind.answers[-1]
+    await build_scout_report(VIEWER, 55, 55)
+    seen = _Msg()
+    await handle_estate_card(seen, viewer, 55, 55)
+    assert "👑 Владелец: «Сосед» из «Новое городище» · дозор" in seen.answers[-1], \
+        seen.answers[-1]
+    print("6. карточка называет хозяина из доклада: OK")
+
+    # 7. Доклад стареет: срок стоит рядом с именем, а не прячется.
+    await sql(
+        "UPDATE intel_notes SET seen_at = seen_at - 7200"
+        " WHERE vk_id = ? AND x = ? AND y = ?", (VIEWER, 55, 55))
+    old = _Msg()
+    await handle_estate_card(old, viewer, 55, 55)
+    assert "дозор 2 ч" in old.answers[-1], old.answers[-1]
+    print("7. у старого доклада виден срок: OK")
+
+    # 8. Владение сменило хозяина — старая запись не выдаётся за правду.
+    await db.create_player(NEWBIE, "Новик", "polyane")
+    await db.set_coords(NEWBIE, 62, 62)
+    await sql("UPDATE estates SET vk_id = ? WHERE x = ? AND y = ?",
+              (NEWBIE, 55, 55))
+    moved = _Msg()
+    await handle_estate_card(moved, viewer, 55, 55)
+    assert "👑 Владелец: сменился после дозора" in moved.answers[-1], \
+        moved.answers[-1]
+    print("8. смена хозяина видна: OK")
 
     print("ТЕСТ «РАЗВЕДКА ВЛАДЕНИЯ» ПРОЙДЕН")
 
