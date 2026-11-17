@@ -30,8 +30,15 @@ _RES = {
 
 RAID = "raid"
 KURGAN = "kurgan"
-RAID_BUTTON = "📜 Разобрать набеги"
-KURGAN_BUTTON = "⛏ Разобрать курганы"
+# Подписи кнопок отчётов на экране «Текущие дела» — коротко, одним словом:
+# рядом с ними стоят «Строительство», «Армия» и прочие разделы.
+RAID_BUTTON = "Набеги"
+KURGAN_BUTTON = "Курганы"
+
+# А в чате под свёрткой — полной фразой: там нет экрана дел, и «Курганы»
+# без него читались бы как раздел курганов на карте.
+RAID_PUSH = "📜 Разобрать набеги"
+KURGAN_PUSH = "⛏ Разобрать курганы"
 
 # Свёртка и летопись зовут случаи по-разному: курган лежит в истории
 # экспедицией. Раскрытие ищет записи по этому имени, иначе находит пусто.
@@ -161,7 +168,7 @@ async def raid(vk_id, city_name: str, report: dict, entry_id: int = 0) -> str:
     _add(agg.setdefault("losses", {}), report.get("losses") or {})
     _add(agg.setdefault("loot", {}), report.get("loot") or {})
     text = raid_text(agg)
-    await _store(vk_id, RAID, text, agg, _keyboard(RAID_BUTTON))
+    await _store(vk_id, RAID, text, agg, _keyboard(RAID_PUSH))
     return text
 
 
@@ -174,5 +181,5 @@ async def kurgan(vk_id, report: dict, entry_id: int = 0) -> str:
     agg["silver"] = int(agg.get("silver") or 0) + int(report.get("silver") or 0)
     _add(agg.setdefault("losses", {}), report.get("losses") or {})
     text = kurgan_text(agg)
-    await _store(vk_id, KURGAN, text, agg, _keyboard(KURGAN_BUTTON))
+    await _store(vk_id, KURGAN, text, agg, _keyboard(KURGAN_PUSH))
     return text

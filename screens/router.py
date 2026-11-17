@@ -688,19 +688,28 @@ async def route_message(message):
 
 
 async def _cmd_digest_expand(message, player, command, raw, head, parts, vk_id):
-    """Раскрытие вести дня: «📜 Разобрать набеги» и «⛏ Разобрать курганы».
+    """Раскрытие вести дня: «Курганы» и «Набеги» с экрана дел.
 
     Стоит первым в списке, раньше всех значков: «⛏» — это ещё и карточка
-    кургана, и кнопка «⛏ добыть», и без этой ветки нажатие уходило в
-    «Не понял, о каком кургане речь» или в чужое меню.
+    кургана, и кнопка «⛏ добыть», а слово «курганы» — ещё и раздел курганов.
+    Без этой ветки нажатие уходило в «Не понял, о каком кургане речь» или
+    в чужой раздел; старые подписи «⛏ Разобрать курганы» и «📜 Разобрать
+    набеги» в уже отправленных вестях тоже работают.
     """
-    if command in ("📜 разобрать набеги", "⛏ разобрать курганы"):
-        from game import digest as _digest
-        await send_digest_details(
-            message, player,
-            _digest.RAID if command.startswith("📜") else _digest.KURGAN)
-        return True
-    return False
+    from game import digest as _digest
+
+    # «Курганы» и «Набеги» — кнопки отчётов на экране дел. Слово одно, поэтому
+    # решает экран: из дел и из самих отчётов — разбор дня, а с карты и из
+    # меню «Курганы» остаётся разделом курганов.
+    from_reports = str(player.get("menu") or "").startswith(("tasks", "digest"))
+    if command in ("📜 разобрать набеги", "набеги"):
+        kind = _digest.RAID
+    elif command == "⛏ разобрать курганы" or (from_reports and command == "курганы"):
+        kind = _digest.KURGAN
+    else:
+        return False
+    await send_digest_details(message, player, kind)
+    return True
 
 
 async def _cmd_dismiss_all(message, player, command, raw, head, parts, vk_id):

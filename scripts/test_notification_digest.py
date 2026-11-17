@@ -164,17 +164,32 @@ async def main():
     for i in range(2):
         await db.add_history(VK, "expedition", "⛏", "Экспедиция «Мелкий курган»",
                              "добыча: дерево +{}".format(50 + i), full="⛏ Курган раскопан")
+    # Старые подписи из уже отправленных вестей работают с любого экрана.
     for menu in ("kurgans", "notifications", ""):
         await db.set_menu(VK, menu)
-        for command, head in ((digest.KURGAN_BUTTON, "⛏ Курганы за день"),
-                              (digest.RAID_BUTTON, "🛡 Набеги ватаги за день")):
+        for command, head in (("⛏ Разобрать курганы", "⛏ Курганы за день"),
+                              ("📜 Разобрать набеги", "🛡 Набеги ватаги за день")):
             press = _Msg(VK, command)
             await m.route_message(press)
             body = "\n".join(press.answers)
             assert "Не понял" not in body, (menu, command, body)
             assert "таких вестей нет" not in body, (menu, command, body)
             assert head in body, (menu, command, body)
-    print("7. кнопки раскрытия вести доходят до летописи с любого экрана: OK")
+    # Новые короткие кнопки — с экрана дел и из самих отчётов.
+    for menu in ("tasks", "digest:kurgan"):
+        await db.set_menu(VK, menu)
+        for command, head in ((digest.KURGAN_BUTTON, "⛏ Курганы за день"),
+                              (digest.RAID_BUTTON, "🛡 Набеги ватаги за день")):
+            press = _Msg(VK, command)
+            await m.route_message(press)
+            body = "\n".join(press.answers)
+            assert head in body, (menu, command, body)
+    # А с карты и из меню «Курганы» — прежний раздел курганов, не отчёт.
+    await db.set_menu(VK, "")
+    press = _Msg(VK, digest.KURGAN_BUTTON)
+    await m.route_message(press)
+    assert "Курганы за день" not in "\n".join(press.answers), press.answers
+    print("7. отчёты дня: старые и новые кнопки, раздел курганов на месте: OK")
 
     # 8. Отчёты дня — кнопками на экране «Текущие дела»: за сегодня есть что
     #    разобрать — есть кнопка, нет — пустой кнопки не держим.
@@ -185,6 +200,10 @@ async def main():
     kb = set(tasks.buttons[-1])
     assert digest.KURGAN_BUTTON in kb and digest.RAID_BUTTON in kb, kb
     assert "⏳ Текущие дела" in kb and "🏗 Строительство" in kb, kb
+    text = tasks.answers[-1]
+    assert text.splitlines()[1] == "Отчёты:", text
+    assert kb.intersection({digest.KURGAN_BUTTON, digest.RAID_BUTTON}) == {
+        digest.KURGAN_BUTTON, digest.RAID_BUTTON}
     other = 995002
     await db.create_player(other, "Новик", "polyane")
     quiet = dict(await db.get_player(other))
@@ -193,6 +212,7 @@ async def main():
     kb = set(tasks.buttons[-1])
     assert digest.KURGAN_BUTTON not in kb and digest.RAID_BUTTON not in kb, kb
     assert "⏳ Текущие дела" in kb, kb
+    assert "Отчёты:" not in tasks.answers[-1], tasks.answers[-1]
     print("8. отчёты дня — кнопками в «Текущих делах»: OK")
 
     print("ТЕСТ «СВЁРТКА ВЕСТЕЙ ДНЯ» ПРОЙДЕН")

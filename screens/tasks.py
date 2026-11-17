@@ -156,6 +156,9 @@ async def send_tasks_menu(message, player):
     reports = [label for kind, label in ((_digest.KURGAN, _digest.KURGAN_BUTTON),
                                         (_digest.RAID, _digest.RAID_BUTTON))
                if _digest.HISTORY_KIND[kind] in today]
+    if reports:
+        # Заголовок над кнопками отчётов — сразу под «Текущими делами».
+        lines.insert(1, "Отчёты:")
     await message.answer("\n".join(lines),
                          keyboard=kb_main([reports] if reports else None))
     await db.set_menu(player["vk_id"], "tasks")
