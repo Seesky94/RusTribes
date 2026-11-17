@@ -8,6 +8,10 @@
 и унесённое складываются, а каждый случай целиком остаётся в летописи: под
 вестной лежит кнопка «Разобрать набеги», и за ней видно каждый бой.
 
+Курганы в чат не идут совсем: раскопок за ночь много, и каждая слала новую
+строку с растущим числом. Их отчёт дня живёт в «⏳ Текущих делах» — кнопка
+«Курганы»; в «Вестях» остаётся одна строка дня, как и у набегов.
+
 Свёртка живёт в `notifications` (колонки `digest` и `digest_json`): одна строка
 на вид и день. Второй случай того же вида правит её текст и поднимает наверх,
 поэтому в «Вестях» у дня одна строка, а не двадцать.
@@ -35,10 +39,11 @@ KURGAN = "kurgan"
 RAID_BUTTON = "Набеги"
 KURGAN_BUTTON = "Курганы"
 
-# А в чате под свёрткой — полной фразой: там нет экрана дел, и «Курганы»
-# без него читались бы как раздел курганов на карте.
+# А в чате под свёрткой набегов — полной фразой: там нет экрана дел, и короткое
+# слово путалось бы с разделом. Курганы в чат не пишутся вовсе; их старая
+# кнопка «⛏ Разобрать курганы» живёт только в уже отправленных вестях и
+# разбирается роутером.
 RAID_PUSH = "📜 Разобрать набеги"
-KURGAN_PUSH = "⛏ Разобрать курганы"
 
 # Свёртка и летопись зовут случаи по-разному: курган лежит в истории
 # экспедицией. Раскрытие ищет записи по этому имени, иначе находит пусто.
@@ -144,16 +149,25 @@ def should_digest(report: dict) -> bool:
     return not (report.get("artefact") or report.get("obereg"))
 
 
-async def _store(vk_id, kind: str, text: str, agg: dict, keyboard: str) -> None:
-    """Записать весть дня: обновить прежнюю строку или завести новую, и в чат.
+async def _store(vk_id, kind: str, text: str, agg: dict, keyboard: str = None,
+                 chat: bool = True) -> None:
+    """Записать весть дня: обновить прежнюю строку или завести новую.
 
     В чат свёртка идёт общим ключом частоты (`general`), как шли набеги до неё:
     свой ключ на каждый вид подарил бы свёртке собственный лимит, и чата стало
     бы больше, хотя вся затея — чтобы его стало меньше.
+
+    `chat=False` — весть остаётся в «Вестях», но в чат не стучится. Так живут
+    раскопки: их место — «⏳ Текущие дела», где отчёт дня лежит за кнопкой
+    «Курганы». Раньше каждая раскопка слала в чат новую строку с растущим
+    числом и кнопкой «Разобрать курганы», и за ночь чат забивался одинаковыми
+    вестями, где менялась одна цифра.
     """
     row = await db.get_digest(vk_id, kind, day_start())
     await db.save_digest(vk_id, kind, text, json.dumps(agg, ensure_ascii=False),
                          row["id"] if row else None)
+    if not chat:
+        return
     await messaging.push(vk_id, text, kind="general", keyboard=keyboard)
 
 
@@ -173,7 +187,7 @@ async def raid(vk_id, city_name: str, report: dict, entry_id: int = 0) -> str:
 
 
 async def kurgan(vk_id, report: dict, entry_id: int = 0) -> str:
-    """Свернуть раскопку кургана в весть дня и отдать её игроку."""
+    """Свернуть раскопку кургана в весть дня — для «Текущих дел», без вести в чат."""
     row = await db.get_digest(vk_id, KURGAN, day_start())
     agg = json.loads(row["digest_json"] or "{}") if row else {}
     agg["digs"] = int(agg.get("digs") or 0) + 1
@@ -181,5 +195,5 @@ async def kurgan(vk_id, report: dict, entry_id: int = 0) -> str:
     agg["silver"] = int(agg.get("silver") or 0) + int(report.get("silver") or 0)
     _add(agg.setdefault("losses", {}), report.get("losses") or {})
     text = kurgan_text(agg)
-    await _store(vk_id, KURGAN, text, agg, _keyboard(KURGAN_PUSH))
+    await _store(vk_id, KURGAN, text, agg, chat=False)
     return text

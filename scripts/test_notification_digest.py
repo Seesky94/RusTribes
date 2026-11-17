@@ -92,11 +92,26 @@ async def main():
     assert "за день: 1 " in rows[0]["text"], rows[0]["text"]
     print("2. новый день — новая весть: OK")
 
-    # 3. Курганы копятся так же, а находка идёт своей вестью.
-    await digest.kurgan(VK, _dig({"title": "Мелкий курган", "resources": {"wood": 100},
-                                  "silver": 3, "losses": {"melee": 2}}))
-    await digest.kurgan(VK, _dig({"title": "Мелкий курган", "resources": {"wood": 50},
-                                  "silver": 3, "losses": {}}))
+    # 3. Курганы копятся так же, а находка идёт своей вестью. В чат они не
+    #    пишутся вовсе: место отчёта — «Текущие дела», а не десяток сообщений
+    #    с растущим числом раскопок.
+    from game import messaging as _messaging
+    digs_sent = []
+    _real = _messaging.push
+
+    async def _spy(vk_id, text, kind="general", keyboard=None):
+        digs_sent.append((text, keyboard))
+        return True
+
+    _messaging.push = _spy
+    try:
+        await digest.kurgan(VK, _dig({"title": "Мелкий курган", "resources": {"wood": 100},
+                                      "silver": 3, "losses": {"melee": 2}}))
+        await digest.kurgan(VK, _dig({"title": "Мелкий курган", "resources": {"wood": 50},
+                                      "silver": 3, "losses": {}}))
+    finally:
+        _messaging.push = _real
+    assert digs_sent == [], digs_sent
     digs = [r for r in await db.get_notifications(VK, 100)
             if r["text"].startswith("⛏ Курганы")]
     assert len(digs) == 1, [r["text"] for r in digs]
@@ -138,12 +153,15 @@ async def main():
 
     # 6. В чат свёртка идёт общим ключом частоты, а не своим: иначе у неё
     #    появился бы собственный лимит и чата стало бы больше, а не меньше.
+    #    Курганы не идут в чат ни с каким ключом.
     from game import messaging
     sent = []
+    spy_kb = []
     real_push = messaging.push
 
     async def _spy(vk_id, text, kind="general", keyboard=None):
         sent.append(kind)
+        spy_kb.append(keyboard or "")
         return True
 
     messaging.push = _spy
@@ -152,8 +170,10 @@ async def main():
         await digest.kurgan(VK, _dig({"resources": {"wood": 1}}))
     finally:
         messaging.push = real_push
-    assert sent == ["general", "general"], sent
-    print("6. свёртка в чат — общим лимитом: OK")
+    assert sent == ["general"], sent
+    label = json.loads(spy_kb[-1])["buttons"][0][0]["action"]["label"]
+    assert label == digest.RAID_PUSH, label
+    print("6. в чат идут только набеги, общим лимитом: OK")
 
     # 7. Кнопки раскрытия доходят до летописи с любого экрана. «⛏ Разобрать
     #    курганы» начинается с того же значка, что и карточка кургана на карте,
