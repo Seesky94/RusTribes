@@ -4,7 +4,7 @@
 """
 import db
 
-from screens.common import RES_TITLES, kb_main
+from screens.common import RES_TITLES, kb_main_for
 
 
 async def send_market_menu(message, player):
@@ -28,5 +28,5 @@ async def send_market_menu(message, player):
         lines.append("  #{} {}: {} шт. — {} зол./шт.{}".format(
             row["id"], RES_TITLES.get(row["resource"], row["resource"]),
             row["remaining"], row["price"], own))
-    await message.answer("\n".join(lines), keyboard=kb_main())
+    await message.answer("\n".join(lines), keyboard=await kb_main_for(player))
     await db.set_menu(player["vk_id"], "market")

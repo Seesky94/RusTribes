@@ -25,7 +25,7 @@ from screens.commands import (
     norm, MENU_ALIASES, TOP_LEVEL_COMMANDS, INFO_HEAD, info_section,
 )
 from screens.common import (
-    _as_dict, city_of, fmt_cost, kb_dismiss, kb_info, kb_main,
+    _as_dict, city_of, fmt_cost, kb_dismiss, kb_info, kb_main, kb_main_for,
     kb_menu, kb_numbers, kb_settings,
 )
 from screens.profile import send_profile
@@ -628,7 +628,7 @@ async def _welcome_start(message, player):
          "Стройка начинается с Двора дровосека.\n"
          "Вокруг — дикие племена и курганы.")
         .format(fresh["map_x"], fresh["map_y"]),
-        keyboard=kb_main())
+        keyboard=await kb_main_for(player))
     await db.set_menu(vk, "main")
 
 
@@ -974,7 +974,7 @@ async def _cmd_input_city_name(message, player, command, raw, head, parts, vk_id
         await message.answer(
             "✏ Городище названо «{}».\n"
             "👤 Своё имя в игре можно задать так: «ник <имя>» или в «⚙ Настройках»."
-            .format(name), keyboard=kb_main())
+            .format(name), keyboard=await kb_main_for(player))
         await send_profile(message, _as_dict(await db.get_player(vk_id)))
         return True
     return False
@@ -1772,7 +1772,8 @@ async def _cmd_far_spot(message, player, command, raw, head, parts, vk_id):
             x, y = await _pick_free_city_spot()
             result = await db.claim_city_coords(vk_id, x, y)
             if result == "ok":
-                await message.answer("📍 Место подобрано: ({}, {})".format(x, y), keyboard=kb_main())
+                await message.answer("📍 Место подобрано: ({}, {})".format(x, y),
+                                     keyboard=await kb_main_for(player))
                 return True
             if result not in ("city", "estate", "camp", "keep"):
                 break
@@ -1855,7 +1856,8 @@ async def _cmd_names(message, player, command, raw, head, parts, vk_id):
         # Имя берём из исходного текста: norm() приводит к нижнему регистру.
         name = " ".join(raw.split()[1:]).strip()
         await db.set_city_name(vk_id, name[:40])
-        await message.answer("✏ Городище переименовано в «{}».".format(name[:40]), keyboard=kb_main())
+        await message.answer("✏ Городище переименовано в «{}».".format(name[:40]),
+                             keyboard=await kb_main_for(player))
         return True
     if head == "перенести":
         if len(parts) < 3 or not parts[1].isdigit() or not parts[2].isdigit():
@@ -1896,7 +1898,8 @@ async def _cmd_names(message, player, command, raw, head, parts, vk_id):
         if result != "ok":
             await message.answer("Городище не перенесено.")
             return True
-        await message.answer("🏰 Городище перенесено на ({}, {}).".format(x, y), keyboard=kb_main())
+        await message.answer("🏰 Городище перенесено на ({}, {}).".format(x, y),
+                             keyboard=await kb_main_for(player))
         return True
     return False
 

@@ -18,8 +18,11 @@ assert 'Владения' not in menu_part
 # должно, иначе игрок ходил бы в одно место двумя путями.
 # kb_main — ровно разделы игры: отчёты дня живут инлайн-кнопками на самом
 # сообщении «Текущих дел» и основную клавиатуру не занимают.
-assert 'def kb_main():' in common
+assert 'def kb_main(reports=0):' in common
 assert 'first_rows' not in common, 'строки экранов вернулись в главную клавиатуру'
+# Счёт отчётов дня на кнопке дел: цифра есть, когда разбирать есть что.
+assert 'Текущие дела ({})' in common, 'счёт отчётов пропал с кнопки дел'
+assert 'async def reports_today(' in common, 'нет расчёта отчётов дня'
 tasks_src = Path('screens/tasks.py').read_text(encoding='utf-8')
 assert 'Keyboard(inline=True)' in tasks_src, 'отчёты дня больше не инлайн-кнопки'
 assert 'kb_main(' not in tasks_src, '«Текущие дела» снова шлют основную клавиатуру'

@@ -5,6 +5,7 @@
 """
 from vkbottle import Keyboard, Text
 
+import db
 from game.textfmt import amount_word
 from game.units import UNITS, UNIT_BY_CODE, ru_name as _ru_name
 
@@ -156,16 +157,23 @@ def fmt_cost(cost):
     return ", ".join(parts)
 
 
-def kb_main():
+def kb_main(reports=0):
     """Главная клавиатура: разделы игры.
 
     «🤝 Братчина» стоит здесь с 21.09 — общие дела братчины правят всей
     игрой (сборы, подмога, казна), и прятать их за «📋 Меню» было незачем.
 
-    Отчётов дня здесь нет: они живут на самом сообщении «Текущих дел»
-    (`screens.tasks`), иначе шестая строка не помещалась на экране телефона
-    и последние разделы уезжали вниз.
+    `reports` — сколько отчётов дня ждёт игрока (`reports_today`): тогда на
+    кнопке дел стоит счёт, и видно, что там есть что разобрать, не заходя на
+    экран. Сам отчёт остаётся внутри «Текущих дел»: цифра говорит о нём, а
+    не о том, что в чате что-то новое.
+
+    Строк экранов здесь нет: отчёты живут инлайн-кнопками на самом сообщении
+    «Текущих дел» (`screens.tasks`), иначе шестая строка не помещалась на
+    телефоне и последние разделы уезжали вниз.
     """
+    tasks_label = ("⏳ Текущие дела ({})".format(int(reports)) if reports
+                   else "⏳ Текущие дела")
     return (Keyboard()
         .add(Text("🏗 Строительство"))
         .add(Text("🏞 Владения")).row()
@@ -176,7 +184,27 @@ def kb_main():
         .add(Text("🤝 Братчина"))
         .add(Text("📋 Меню")).row()
         .add(Text("🏰 Город"))
-        .add(Text("⏳ Текущие дела")).get_json())
+        .add(Text(tasks_label)).get_json())
+
+
+async def reports_today(vk_id) -> int:
+    """Сколько отчётов дня есть за сегодня — для счёта на кнопке дел.
+
+    Считаем виды, а не записи: отчёт дня — это раскопки и набеги, каждый
+    своя кнопка, и три кургана за день всё равно один отчёт. Историю берём
+    тем же окном, каким её читает экран «Текущих дел», чтобы цифра и кнопки
+    на экране всегда говорили одно и то же.
+    """
+    from game import digest
+    since = digest.day_start()
+    kinds = {h.get("kind") for h in await db.get_history(int(vk_id), 50)
+             if int(h.get("created_at") or 0) >= since}
+    return sum(1 for kind in digest.HISTORY_KIND.values() if kind in kinds)
+
+
+async def kb_main_for(player) -> str:
+    """Главная клавиатура игрока — со счётом отчётов дня на кнопке дел."""
+    return kb_main(await reports_today(player["vk_id"]))
 
 
 def kb_menu():

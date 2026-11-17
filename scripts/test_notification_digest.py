@@ -235,6 +235,26 @@ async def main():
     assert "Отчёты:" not in tasks.answers[-1], tasks.answers[-1]
     print("8. отчёты дня — инлайн-кнопками в «Текущих делах»: OK")
 
+    # 9. Счёт отчётов на кнопке дел в главном меню: игрок видит, что есть что
+    #    разобрать, не заходя на экран. Нет отчётов — кнопка без цифры, а сама
+    #    команда с цифрой всё равно открывает экран.
+    from screens.common import kb_main_for
+
+    def tasks_labels(kb):
+        return [b["action"]["label"] for row in kb["buttons"] for b in row]
+
+    home = json.loads(await kb_main_for(player))
+    assert "⏳ Текущие дела (2)" in tasks_labels(home), tasks_labels(home)
+    assert len(home["buttons"]) == 5, "главная клавиатура должна остаться в 5 строк"
+    quiet_home = json.loads(await kb_main_for(quiet))
+    assert "⏳ Текущие дела" in tasks_labels(quiet_home), tasks_labels(quiet_home)
+    await db.set_menu(VK, "main")
+    press = _Msg(VK, "⏳ Текущие дела (2)")
+    await m.route_message(press)
+    body = "\n".join(press.answers)
+    assert "Текущие дела" in body and "Не понял" not in body, body
+    print("9. счёт отчётов на кнопке дел, команда с цифрой работает: OK")
+
     print("ТЕСТ «СВЁРТКА ВЕСТЕЙ ДНЯ» ПРОЙДЕН")
 
 

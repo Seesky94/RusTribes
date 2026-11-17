@@ -14,7 +14,8 @@ from game.buildings import (
 from game import decrees, tick
 from game.textfmt import headed, num, silver as silver_text
 from screens.common import (
-    RES_TITLES, _as_dict, city_of, fmt_cost, fmt_duration, kb_main, kb_numbers,
+    RES_TITLES, _as_dict, city_of, fmt_cost, fmt_duration, kb_main, kb_main_for,
+    kb_numbers,
 )
 
 
@@ -133,7 +134,7 @@ async def handle_speedup_building(message, player, b):
     await db.speed_up_construction(player["vk_id"], b.code)
     await db.finish_constructions(player["vk_id"], int(time.time()))
     await message.answer("⚡ Досрочно достроено: {} — {}.".format(
-        b.title, silver_text(cost)), keyboard=kb_main())
+        b.title, silver_text(cost)), keyboard=await kb_main_for(player))
 
 
 def building_parts(b, level, nation, levels=None, learned=None, population=0):
@@ -213,7 +214,7 @@ async def send_buildings_list(message, player):
                     building_parameter_text(b, data["level"], player["nation"],
                                             levels=levels, learned=learned,
                                             population=population)))
-    await message.answer("\n".join(lines) if len(lines) > 1 else "Пока ничего не построено.", keyboard=kb_main())
+    await message.answer("\n".join(lines) if len(lines) > 1 else "Пока ничего не построено.", keyboard=await kb_main_for(player))
 
 
 async def build_seconds(player, b, target: int) -> int:

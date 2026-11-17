@@ -11,7 +11,7 @@ from game import detach
 from game.units import UNIT_BY_CODE
 from game.textfmt import headed, warriors
 from screens.common import (
-    RES_TITLES, army_lines, city_of, fmt_ago, fmt_duration, fmt_wait, kb_main,
+    RES_TITLES, army_lines, city_of, fmt_ago, fmt_duration, fmt_wait, kb_main_for,
     measures, split_army_local,
 )
 from screens.map import _menu_map_viewport
@@ -546,5 +546,6 @@ async def send_estates_menu(message, player, page=1):
     else:
         lines.append("\nГарнизон владения — с карты.")
     await message.answer("\n".join(lines),
-                         keyboard=_estates_pager(page, pages) if pages > 1 else kb_main())
+                         keyboard=(_estates_pager(page, pages) if pages > 1
+                                   else await kb_main_for(player)))
     await db.set_menu(player["vk_id"], "estates")

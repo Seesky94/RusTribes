@@ -7,7 +7,7 @@ from game.nations import NATIONS
 from game.buildings import city_storage_cap
 from game.textfmt import num
 from screens.common import (
-    RES_TITLES, RES_ORDER, EMOJI, city_of, _as_dict, kb_main,
+    RES_TITLES, RES_ORDER, EMOJI, city_of, _as_dict, kb_main_for,
 )
 
 
@@ -139,7 +139,7 @@ async def send_profile(message, player):
     else:
         lines.append("📜 Свитки: нет")
     lines.append("──────────────────────")
-    await message.answer("\n".join(lines), keyboard=kb_main())
+    await message.answer("\n".join(lines), keyboard=await kb_main_for(player))
 
 
 # Игровой ник: имя игрока, отдельно от названия городища. Городов на карте
@@ -191,7 +191,8 @@ async def try_set_nick(message, player, raw: str) -> None:
     if name == current:
         # Ничего не меняем (но другой регистр — это другая запись имени).
         await db.set_menu(vk_id, "main")
-        await message.answer("👤 Ты и так «{}».".format(current), keyboard=kb_main())
+        await message.answer("👤 Ты и так «{}».".format(current),
+                             keyboard=await kb_main_for(player))
         return
     if await db.name_taken(name, vk_id):
         await message.answer(
