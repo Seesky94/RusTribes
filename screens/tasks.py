@@ -2,13 +2,15 @@
 
 import time
 
+from vkbottle import Keyboard, Text
+
 import db
 from game.buildings import BUILDING_BY_CODE
 from game.sciences import SCIENCE_BY_CODE
 from game.units import ru_name
 from game.textfmt import cells
 from screens.common import (
-    RES_TITLES, city_of, fmt_duration, kb_main,
+    RES_TITLES, city_of, fmt_duration,
 )
 
 
@@ -146,9 +148,10 @@ async def send_tasks_menu(message, player):
 
     if len(lines) == 1:
         lines.append("Сейчас дел нет.")
-    # Отчёты дня — кнопками здесь же: раскопки и набеги копятся одной вестью,
-    # и искать её в чате среди других вестей неудобно. Кнопка есть только
-    # тогда, когда за сегодня что есть разобрать: пустых кнопок не держим.
+    # Отчёты дня — инлайн-кнопками на самом сообщении: раскопки и набеги копятся
+    # одной вестью, и искать её в чате среди прочих неудобно. Основную клавиатуру
+    # они не занимают: шестая строка не помещалась на телефоне. Кнопка есть
+    # только тогда, когда за сегодня что есть разобрать: пустых не держим.
     from game import digest as _digest
     since = _digest.day_start()
     today = {h.get("kind") for h in await db.get_history(player["vk_id"], 50)
@@ -159,6 +162,11 @@ async def send_tasks_menu(message, player):
     if reports:
         # Заголовок над кнопками отчётов — сразу под «Текущими делами».
         lines.insert(1, "Отчёты:")
-    await message.answer("\n".join(lines),
-                         keyboard=kb_main([reports] if reports else None))
+        keyboard = (Keyboard(inline=True).row()
+                    .add(Text(_digest.KURGAN_BUTTON))
+                    .add(Text(_digest.RAID_BUTTON)).get_json())
+    else:
+        # Клавиатуру не шлём вовсе: снизу остаётся та, с которой игрок пришёл.
+        keyboard = ""
+    await message.answer("\n".join(lines), keyboard=keyboard)
     await db.set_menu(player["vk_id"], "tasks")

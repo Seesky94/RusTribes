@@ -40,11 +40,13 @@ class _Msg:
         self.text = text
         self.answers = []
         self.buttons = []
+        self.kb = []
 
     async def answer(self, text, **kwargs):
         self.answers.append(text)
         raw = kwargs.get("keyboard") or {}
         data = json.loads(raw) if isinstance(raw, str) else raw
+        self.kb.append(data or {})
         self.buttons.append([b["action"]["label"]
                              for row in data.get("buttons", []) for b in row])
 
@@ -218,22 +220,20 @@ async def main():
     tasks = _Msg()
     await send_tasks_menu(tasks, player)
     kb = set(tasks.buttons[-1])
-    assert digest.KURGAN_BUTTON in kb and digest.RAID_BUTTON in kb, kb
-    assert "⏳ Текущие дела" in kb and "🏗 Строительство" in kb, kb
+    # Отчёты — инлайн-кнопками на самом сообщении, и только они: основная
+    # клавиатура от них не растёт.
+    assert tasks.kb[-1].get("inline") is True, tasks.kb[-1]
+    assert kb == {digest.KURGAN_BUTTON, digest.RAID_BUTTON}, kb
     text = tasks.answers[-1]
     assert text.splitlines()[1] == "Отчёты:", text
-    assert kb.intersection({digest.KURGAN_BUTTON, digest.RAID_BUTTON}) == {
-        digest.KURGAN_BUTTON, digest.RAID_BUTTON}
     other = 995002
     await db.create_player(other, "Новик", "polyane")
     quiet = dict(await db.get_player(other))
     tasks = _Msg()
     await send_tasks_menu(tasks, quiet)
-    kb = set(tasks.buttons[-1])
-    assert digest.KURGAN_BUTTON not in kb and digest.RAID_BUTTON not in kb, kb
-    assert "⏳ Текущие дела" in kb, kb
+    assert tasks.buttons[-1] == [] and tasks.kb[-1] == {}, tasks.buttons[-1]
     assert "Отчёты:" not in tasks.answers[-1], tasks.answers[-1]
-    print("8. отчёты дня — кнопками в «Текущих делах»: OK")
+    print("8. отчёты дня — инлайн-кнопками в «Текущих делах»: OK")
 
     print("ТЕСТ «СВЁРТКА ВЕСТЕЙ ДНЯ» ПРОЙДЕН")
 
