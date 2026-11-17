@@ -42,12 +42,22 @@ def main():
     assert "ходу" in fight, fight
     print("2. свалка называет ход: {}".format(fight.strip()))
 
-    # 2. Залпы — числа, а не проценты; и никаких кодов родов.
-    shots = next((ln for ln in lines if "🏹 Залпы:" in ln), "")
-    assert any(ch.isdigit() for ch in shots), shots
+    # 2. Залпы — числа, а не проценты; и никаких кодов родов. Стоят столбиком:
+    # одна строка в сто девяносто знаков в переписке переносится и читается кашей.
+    head = next(i for i, ln in enumerate(lines) if "🏹 Залпы:" in ln)
+    shots = [lines[head]]
+    for ln in lines[head + 1:]:
+        if not ln.startswith("    • "):
+            break
+        shots.append(ln)
+    assert len(shots) >= 2, shots
+    assert any(ch.isdigit() for ch in "".join(shots)), shots
+    for ln in shots:
+        assert len(ln) <= 110, (len(ln), ln)
     for junk in ("%", "melee", "ranged", "flying", "фаза", "HP", "множител"):
         assert junk not in full, junk
-    print("3. залпы числами, без кодов и слов движка: {}".format(shots.strip()))
+    print("3. залпы столбиком, числами, без кодов и слов движка: {}".format(
+        " / ".join(ln.strip() for ln in shots)))
 
     # 3. Защитник читает тот же разбор с зеркальными словами.
     for side in ("attacker", "defender"):

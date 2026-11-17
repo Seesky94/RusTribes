@@ -228,36 +228,83 @@ def _first_turn(turns: list, key: str, value=True) -> int:
     return 0
 
 
-def _shots_line(report: dict, attacker: bool) -> str:
-    """Работа стрелков и птиц — числами, без процентов и множителей."""
+# С какой доли потерь залпы попадают в «причину». Ниже половины это шум свалки,
+# и называть стрелков значило бы отдавать им чужую работу.
+SHOT_CAUSE_SHARE = 0.5
+
+
+def _shot_cause(report: dict, attacker: bool) -> str | None:
+    """Чьи залпы снесли больше половины потерь проигравшего.
+
+    Карточка называла перевес и ход перелома, но молчала о том, отчего строй
+    поредел ещё до свалки: игрок видел счёт потерь и не знал, что большую
+    часть сняли стрелы. Числа берём из журнала боя — убитые залпом уже входят
+    в потери движка (`engine_losses`), — но называем только долю словами:
+    пара чисел здесь только мешает, точные числа стоят в «Разборе боя».
+    """
+    # Читатель и его противник — а не стороны «атакующий/защитник»: одна и та же
+    # сеча рассказывается с двух колоколен, и «наши» у них разные.
+    my_side, foe_side = ("a", "d") if attacker else ("d", "a")
+    mine_won = bool(report.get("won")) if attacker else not report.get("won")
+    # Потери проигравшего и залпы того, кто их нанёс: победитель всегда тот,
+    # кто стрелял по отступающим.
+    shooter, victim = (foe_side, my_side) if mine_won else (my_side, foe_side)
+    shots = _kills_sum(report.get("ranged_" + shooter) or {})
+    lost = sum((report.get("losses_" + victim) or {}).values())
+    # Убитые залпом — часть этих же потерь; счёт выше потерь мог бы выйти
+    # только из округления, и такому доводу верить нельзя.
+    if not lost or not shots or shots > lost or shots < lost * SHOT_CAUSE_SHARE:
+        return None
+    return ("наши залпы снесли свыше половины их потерь" if mine_won
+            else "их залпы снесли свыше половины наших потерь")
+
+
+def _shots_lines(report: dict, attacker: bool) -> list[str]:
+    """Работа стрелков и птиц — числами, без процентов и множителей.
+
+    Раньше всё стояло одной строкой в сто девяносто знаков: «наши стрелки сняли
+    297 воинов, их — 253 воина, наши птицы выбили 50 чужих стрелков, их
+    птицы — 35 наших (на дистанции 69 против 22, на сближении …)». В переписке
+    такая строка переносится сама, и с телефона её читают как кашу. Теперь
+    у залпов свой заголовок и по строке на дело — как у потерь и добычи.
+    """
     mine = report.get("ranged_a" if attacker else "ranged_d") or {}
     foe = report.get("ranged_d" if attacker else "ranged_a") or {}
     birds_m = _kills_sum(report.get("hunt_a" if attacker else "hunt_d") or {})
     birds_f = _kills_sum(report.get("hunt_d" if attacker else "hunt_a") or {})
-    parts = []
-    if _kills_sum(mine):
-        parts.append("наши стрелки сняли {} {}".format(
-            _kills_sum(mine), _ru_plural(_kills_sum(mine), "воина", "воинов", "воинов")))
-    if _kills_sum(foe):
-        parts.append("их — {} {}".format(
-            _kills_sum(foe), _ru_plural(_kills_sum(foe), "воина", "воинов", "воинов")))
-    if birds_m:
-        parts.append("наши птицы выбили {} чужих стрелков".format(birds_m))
-    if birds_f:
-        parts.append("их птицы — {} наших".format(birds_f))
-    if not parts:
-        return ""
-    # Раскладка по фазам — только когда она о чём-то говорит: если залпы были
-    # в одной фазе, «на дистанции 40» без второго числа — пустая строка.
+    mine_n, foe_n = _kills_sum(mine), _kills_sum(foe)
+    items = []
+    # Падеж после числа: «сняли 53 воина», а не «53 воинов», и «15 стрелков»,
+    # а не «15 стрелка». Формы считает тот же `plural`, что и в остальных текстах.
+    if mine_n and foe_n:
+        items.append("наши стрелки сняли {} {}, их — {} {}".format(
+            mine_n, _ru_plural(mine_n, "воина", "воина", "воинов"),
+            foe_n, _ru_plural(foe_n, "воина", "воина", "воинов")))
+    elif mine_n or foe_n:
+        n = mine_n or foe_n
+        items.append("{} стрелки сняли {} {}".format(
+            "наши" if mine_n else "их", n, _ru_plural(n, "воина", "воина", "воинов")))
+    if birds_m and birds_f:
+        items.append("наши птицы выбили {} чужих {}, их птицы — {} наших".format(
+            birds_m, _ru_plural(birds_m, "стрелка", "стрелка", "стрелков"), birds_f))
+    elif birds_m:
+        items.append("наши птицы выбили {} чужих {}".format(
+            birds_m, _ru_plural(birds_m, "стрелка", "стрелка", "стрелков")))
+    elif birds_f:
+        items.append("их птицы выбили {} наших {}".format(
+            birds_f, _ru_plural(birds_f, "стрелка", "стрелка", "стрелков")))
+    # Где стреляли — только там, где стреляли обе стороны: «на дистанции 40»
+    # без второго числа — не сравнение, а пустая строка. Обычно три фазы влезают
+    # в один пункт; когда рати огромны, числа длинные и пункт разбивается.
     phases = []
     for bucket in ("дистанция", "сближение", "свалка"):
         m, f = int(mine.get(bucket) or 0), int(foe.get(bucket) or 0)
         if m and f:
             phases.append("{} {} против {}".format(_SHOT_PHASE_WORDS[bucket], m, f))
-    text = ", ".join(parts)
     if len(phases) >= 2:
-        text += " ({})".format(", ".join(phases))
-    return text
+        joined = ", ".join(phases)
+        items.extend([joined] if len(joined) <= 104 else phases)
+    return items
 
 
 def _fight_line(report: dict, attacker: bool) -> str:
@@ -308,14 +355,16 @@ def _phases_lines(report: dict, attacker: bool) -> list[str]:
     Карточка боя говорит, чем кончилось, и стоит сразу после сечи. Здесь —
     из чего это вышло: кто кого проредил на дистанции, на каком ходу дрогнул
     чужой строй и открылся тыл, гнали ли бегущих. Все числа — из журнала ходов
-    движка (`game.battle`), а не из пересказа: одно событие — одна строка.
+    движка (`game.battle`), а не из пересказа: одно событие — одна строка,
+    а у залпов их несколько — потому и столбик.
     """
     if not report.get("turns"):
         return []
     lines = []
-    shots = _shots_line(report, attacker)
+    shots = _shots_lines(report, attacker)
     if shots:
-        lines.append("  🏹 Залпы: " + shots + ".")
+        lines.append("  🏹 Залпы:")
+        lines += ["    • " + item for item in shots]
     lines.append("  🛡 Свалка: " + _fight_line(report, attacker) + ".")
     lines.append("  🐎 Погоня: " + _pursuit_line(report, attacker) + ".")
     return ["⚔ Как шёл бой:"] + lines
@@ -673,9 +722,10 @@ def _verdict_reason(report: dict, attacker: bool) -> list:
 
     Игрок ищет ответ сразу после вердикта, а раньше его не было вовсе:
     приходилось самому сопоставлять «условия боя», силы и итог. Числа берём
-    ровно те, что решали: перевес в силах и ход, на котором дрогнула
-    проигравшая сторона. О стене здесь молчим: её прочность, пролом
-    и осадный обоз стоят в «условиях боя», а один факт — одно место в отчёте.
+    ровно те, что решали: перевес в силах, работу залпов по чужому строю и
+    ход, на котором дрогнула проигравшая сторона. О стене здесь молчим: её
+    прочность, пролом и осадный обоз стоят в «условиях боя», а один факт —
+    одно место в отчёте.
     """
     parts = []
     # Порядок — по важности: сперва перевес в силах, потом перелом.
@@ -688,6 +738,11 @@ def _verdict_reason(report: dict, attacker: bool) -> list:
             parts.append("перевес врага {}".format(_ratio_word(foe / mine)))
         else:
             parts.append("силы почти равны")
+    # Чем проредили до свалки: без этой строки игрок видел только счёт потерь
+    # и не знал, что большую часть из них сняли стрелы.
+    shot_cause = _shot_cause(report, attacker)
+    if shot_cause:
+        parts.append(shot_cause)
     if report.get("decided_by_score"):
         # Бой решил не перелом, а счёт: никто не сломил соперника (обе рати
         # дрогнули или ни одна не дрогнула до конца ходов), и поле осталось

@@ -10,6 +10,7 @@
   * ни один факт не потерян: подробный разбор за кнопкой остался прежним;
   * одни и те же слова у сторон, читающих один бой со своей колокольни:
     победитель видит «наш перевес», побеждённый — «перевес врага»;
+  * причина называет работу залпов — долей словами, а не парой чисел;
   * карточка собирается для всех сражений — города, поля, Архикургана и
     города, сданного без боя.
 """
@@ -67,7 +68,9 @@ def test_card_is_a_screen_not_a_chronicle():
     # больше прежнего, зато каждая читается с телефона без переносов
     # (до этого четыре рода в строке уезжали вправо и переносились).
     assert len(lines) <= 24, card
-    assert len(_lines(full)) <= 16, full
+    # Разбор длиннее прежнего на столбик залпов (по пункту на дело), но
+    # карточку он по-прежнему не пересказывает, а только дополняет её.
+    assert len(_lines(full)) <= 22, full
     for word in FORBIDDEN:
         assert word not in card, (word, card)
     # Всё, ради чего карточку читают, на месте: исход, причина, силы, стена,
@@ -320,6 +323,49 @@ def test_one_measure_for_one_army():
     print("10. рать и итог считаются одной мерой: OK")
 
 
+def test_reason_names_the_shooting():
+    """«Причина» говорит, если залпы снесли больше половины чьих-то потерь.
+
+    Игрок видел свой счёт потерь и не знал, что большую часть сняли стрелы:
+    свалка выглядела единственным, что решает бой. Довод считается по журналу
+    боя (убитые залпом уже входят в потери), а произносится долей — точные
+    числа стоят в «Разборе боя», в карточке они только мешают читать.
+    """
+    report = _report(seed=17, kind="attack", level=3, train=True)
+    seen = 0
+    for attacker in (True, False):
+        card = battle_card(report, attacker, "Коноха", "Авернон")
+        reason = " ".join(_block(card, "Причина:"))
+        assert reason, card
+        my_side, foe_side = ("a", "d") if attacker else ("d", "a")
+        mine_won = report["won"] if attacker else not report["won"]
+        # Залпы победителя по потерям проигравшего.
+        shooter, victim = (foe_side, my_side) if mine_won else (my_side, foe_side)
+        shots = sum((report.get("ranged_" + shooter) or {}).values())
+        lost = sum((report.get("losses_" + victim) or {}).values())
+        if lost and shots and shots <= lost and shots >= lost / 2:
+            seen += 1
+            phrase = ("наши залпы снесли свыше половины их потерь" if mine_won
+                      else "их залпы снесли свыше половины наших потерь")
+            assert phrase in reason, reason
+            # Доля — словами: ни процентов, ни самих чисел залпов в карточке.
+            assert "%" not in reason, reason
+            assert str(shots) not in reason, (shots, reason)
+        else:
+            assert "залпы снесли" not in reason, reason
+    assert seen, "ни одного боя, где залпы решали, — проверять нечего"
+    # Мало стрелков: залпы ничего не решили — и «причина» о них молчит.
+    thin = {"melee": 900, "cavalry": 400, "ranged": 5, "flying": 2}
+    for seed in (3, 8):
+        random.seed(seed)
+        combat, support = b.split_army(dict(thin))
+        quiet = b.resolve_pvp(combat, support, dict(thin), 0, march_kind="meet",
+                              field=True, place=(4, 9))
+        card = battle_card(quiet, True, "поле у (4,9)", "неприятель")
+        assert "залпы снесли" not in card, card
+    print("12. причина называет залпы, когда они снесли больше половины потерь: OK")
+
+
 def test_squares_grow_with_the_ranks():
     """Цветные клетки — одна мера от начала боя: чем больше уцелело, тем зеленее.
 
@@ -347,5 +393,6 @@ if __name__ == "__main__":
     test_slaves_line_reads_clean()
     test_enemy_losses_are_told()
     test_one_measure_for_one_army()
+    test_reason_names_the_shooting()
     test_squares_grow_with_the_ranks()
     print("Все проверки карточки боя прошли.")
