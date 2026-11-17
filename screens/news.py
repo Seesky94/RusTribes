@@ -87,8 +87,9 @@ async def send_digest_details(message, player, kind):
     """
     from game import digest
     since = digest.day_start()
+    hist_kind = digest.HISTORY_KIND.get(kind, kind)
     entries = [h for h in await db.get_history(player["vk_id"], 50)
-               if h.get("kind") == kind
+               if h.get("kind") == hist_kind
                and int(h.get("created_at") or 0) >= since]
     if not entries:
         await message.answer("За сегодня таких вестей нет.")

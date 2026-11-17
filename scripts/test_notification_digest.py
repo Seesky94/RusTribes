@@ -8,6 +8,8 @@
    в свёртке она потерялась бы между цифрами.
 4. «Разобрать набеги» раскрывает каждый случай из летописи.
 5. Разовые вести (стройка) остаются отдельными строками и не тонут в свёртке.
+6. Кнопки «Разобрать набеги» и «Разобрать курганы» доходят до летописи
+   с любого экрана: значок «⛏» не должен уводить в карточку кургана.
 """
 import asyncio
 import json
@@ -33,7 +35,9 @@ VK = 995001
 class _Msg:
     """Заглушка сообщения: собирает ответы и подписи кнопок."""
 
-    def __init__(self):
+    def __init__(self, vk=0, text=""):
+        self.from_id = str(vk)
+        self.text = text
         self.answers = []
         self.buttons = []
 
@@ -150,6 +154,27 @@ async def main():
         messaging.push = real_push
     assert sent == ["general", "general"], sent
     print("6. свёртка в чат — общим лимитом: OK")
+
+    # 7. Кнопки раскрытия доходят до летописи с любого экрана. «⛏ Разобрать
+    #    курганы» начинается с того же значка, что и карточка кургана на карте,
+    #    и раньше уходило в «Не понял, о каком кургане речь», а курганы в
+    #    летописи лежат экспедицией — раскрытие искало пусто.
+    import main as m
+
+    for i in range(2):
+        await db.add_history(VK, "expedition", "⛏", "Экспедиция «Мелкий курган»",
+                             "добыча: дерево +{}".format(50 + i), full="⛏ Курган раскопан")
+    for menu in ("kurgans", "notifications", ""):
+        await db.set_menu(VK, menu)
+        for command, head in ((digest.KURGAN_BUTTON, "⛏ Курганы за день"),
+                              (digest.RAID_BUTTON, "🛡 Набеги ватаги за день")):
+            press = _Msg(VK, command)
+            await m.route_message(press)
+            body = "\n".join(press.answers)
+            assert "Не понял" not in body, (menu, command, body)
+            assert "таких вестей нет" not in body, (menu, command, body)
+            assert head in body, (menu, command, body)
+    print("7. кнопки раскрытия вести доходят до летописи с любого экрана: OK")
 
     print("ТЕСТ «СВЁРТКА ВЕСТЕЙ ДНЯ» ПРОЙДЕН")
 

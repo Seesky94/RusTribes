@@ -687,6 +687,22 @@ async def route_message(message):
         return await _route_message(message)
 
 
+async def _cmd_digest_expand(message, player, command, raw, head, parts, vk_id):
+    """Раскрытие вести дня: «📜 Разобрать набеги» и «⛏ Разобрать курганы».
+
+    Стоит первым в списке, раньше всех значков: «⛏» — это ещё и карточка
+    кургана, и кнопка «⛏ добыть», и без этой ветки нажатие уходило в
+    «Не понял, о каком кургане речь» или в чужое меню.
+    """
+    if command in ("📜 разобрать набеги", "⛏ разобрать курганы"):
+        from game import digest as _digest
+        await send_digest_details(
+            message, player,
+            _digest.RAID if command.startswith("📜") else _digest.KURGAN)
+        return True
+    return False
+
+
 async def _cmd_dismiss_all(message, player, command, raw, head, parts, vk_id):
     """Ответ «все» на вопрос «Сколько распустить?»."""
     # «все» — ответ на вопрос «Сколько распустить?» (кнопка в kb_dismiss).
@@ -1564,14 +1580,8 @@ async def _cmd_research_full(message, player, command, raw, head, parts, vk_id):
         else:
             await send_notifications_menu(message, player)
         return True
-    # «📜 Разобрать набеги» / «⛏ Разобрать курганы» — раскрытие вести дня:
-    # свёртка лежит одной строкой в «Вестях», а здесь каждый случай целиком.
-    if command in ("📜 разобрать набеги", "⛏ разобрать курганы"):
-        from game import digest as _digest
-        await send_digest_details(
-            message, player,
-            _digest.RAID if command.startswith("📜") else _digest.KURGAN)
-        return True
+    # «📜 Разобрать набеги» / «⛏ Разобрать курганы» раскрываются раньше, в самом
+    # начале route_message: здесь они уже разобраны и сюда не доходят.
     return False
 
 
@@ -1898,6 +1908,7 @@ async def _cmd_unit_button(message, player, command, raw, head, parts, vk_id):
 
 # Порядок важен: как в исходной цепочке _route_message.
 _ROUTE_HANDLERS = [
+    _cmd_digest_expand,
     _cmd_dismiss_all,
     _cmd_top_level,
     _cmd_estates_page,
