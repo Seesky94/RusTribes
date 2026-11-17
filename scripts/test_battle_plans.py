@@ -203,6 +203,58 @@ async def test_buttons_carry_plan():
     assert "Замысел боя: удар с фланга" in said, said
     print("8. кнопка «Ударом с фланга» уводит рать с замыслом: OK")
 
+    # Состав текстом тоже несёт замысел — и с составом, и без него.
+    await db.finish_marches_due(10 ** 12)
+    await db.set_army(me, {"melee": 30, "carrier": 10})
+    msg = _Msg(me, "поход 55 55 натиском пехота 10 обозники 2")
+    await m.route_message(msg)
+    march = await db.get_march(me)
+    assert march and march["plan"] == "натиск", march
+    assert march["army"] == {"melee": 10, "carrier": 2}, march
+    print("9. «поход X Y натиском пехота 10»: замысел и состав вместе: OK")
+
+    await db.finish_marches_due(10 ** 12)
+    await db.set_army(me, {"melee": 30, "carrier": 10})
+    msg = _Msg(me, "поход 55 55 осадой")
+    await m.route_message(msg)
+    march = await db.get_march(me)
+    assert march and march["plan"] == "осада", march
+    assert march["army"].get("melee") == 30, march
+    print("10. «поход X Y осадой» без состава — всей ратью: OK")
+
+    assert "«поход 55 55 натиском пехота 10 обозники 2»" in text, text
+    print("11. экран состава подсказывает состав с замыслом: OK")
+
+
+async def test_no_heroes_keeps_plan():
+    """«Без витязей» не обходит выбор замысла: сначала замысел, потом выход."""
+    import main as m
+
+    db.DB_PATH = os.path.join(tempfile.mkdtemp(), "test_plans_noh.db")
+    await db.init_db()
+    me, foe = 993001, 993002
+    await db.create_player(me, "Воевода", "polyane")
+    await db.set_coords(me, 60, 60)
+    await db.set_army(me, {"melee": 30, "carrier": 10})
+    await db.create_player(foe, "Сосед", "slovene", x=65, y=65)
+    await _sql("UPDATE players SET created_at = 0 WHERE vk_id = ?", (foe,))
+
+    msg = _Msg(me, "⚔ Поход без витязей 65 65")
+    await m.route_message(msg)
+    assert not await db.get_march(me), "рать ушла без выбора замысла"
+    labels = set(msg.buttons[-1])
+    for word in ("Натиском", "Ударом с фланга", "Осадой"):
+        assert "⚔ {} 65 65 без витязей".format(word) in labels, (word, labels)
+    assert "Витязи останутся дома" in msg.answers[-1], msg.answers[-1]
+    print("12. «Без витязей» спрашивает замысел отдельным экраном: OK")
+
+    msg = _Msg(me, "⚔ Ударом с фланга 65 65 без витязей")
+    await m.route_message(msg)
+    march = await db.get_march(me)
+    assert march and march["plan"] == "фланг", (march, msg.answers)
+    assert march["army"].get("melee") == 30, march
+    print("13. замысел с этого экрана доводит рать до похода: OK")
+
 
 def main():
     test_plan_is_told()
@@ -214,7 +266,8 @@ def main():
     # Экран выбора: три названия, без пояснений и чисел.
     lines = plans.lines()
     assert lines == ["  • Натиск", "  • Удар с фланга", "  • Осада"], lines
-    print("9. экран выбора — одни названия: {}".format(" / ".join(l.strip() for l in lines)))
+    asyncio.run(test_no_heroes_keeps_plan())
+    print("14. экран выбора — одни названия: {}".format(" / ".join(l.strip() for l in lines)))
     print("\nТЕСТ «ЗАМЫСЕЛ БОЯ» ПРОЙДЕН")
 
 

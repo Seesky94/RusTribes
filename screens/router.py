@@ -249,6 +249,10 @@ async def handle_navigation_command(message, player, command):
         elif menu.startswith("city:"):
             # Карточка города: назад на карту (тот же кадр), а не в себя же.
             await _back_to_map(message, player, menu, prefix="city:")
+        elif menu.startswith("planchoose:"):
+            # Выбор замысла для похода без витязей: назад к составу похода.
+            _m = menu.split(":")
+            await show_attack_compose(message, player, int(_m[1]), int(_m[2]), "attack")
         elif menu.startswith("attackcompose:"):
             # Состав похода: назад к выбору вида похода.
             _m = menu.split(":")
@@ -1257,9 +1261,7 @@ async def _cmd_map(message, player, command, raw, head, parts, vk_id):
         except (ValueError, IndexError):
             await message.answer("Формат: «разорить лагерь X Y».")
         return True
-    for prefix, kind in (("⚔ поход без витязей ", "attack"),
-                         ("поход без витязей ", "attack"),
-                         ("💰 грабёж без витязей ", "rob"),
+    for prefix, kind in (("💰 грабёж без витязей ", "rob"),
                          ("грабёж без витязей ", "rob"),
                          ("⛓ рабы без витязей ", "slaves"),
                          ("рабы без витязей ", "slaves")):
@@ -1270,26 +1272,46 @@ async def _cmd_map(message, player, command, raw, head, parts, vk_id):
             except (ValueError, IndexError):
                 await message.answer("Не понял, куда идёт рать.")
             return True
-    for prefix, kind in (("💰 грабёж всей армией ", "rob"), ("⛓ рабы всей армией ", "slaves"),
-                         ("⚔ поход всей армией ", "attack")):
+    for prefix, kind in (("💰 грабёж всей армией ", "rob"), ("⛓ рабы всей армией ", "slaves")):
         if command.startswith(prefix):
             try:
                 await try_attack(message, player, int(parts[-2]), int(parts[-1]), march_kind=kind, full=True)
             except (ValueError, IndexError):
                 await message.answer("Не понял, куда идёт рать.")
             return True
-    # Замысел боя: кнопки на экране состава — рать выходит с выбранным замыслом.
-    for prefix, plan in (("⚔ натиском ", "натиск"),
-                         ("⚔ ударом с фланга ", "фланг"),
-                         ("⚔ осадой ", "осада")):
-        if command.startswith(prefix):
-            try:
-                await try_attack(message, player, int(parts[-2]), int(parts[-1]),
-                                 march_kind="attack", full=True, plan=plan)
-            except (ValueError, IndexError):
-                await message.answer("Не понял, куда идёт рать.")
+    # Поход — одной грамматикой на всех путях: «⚔ поход 12 34», «поход 12 34
+    # натиском пехота 10», «⚔ поход без витязей 12 34» и кнопки замыслов.
+    # Раньше текстовый состав и «без витязей» шли мимо выбора замысла —
+    # теперь он разбирается из тех же слов.
+    _words = command.split()
+    if _words and _words[0] == "⚔":
+        _words = _words[1:]
+    if _words and _words[0] == "поход":
+        _words = _words[1:]
+    _attack_words = bool(_words) and (
+        command.startswith(("⚔ поход ", "поход "))
+        or _words[0] in ("натиском", "осадой", "флангом", "ударом", "удар"))
+    if _attack_words:
+        from screens.attacks import parse_attack_command, show_plan_choose
+        parsed = parse_attack_command(_words)
+        if parsed["x"] is None:
+            await message.answer("Формат: «поход X Y пехота 10 обозники 2».")
             return True
-    for prefix, kind in (("⚔ поход ", "attack"), ("💰 грабёж ", "rob"), ("⛓ рабы ", "slaves")):
+        x, y = parsed["x"], parsed["y"]
+        if parsed["no_heroes"] and not (parsed["army"] or parsed["full"] or parsed["plan"]):
+            # «Без витязей» без всего прочего — сначала замысел, потом выход.
+            await show_plan_choose(message, player, x, y)
+        elif parsed["army"] or parsed["full"] or parsed["plan"]:
+            await try_attack(message, player, x, y,
+                             requested=parsed["army"] or None,
+                             march_kind="attack",
+                             full=parsed["full"] or not parsed["army"],
+                             no_heroes=parsed["no_heroes"],
+                             plan=parsed["plan"] or None)
+        else:
+            await show_attack_compose(message, player, x, y, "attack")
+        return True
+    for prefix, kind in (("💰 грабёж ", "rob"), ("⛓ рабы ", "slaves")):
         if command.startswith(prefix):
             try:
                 await show_attack_compose(message, player, int(parts[-2]), int(parts[-1]), kind)
@@ -1761,12 +1783,16 @@ async def _cmd_raid_squad(message, player, command, raw, head, parts, vk_id):
         return True
     if parts and parts[0] == "отряд" and len(parts) >= 5:
         try:
+            from game import plans as _plans
             x, y = int(parts[1]), int(parts[2])
+            # Замысел тем же словом, что и в походе: «отряд 12 34 осадой
+            # пехота 10».
+            plan, words = _plans.take(parts[3:])
             requested = {}
-            for i in range(3, len(parts) - 1, 2):
-                unit = __import__("game.units", fromlist=["resolve_unit"]).resolve_unit(parts[i])
+            for i in range(0, len(words) - 1, 2):
+                unit = __import__("game.units", fromlist=["resolve_unit"]).resolve_unit(words[i])
                 if unit:
-                    requested[unit.code] = int(parts[i + 1])
+                    requested[unit.code] = int(words[i + 1])
             # Курган и владение — не город: у них своя дорога. Раньше «отряд»
             # уходил прямо в try_attack, а тот знает только город, лагерь и
             # крепость, — на насыпи и на даче игрок читал «Там глушь».
@@ -1779,7 +1805,8 @@ async def _cmd_raid_squad(message, player, command, raw, head, parts, vk_id):
             if await db.get_estate_at(x, y):
                 await handle_estate_capture(message, player, x, y, selected=requested)
                 return True
-            await try_attack(message, player, x, y, requested=requested)
+            await try_attack(message, player, x, y, requested=requested,
+                             plan=plan or None)
         except (ValueError, IndexError):
             await message.answer("Формат: «отряд X Y пехота 10 обозники 2».")
         return True

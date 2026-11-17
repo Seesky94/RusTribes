@@ -85,11 +85,18 @@ async def check_cart_and_heroes():
     text = "\n".join(bare.answers)
     assert "Обозников нет" in text, text
 
-    # «Без витязей» — рать уходит, привязки витязей нет.
+    # «Без витязей» — сначала замысел, потом рать уходит, привязки витязей нет.
     await db.set_army(A, {"melee": 40, "carrier": 6})
     press = await send(A, "⚔ поход без витязей {} {}".format(*B_POS))
+    assert not [x for x in await db.get_marches(A) if x["kind"] == "attack"], \
+        "рать ушла без выбора замысла"
+    kb = labels(press.keyboards)
+    for word in ("Натиском", "Ударом с фланга", "Осадой"):
+        assert "⚔ {} {} {} без витязей".format(word, *B_POS) in kb, kb
+    press = await send(A, "⚔ Натиском {} {} без витязей".format(*B_POS))
     marches = [x for x in await db.get_marches(A) if x["kind"] == "attack"]
     assert marches, "\n".join(press.answers)
+    assert marches[-1]["plan"] == "натиск", marches[-1]
     bound = [h for h in await db.get_heroes(A)
              if h.get("busy_ref") == "march:{}".format(marches[-1]["id"])]
     assert not bound, bound

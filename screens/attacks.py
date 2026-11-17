@@ -50,6 +50,79 @@ CITY_MARCH_WORDS = {
 }
 
 
+def parse_attack_command(words) -> dict:
+    """Разбирает слова команды похода: координаты, замысел, «без витязей», состав.
+
+    Одна грамматика на все пути: кнопка замысла, набор текстом и короткая
+    запись «поход 12 34 натиском». Лишние слова поход не ломают: берётся
+    состав из пар «род число», замысел, координаты и два признака — «всей
+    армией» и «без витязей».
+    """
+    from game import plans as _plans
+    from game.units import resolve_unit
+
+    plan, words = _plans.take(words)
+    out = {"x": None, "y": None, "plan": plan, "no_heroes": False,
+           "full": False, "army": {}}
+    # Координаты — первая пара чисел подряд: «без витязей» может стоять и до них.
+    for i in range(len(words) - 1):
+        if words[i].isdigit() and words[i + 1].isdigit():
+            out["x"], out["y"] = int(words[i]), int(words[i + 1])
+            words = words[:i] + words[i + 2:]
+            break
+    army = {}
+    i = 0
+    while i < len(words):
+        word = words[i]
+        if word == "без" and i + 1 < len(words) and words[i + 1] == "витязей":
+            out["no_heroes"] = True
+            i += 2
+            continue
+        if word in ("всей", "армией", "вся", "армия"):
+            out["full"] = True
+            i += 1
+            continue
+        unit = resolve_unit(word)
+        if unit and i + 1 < len(words) and words[i + 1].isdigit():
+            army[unit.code] = army.get(unit.code, 0) + int(words[i + 1])
+            i += 2
+            continue
+        i += 1
+    out["army"] = army
+    return out
+
+
+async def show_plan_choose(message, player, x, y):
+    """Какой замысел у рати: выбор перед выходом без витязей.
+
+    Отдельный короткий экран ради пути «без витязей»: дописывать замысел
+    в подпись кнопки там уже некуда, поэтому он спрашивается вторым шагом.
+    Названия те же три и без пояснений.
+    """
+    from game import plans as _plans
+
+    target = _as_dict(await db.get_city_at(int(x), int(y)))
+    keep = None
+    if not target:
+        keep, _rel = await _keep_target(player, x, y)
+        if not keep:
+            await message.answer("Там глушь.")
+            return
+    where = keep_label(keep) if keep else "«{}»".format(target["city_name"])
+    kb = Keyboard()
+    for _key in _plans.ORDER:
+        kb.row().add(Text("⚔ {} {} {} без витязей".format(
+            _plans.WORDS[_key].capitalize(), x, y)))
+    kb.row().add(Text("Назад"))
+    await message.answer(
+        "⚔ {} ({},{})\n\nЗамысел боя:\n{}\n\nВитязи останутся дома.".format(
+            where, x, y, "\n".join(_plans.lines())),
+        keyboard=kb.get_json())
+    vp = _menu_map_viewport(player)
+    await db.set_menu(player["vk_id"], "planchoose:{}:{}{}".format(
+        x, y, ":map={}:{}".format(*vp) if vp else ""))
+
+
 async def keep_relation(player, keep) -> str | None:
     """Своя ли эта крепость и что между братчинами: «mine», «alliance», «war»."""
     keep = dict(keep)
@@ -692,10 +765,12 @@ async def show_attack_compose(message, player, x, y, kind):
         kb.row().add(Text("{} {} всей армией {} {}".format(emoji, cmd.capitalize(), x, y)))
     kb.row().add(Text("{} {} без витязей {} {}".format(emoji, cmd.capitalize(), x, y)))
     kb.row().add(Text("🏠 Главная")).add(Text("Назад"))
+    # Состав текстом принимает и замысел: «поход 12 34 натиском пехота 10».
+    plan_word = " натиском" if kind == "attack" else ""
     await message.answer(
-        "{} {} {} ({},{})\n{}\n{}{}\n\nСостав текстом:\n«{} {} {} пехота 10 обозники 2»".format(
+        "{} {} {} ({},{})\n{}\n{}{}\n\nСостав текстом:\n«{} {} {}{} пехота 10 обозники 2»".format(
             emoji, title, keep_label(keep) if keep else "«{}»".format(target["city_name"]),
-            x, y, army_line, cart_line, plan_block, cmd, x, y),
+            x, y, army_line, cart_line, plan_block, cmd, x, y, plan_word),
         keyboard=kb.get_json())
     vp = _menu_map_viewport(player)
     await db.set_menu(player["vk_id"], "attackcompose:{}:{}:{}{}".format(x, y, kind, ":map={}:{}".format(*vp) if vp else ""))
