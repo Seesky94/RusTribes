@@ -61,6 +61,7 @@ from game.balance import (
     PLAN_DAMAGE, PLAN_SAP, PLAN_STEP, PLAN_TAKEN, PLAN_WALL, PLAN_WING,
     PLAN_WING_EDGE,
 )
+from game.plans import FLANK as FLANK_PLAN
 from game.plans import key_of as _plan_key
 
 
@@ -487,6 +488,19 @@ def _flank_status(army: dict, enemy: dict, state: FlankState) -> None:
     if state.left == "прорван" and state.right == "прорван":
         state.left = state.right = "потерян"
         state.rear = "окружён"
+
+
+def _flank_strength(army: dict, plan: str = "") -> int:
+    """Кто идёт в обход: конница и птицы, а при «ударе с фланга» — и пешие.
+
+    Крыло в обычном бою — дело конное: его гнёт тот, у кого перевес в коннице
+    и птицах. Замысел «удар с фланга» ведёт в обход всю переднюю рать, поэтому
+    пехота считается наравне: обходят пешие, всадники и птицы вместе.
+    """
+    wing = int((army or {}).get("cavalry", 0) or 0) + int((army or {}).get("flying", 0) or 0)
+    if plan == FLANK_PLAN:
+        wing += int((army or {}).get("melee", 0) or 0)
+    return wing
 
 
 def siege_crew_share(army: dict) -> float:
@@ -1006,10 +1020,11 @@ def _melee_phase(ctx: _BattleCtx) -> None:
         damage_to_d *= (1 - ctx.shield_d)
     # Удар по крыльям зависит от фактического перевеса конницы и летунов.
     # «Башня» (VI уровень) глушит обход: за стеной крыло не обойти.
-    wing_a = ctx.a.get("cavalry", 0) + ctx.a.get("flying", 0)
-    wing_d = ctx.d.get("cavalry", 0) + ctx.d.get("flying", 0)
-    # Замысел «обход»: крыло считается сильнее уже с меньшего перевеса и бьёт
-    # крепче. Дальше бонус только слабеет — от «Башни» (перк стены VI уровня).
+    # «Удар с фланга» ведёт в обход всю переднюю рать — пеших, всадников
+    # и птиц, — и крыло считается сильнее уже с меньшего перевеса. Дальше
+    # бонус только слабеет — от «Башни» (перк стены VI уровня).
+    wing_a = _flank_strength(ctx.a, ctx.plan)
+    wing_d = _flank_strength(ctx.d)
     wing_edge = WING_SUPERIORITY * PLAN_WING_EDGE.get(ctx.plan, 1.0)
     if not ctx.atk_undisciplined and wing_a > wing_d * wing_edge and wing_a:
         wing_bonus = WING_DAMAGE_BONUS * PLAN_WING.get(ctx.plan, 1.0)

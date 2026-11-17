@@ -1279,7 +1279,8 @@ async def _cmd_map(message, player, command, raw, head, parts, vk_id):
                 await message.answer("Не понял, куда идёт рать.")
             return True
     # Замысел боя: кнопки на экране состава — рать выходит с выбранным замыслом.
-    for prefix, plan in (("⚔ натиском ", "натиск"), ("⚔ обходом ", "обход"),
+    for prefix, plan in (("⚔ натиском ", "натиск"),
+                         ("⚔ ударом с фланга ", "фланг"),
                          ("⚔ осадой ", "осада")):
         if command.startswith(prefix):
             try:

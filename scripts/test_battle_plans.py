@@ -6,10 +6,12 @@
    не меняет и строки в карточке не оставляет.
 3. «Натиском» рати сходятся скорее: чужой залп достаёт нас меньше, а сеча
    злее — своих теряем больше.
-4. «Обходом» конница бьёт в крыло: с конным перевесом чужой строй ломается
-   крепче. Без конницы этот замысел не даёт ничего — как и сказано игроку.
+4. «Удар с фланга» ведёт в обход всю переднюю рать: пеших, всадников и птиц.
+   Пешая рать с этим замыслом бьёт чужой строй крепче, чем без него, а центр
+   у нас остаётся открытым — своего удара достаётся больше.
 5. «Осадой» своих берут меньше, а обоз у стены работает старательнее.
-6. Замысел едет с ратью: марш хранит его до самого боя.
+6. Замысел едет с ратью: марш хранит его до самого боя, а на экране состава
+   он называется своим именем — без пояснений.
 """
 import asyncio
 import json
@@ -27,7 +29,8 @@ import game.battle as b
 from game import plans
 
 CAVALRY = {"melee": 500, "ranged": 120, "cavalry": 400, "flying": 80}
-FOOT = {"melee": 900, "ranged": 120, "cavalry": 20}
+FOOT = {"melee": 900}
+HORSE = {"cavalry": 400}
 FOE = {"melee": 700, "ranged": 200, "cavalry": 150, "flying": 20}
 
 
@@ -46,15 +49,14 @@ def _fight(atk, plan="", seeds=range(1, 13), foe=None, **kw):
 
 
 def test_plan_is_told():
-    """Замысел виден обеим сторонам — одной строкой и без объяснений."""
+    """Замысел виден обеим сторонам — одной строкой, без объяснений."""
     report = b.resolve_pvp(dict(CAVALRY), {}, dict(FOE), 0, march_kind="meet",
-                           field=True, plan="обход")
-    assert report["plan"] == "обход", report.get("plan")
+                           field=True, plan="фланг")
+    assert report["plan"] == "фланг", report.get("plan")
     mine = b.battle_card(report, True, "поле", "неприятель")
     his = b.battle_card(report, False, "поле", "неприятель")
-    assert "⚔ Замысел боя: обход." in mine, mine
-    assert "⚔ Замысел врага: обход." in his, his
-    # Одна строка, а не лекция: объяснений и процентов в ней нет.
+    assert "⚔ Замысел боя: удар с фланга." in mine, mine
+    assert "⚔ Замысел врага: удар с фланга." in his, his
     line = next(ln for ln in mine.splitlines() if "Замысел боя" in ln)
     assert "%" not in line and len(line) <= 60, line
     print("1. замысел назван обеим сторонам: {}".format(line))
@@ -80,16 +82,27 @@ def test_onslaught_closes_faster():
         shot, base_shot, cost, base_cost))
 
 
-def test_flank_needs_cavalry():
-    """«Обходом» крыло бьёт крепче — но только когда есть конница."""
-    base_cost, base_killed, _ = _fight(CAVALRY)
-    _, killed, _ = _fight(CAVALRY, "обход")
-    assert killed > base_killed * 1.1, ("крыло не ударило", killed, base_killed)
-    foot_base = _fight(FOOT)
-    foot_flank = _fight(FOOT, "обход")
-    assert foot_flank == foot_base, ("обход без конницы что-то дал", foot_flank, foot_base)
-    print("4. обход: чужие потери {} против {}; без конницы — без перемен: OK".format(
-        killed, base_killed))
+def test_flank_takes_the_whole_front():
+    """«Удар с фланга» идёт в обход пешими, всадниками и птицами."""
+    # Кто вообще считается в обходе: без замысла — конница и птицы,
+    # с замыслом — ещё и пехота.
+    assert b._flank_strength({"cavalry": 10, "flying": 5, "melee": 100}) == 15
+    assert b._flank_strength({"cavalry": 10, "flying": 5, "melee": 100}, "фланг") == 115
+    # Пешая рать: в обход идут пешие — чужой строй ломается крепче.
+    plain_foot = _fight(FOOT)
+    flank_foot = _fight(FOOT, "фланг")
+    assert flank_foot[1] > plain_foot[1] * 1.3, ("пехота не пошла в обход",
+                                                flank_foot, plain_foot)
+    # Конная рать — тем же замыслом бьёт крылом, а центр у нас открыт:
+    # своего удара тоже достаётся больше.
+    plain_horse = _fight(HORSE)
+    flank_horse = _fight(HORSE, "фланг")
+    assert flank_horse[1] > plain_horse[1] * 1.3, ("конница не ударила",
+                                                  flank_horse, plain_horse)
+    assert flank_horse[0] > plain_horse[0], ("центра открыли, а платы нет",
+                                            flank_horse, plain_horse)
+    print("4. фланг: пешие — чужие потери {} против {}; конные — {} против {}: OK".format(
+        flank_foot[1], plain_foot[1], flank_horse[1], plain_horse[1]))
 
 
 def test_siege_spares_own():
@@ -122,7 +135,8 @@ async def test_march_keeps_plan():
     await db.start_march(991001, 11, 21, {"melee": 5}, 0, kind="attack")
     due = await db.finish_marches_due(10 ** 12)
     assert len(due) == 1 and due[0]["plan"] == "", due
-    assert plans.key_of("осадой") == "осада" and plans.key_of("обход") == "обход"
+    assert plans.key_of("осадой") == "осада"
+    assert plans.key_of("ударом с фланга") == "фланг"
     assert plans.key_of("") == "" and plans.key_of(None) == ""
     print("6. марш везёт замысел до боя, старый марш — без него: OK")
 
@@ -170,39 +184,37 @@ async def test_buttons_carry_plan():
     msg = _Msg(me)
     await show_attack_compose(msg, player, 55, 55, "attack")
     labels = set(msg.buttons[-1])
-    for word in ("Натиском", "Обходом", "Осадой"):
+    for word in ("Натиском", "Ударом с фланга", "Осадой"):
         assert "⚔ {} 55 55".format(word) in labels, (word, labels)
     text = "\n".join(msg.answers)
     assert "Замысел боя:" in text, text
-    for word in ("Натиск", "Обход", "Осада"):
+    for word in ("• Натиск", "• Удар с фланга", "• Осада"):
         assert word in text, text
-    assert "%" not in text, text
-    print("8. экран состава предлагает три замысла кнопками: OK")
+    # Только названия: ни объяснений, ни чисел, ни процентов.
+    assert "%" not in text and "—" not in text.split("Замысел боя:")[1], text
+    print("7. экран состава предлагает три замысла — одними названиями: OK")
 
     # Кнопка -> команда -> поход: замысел едет с ратью.
-    msg = _Msg(me, "⚔ Натиском 55 55")
+    msg = _Msg(me, "⚔ Ударом с фланга 55 55")
     await m.route_message(msg)
     march = await db.get_march(me)
-    assert march and march["plan"] == "натиск", march
+    assert march and march["plan"] == "фланг", march
     said = "\n".join(msg.answers)
-    assert "Замысел боя: натиск" in said, said
-    print("9. кнопка «Натиском» уводит рать с замыслом: OK")
+    assert "Замысел боя: удар с фланга" in said, said
+    print("8. кнопка «Ударом с фланга» уводит рать с замыслом: OK")
 
 
 def main():
     test_plan_is_told()
     test_onslaught_closes_faster()
-    test_flank_needs_cavalry()
+    test_flank_takes_the_whole_front()
     test_siege_spares_own()
     asyncio.run(test_march_keeps_plan())
     asyncio.run(test_buttons_carry_plan())
-    # Экран выбора: три замысла, без процентов и слов движка.
+    # Экран выбора: три названия, без пояснений и чисел.
     lines = plans.lines()
-    assert len(lines) == 3, lines
-    for line in lines:
-        assert "—" in line and "%" not in line, line
-        assert not any(word in line for word in ("HP", "множител", "фаза", "урон")), line
-    print("7. экран выбора говорит по-русски и без чисел:\n{}".format("\n".join(lines)))
+    assert lines == ["  • Натиск", "  • Удар с фланга", "  • Осада"], lines
+    print("9. экран выбора — одни названия: {}".format(" / ".join(l.strip() for l in lines)))
     print("\nТЕСТ «ЗАМЫСЕЛ БОЯ» ПРОЙДЕН")
 
 
