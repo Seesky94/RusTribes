@@ -156,13 +156,21 @@ def fmt_cost(cost):
     return ", ".join(parts)
 
 
-def kb_main():
+def kb_main(first_rows=None):
     """Главная клавиатура: разделы игры.
 
     «🤝 Братчина» стоит здесь с 21.09 — общие дела братчины правят всей
     игрой (сборы, подмога, казна), и прятать их за «📋 Меню» было незачем.
+
+    `first_rows` — строки, которые нужны именно этому экрану («Текущие дела»
+    кладёт сюда отчёты дня). Без них клавиатура та же, что и раньше.
     """
-    return (Keyboard()
+    kb = Keyboard()
+    for labels in first_rows or ():
+        row = kb.row()
+        for label in labels:
+            row.add(Text(label))
+    return (kb
         .add(Text("🏗 Строительство"))
         .add(Text("🏞 Владения")).row()
         .add(Text("⚔ Армия"))

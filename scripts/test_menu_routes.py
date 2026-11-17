@@ -16,7 +16,10 @@ assert 'Текущие дела' not in menu_part
 assert 'Владения' not in menu_part
 # «🤝 Братчина» — раздел главной клавиатуры (21.09): в «📋 Меню» её быть не
 # должно, иначе игрок ходил бы в одно место двумя путями.
-main_part = common.split('def kb_main()', 1)[1].split('def kb_menu()', 1)[0]
+# kb_main умеет добавить строки конкретного экрана (`first_rows`) — «Текущие
+# дела» кладёт туда отчёты дня; остальные разделы остаются на месте.
+assert 'def kb_main(first_rows=None)' in common
+main_part = common.split('def kb_main(', 1)[1].split('def kb_menu()', 1)[0]
 assert '🤝 Братчина' in main_part, 'на главной клавиатуре нет братчины'
 assert main_part.index('🤝 Братчина') < main_part.index('📋 Меню'), \
     'братчина должна стоять перед «📋 Меню»'

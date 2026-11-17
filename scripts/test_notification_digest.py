@@ -176,6 +176,25 @@ async def main():
             assert head in body, (menu, command, body)
     print("7. кнопки раскрытия вести доходят до летописи с любого экрана: OK")
 
+    # 8. Отчёты дня — кнопками на экране «Текущие дела»: за сегодня есть что
+    #    разобрать — есть кнопка, нет — пустой кнопки не держим.
+    from screens.tasks import send_tasks_menu
+
+    tasks = _Msg()
+    await send_tasks_menu(tasks, player)
+    kb = set(tasks.buttons[-1])
+    assert digest.KURGAN_BUTTON in kb and digest.RAID_BUTTON in kb, kb
+    assert "⏳ Текущие дела" in kb and "🏗 Строительство" in kb, kb
+    other = 995002
+    await db.create_player(other, "Новик", "polyane")
+    quiet = dict(await db.get_player(other))
+    tasks = _Msg()
+    await send_tasks_menu(tasks, quiet)
+    kb = set(tasks.buttons[-1])
+    assert digest.KURGAN_BUTTON not in kb and digest.RAID_BUTTON not in kb, kb
+    assert "⏳ Текущие дела" in kb, kb
+    print("8. отчёты дня — кнопками в «Текущих делах»: OK")
+
     print("ТЕСТ «СВЁРТКА ВЕСТЕЙ ДНЯ» ПРОЙДЕН")
 
 

@@ -146,5 +146,16 @@ async def send_tasks_menu(message, player):
 
     if len(lines) == 1:
         lines.append("Сейчас дел нет.")
-    await message.answer("\n".join(lines), keyboard=kb_main())
+    # Отчёты дня — кнопками здесь же: раскопки и набеги копятся одной вестью,
+    # и искать её в чате среди других вестей неудобно. Кнопка есть только
+    # тогда, когда за сегодня что есть разобрать: пустых кнопок не держим.
+    from game import digest as _digest
+    since = _digest.day_start()
+    today = {h.get("kind") for h in await db.get_history(player["vk_id"], 50)
+             if int(h.get("created_at") or 0) >= since}
+    reports = [label for kind, label in ((_digest.KURGAN, _digest.KURGAN_BUTTON),
+                                        (_digest.RAID, _digest.RAID_BUTTON))
+               if _digest.HISTORY_KIND[kind] in today]
+    await message.answer("\n".join(lines),
+                         keyboard=kb_main([reports] if reports else None))
     await db.set_menu(player["vk_id"], "tasks")
