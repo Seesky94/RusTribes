@@ -18,18 +18,21 @@ from db_garrisons import get_own_garrisons
 
 async def start_march(vk_id: int, x: int, y: int, army: dict, ready_at: int,
                       kind: str = "attack", target_kind: str = "",
-                      target_id: int = 0) -> dict:
+                      target_id: int = 0, plan: str = "") -> dict:
+    """Рать в путь. plan — замысел боя (game/plans.py): он ждёт рать у цели."""
     async with _session() as db:
         cur = await db.execute(
-            "INSERT INTO marches (vk_id, x, y, army_json, ready_at, kind, created_at, target_kind, target_id)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO marches (vk_id, x, y, army_json, ready_at, kind, created_at,"
+            " target_kind, target_id, plan)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (vk_id, x, y, json.dumps(army), ready_at, kind, int(time.time()),
-             target_kind, target_id),
+             target_kind, target_id, plan or ""),
         )
         await db.commit()
         return {"id": cur.lastrowid, "vk_id": vk_id, "x": x, "y": y,
                 "army": dict(army), "ready_at": ready_at, "kind": kind,
-                "target_kind": target_kind, "target_id": target_id}
+                "target_kind": target_kind, "target_id": target_id,
+                "plan": plan or ""}
 
 
 async def schedule_return(vk_id: int, x: int, y: int, army: dict, ready_at: int,
@@ -189,8 +192,9 @@ async def finish_marches_due(now: int) -> list:
     async with _session() as db:
         db.row_factory = aiosqlite.Row
         cur = await db.execute(
-            "DELETE FROM marches WHERE ready_at <= ? AND held_until <= ?"
-            " RETURNING id, vk_id, x, y, army_json, kind, created_at, target_kind, target_id, loot_json",
+                        " DELETE FROM marches WHERE ready_at <= ? AND held_until <= ?"
+            " RETURNING id, vk_id, x, y, army_json, kind, created_at, target_kind,"
+            " target_id, loot_json, plan",
             (now, now),
         )
         for r in await cur.fetchall():
@@ -205,6 +209,9 @@ async def finish_marches_due(now: int) -> list:
                 "created_at": r["created_at"] if "created_at" in r.keys() else 0,
                 "target_kind": r["target_kind"] if "target_kind" in r.keys() else "",
                 "target_id": r["target_id"] if "target_id" in r.keys() else 0,
+                # Замысел боя: из старой базы его может не быть — бой тогда
+                # идёт как раньше, без замысла.
+                "plan": r["plan"] if "plan" in r.keys() else "",
                 "loot": json.loads(loot_raw or "{}"),
             })
         await db.commit()
@@ -376,6 +383,7 @@ async def get_active_marches(now: int = 0) -> list:
                 "alerted": int(r["alerted"]) if "alerted" in r.keys() else 0,
                 "target_kind": r["target_kind"] if "target_kind" in r.keys() else "",
                 "target_id": r["target_id"] if "target_id" in r.keys() else 0,
+                "plan": r["plan"] if "plan" in r.keys() else "",
             })
     return out
 

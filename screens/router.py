@@ -1278,6 +1278,16 @@ async def _cmd_map(message, player, command, raw, head, parts, vk_id):
             except (ValueError, IndexError):
                 await message.answer("Не понял, куда идёт рать.")
             return True
+    # Замысел боя: кнопки на экране состава — рать выходит с выбранным замыслом.
+    for prefix, plan in (("⚔ натиском ", "натиск"), ("⚔ обходом ", "обход"),
+                         ("⚔ осадой ", "осада")):
+        if command.startswith(prefix):
+            try:
+                await try_attack(message, player, int(parts[-2]), int(parts[-1]),
+                                 march_kind="attack", full=True, plan=plan)
+            except (ValueError, IndexError):
+                await message.answer("Не понял, куда идёт рать.")
+            return True
     for prefix, kind in (("⚔ поход ", "attack"), ("💰 грабёж ", "rob"), ("⛓ рабы ", "slaves")):
         if command.startswith(prefix):
             try:

@@ -158,6 +158,8 @@ async def resolve_keep_assault(march) -> None:
         atk_buffs=await _volkhvy_buffs_for(vk_id),
         march_kind="attack",
         defender_contingents=contingents or None,
+        # Замысел боя: с ним рать вышла из города и с ним же бьётся здесь.
+        plan=march.get("plan") or "",
         # Бой идёт у стен крепости — рельеф берём по её клетке.
         place=(x, y),
         **atk_hero_kw,

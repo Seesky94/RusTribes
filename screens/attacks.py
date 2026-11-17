@@ -130,7 +130,12 @@ def _city_shield_left(target, now: int | None = None) -> int:
 
 
 async def try_attack(message, player, x, y, requested=None, march_kind="attack",
-                     full=False, no_heroes=False):
+                     full=False, no_heroes=False, plan=None):
+    # plan — замысел боя (game/plans.py): выбор игрока до сечи. С ним поход
+    # уходит в путь, и с ним же рать бьётся у цели.
+    from game.plans import key_of as _plan_key, title as _plan_title
+    plan_key = _plan_key(plan)
+    plan_title = _plan_title(plan_key)
     # Сначала проверяем город, затем лагерь ватаги в этой точке, затем —
     # крепость братчины: у неё свой бой, но поход идёт обычным маршем.
     from screens.camp import try_destroy_camp
@@ -230,7 +235,8 @@ async def try_attack(message, player, x, y, requested=None, march_kind="attack",
         m = await db.start_march(player["vk_id"], tx, ty, sent, int(time.time()) + dur,
                                  kind=march_kind,
                                  target_kind="keep" if keep else "",
-                                 target_id=int(keep["clan_id"]) if keep else 0)
+                                 target_id=int(keep["clan_id"]) if keep else 0,
+                                 plan=plan_key)
     except Exception:
         for slot, cnt in sent.items():
             await db.add_army(player["vk_id"], slot, cnt)
@@ -267,9 +273,12 @@ async def try_attack(message, player, x, y, requested=None, march_kind="attack",
             wall_note = "\n🏰 У цели {}.".format(wall_title(wall_level))
     emoji, title, _ = KIND_LABELS.get(march_kind, KIND_LABELS["attack"])
     verb = "выступила" if march_kind == "reinforce" else "выступил"
-    await message.answer("{} {} на {} {}. Путь {}.{}{}".format(
+    # Замысел — одной строкой: игрок видит, что выбор принят и рать идёт с ним.
+    plan_note = ("\n⚔ Замысел боя: {}.".format(plan_title.lower())
+                 if plan_title else "")
+    await message.answer("{} {} на {} {}. Путь {}.{}{}{}".format(
         emoji, title, keep_label(keep) if keep else "«{}»".format(target["city_name"]),
-        verb, fmt_duration(dur), wall_note,
+        verb, fmt_duration(dur), wall_note, plan_note,
         "\n" + headed("Состав:", army_lines(sent)) if sent else ""))
     if keep and march_kind == "attack":
         # Братчина видит рать заранее — как город видит чужой поход (game/meet).
@@ -667,14 +676,26 @@ async def show_attack_compose(message, player, x, y, kind):
         cart_line = "🧺 Обоз: Обозники ×{} — увезут {}.".format(carriers, cap)
     else:
         cart_line = "🧺 Обозников нет: добычу понесут бойцы, до {}.".format(cap)
+    # Замысел боя выбирают здесь, перед выходом: у похода свои кнопки, у
+    # грабежа и полона — прежняя одна, замысла там нет.
+    from game import plans as _plans
+    plan_block = ""
     kb = Keyboard()
-    kb.row().add(Text("{} {} всей армией {} {}".format(emoji, cmd.capitalize(), x, y)))
+    if kind == "attack":
+        plan_block = "\n\nЗамысел боя:\n" + "\n".join(_plans.lines())
+        for _key in _plans.ORDER:
+            # Кнопка говорит делом: «⚔ Натиском 12 34» — и этим же словом
+            # команда узнаётся в router.
+            kb.row().add(Text("⚔ {} {} {}".format(
+                _plans.WORDS[_key].capitalize(), x, y)))
+    else:
+        kb.row().add(Text("{} {} всей армией {} {}".format(emoji, cmd.capitalize(), x, y)))
     kb.row().add(Text("{} {} без витязей {} {}".format(emoji, cmd.capitalize(), x, y)))
     kb.row().add(Text("🏠 Главная")).add(Text("Назад"))
     await message.answer(
-        "{} {} {} ({},{})\n{}\n{}\n\nСостав текстом:\n«{} {} {} пехота 10 обозники 2»".format(
+        "{} {} {} ({},{})\n{}\n{}{}\n\nСостав текстом:\n«{} {} {} пехота 10 обозники 2»".format(
             emoji, title, keep_label(keep) if keep else "«{}»".format(target["city_name"]),
-            x, y, army_line, cart_line, cmd, x, y),
+            x, y, army_line, cart_line, plan_block, cmd, x, y),
         keyboard=kb.get_json())
     vp = _menu_map_viewport(player)
     await db.set_menu(player["vk_id"], "attackcompose:{}:{}:{}{}".format(x, y, kind, ":map={}:{}".format(*vp) if vp else ""))

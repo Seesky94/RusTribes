@@ -56,6 +56,12 @@ from game.balance import (
     HERO_VOLLEY_STRIKES, HERO_MERCENARY_SURVIVE_SHARE,
     HERO_HEALER_LOSS_KEEP,
 )
+# Замысел боя: слова в game/plans.py, числа эффектов — в game/balance выше.
+from game.balance import (
+    PLAN_DAMAGE, PLAN_SAP, PLAN_STEP, PLAN_TAKEN, PLAN_WALL, PLAN_WING,
+    PLAN_WING_EDGE,
+)
+from game.plans import key_of as _plan_key
 
 
 def caster_bonus_for(casters: int, hero_mult: float = 1.0) -> float:
@@ -579,7 +585,7 @@ def _ram_report(ram: dict | None) -> dict | None:
 
 
 def _wall_train_mult(wall: dict, perks: dict, sap_rounds: int,
-                     crew: float = 0.0) -> float:
+                     crew: float = 0.0, plan: str = "") -> float:
     """Во сколько раз осадный обоз ускоряет пролом на этом ходу.
 
     Без обоза (грабёж, рабы и налёт его не возят) остаётся только пехота
@@ -596,7 +602,9 @@ def _wall_train_mult(wall: dict, perks: dict, sap_rounds: int,
     harass = float(perks.get("train_harass", 0.0) or 0.0)
     decay = max(0.0, 1.0 - harass * max(0, sap_rounds))
     scale = 1.0 + SIEGE_CREW_BONUS * max(0.0, min(1.0, crew))
-    return 1.0 + (WALL_TRAIN_MULT * scale - 1.0) * decay
+    work = 1.0 + (WALL_TRAIN_MULT * scale - 1.0) * decay
+    # Замысел «осада»: обоз бьёт стену старательнее — его вклад удваивается.
+    return 1.0 + (work - 1.0) * PLAN_WALL.get(plan, 1.0)
 
 
 @dataclass
@@ -615,6 +623,8 @@ class _BattleCtx:
     atk_power: float
     def_power: float
     objective: str = "поход"
+    # Замысел боя (game/plans.py): пусто — рать вышла без замысла.
+    plan: str = ""
     is_field: bool = False
     coef: float = 1.0
     shield_a: float = 0.0
@@ -673,10 +683,12 @@ def _new_battle_ctx(atk: dict, deff: dict, atk_power: float, def_power: float,
                       field: bool = False,
                       atk_undisciplined: bool = False,
                       def_undisciplined: bool = False,
-                      wall: dict | None = None) -> _BattleCtx:
+                      wall: dict | None = None, plan: str = "") -> _BattleCtx:
     """Собирает контекст боя из составов ратей, флагов и стены."""
 
     coef = BATTLE_DAMAGE_COEF if damage_coef is None else damage_coef
+    # Замысел боя: натиск рубится злее, осада бережёт своих.
+    coef *= PLAN_DAMAGE.get(plan, 1.0)
     # Пустая стена не защищает: если за ней некому стоять, она не считается.
     if wall and combat_count(deff) <= 0:
         wall = None
@@ -774,7 +786,7 @@ def _new_battle_ctx(atk: dict, deff: dict, atk_power: float, def_power: float,
     ram = _ram_state(wall)
     return _BattleCtx(
         a=a, d=d, initial_a=initial_a, initial_d=initial_d,
-        atk_power=atk_power, def_power=def_power, objective=objective,
+        atk_power=atk_power, def_power=def_power, objective=objective, plan=plan,
         is_field=field, coef=coef, shield_a=shield_a, shield_d=shield_d,
         disorg_a=disorg_a, disorg_d=disorg_d, a_flags=a_flags, d_flags=d_flags,
         atk_undisciplined=atk_undisciplined,
@@ -921,7 +933,10 @@ def _siege_phase(ctx: _BattleCtx) -> None:
         sap = ctx.a.get("melee", 0) * WALL_SAP_PER_MAN
         if ctx.state.phase == "сближение":
             sap *= WALL_SAP_CLOSING_SHARE
-        sap *= _wall_train_mult(ctx.wall, ctx.wall_perks, ctx.wall_sap_rounds, ctx.crew_share)
+        sap *= _wall_train_mult(ctx.wall, ctx.wall_perks, ctx.wall_sap_rounds,
+                                ctx.crew_share, ctx.plan)
+        # Замысел «осада»: вся работа по стене идёт старательнее.
+        sap *= PLAN_SAP.get(ctx.plan, 1.0)
         ctx.wall_sap_rounds += 1
         # Таран катят с перевесом в боевой мощи (см. `_ram_edge`), а не по
         # счёту воинов: стену берёт та рать, которая и без него сильнее.
@@ -974,6 +989,8 @@ def _melee_phase(ctx: _BattleCtx) -> None:
     # малых ратей затирало всякое соотношение сил.
     hp_a, hp_d = _hp_pool(ctx.a), _hp_pool(ctx.d)
     damage_to_a = hp_a * def_now / ratio * ctx.coef
+    # Осада бережёт своих: рать подходит не спеша и не лезет на рожон.
+    damage_to_a *= PLAN_TAKEN.get(ctx.plan, 1.0)
     damage_to_d = hp_d * ctx.atk_power / ratio * ctx.coef
     if ctx.wall_breach_round is not None:
         # Пролом открыт — удар по городу идёт через него.
@@ -991,8 +1008,11 @@ def _melee_phase(ctx: _BattleCtx) -> None:
     # «Башня» (VI уровень) глушит обход: за стеной крыло не обойти.
     wing_a = ctx.a.get("cavalry", 0) + ctx.a.get("flying", 0)
     wing_d = ctx.d.get("cavalry", 0) + ctx.d.get("flying", 0)
-    if not ctx.atk_undisciplined and wing_a > wing_d * WING_SUPERIORITY and wing_a:
-        wing_bonus = WING_DAMAGE_BONUS
+    # Замысел «обход»: крыло считается сильнее уже с меньшего перевеса и бьёт
+    # крепче. Дальше бонус только слабеет — от «Башни» (перк стены VI уровня).
+    wing_edge = WING_SUPERIORITY * PLAN_WING_EDGE.get(ctx.plan, 1.0)
+    if not ctx.atk_undisciplined and wing_a > wing_d * wing_edge and wing_a:
+        wing_bonus = WING_DAMAGE_BONUS * PLAN_WING.get(ctx.plan, 1.0)
         if ctx.wall_intact and ctx.wall_perks.get("wing"):
             wing_bonus = 1 + (wing_bonus - 1) * float(ctx.wall_perks["wing"])
         damage_to_d *= wing_bonus
@@ -1160,7 +1180,7 @@ def _battle_engine(atk: dict, deff: dict, atk_power: float, def_power: float,
                    field: bool = False,
                    atk_undisciplined: bool = False,
                    def_undisciplined: bool = False,
-                   wall: dict | None = None) -> dict:
+                   wall: dict | None = None, plan: str = "") -> dict:
     """Движок боя: сборка контекста, цикл фаз, финал — механика та же."""
 
     # Летальность можно переопределить для отдельного вида боя: у орды
@@ -1177,11 +1197,14 @@ def _battle_engine(atk: dict, deff: dict, atk_power: float, def_power: float,
         atk_support=atk_support, atk_flags=atk_flags, def_flags=def_flags,
         damage_coef=damage_coef, def_support=def_support, field=field,
         atk_undisciplined=atk_undisciplined,
-        def_undisciplined=def_undisciplined, wall=wall)
+        def_undisciplined=def_undisciplined, wall=wall, plan=plan)
     for round_no in range(1, max(1, min(MAX_ROUNDS, max_rounds)) + 1):
         ctx.round_no = round_no
         ctx.state.round = round_no
-        ctx.state.distance = max(0, BATTLE_START_DISTANCE - round_no * BATTLE_DISTANCE_STEP)
+        # Замысел решает, как скоро рати сходятся: натиск бежит вперёд,
+        # осада подходит не спеша и дольше стреляет.
+        step = BATTLE_DISTANCE_STEP * PLAN_STEP.get(plan, 1.0)
+        ctx.state.distance = max(0, BATTLE_START_DISTANCE - round_no * step)
         ctx.state.phase = _phase(ctx.state.distance, round_no, ctx.a)
         if combat_count(ctx.a) <= 0 or combat_count(ctx.d) <= 0:
             break
@@ -1361,7 +1384,8 @@ def resolve_pvp(atk_combat: dict, atk_support: dict, def_army: dict,
                 field: bool = False,
                 siege_train: bool = False,
                 siege_ram: int = 0,
-                place: tuple | None = None) -> dict:
+                place: tuple | None = None,
+                plan: str = "") -> dict:
     from game.estates import attack_measure
     from game.raids import defense_power
     healers = atk_support.get("healer", 0)
@@ -1424,7 +1448,8 @@ def resolve_pvp(atk_combat: dict, atk_support: dict, def_army: dict,
     tactical = _battle_engine(atk_combat, def_combat, power_a, power_d,
                                MAX_ROUNDS if march_kind not in ("raid", "rob") else SHORT_BATTLE_ROUNDS, march_kind,
                                atk_support, atk_flags=atk_hero_flags, def_flags=def_hero_flags,
-                               def_support=def_support, field=field, wall=wall)
+                               def_support=def_support, field=field, wall=wall,
+                               plan=_plan_key(plan))
     # Поддержка сторон (обоз, лекари, жрецы) не участвует в схватке, но стоит
     # в тылу строя — показываем её в расстановке рати, а не теряем из отчёта.
     def _park_support(troop: dict, support: dict) -> None:
@@ -1451,6 +1476,9 @@ def resolve_pvp(atk_combat: dict, atk_support: dict, def_army: dict,
     report = {"won": won, "power_a": power_a, "power_d": power_d, "losses_a": {}, "losses_d": {},
               "loot": {}, "carry": int(carry_capacity({**atk_combat, **atk_support}, atk_art_carry, atk_learned) * atk_carry_mult),
               "objective": march_kind,
+              # Замысел боя: его выбрал игрок до сечи, и по нему видно, почему
+              # бой шёл так, а не иначе.
+              "plan": _plan_key(plan),
               "rounds": len(tactical["turns"]),
               "formation_a": formation(atk_combat), "formation_d": formation(def_army),
               "army_a_total": sum(atk_combat.values()) + sum(atk_support.values()),

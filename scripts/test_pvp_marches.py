@@ -40,7 +40,12 @@ async def main():
     # 1a. Роутер: «налёт» ведёт на kind="raid".
     src = Path("screens/router.py").read_text(encoding="utf-8")
     assert '"налёт": "raid"' in src, "налёт должен создавать kind=raid"
-    assert '"осада"' not in src, "команда осады должна быть снята"
+    # Осадного ПОХОДА в игре больше нет (это проверяет MARCH_TYPES выше).
+    # Слово «осада» с тех пор живёт в роутере только как замысел боя
+    # («⚔ Осадой X Y», game/plans.py) и видом похода не является: проверяем,
+    # что осадой не создают kind.
+    assert 'kind="осада"' not in src and 'march_kind="осада"' not in src, \
+        "осада как вид похода не должна вернуться"
     assert '"raid": ("⚡", "Налёт", "налёт")' in Path("screens/attacks.py").read_text(encoding="utf-8"), "KIND_LABELS без налёта"
     print("1a. Роутер налёт→raid, осады нет, ярлык налёта: OK")
 

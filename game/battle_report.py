@@ -480,6 +480,21 @@ def _ratio_word(ratio: float) -> str:
     return "×{}".format(_ratio_num(ratio))
 
 
+def _plan_line(report: dict, attacker: bool) -> str | None:
+    """Замысел боя одной строкой: он и правда был, и его выбрал игрок.
+
+    Замысел видят обе стороны: атакующему он напоминает, с чем рать вышла,
+    защитнику — что против него задумали. Объяснений и цифр нет: чем это
+    обернулось, рассказали бой и числа потерь.
+    """
+    from game.plans import title
+    name = title(report.get("plan"))
+    if not name:
+        return None
+    return "⚔ Замысел боя: {}.".format(name.lower()) if attacker \
+        else "⚔ Замысел врага: {}.".format(name.lower())
+
+
 def _forces_line(report: dict, attacker: bool) -> str:
     """Силы сторон одной строкой: только числа, без приговора.
 
@@ -952,6 +967,9 @@ def battle_card(report: dict, attacker: bool, city_name: str = "", owner: str = 
     # в тех боях, где причина длиннее одного довода.
     if report.get("turns"):
         lines += _verdict_reason(report, attacker)
+    plan = _plan_line(report, attacker)
+    if plan:
+        lines.append(plan)
     lines.append(_forces_line(report, attacker))
     wall = _wall_line(report)
     if wall:

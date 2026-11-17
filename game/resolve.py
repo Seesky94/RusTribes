@@ -428,6 +428,8 @@ async def resolve_march(march):
         def_art_defense=_d_art["defense"],
         atk_buffs=_a_vol,
         def_buffs=_d_vol,
+        # Замысел боя: игрок выбрал его до выхода, и рать шла с ним.
+        plan=march.get("plan") or "",
         # Бой идёт у стен городища — место берём по клетке цели.
         place=(march["x"], march["y"]),
         **atk_hero_kw,

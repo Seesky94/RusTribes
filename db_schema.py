@@ -171,6 +171,8 @@ CREATE TABLE IF NOT EXISTS marches (
     created_at INTEGER NOT NULL DEFAULT 0,
     target_kind TEXT NOT NULL DEFAULT '',
     target_id INTEGER NOT NULL DEFAULT 0,
+    -- Замысел боя (game/plans.py): с ним рать вышла из города.
+    plan TEXT NOT NULL DEFAULT '',
     loot_json TEXT NOT NULL DEFAULT '{}',
     alerted INTEGER NOT NULL DEFAULT 0,
     -- Заявка на строку (game.claim): до этого срока рать или обоз заняты боем,
@@ -796,6 +798,10 @@ async def init_db() -> None:
         if mcols and "target_kind" not in mcols:
             await db.execute("ALTER TABLE marches ADD COLUMN target_kind TEXT NOT NULL DEFAULT ''")
             await db.execute("ALTER TABLE marches ADD COLUMN target_id INTEGER NOT NULL DEFAULT 0")
+        if mcols and "plan" not in mcols:
+            # Замысел боя: выбор игрока до сечи должен доехать до самой сечи.
+            await db.execute(
+                "ALTER TABLE marches ADD COLUMN plan TEXT NOT NULL DEFAULT ''")
         if mcols and "loot_json" not in mcols:
             # Добыча едет вместе с обозом и сдаётся на склад по возвращении рати.
             await db.execute("ALTER TABLE marches ADD COLUMN loot_json TEXT NOT NULL DEFAULT '{}'")
