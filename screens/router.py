@@ -768,6 +768,9 @@ async def _cmd_heroes(message, player, command, raw, head, parts, vk_id):
         from screens.heroes import send_heroes_screen
         await send_heroes_screen(message, player)
         return True
+    if command == "витязь выкупить":
+        await message.answer("Кого выкупить? «витязь выкупить Зареслав Вещий» — имя из «Дружины».")
+        return True
     if command.startswith("витязь выкупить "):
         from screens.heroes import handle_hero_ransom
         await handle_hero_ransom(message, player, command[len("витязь выкупить "):].strip())
@@ -1081,20 +1084,40 @@ async def _cmd_site(message, player, head, parts):
     await try_site_action(message, player, x, y, action, selected=requested)
 
 
+def _map_jump(tokens) -> tuple | None:
+    """Клетки прыжка из того, как игрок их набрал: «5 5», «5;5», «(5;5)», «5:5»."""
+    text = " ".join(tokens).strip().strip("()")
+    for sep in (";", ",", ":", "/"):
+        text = text.replace(sep, " ")
+    nums = [w for w in text.split() if w.lstrip("-").isdigit()]
+    if len(nums) < 2:
+        return None
+    return int(nums[-2]), int(nums[-1])
+
+
 async def _cmd_map(message, player, command, raw, head, parts, vk_id):
     """Команды карты: разведка, атака, штурм, владения, походы."""
     if head in _SITE_HEADS and len(parts) >= 3:
         await _cmd_site(message, player, head, parts)
         return True
-    if head in ("карта", "разведка", "атака", "курган") and len(parts) >= 3:
+    if head == "карта":
+        # Прыжок по карте: «карта 5 5», а также «5;5», «(5;5)», «5:5» — в игре
+        # координаты показываются как «(100;100)», и игрок несёт их в команду
+        # вместе со скобками и точкой с запятой.
+        xy = _map_jump(parts[1:])
+        if xy:
+            await send_map(message, player, *xy)
+            return True
+        if len(parts) > 1:
+            await message.answer("Куда прыгнуть? «карта 5 5» — клетки X и Y.")
+            return True
+    if head in ("разведка", "атака", "курган") and len(parts) >= 3:
         try:
             x, y = int(parts[-2]), int(parts[-1])
         except ValueError:
             await message.answer("Формат: команда X Y")
             return True
-        if parts[0] == "карта":
-            await send_map(message, player, x, y)
-        elif parts[0] == "разведка":
+        if parts[0] == "разведка":
             await try_scout(message, player, x, y)
         elif parts[0] == "атака":
             await show_attack_planner(message, player, x, y)

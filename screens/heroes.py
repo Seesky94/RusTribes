@@ -15,6 +15,36 @@ async def _ransoms(player) -> tuple:
     return ransom_fast(learned), ransom_slow(learned)
 
 
+def _unknown_hero_text(text) -> str:
+    """Имя не узнали: называем принятые имена, а не общее «нет такого».
+
+    В «Дружине» витязи стоят по именам, и игрок несёт имя в команду дословно.
+    Ответ «Нет такого витязя» на верное имя читается как отказ от выкупа, а
+    не как опечатка. Заодно рядом — все имена в одном месте.
+    """
+    names = ", ".join(h["title"] for h in HEROES)
+    return "Не знаю витязя «{}».\nИмена: {}.".format((text or "").strip() or "—", names)
+
+
+async def _locked_hero_text(player, cfg) -> str:
+    """Карточка ещё не открытого витязя: подвиг и прогресс.
+
+    Тем же счётом, что список «Дружины» и карточка (`deed_progress`).
+    """
+    vk_id = player["vk_id"]
+    win_battles = await db.get_win_battles(vk_id)
+    deeds = await db.get_hero_deeds(vk_id)
+    total_wins = int(dict(player).get("wins", 0) or 0)
+    prog = deed_progress(cfg, total_wins, win_battles, deeds)
+    bar = "▰" * prog + "▱" * (cfg["deed"] - prog) if cfg["deed"] <= 30 else ""
+    text = "🔒 Витязь «{}» ещё не открыт.\nПодвиг: {}.".format(cfg["title"], cfg["deed_desc"])
+    if bar:
+        text += "\nПрогресс: {} {}/{}".format(bar, prog, cfg["deed"])
+    else:
+        text += "\nПрогресс: {}/{}".format(prog, cfg["deed"])
+    return text
+
+
 async def send_heroes_screen(message, player):
     vk_id = player["vk_id"]
     rows = await db.get_heroes(vk_id)
@@ -62,25 +92,15 @@ async def send_hero_detail(message, player, code):
     vk_id = player["vk_id"]
     code = resolve_hero_code(code)
     if not code:
-        await message.answer("Нет такого витязя.")
+        await message.answer(_unknown_hero_text(code), keyboard=kb_heroes())
+        await db.set_menu(vk_id, "heroes")
         return
     row = await db.get_hero(vk_id, code)
     cfg = HERO_BY_CODE.get(code)
     now = int(time.time())
     if not row:
-        # Прогресс подвига для ещё не открытого витязя — тот же счёт, что
-        # в списке «Дружины» (метрику знает конфиг витязя).
-        win_battles = await db.get_win_battles(vk_id)
-        deeds = await db.get_hero_deeds(vk_id)
-        total_wins = int(dict(player).get("wins", 0) or 0)
-        prog = deed_progress(cfg, total_wins, win_battles, deeds)
-        bar = "▰" * prog + "▱" * (cfg["deed"] - prog) if cfg["deed"] <= 30 else ""
-        text = "🔒 Витязь «{}» ещё не открыт.\nПодвиг: {}.".format(cfg["title"], cfg["deed_desc"])
-        if bar:
-            text += "\nПрогресс: {} {}/{}".format(bar, prog, cfg["deed"])
-        else:
-            text += "\nПрогресс: {}/{}".format(prog, cfg["deed"])
-        await message.answer(text, keyboard=kb_heroes())
+        # Ещё не открытый витязь: имя верное, а выкупать нечего.
+        await message.answer(await _locked_hero_text(player, cfg), keyboard=kb_heroes())
         await db.set_menu(vk_id, "heroes")
         return
     lines = ["⚔ {}".format(cfg["title"]), cfg["deed_desc"]]
@@ -137,7 +157,9 @@ async def send_hero_ransom_confirm(message, player):
     vk_id = player["vk_id"]
     menu = player.get("menu") or ""
     if not menu.startswith("hero:ransom:") or menu.startswith("hero:ransom:confirm"):
-        await message.answer("Нет такого витязя.")
+        await message.answer("Выкуп открывают из карточки павшего витязя в «Дружине».",
+                             keyboard=kb_heroes())
+        await db.set_menu(vk_id, "heroes")
         return
     code = menu.split(":", 2)[2]
     cfg = HERO_BY_CODE.get(code)
@@ -170,14 +192,22 @@ async def do_hero_ransom_confirm(message, player):
 
 async def handle_hero_ransom(message, player, code):
     vk_id = player["vk_id"]
+    text = code
     code = resolve_hero_code(code)
     if not code:
-        await message.answer("Нет такого витязя.")
+        await message.answer(_unknown_hero_text(text), keyboard=kb_heroes())
+        await db.set_menu(vk_id, "heroes")
         return
     row = await db.get_hero(vk_id, code)
     cfg = HERO_BY_CODE.get(code)
     if not row or not cfg:
-        await message.answer("Нет такого витязя.")
+        # Имя верное, а витязя в дружине нет: говорим, сколько осталось до
+        # открытия, — иначе игрок трижды повторяет ту же команду впустую.
+        await message.answer(
+            await _locked_hero_text(player, cfg)
+            + "\nВыкупают только павших витязей своей дружины.",
+            keyboard=kb_heroes())
+        await db.set_menu(vk_id, "heroes")
         return
     if not row["dead"]:
         await message.answer("«{}» не пал.".format(cfg["title"]))

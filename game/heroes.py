@@ -152,15 +152,42 @@ def mechanic_rules(flags) -> list:
     return [name for flag, (name, _effect) in MECHANIC_RULES.items() if flag in have]
 
 
+def _hero_key(text: str) -> str:
+    """Имя витязя без регистра, «ё», знаков и лишних пробелов.
+
+    Игрок набирает имя с телефона как придётся: «Зареслав вещий», «ЗАРЕСЛАВ»,
+    «(Зареслав Вещий)», «Зареслав  Вещий». Для сравнения всё это — одно имя.
+    """
+    low = (text or "").lower().replace("ё", "е")
+    clean = "".join(ch if (ch.isalnum() or ch.isspace()) else " " for ch in low)
+    return " ".join(clean.split())
+
+
 def resolve_hero_code(text: str):
-    """Принимает код витязя или его русское имя (полное или по первому слову)."""
-    key = (text or "").strip().lower()
+    """Принимает код витязя или его русское имя — целиком, по слову или с опечаткой в хвосте.
+
+    «Зареслав», «Зареслав вещий», «Зареслава» (лишняя буква на конце) и
+    «вещий» — всё это Зареслав Вещий. Сравнение идёт по началу имени, но не
+    короче четырёх букв: «го» не должно становиться Гораздом.
+    """
+    key = _hero_key(text)
     if not key:
         return None
     if key in HERO_BY_CODE:
         return key
+    words = key.split()
     for h in HEROES:
-        if key == h["title"].lower() or key == h["title"].split(" ", 1)[0].lower():
+        title = _hero_key(h["title"])
+        if key == title:
+            return h["code"]
+        for word in title.split():
+            # «Зареслав», «Зареслав ве», «Зареслава» — по началу слова, но не
+            # короче четырёх букв: «го» не должно становиться Гораздом.
+            if len(key) >= 4 and len(word) >= 4 and (
+                    word.startswith(key) or key.startswith(word)):
+                return h["code"]
+        # Одно слово имени целиком («Вещий», «Птицелов»).
+        if len(words) == 1 and len(key) >= 3 and key in title.split():
             return h["code"]
     return None
 

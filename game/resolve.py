@@ -64,7 +64,7 @@ async def _heroes_outcome_after_battle(vk_id: int, busy_ref: str, army: dict, wo
                 cfg = hero_mod.HERO_BY_CODE.get(code)
                 if cfg:
                     await notify(vk_id, "💀 Витязь {} пал в бою! Выкупить: «витязь выкупить {}» — {} сразу или {} и 24 часа.".format(
-                        cfg["title"], code, silver(fast), silver(slow)))
+                        cfg["title"], cfg["title"], silver(fast), silver(slow)))
     if release:
         await db.release_heroes_by_ref(vk_id, busy_ref)
     return codes
@@ -90,7 +90,7 @@ async def _heroes_outcome_home(vk_id: int, army: dict, won: bool) -> None:
         for code in fallen:
             cfg = hero_mod.HERO_BY_CODE.get(code)
             if cfg:
-                await notify(vk_id, "💀 Витязь {} пал, обороняя город! Выкупить: «витязь выкупить {}».".format(cfg["title"], code))
+                await notify(vk_id, "💀 Витязь {} пал, обороняя город! Выкупить: «витязь выкупить {}».".format(cfg["title"], cfg["title"]))
 
 
 async def _hero_kwargs(vk_id: int, busy_ref: str | None, army: dict | None, side: str) -> dict:
@@ -719,7 +719,7 @@ async def resolve_rally(rally):
             for code in fallen:
                 cfg = hero_mod.HERO_BY_CODE.get(code)
                 if cfg:
-                    await notify(c["vk"], "💀 Витязь {} пал в ратном сборе! Выкупить: «витязь выкупить {}».".format(cfg["title"], code))
+                    await notify(c["vk"], "💀 Витязь {} пал в ратном сборе! Выкупить: «витязь выкупить {}».".format(cfg["title"], cfg["title"]))
     for c in rally["contributions"]:
         await db.release_heroes_by_ref(c["vk"], rally_ref)
     await _heroes_outcome_home(target["vk_id"], defender, not rally_won)
@@ -867,7 +867,7 @@ async def handle_estate_capture_arrival(march):
                 for code in fallen:
                     cfg = hero_mod.HERO_BY_CODE.get(code)
                     if cfg:
-                        await notify(owner, "💀 Витязь {} пал, защищая владение! Выкупить: «витязь выкупить {}».".format(cfg["title"], code))
+                        await notify(owner, "💀 Витязь {} пал, защищая владение! Выкупить: «витязь выкупить {}».".format(cfg["title"], cfg["title"]))
     # Потери захвата (у защитников движок их не распределяет — владение
     # держит только гарнизон, и он либо уходит домой, либо сдаётся).
     await outcome.apply_battle_outcome(report.get("losses"), field=march["army"])

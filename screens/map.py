@@ -106,7 +106,9 @@ async def send_map(message, player, cx=None, cy=None):
     area_keeps = await db.get_keeps_in_area(bx0, by0, bx1, by1)
     kb = kb_map_keyboard(foreign, visible_discoveries, visible_estates, camps, show_archkurgan=arch_xy is not None,
                          keeps=area_keeps, sites=sites)
-    header = '🗺 Карта мира — участок {}–{} × {}–{}\n'.format(bx0, bx1, by0, by1)
+    # Прыжок по клеткам подсказан на самой карте: стрелки листают по одному
+    # кадру, а в дальний край мира так не дойти.
+    header = '🗺 Карта мира — участок {}–{} × {}–{}\nПрыжок к другому участку: «карта 5 5».\n'.format(bx0, bx1, by0, by1)
 
     coords = '📍 Центр: ({};{})\n🌍 Биом: {} {}\n\n'.format(my_x, my_y, biome_name(my_y), biome_square(my_y))
     # Под картой — что делают свои рати в пути: по ней видно, куда и когда они

@@ -250,6 +250,67 @@ async def _check_torvald_counts_strikes():
     print("9. Торвальд: 10 ударов наёмников при любом исходе → витязь открыт: OK")
 
 
+class _Msg:
+    """Копилка ответов экрана: то, что игрок реально увидит в чате."""
+
+    def __init__(self):
+        self.answers = []
+        self.keyboards = []
+
+    async def answer(self, text, **kwargs):
+        self.answers.append(text)
+        self.keyboards.append(kwargs.get("keyboard"))
+
+
+async def _check_ransom_answers():
+    """Отказ на выкуп называет причину: имя или витязь ещё не открыт.
+
+    Игрок из фидбэка трижды набрал «Витязь выкупить Зареслав вещий» и трижды
+    получил «Нет такого витязя»: имя верное, а витязя у него ещё не было —
+    ответ врал и не говорил, что делать.
+    """
+    from game.heroes import resolve_hero_code
+    from screens.heroes import handle_hero_ransom
+
+    # Имя с телефона: регистр, скобки, «ё», лишние пробелы, хвост падежа.
+    for text in ("Зареслав вещий", "ЗАРЕСЛАВ ВЕЩИЙ", "(Зареслав Вещий)",
+                 "Зареслав  Вещий", "Зареслав", "Зареслава", "вещий", "zareslav"):
+        assert resolve_hero_code(text) == "zareslav", (text, resolve_hero_code(text))
+    assert resolve_hero_code("го") is None, "короткий огрызок не должен открывать Горазда"
+    assert resolve_hero_code("василиса") is None
+
+    await _fresh(411, "Выкуп-ответы")
+    player = _as_dict(await db.get_player(411))
+    m = _Msg()
+    await handle_hero_ransom(m, player, "василиса")
+    out = m.answers[-1]
+    assert "Не знаю витязя" in out and "Зареслав Вещий" in out, out
+
+    # Имя верное, витязь не открыт: подвиг, прогресс и куда идти.
+    m = _Msg()
+    await handle_hero_ransom(m, player, "Зареслав вещий")
+    out = m.answers[-1]
+    assert "ещё не открыт" in out, out
+    assert "10 побед с жрецами в отряде" in out, out
+    assert "Выкупают только павших" in out, out
+
+    # Открытый павший витязь выкупается по тому же набору вариантов имени.
+    await db.unlock_hero(411, "zareslav")
+    await db.wound_heroes(411, ["zareslav"])
+    await db.wound_heroes(411, ["zareslav"])
+    async with aiosqlite.connect(db.DB_PATH) as d:
+        await d.execute("UPDATE players SET silver = 50 WHERE vk_id=411")
+        await d.commit()
+    player = _as_dict(await db.get_player(411))
+    m = _Msg()
+    await handle_hero_ransom(m, player, "Зареслав Вещий)")
+    assert "возвращён в строй" in m.answers[-1], m.answers[-1]
+    m = _Msg()
+    await handle_hero_ransom(m, player, "Зареслава")
+    assert "не пал" in m.answers[-1], m.answers[-1]
+    print("10. выкуп: верное имя при неоткрытом витязе не врёт «нет такого»: OK")
+
+
 async def _run_all():
     db.DB_PATH = os.path.join(tempfile.mkdtemp(), "test_heroes.db")
     await db.init_db()
@@ -262,6 +323,7 @@ async def _run_all():
     await _check_bonuses_healthy_only()
     await _check_outcome_after_battle()
     await _check_defense_win_counts()
+    await _check_ransom_answers()
     print("\nВСЕ ПРОВЕРКИ ВИТЯЗЕЙ: OK")
 
 
