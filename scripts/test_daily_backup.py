@@ -6,6 +6,7 @@ backup_to (безопасная копия при работающем боте)
 обрезаются до BACKUP_KEEP.
 """
 import asyncio
+import logging
 import os
 import sqlite3
 import sys
@@ -99,8 +100,71 @@ def test_backup_creates_real_copy():
     asyncio.run(run())
 
 
+def test_integrity_check_live_and_broken():
+    """Проверка целостности называет беду, а не верит, что всё в порядке."""
+    async def run():
+        db.DB_PATH = os.path.join(tempfile.mkdtemp(), "check_test.db")
+        await db.init_db()
+        await db.create_player(502, "Тест", "polyane")
+        assert await db.integrity_check() == "ok", "живая база не прошла проверку"
+
+        # Копия с затёртой серединой файла: порча в страницах, но файл читается.
+        copy = os.path.join(tempfile.mkdtemp(), "broken.db")
+        src = sqlite3.connect(db.DB_PATH)
+        dst = sqlite3.connect(copy)
+        with dst:
+            src.backup(dst)
+        src.close()
+        dst.close()
+        size = os.path.getsize(copy)
+        with open(copy, "r+b") as f:
+            f.seek(size // 2)
+            f.write(b"\xff" * 4096)
+
+        verdict = await db.integrity_check(copy)
+        assert verdict != "ok", verdict
+        assert "page" in verdict or "malformed" in verdict, verdict
+        print("5. проверка целостности: целая база — ok, испорченная —", verdict[:70])
+    asyncio.run(run())
+
+
+def test_sweeper_warns_on_broken_base():
+    """Уборка не молчит, если живая база не прошла проверку."""
+    async def run():
+        db.DB_PATH = os.path.join(tempfile.mkdtemp(), "warn_test.db")
+        await db.init_db()
+        await db.create_player(503, "Тест", "polyane")
+        tmp_backup = Path(tempfile.mkdtemp())
+        records = []
+
+        class _Grab(logging.Handler):
+            def emit(self, record):
+                records.append(record)
+
+        handler = _Grab(level=logging.WARNING)
+        real = db.integrity_check
+
+        async def _broken(*_a, **_k):
+            return "database disk image is malformed"
+
+        gs.log.addHandler(handler)
+        db.integrity_check = _broken
+        try:
+            files = await _run_backup_once(tmp_backup)
+        finally:
+            db.integrity_check = real
+            gs.log.removeHandler(handler)
+        assert files, "бэкап не создан"
+        warnings = [r.getMessage() for r in records if r.levelno >= logging.WARNING]
+        assert any("целостности" in m and "malformed" in m for m in warnings), warnings
+        print("6. уборка предупреждает о битой живой базе: OK")
+    asyncio.run(run())
+
+
 if __name__ == "__main__":
     test_backup_due()
     test_prune_keeps_last()
     test_backup_creates_real_copy()
+    test_integrity_check_live_and_broken()
+    test_sweeper_warns_on_broken_base()
     print("\nТЕСТ ЕЖЕДНЕВНОГО БЭКАПА ПРОЙДЕН")

@@ -1127,6 +1127,36 @@ async def _thin_wild_estates(db, cap: int = WILD_ESTATE_BUDGET) -> int:
     return len(remove)
 
 
+async def integrity_check(path: str | None = None) -> str:
+    """PRAGMA integrity_check живой базы: "ok" или чем именно она больна.
+
+    Своё короткое соединение, а не общий пул: проверка делает полный проход по
+    страницам и в очередь тиков игроков ей лезть незачем. WAL читается вместе
+    с файлом, поэтому свежие записи проверяются, а не игнорируются. Возвращает
+    "ok" либо первые найденные беды строкой (список целиком бывает длинным).
+    """
+    import sqlite3
+
+    target = path or _path()
+    conn = sqlite3.connect(target, timeout=30)
+    try:
+        try:
+            rows = conn.execute("PRAGMA integrity_check").fetchall()
+        except sqlite3.DatabaseError as exc:
+            # Порча бывает такой, что страницы не читаются вовсе: это тот же
+            # ответ «не ok», только сказанный исключением.
+            return "сбой чтения: {}".format(exc)
+    finally:
+        conn.close()
+    lines = [str(row[0]) for row in rows if row and row[0]]
+    if len(lines) == 1 and lines[0].lower() == "ok":
+        return "ok"
+    head = "; ".join(lines[:5])
+    if len(lines) > 5:
+        head += "; ещё {}".format(len(lines) - 5)
+    return head or "integrity_check не ответил"
+
+
 async def backup_to(path: str) -> None:
     import sqlite3
 

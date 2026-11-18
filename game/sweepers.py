@@ -1441,6 +1441,15 @@ async def backup_sweeper():
                     log.warning("backup_sweeper: на диске мало места — свободно %s МБ", int(free / 1024 / 1024))
                 await db.backup_to(str(BACKUP_DIR / ("game_" + time.strftime("%Y%m%d_%H%M") + ".db")))
                 log.info("backup_sweeper: создан бэкап %s", time.strftime("%Y%m%d_%H%M"))
+                # Здорова ли сама живая база: копия может быть целой, а файл под
+                # ботом — нет, и узнавать об этом по случайным строкам res_log
+                # слишком поздно.
+                verdict = await db.integrity_check()
+                if verdict == "ok":
+                    log.info("backup_sweeper: живая база цела")
+                else:
+                    log.warning("backup_sweeper: живая база не прошла проверку целостности — %s",
+                                verdict)
                 _prune_backups(BACKUP_DIR)
                 # Заодно уборка: старые ручные копии, снимки кода и разовые
                 # выгрузки прогонов — по правилам game/janitor.py.
