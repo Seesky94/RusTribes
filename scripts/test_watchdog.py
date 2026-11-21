@@ -24,6 +24,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import types
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -1103,6 +1104,48 @@ def check_child_windows_hidden():
     print("24. powershell, taskkill и запуск без pythonw не показывают консоль: OK")
 
 
+def check_launch_lock():
+    """Двое заботятся об игре — запуск всё равно один.
+
+    18.11 цикл сторожа и `--ensure` из планировщика одновременно увидели
+    «игра лежит» и подняли две копии (19664 и 14100): в логе дважды было
+    «игра поднялась», а в базу полезли два процесса. Замок запуска делает
+    второй запуск ожиданием, а не копией.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        lock = Path(tmp) / "bot.launch"
+        marker = Path(tmp) / "launched"
+        logs = []
+        args = types.SimpleNamespace(
+            pid_file=str(Path(tmp) / "bot.pid"),
+            heartbeat=str(Path(tmp) / "bot.heartbeat"),
+            launch_lock=str(lock),
+            wait=0.2,
+            launch=[sys.executable, "-c",
+                    "import pathlib,sys; pathlib.Path(sys.argv[1]).write_text('x')",
+                    str(marker)],
+        )
+        # Свежий замок держит второй запуск: игра не поднимается.
+        assert W.take_launch_lock(lock)
+        assert not W.take_launch_lock(lock)
+        assert W.start_bot(args, logs.append) is False
+        assert not marker.exists(), "второй запуск не должен поднимать игру"
+        assert any("запуск уже идёт" in line for line in logs), logs
+        W.release_launch_lock(lock)
+
+        # Просроченный замок (запускающий упал) не блокирует игру навсегда.
+        lock.write_text("999", encoding="ascii")
+        old = time.time() - W.LAUNCH_LOCK_STALE_SEC - 5
+        os.utime(lock, (old, old))
+        assert W.take_launch_lock(lock)
+        W.release_launch_lock(lock)
+
+        # Замок свободен — запуск идёт и виден по следу команды.
+        W.start_bot(args, logs.append)
+        assert marker.exists(), "свободный замок должен пропустить запуск"
+    print("25. Замок запуска: двое заботятся — один поднимает: OK")
+
+
 def main() -> int:
     check_decisions()
     check_memory_and_stuck_notice()
@@ -1128,6 +1171,7 @@ def main() -> int:
     check_task_launcher()
     check_supervisor_writes_pid()
     check_autologon()
+    check_launch_lock()
     print("Сторож: все проверки пройдены. OK")
     return 0
 

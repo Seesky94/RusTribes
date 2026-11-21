@@ -7,9 +7,15 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import db
+import runtime
 
 
 async def main():
+    # Одиночный прогон (`python scripts/test_notifications.py`) — тоже прогон:
+    # его строки не должны попадать в боевой bot.log к живым игрокам.
+    if os.environ.get("MY_RPG_SILENT") != "0":
+        assert runtime.SILENT, "тест пишет в боевой лог"
+        assert runtime.LOG_PATH.name == "tests.log", runtime.LOG_PATH
     old_path = db.DB_PATH
     fd, path = tempfile.mkstemp(suffix=".db")
     os.close(fd)

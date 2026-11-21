@@ -129,6 +129,14 @@ CODE_SETTLE_SEC = 180
 STUCK_NOTICE_SEC = 1800
 START_WAIT_SEC = 45           # сколько ждать появления PID и пульса после запуска
 STOP_WAIT_SEC = 60            # сколько ждать мягкой остановки перед убийством
+# Замок запуска. Цикл сторожа и `--ensure` из планировщика могут одновременно
+# увидеть «игра лежит» и оба нажать запуск: 18.11 так поднялись 19664 и 14100,
+# и в логе дважды стояло «игра поднялась». Файл создаётся атомарно, поэтому
+# второй запускающий ждёт результат первого, а не плодит копию. Срок годности —
+# с запасом на ожидание остановки и подъёма: упавший запускающий не блокирует
+# игру навсегда.
+LAUNCH_LOCK_PATH = WATCHDOG_PID_PATH.parent / "bot.launch"
+LAUNCH_LOCK_STALE_SEC = START_WAIT_SEC + STOP_WAIT_SEC + 30
 HOT_CYCLE_WINDOW_SEC = 600
 HOT_CYCLE_LIMIT = 3
 HOT_CYCLE_PAUSE_SEC = 300
@@ -632,6 +640,86 @@ def pythonw():
     return str(quiet) if quiet.exists() else str(exe)
 
 
+def take_launch_lock(path=LAUNCH_LOCK_PATH, stale=LAUNCH_LOCK_STALE_SEC,
+                     now=None) -> bool:
+    """Взять замок запуска: True — наш, False — игру уже поднимает кто-то другой.
+
+    Замок — обычный файл, созданный с `O_EXCL`: у двух запускающих один и тот же
+    вызов не пройдёт. Просроченный замок (запускающий упал) снимаем, но только
+    если его не успели пересоздать: сверяем время и inode до удаления.
+    """
+    path = Path(path)
+    now = now if now is not None else _now()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return True                       # не смогли завести файл — не мешаем игре
+    for _ in range(2):
+        try:
+            handle = os.open(str(path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            age = mtime_age(path, now)
+            if age is not None and age <= stale:
+                return False
+            try:
+                first = path.stat()
+                second = path.stat()
+                if (first.st_mtime, first.st_ino) != (second.st_mtime, second.st_ino):
+                    continue
+                path.unlink()
+            except OSError:
+                return False
+            continue
+        except OSError:
+            return True
+        try:
+            os.write(handle, str(os.getpid()).encode("ascii"))
+        finally:
+            os.close(handle)
+        return True
+    return False
+
+
+def release_launch_lock(path=LAUNCH_LOCK_PATH) -> None:
+    """Отпустить замок запуска: только тот, кто его взял, зовёт это."""
+    try:
+        Path(path).unlink()
+    except OSError:
+        pass
+
+
+def start_bot(args, log_line) -> bool:
+    """Поднять игру ровно один раз, даже если о ней заботятся двое.
+
+    Проверка «жива ли» до замка — только быстрый путь. Решает замок: между
+    проверкой и запуском второй сторож успевает увидеть ту же лежащую игру.
+    """
+    pid = read_pid(args.pid_file)
+    if pid_alive(pid):
+        log_line("игра уже работает: PID {} — ничего не делаю".format(pid))
+        return True
+    lock = args.launch_lock
+    if not take_launch_lock(lock):
+        log_line("запуск уже идёт — второй не делаю, жду")
+        started = wait_for_bot(args.pid_file, args.heartbeat, None, wait=args.wait)
+        if started:
+            log_line("игру поднял другой запуск: PID {}".format(
+                read_pid(args.pid_file)))
+        else:
+            log_line("запуск не дождался игры за {} с".format(int(args.wait)))
+        return started
+    try:
+        # Пока брали замок, первый запуск мог успеть поднять игру и записать PID.
+        pid = read_pid(args.pid_file)
+        if pid_alive(pid):
+            log_line("игра уже работает: PID {} — второй не нужен".format(pid))
+            return True
+        launch_bot(_launch_from(args), log_line)
+        return wait_for_bot(args.pid_file, args.heartbeat, log_line, wait=args.wait)
+    finally:
+        release_launch_lock(lock)
+
+
 def launch_bot(launch_cmd, log_line):
     """Запустить игру отдельным процессом, как это делает `scripts/run_my_rpg.py`."""
     CONSOLE_LOG.parent.mkdir(parents=True, exist_ok=True)
@@ -753,12 +841,7 @@ def run_manual(args, log_line) -> int:
             stop_bot(pid, log_line, stop_flag=args.stop_flag)
         elif args.restart_now:
             log_line("игры и так нет — просто поднимаю")
-        if pid_alive(read_pid(args.pid_file)):
-            log_line("игра уже работает: PID {} — ничего не делаю".format(
-                read_pid(args.pid_file)))
-        else:
-            launch_bot(_launch_from(args), log_line)
-            wait_for_bot(args.pid_file, args.heartbeat, log_line, wait=args.wait)
+        start_bot(args, log_line)
         return 0
     if args.stop_now:
         stop_bot(read_pid(args.pid_file), log_line, stop_flag=args.stop_flag)
@@ -899,8 +982,7 @@ def duties(args, log_line, starts, offline_noted, pause_until, quiet=False):
         log_line(reason + " — перезапускаю")
         stop_bot(pid, log_line, stop_flag=args.stop_flag)
     starts.append(_now())
-    launch_bot(_launch_from(args), log_line)
-    wait_for_bot(args.pid_file, args.heartbeat, log_line, wait=args.wait)
+    start_bot(args, log_line)
     return starts, offline_noted, pause_until
 
 
@@ -1108,6 +1190,8 @@ def parse_args(argv=None):
                         help="работа закончена: снова стеречь игру")
     parser.add_argument("--launch", default=None, help="команда запуска игры")
     parser.add_argument("--pid-file", default=str(BOT_PID_PATH))
+    parser.add_argument("--launch-lock", default=str(LAUNCH_LOCK_PATH),
+                        help="замок запуска: второй сторож ждёт, а не плодит копию")
     parser.add_argument("--heartbeat", default=str(BOT_HEARTBEAT_PATH))
     parser.add_argument("--vk-pulse", default=str(BOT_VK_PATH))
     parser.add_argument("--stop-flag", default=str(BOT_STOP_FLAG))

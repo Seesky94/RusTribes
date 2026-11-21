@@ -7,6 +7,7 @@
 import hashlib
 import logging
 import os
+import sys
 import time
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
@@ -29,7 +30,24 @@ STARTED_AT = time.time()
 # там как события мира, а сам лог от них растёт — да и пару «двух волн орды»
 # видно было только из-за них. Прогоны и разборы пишут в `logs/ops/tests.log`,
 # а уборщик (`game/janitor`) уносит его по общему сроку разовых выгрузок.
-SILENT = os.environ.get("MY_RPG_SILENT") == "1"
+def _is_test_script() -> bool:
+    """Запущен ли процесс как `scripts/test_*.py`.
+
+    Раннер ставит `MY_RPG_SILENT=1` сам, но одиночный прогон
+    (`python scripts/test_foo.py`) шёл мимо него и писал в боевой `bot.log`
+    чужих игроков и тестовые отказы VK. Имя скрипта — единственный признак,
+    который есть у любого теста, даже запущенного руками; `MY_RPG_SILENT=0`
+    остаётся явным «пиши в боевой лог».
+    """
+    try:
+        script = Path(sys.argv[0]).resolve()
+    except (OSError, ValueError):
+        return False
+    return script.parent.name == "scripts" and script.name.startswith("test_")
+
+
+SILENT = (os.environ.get("MY_RPG_SILENT") == "1"
+          or (os.environ.get("MY_RPG_SILENT") != "0" and _is_test_script()))
 if SILENT:
     OPS_DIR.mkdir(parents=True, exist_ok=True)
 LOG_PATH = OPS_DIR / "tests.log" if SILENT else Path("logs/bot.log")
