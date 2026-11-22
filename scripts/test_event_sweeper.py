@@ -88,6 +88,58 @@ async def main():
     assert "учили своему" not in text and "Науки +" in text, text
     print("частота: 4–8 часов; тексты событий без уточнений: OK")
 
+    # --- Караван у ворот: охрана по силам, добыча названа (22.11) ------------
+    # За неделю 14–21.11 пришло 109 предложений и не было ни одного налёта:
+    # охрана выходила сильнее конницы, а о добыче весть молчала. Типичный
+    # игрок — Городище 5 и три сотни всадников: он должен бить охрану на
+    # любом жребии, а слабый — видеть в вести правду о своих силах.
+    import game.events as events_mod
+    import config
+    from game.estates import attack_power
+
+    vk2 = 999402
+    await db.create_player(vk2, "Купец", "polyane")
+    async with aiosqlite.connect(db.DB_PATH) as d:
+        await d.execute("UPDATE buildings SET level=5 WHERE vk_id=? AND code='gorodishe'",
+                        (vk2,))
+        await d.commit()
+    await db.add_army(vk2, "cavalry", 300)
+    caravan = next(e for e in events_mod.EVENTS if e.code == "caravan")
+    real_pick = events_mod.pick_event
+
+    def _roll_caravan():
+        return caravan
+
+    events_mod.pick_event = _roll_caravan
+    try:
+        sent.clear()
+        await sw._fire_event(vk2, now)
+        text = sent[0][1]
+        assert "Охрана — примерно" in text, text
+        assert "Добыча: Золото +" in text, text
+        assert "конница (300 всадников) охрану осилит" in text, text
+
+        # Охрана и добыча на всех жребиях: слабее типичной конницы и дороже
+        # прежнего обоза (было 400–900 золота × уровень).
+        power = attack_power({"cavalry": 300})
+        for _ in range(30):
+            guards, loot = events_mod.caravan_offer(5)
+            assert guards <= power, (guards, power)
+            # Было 2000–4500 золота и 600–1500 прочего добра.
+            assert loot["gold"] >= 3000, loot
+            assert max(v for k, v in loot.items() if k != "gold") >= 1000, loot
+        assert config.CARAVAN_GUARDS[1] * 5 <= power, (config.CARAVAN_GUARDS, power)
+
+        # Своих сил не хватает — весть говорит это прямо, до налёта.
+        await db.add_army(vk2, "cavalry", -250)
+        sent.clear()
+        await sw._fire_event(vk2, now)
+        assert "коннице (50 всадников) охрана не по силам" in sent[0][1], sent[0][1]
+    finally:
+        events_mod.pick_event = real_pick
+    print("караван: 300 всадников бьют охрану на любом жребии, добыча названа, "
+          "слабая конница предупреждена: OK")
+
 
 if __name__ == "__main__":
     asyncio.run(main())

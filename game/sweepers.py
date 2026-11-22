@@ -22,7 +22,7 @@ from game import worldmap
 from game.buildings import (BUILDING_BY_CODE, city_storage_cap, patrol_radius,
                             antispy_catch_chance)
 from game.sciences import SCIENCE_BY_CODE
-from game.textfmt import warriors
+from game.textfmt import plural, warriors
 from game.units import UNIT_BY_CODE
 from game.messaging import notify, notify_clan_members, overflow_line, res_text
 from game.resolve import (
@@ -1514,19 +1514,31 @@ async def _fire_event(vk_id, now):
     kleti = levels.get("kleti", {}).get("level", 0)
     # Масштаб экономики: уровень Городища (1–5) — находки и караваны растут с игроком.
     scale = max(1, min(5, levels.get("gorodishe", {}).get("level", 1) or 1))
-    from game.events import pick_event, apply_event
+    from game.events import pick_event, apply_event, caravan_offer
     ev = pick_event()
     if ev.code == "caravan":
-        guards = random.randint(150, 450) * scale
-        loot = {"gold": random.randint(400, 900) * scale,
-                random.choice(["wood", "grain", "stone", "iron"]): random.randint(120, 300) * scale}
+        guards, loot = caravan_offer(scale)
         await db.spawn_caravan(vk_id, now + config.CARAVAN_WINDOW_SEC, loot, guards)
         kb = Keyboard(inline=True)
         kb.row().add(Text("🛡 Разграбить караван"))
-        await notify(vk_id,
-                     "🐎 Купеческий караван идёт мимо твоих земель. "
-                     "Охрана — примерно {}.".format(warriors(guards)),
-                     keyboard=kb.get_json())
+        # Добыча называется сразу: раньше весть говорила только про охрану, и
+        # налёт читался как «положи конницу ни за что». За неделю 14–21.11 так
+        # пришло 109 предложений и ни одного налёта.
+        words = ["🐎 Купеческий караван идёт мимо твоих земель.",
+                 "Охрана — примерно {}. Добыча: {}.".format(warriors(guards),
+                                                             res_text(loot))]
+        cav = int((await db.get_army(vk_id)).get("cavalry", 0))
+        if cav > 0:
+            # Своя сила против охраны — тем же счётом, что и в самом налёте:
+            # иначе игрок видит «охрана 1100» при трёхстах всадниках и не идёт.
+            from screens.caravan import raid_power
+            power = await raid_power(vk_id, cav)
+            horses = "{} {}".format(cav, plural(cav, "всадник", "всадника", "всадников"))
+            if power >= guards:
+                words.append("Твоя конница ({}) охрану осилит.".format(horses))
+            else:
+                words.append("Твоей коннице ({}) охрана не по силам.".format(horses))
+        await notify(vk_id, "\n".join(words), keyboard=kb.get_json())
     else:
         text, changes, silver, sp = apply_event(ev.code, player, kleti, scale)
         if text:

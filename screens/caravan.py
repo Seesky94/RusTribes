@@ -20,6 +20,18 @@ def _fmt_loot(loot: dict) -> str:
     return ", ".join("{} +{}".format(_LOOT_NAMES.get(r, r), v) for r, v in loot.items())
 
 
+async def raid_power(vk_id: int, cavalry: int) -> int:
+    """Сила налёта конницы: науки и знамёна — те же, что в самом налёте.
+
+    Одна мера на весть о караване и на бой с его охраной: иначе весть обещала
+    бы одно, а налёт решался бы другим числом.
+    """
+    from game.estates import attack_power
+    from game.banners import banner_effects as _banner_eff
+    return attack_power({"cavalry": cavalry}, await db.get_sciences(vk_id),
+                        banner_attack=_banner_eff(await db.get_banners(vk_id))["attack"])
+
+
 async def handle_caravan_raid(message, player):
     car = await db.get_caravan(player["vk_id"])
     if not car:
@@ -36,11 +48,7 @@ async def handle_caravan_raid(message, player):
         return
     guards = int(car["guards"])
     loot = json.loads(car["loot_json"])
-    learned = await db.get_sciences(player["vk_id"])
-    from game.estates import attack_power
-    from game.banners import banner_effects as _banner_eff
-    atk = attack_power({"cavalry": cav}, learned,
-                       banner_attack=_banner_eff(await db.get_banners(player["vk_id"]))["attack"])
+    atk = await raid_power(player["vk_id"], cav)
     await db.remove_caravan(player["vk_id"])
     if atk >= guards:
         left = await db.apply_loot(player["vk_id"], loot, kind="caravan",

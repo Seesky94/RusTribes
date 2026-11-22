@@ -1,5 +1,7 @@
 import random
 
+import config
+
 
 class Event:
     def __init__(self, code: str, title: str, weight: int):
@@ -36,6 +38,21 @@ def pick_event() -> Event:
         if t <= acc:
             return e
     return EVENTS[-1]
+
+
+def caravan_offer(scale: int = 1) -> tuple:
+    """Купеческий караван у ворот: (охрана, добыча).
+
+    Числа живут в config: охрана и обоз растут вместе с Городищем, поэтому
+    топ не получает тот же караван, что и новичок. Считается здесь, а не в
+    задачнике, чтобы налёт и весть о нём брали одни и те же числа.
+    """
+    scale = max(1, int(scale))
+    guards = random.randint(*config.CARAVAN_GUARDS) * scale
+    loot = {"gold": random.randint(*config.CARAVAN_GOLD) * scale,
+            random.choice(["wood", "grain", "stone", "iron"]):
+                random.randint(*config.CARAVAN_RES) * scale}
+    return guards, loot
 
 
 def apply_event(event_code: str, player, kleti_level: int, scale: int = 1) -> tuple:
