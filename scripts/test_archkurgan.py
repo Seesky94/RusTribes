@@ -261,6 +261,45 @@ async def _leaderboard():
     assert raw["player_damage"].get(str(vk), 0) > 0, raw["player_damage"]
 
 
+def test_archkurgan_card_shows_horde_roster():
+    """Карточка называет, из кого состоит орда, — в бою и в неделю покоя.
+
+    Раньше карточка говорила только общее число воинов, и усилить свою рать
+    под орду было не по чему. Готовятся в неделю покоя — значит, и там тот же
+    перечень, а не только в день боя.
+    """
+    asyncio.run(_card_roster())
+
+
+async def _card_roster():
+    db.DB_PATH = os.path.join(tempfile.mkdtemp(), "test_arch_roster.db")
+    await db.init_db()
+    vk = 999920
+    await setup_player(vk, {"melee": 500})
+    await set_arch_active(remaining={"arch_inf": 3000, "arch_rid": 1500,
+                                     "arch_ber": 900, "arch_sha": 40})
+    out = await send(vk, "💀 Архикурган")
+    assert "Армия орды: 5440 воинов" in out, out
+    assert "Дикари-пехотинцы: 3000" in out, out
+    assert "Дикари-пращники: 1500" in out, out
+    assert "Дикари-берсерки: 900" in out, out
+    assert "Дикари-шаманы: 40" in out, out
+    # Выбитый род в перечне не называется.
+    assert "Дикари-вожди" not in out, out
+    # Порядок постоянный: пехота первой, шаманы последними.
+    assert (out.index("Дикари-пехотинцы") < out.index("Дикари-пращники")
+            < out.index("Дикари-берсерки") < out.index("Дикари-шаманы")), out
+
+    # Неделя покоя показывает тот же состав: по нему и готовятся к штурму.
+    await set_arch_active(grace_offset=+3 * 86400)
+    out2 = await send(vk, "💀 Архикурган")
+    assert "покоя" in out2, out2
+    assert "Армия орды: 4700 воинов" in out2, out2
+    assert "Дикари-пехотинцы: 2000" in out2, out2
+    assert "Дикари-вожди: 200" in out2, out2
+    print("  состав орды виден в карточке и в покое — OK")
+
+
 def test_archkurgan_fall_rewards_top3():
     asyncio.run(_fall_rewards())
 

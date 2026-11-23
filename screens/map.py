@@ -297,10 +297,29 @@ def _archkurgan_return_message(state, now: float) -> str:
     return "💀 Архикурган уже повержен. Орда вернётся со дня на день."
 
 
+def _archkurgan_army_lines(state) -> list:
+    """Армия орды столбиком: сколько всего, насколько сильна и кто в ней.
+
+    Один и тот же вид в неделю покоя и в бою: игрок готовится по тому же
+    составу, который потом встретит. Имена — орды, а не родов игрока: в
+    карточке видно, из кого именно состоит толпа.
+    """
+    from game.archkurgan import horde_composition, horde_power
+
+    total = sum(n for n in (state.remaining_army or {}).values() if n > 0)
+    if not total:
+        return ["👹 Армия орды: неизвестна", "   мощь: {}".format(horde_power(state))]
+    lines = ["👹 Армия орды: {}".format(warriors(total)),
+             "   мощь: {}".format(horde_power(state))]
+    lines += ["   • {}: {}".format(name, count)
+              for name, count in horde_composition(state.remaining_army)]
+    return lines
+
+
 async def show_archkurgan_card(message, player):
     """Карточка Архикургана на карте."""
     from game.archkurgan import (
-        ARCHKURGAN_X, ARCHKURGAN_Y, horde_power, player_attack_remaining,
+        ARCHKURGAN_X, ARCHKURGAN_Y, player_attack_remaining,
         respawn_at_of, state_from_raw,
     )
     from screens.common import RES_TITLES, _as_dict, fmt_duration, fmt_wait
@@ -326,16 +345,10 @@ async def show_archkurgan_card(message, player):
         left = int((state.grace_end or 0) - now)
         lines.append("🛡 Неделя покоя — осталось {}".format(fmt_wait(left)))
         lines.append("⚔ Орду можно бить после покоя")
+        lines += _archkurgan_army_lines(state)
     else:
         lines.append("⚔ Активен! Эскалация: ×{:.1f}".format(state.escalation))
-        horde_power_now = horde_power(state)
-        if state.remaining_army:
-            total = sum(state.remaining_army.values())
-            lines.append("👹 Армия орды: {}".format(warriors(total)))
-            lines.append("   мощь: {}".format(horde_power_now))
-        else:
-            lines.append("👹 Армия орды: неизвестна")
-            lines.append("   мощь: {}".format(horde_power_now))
+        lines += _archkurgan_army_lines(state)
         pool = state.pool or {}
         if pool:
             lines.append("💰 Сокровищница орды: {}".format(", ".join(

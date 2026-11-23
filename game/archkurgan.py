@@ -31,18 +31,24 @@ class ArchUnit:
     health: int
     defense: int
     role: str  # "melee", "ranged", "support"
+    many: str = ""  # как зовут толпу этих воинов: «Дикари-пехотинцы»
 
 ARCH_UNITS: Tuple[ArchUnit, ...] = (
     # 40% infantry
-    ArchUnit("arch_inf", "Дикарь-пехотинец", (2, 3), 10, 6, "melee"),
+    ArchUnit("arch_inf", "Дикарь-пехотинец", (2, 3), 10, 6, "melee",
+             "Дикари-пехотинцы"),
     # 25% riders
-    ArchUnit("arch_rid", "Дикарь-пращник", (15, 20), 5, 1, "ranged"),
+    ArchUnit("arch_rid", "Дикарь-пращник", (15, 20), 5, 1, "ranged",
+             "Дикари-пращники"),
     # 20% berserkers
-    ArchUnit("arch_ber", "Дикарь-берсерк", (3, 4), 13, 5, "melee"),
+    ArchUnit("arch_ber", "Дикарь-берсерк", (3, 4), 13, 5, "melee",
+             "Дикари-берсерки"),
     # 10% shamans
-    ArchUnit("arch_sha", "Дикарь-шаман", (2, 3), 6, 3, "support"),
+    ArchUnit("arch_sha", "Дикарь-шаман", (2, 3), 6, 3, "support",
+             "Дикари-шаманы"),
     # 5% chiefs (elite)
-    ArchUnit("arch_chf", "Дикарь-вождь", (5, 7), 25, 10, "melee"),
+    ArchUnit("arch_chf", "Дикарь-вождь", (5, 7), 25, 10, "melee",
+             "Дикари-вожди"),
 )
 
 # Proportions for random selection
@@ -231,6 +237,22 @@ def horde_power(state: "ArchkurganState") -> int:
     full = horde_size_for_power(state.arch_power)
     share = min(1.0, total / max(1, full))
     return max(1, int(round(base * share)))
+
+
+def horde_composition(remaining_army: Optional[Dict[str, int]]) -> list:
+    """Кто именно стоит в орде: [(«Дикари-пехотинцы», 6621), …].
+
+    Порядок — постоянный (как в `ARCH_UNITS`), чтобы состав в карточке не
+    переставлялся от открытия к открытию и путь убыли было видно глазом.
+    Пустые рода не называются: из нуля строк делать нечего.
+    """
+    army = remaining_army or {}
+    out = []
+    for unit in ARCH_UNITS:
+        count = int(army.get(unit.code) or 0)
+        if count > 0:
+            out.append((unit.many or unit.title, count))
+    return out
 
 
 def arch_army_to_slots(remaining_army: Optional[Dict[str, int]]) -> Dict[str, int]:
