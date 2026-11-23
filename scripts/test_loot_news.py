@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """Вести о добыче говорят, когда амбары полны и прибавка не влезла.
 
-Игрок должен видеть это в самой вести — в находке, кургане, вести о возвращении
-рати или о награбленном караване, — а не разбираться потом по журналу ресурсов.
+Игрок должен видеть это в самой вести — в находке, кургане или в вести о
+возвращении рати, — а не разбираться потом по журналу ресурсов.
 Проверяем каждую такую весть на игроке с полными амбарами: строка «Амбары полны»
 обязана быть там, где сказано про добычу.
 """
@@ -30,7 +30,7 @@ CAP = 108000  # потолок амбаров с наукой «Житница»
 async def _mount() -> None:
     async with aiosqlite.connect(db.DB_PATH) as d:
         for table in ("armies", "buildings", "sciences", "notifications", "marches",
-                      "players", "caravan_raids"):
+                      "players"):
             await d.execute("DELETE FROM {} WHERE vk_id=?".format(table), (VK,))
         await d.execute("DELETE FROM camps")
         await d.commit()
@@ -128,26 +128,7 @@ async def main() -> None:
     assert "📦 Амбары полны" in kurgan_news, kurgan_news
     print("4. добыча кургана: весть о возвращении говорит о полных амбарах: OK")
 
-    # 5. Набег на купеческий караван.
-    await _full()
-    await db.set_army(VK, {"cavalry": 400})
-    await db.spawn_caravan(VK, int(time.time()) + 600, {"gold": 300}, 1)
-    from screens.caravan import handle_caravan_raid
-
-    class _Msg:
-        def __init__(self):
-            self.answers = []
-
-        async def answer(self, text, **_kwargs):
-            self.answers.append(text)
-
-    msg = _Msg()
-    await handle_caravan_raid(msg, dict(await db.get_player(VK)))
-    assert msg.answers and "Добыча сдана на склад" in msg.answers[0], msg.answers
-    assert "📦 Амбары полны" in msg.answers[0], msg.answers
-    print("5. набег на караван: весть говорит о полных амбарах: OK")
-
-    # 6. Разорение лагеря ватаги.
+    # 5. Разорение лагеря ватаги.
     from game.resolve import resolve_camp_destroy
     await _full()
     await db.set_army(VK, {"melee": 600, "archers": 200})
@@ -157,14 +138,14 @@ async def main() -> None:
     news = await _news()
     assert "Лагерь ватаги разорён" in news, news
     assert "📦 Амбары полны" in news, news
-    print("6. разорение лагеря: весть говорит о полных амбарах: OK")
+    print("5. разорение лагеря: весть говорит о полных амбарах: OK")
 
-    # 7. В дружине амбары полны не у всех: отчёт называет хозяина по имени,
+    # 6. В дружине амбары полны не у всех: отчёт называет хозяина по имени,
     # иначе безымянное «не уместилось» читалось бы как общая беда.
     line = overflow_line({"gold": 10}, "Игрок")
     assert "у «Игрок»" in line and "📦 Амбары полны" in line, line
     assert overflow_line({}) == "", "пустому остатку нечего сообщать"
-    print("7. в общей вести назван хозяин полных амбаров: OK")
+    print("6. в общей вести назван хозяин полных амбаров: OK")
 
     print("test_loot_news: OK")
 

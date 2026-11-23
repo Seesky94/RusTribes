@@ -355,15 +355,6 @@ CREATE TABLE IF NOT EXISTS event_log (
 );
 """
 
-_CREATE_CARAVAN_RAIDS = """
-CREATE TABLE IF NOT EXISTS caravan_raids (
-    vk_id INTEGER PRIMARY KEY,
-    expires_at INTEGER NOT NULL,
-    loot_json TEXT NOT NULL,
-    guards INTEGER NOT NULL
-);
-"""
-
 _CREATE_TREASURY_LOG = """
 CREATE TABLE IF NOT EXISTS clan_treasury_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -618,7 +609,9 @@ async def init_db() -> None:
         await db.execute(_CREATE_HEROES)
         await db.execute(_CREATE_CLAN_PENDING)
         await db.execute(_CREATE_EVENT_LOG)
-        await db.execute(_CREATE_CARAVAN_RAIDS)
+        # Купеческого каравана у ворот больше нет (23.11) — убираем и его
+        # таблицу налёта: в ней лежало только предложение события на полчаса.
+        await db.execute("DROP TABLE IF EXISTS caravan_raids")
         await db.execute(_CREATE_TREASURY_LOG)
         await db.execute(_CREATE_CLAN_KEEPS)
         await db.execute(_CREATE_CLAN_CAMPAIGNS)

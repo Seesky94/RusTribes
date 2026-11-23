@@ -4,7 +4,6 @@
 
 Вынесено из db_queries.py; db.py остаётся фасадом.
 """
-import json
 import time
 import aiosqlite
 
@@ -331,38 +330,6 @@ async def reschedule_event(vk_id: int, next_at: int) -> None:
             (vk_id, next_at),
         )
         await db.commit()
-
-
-async def spawn_caravan(vk_id: int, expires_at: int, loot: dict, guards: int) -> None:
-    """Купеческий караван у ворот: ждёт решения, пока не уйдёт."""
-    async with _session() as db:
-        await db.execute(
-            "INSERT OR REPLACE INTO caravan_raids (vk_id, expires_at, loot_json, guards)"
-            " VALUES (?, ?, ?, ?)",
-            (vk_id, expires_at, json.dumps(loot, ensure_ascii=False), guards),
-        )
-        await db.commit()
-
-
-async def get_caravan(vk_id: int):
-    async with _session() as db:
-        db.row_factory = aiosqlite.Row
-        cur = await db.execute("SELECT * FROM caravan_raids WHERE vk_id = ?", (vk_id,))
-        return await cur.fetchone()
-
-
-async def remove_caravan(vk_id: int) -> None:
-    async with _session() as db:
-        await db.execute("DELETE FROM caravan_raids WHERE vk_id = ?", (vk_id,))
-        await db.commit()
-
-
-async def cleanup_expired_caravans(now: int) -> int:
-    """Караваны, не разграбленные в срок, уходят мимо."""
-    async with _session() as db:
-        cur = await db.execute("DELETE FROM caravan_raids WHERE expires_at < ?", (now,))
-        await db.commit()
-        return cur.rowcount or 0
 
 
 async def clan_member_ids(clan_id: int) -> list:

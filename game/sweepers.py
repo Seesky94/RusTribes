@@ -22,7 +22,7 @@ from game import worldmap
 from game.buildings import (BUILDING_BY_CODE, city_storage_cap, patrol_radius,
                             antispy_catch_chance)
 from game.sciences import SCIENCE_BY_CODE
-from game.textfmt import plural, warriors
+from game.textfmt import warriors
 from game.units import UNIT_BY_CODE
 from game.messaging import notify, notify_clan_members, overflow_line, res_text
 from game.resolve import (
@@ -30,7 +30,6 @@ from game.resolve import (
     station_garrison, handle_estate_capture_arrival,
 )
 from screens.common import RES_TITLES, ru_name, _as_dict, fmt_duration
-from vkbottle import Keyboard, Text
 
 
 # Пульс бота для сторожа (`scripts/watchdog.py`). Пути — из `runtime.py`: игра и
@@ -1505,68 +1504,44 @@ async def market_sweeper():
 
 
 async def _fire_event(vk_id, now):
-    """Одно случайное событие игроку: ресурсы/серебро/наука или караван."""
+    """Одно случайное событие игроку: находка, потеря или наука."""
     player = await db.get_player(vk_id)
     if not player:
         await db.reschedule_event(vk_id, now + random.randint(config.EVENT_MIN_GAP_SEC, config.EVENT_MAX_GAP_SEC))
         return
     levels = await db.get_levels(vk_id)
     kleti = levels.get("kleti", {}).get("level", 0)
-    # Масштаб экономики: уровень Городища (1–5) — находки и караваны растут с игроком.
+    # Масштаб экономики: уровень Городища (1–5) — находки растут с игроком.
     scale = max(1, min(5, levels.get("gorodishe", {}).get("level", 1) or 1))
-    from game.events import pick_event, apply_event, caravan_offer
+    from game.events import pick_event, apply_event
     ev = pick_event()
-    if ev.code == "caravan":
-        guards, loot = caravan_offer(scale)
-        await db.spawn_caravan(vk_id, now + config.CARAVAN_WINDOW_SEC, loot, guards)
-        kb = Keyboard(inline=True)
-        kb.row().add(Text("🛡 Разграбить караван"))
-        # Добыча называется сразу: раньше весть говорила только про охрану, и
-        # налёт читался как «положи конницу ни за что». За неделю 14–21.11 так
-        # пришло 109 предложений и ни одного налёта.
-        words = ["🐎 Купеческий караван идёт мимо твоих земель.",
-                 "Охрана — примерно {}. Добыча: {}.".format(warriors(guards),
-                                                             res_text(loot))]
-        cav = int((await db.get_army(vk_id)).get("cavalry", 0))
-        if cav > 0:
-            # Своя сила против охраны — тем же счётом, что и в самом налёте:
-            # иначе игрок видит «охрана 1100» при трёхстах всадниках и не идёт.
-            from screens.caravan import raid_power
-            power = await raid_power(vk_id, cav)
-            horses = "{} {}".format(cav, plural(cav, "всадник", "всадника", "всадников"))
-            if power >= guards:
-                words.append("Твоя конница ({}) охрану осилит.".format(horses))
-            else:
-                words.append("Твоей коннице ({}) охрана не по силам.".format(horses))
-        await notify(vk_id, "\n".join(words), keyboard=kb.get_json())
-    else:
-        text, changes, silver, sp = apply_event(ev.code, player, kleti, scale)
-        if text:
-            # В журнал — первая строка вести о событии: по ней видно, откуда
-            # пришло и куда ушло, без поисков в «Вестях».
-            note = text.splitlines()[0].strip()[:80]
-            overflow = {}
-            if changes:
-                neg = {r: -v for r, v in changes.items() if v < 0}
-                pos = {r: v for r, v in changes.items() if v > 0}
-                if neg:
-                    await db.deduct_resources(vk_id, {r: v for r, v in neg.items()},
-                                              kind="event", note=note)
-                if pos:
-                    overflow = await db.apply_loot(vk_id, pos, kind="event", note=note)
-            if silver:
-                await db.apply_loot(vk_id, {"silver": silver}, kind="event", note=note)
-            if sp:
-                await db.add_science_points(vk_id, sp)
-            # Находка не влезла в амбары — весть говорит об этом сразу: иначе
-            # игрок ищет пропажу в журнале.
-            over = overflow_line(overflow)
-            await notify(vk_id, "{}\n{}".format(text, over) if over else text)
+    text, changes, silver, sp = apply_event(ev.code, player, kleti, scale)
+    if text:
+        # В журнал — первая строка вести о событии: по ней видно, откуда
+        # пришло и куда ушло, без поисков в «Вестях».
+        note = text.splitlines()[0].strip()[:80]
+        overflow = {}
+        if changes:
+            neg = {r: -v for r, v in changes.items() if v < 0}
+            pos = {r: v for r, v in changes.items() if v > 0}
+            if neg:
+                await db.deduct_resources(vk_id, {r: v for r, v in neg.items()},
+                                          kind="event", note=note)
+            if pos:
+                overflow = await db.apply_loot(vk_id, pos, kind="event", note=note)
+        if silver:
+            await db.apply_loot(vk_id, {"silver": silver}, kind="event", note=note)
+        if sp:
+            await db.add_science_points(vk_id, sp)
+        # Находка не влезла в амбары — весть говорит об этом сразу: иначе
+        # игрок ищет пропажу в журнале.
+        over = overflow_line(overflow)
+        await notify(vk_id, "{}\n{}".format(text, over) if over else text)
     await db.reschedule_event(vk_id, now + random.randint(config.EVENT_MIN_GAP_SEC, config.EVENT_MAX_GAP_SEC))
 
 
 async def event_sweeper():
-    """Случайные события каждые ~4–8 часов на игрока + караваны."""
+    """Случайные события каждые ~4–8 часов на игрока."""
     while True:
         try:
             await asyncio.sleep(config.EVENT_CHECK_SEC)
@@ -1579,9 +1554,6 @@ async def event_sweeper():
                     await _fire_event(vk_id, now)
                 except Exception:
                     log.exception("event_sweeper: игрок %s", vk_id)
-            expired = await db.cleanup_expired_caravans(now)
-            if expired:
-                log.info("event_sweeper: %s караванов ушли неразграбленными", expired)
             note_sweep_ok("event_sweeper")
         except asyncio.CancelledError:
             raise

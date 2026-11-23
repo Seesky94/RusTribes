@@ -1,7 +1,5 @@
 import random
 
-import config
-
 
 class Event:
     def __init__(self, code: str, title: str, weight: int):
@@ -21,7 +19,6 @@ EVENTS = [
     Event("driftwood", "Речной сплав", 12),
     Event("old_tools", "Забытая кузня", 10),
     Event("hunters", "Удачная охота", 14),
-    Event("caravan", "Купеческий караван", 20),
     # --- Отрицательные ---
     Event("hail", "Град", 12),
     Event("thieves", "Ночные воры", 10),
@@ -40,30 +37,12 @@ def pick_event() -> Event:
     return EVENTS[-1]
 
 
-def caravan_offer(scale: int = 1) -> tuple:
-    """Купеческий караван у ворот: (охрана, добыча).
-
-    Числа живут в config: охрана и обоз растут вместе с Городищем, поэтому
-    топ не получает тот же караван, что и новичок. Считается здесь, а не в
-    задачнике, чтобы налёт и весть о нём брали одни и те же числа.
-    """
-    scale = max(1, int(scale))
-    guards = random.randint(*config.CARAVAN_GUARDS) * scale
-    loot = {"gold": random.randint(*config.CARAVAN_GOLD) * scale,
-            random.choice(["wood", "grain", "stone", "iron"]):
-                random.randint(*config.CARAVAN_RES) * scale}
-    return guards, loot
-
-
 def apply_event(event_code: str, player, kleti_level: int, scale: int = 1) -> tuple:
     """Возвращает (текст вести, изменения ресурсов dict, серебро delta, очки науки delta).
 
     scale (1–5) — уровень развития игрока (уровень Городища): находки растут
     вместе с экономикой, потери считаются процентами от текущих запасов,
     чтобы не бить по новичкам и быть ощутимыми для топов.
-
-    Для «каравана» возвращается (None, {}, 0, 0) — его обрабатывает фоновый
-    задачник отдельно (интерактивное разграбление конницей).
     """
     changes = {}
     silver = 0
@@ -155,8 +134,6 @@ def apply_event(event_code: str, player, kleti_level: int, scale: int = 1) -> tu
                 text = "🤒 Мор прошёл по городу. Еда -{}.".format(lost)
             else:
                 text = "🤒 Мор прошёл стороной."
-    elif event_code == "caravan":
-        return None, {}, 0, 0
     else:
         return None, {}, 0, 0
     return text, changes, silver, sp

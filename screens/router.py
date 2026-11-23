@@ -44,7 +44,6 @@ from screens.tops import (
 from screens.market import send_market_menu
 from screens.science import send_science_menu, send_science_group_menu
 from screens.academy import send_academy, try_buy_decree
-from screens.caravan import handle_caravan_raid
 from screens.caravan_send import try_caravan
 from screens.tasks import send_tasks_menu
 from screens.scrolls import send_scrolls_menu, try_buy_scroll
@@ -872,12 +871,7 @@ async def _cmd_research_page(message, player, command, raw, head, parts, vk_id):
 
 
 async def _cmd_caravan(message, player, command, raw, head, parts, vk_id):
-    """Караван: разграбить и отправить."""
-    # Разграбление купеческого каравана конницей.
-    if command == "караван разграбить":
-        if player:
-            await handle_caravan_raid(message, player)
-        return True
+    """Караван другому игроку."""
     # Караван другому игроку: «караван X Y дерево 500 обозники 6 пехота 20».
     # Груз несут обозники, при них идёт охрана; кнопка карточки несёт одни
     # координаты — тогда открывается экран сбора.
