@@ -898,8 +898,8 @@ async def _resolve_arch_rally(rally):
     from game.archkurgan import (
         ARCHKURGAN_X, ARCHKURGAN_Y, apply_horde_losses,
         arch_attack_power, archkurgan_banner_winner, archkurgan_fall_rewards,
-        archkurgan_loot, mark_fallen, resolve_archkurgan_battle, split_pool,
-        split_rally_losses, state_from_raw,
+        archkurgan_loot, mark_fallen, rally_army, resolve_archkurgan_battle,
+        split_pool, split_rally_losses, state_from_raw,
     )
     from game.artefacts import ARTEFACT_BY_CODE, artefact_bonuses
     from game.banners import banner_effects
@@ -920,10 +920,7 @@ async def _resolve_arch_rally(rally):
                                   "🏳 Ратный сбор против Архикургана распущен. Войско возвращается домой.")
         return
 
-    combined = {}
-    for c in contribs:
-        for slot, cnt in c["army"].items():
-            combined[slot] = combined.get(slot, 0) + cnt
+    combined = rally_army([c["army"] for c in contribs])
     if not combined:
         await _schedule_returns([(c["vk"], dict(c["army"])) for c in contribs],
                                 ARCHKURGAN_X, ARCHKURGAN_Y)

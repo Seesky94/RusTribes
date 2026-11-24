@@ -239,6 +239,21 @@ def horde_power(state: "ArchkurganState") -> int:
     return max(1, int(round(base * share)))
 
 
+def rally_army(armies) -> Dict[str, int]:
+    """Общая рать сбора: вклады всех, кто уже в дружине и ещё в пути.
+
+    Один счёт на карточку и на бой: сила дружины на карточке обязана совпасть
+    с «Нашими силами» в отчёте, а не считаться второй раз и по-своему.
+    """
+    combined: Dict[str, int] = {}
+    for army in armies:
+        for slot, count in (army or {}).items():
+            count = int(count or 0)
+            if count > 0:
+                combined[slot] = combined.get(slot, 0) + count
+    return combined
+
+
 def horde_battle_power(state: "ArchkurganState") -> int:
     """Сила орды в бою: мощь толпы без строя.
 

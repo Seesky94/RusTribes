@@ -360,6 +360,83 @@ async def _card_numbers():
     print("  карточка и отчёт боя называют одни и те же числа — OK")
 
 
+def test_archkurgan_rally_card_shows_power():
+    """Сила сбора на карточке — та же, чем дружина бьёт.
+
+    В сборе был только счёт воинов: сравнить дружину с силой орды было не по
+    чему, а науки участников, реликвии, знамя и Двор волхвов инициатора в её
+    силу никто не сводил. Теперь карточка считает тем же `arch_attack_power`,
+    что и бой сбора, и число совпадает с «Нашими силами» в отчёте.
+    """
+    asyncio.run(_rally_card_power())
+
+
+async def _rally_card_power():
+    db.DB_PATH = os.path.join(tempfile.mkdtemp(), "test_arch_rally_pow.db")
+    await db.init_db()
+    va, vb = 999922, 999923
+    for vk, name in ((va, "Глава"), (vb, "Дружинник")):
+        await setup_player(vk, {"melee": 800, "ranged": 300})
+    await send(va, "братчина создать Дружина")
+    await send(va, "братчина пригласить {}".format(vb))
+    await send(vb, "братчина принять приглашение")
+    clan = await db.get_member_clan(va)
+    await set_arch_active()
+    # Глава даёт сбору науку, реликвию, знамя и Двор волхвов, дружинник — свою
+    # науку: без наук всех участников число на карточке было бы меньше боевого.
+    await db.learn_science(va, "ratnoe")
+    await db.learn_science(vb, "voinstvo")
+    await db.add_artefact(va, "mech_askolda", 1)
+    await db.grant_banner(va, "pervaya")
+    async with aiosqlite.connect(db.DB_PATH) as conn:
+        await conn.execute(
+            "UPDATE buildings SET level = 5 WHERE vk_id = ? AND code = 'dvor_volkhvov'",
+            (va,))
+        await conn.commit()
+    await send(va, "сбор архикурган")
+    await send(vb, "сбор в бой")
+
+    from game.archkurgan import arch_attack_power, rally_army
+    from game.artefacts import artefact_bonuses
+    from game.banners import banner_effects
+    from game.buildings import volkhvy_buffs
+
+    rally = await db.get_arch_rally(clan["id"])
+    marching = await db.get_rally_marches(clan["id"], "arch_rally")
+    init = int(rally["initiator"])
+    arts = artefact_bonuses(await db.get_artefacts(init))
+    banners = banner_effects(await db.get_banners(init))
+    vol = volkhvy_buffs((await db.get_levels(init)).get("dvor_volkhvov", {}).get("level", 0))
+    combined = rally_army([m["army"] for m in marching])
+    learned = set()
+    for vk in (va, vb):
+        learned |= await db.get_sciences(vk)
+    expect = arch_attack_power(combined, learned, artefact_attack=arts["attack"],
+                               banner_attack=banners["attack"], vol=vol)
+    only_init = arch_attack_power(combined, await db.get_sciences(va),
+                                  artefact_attack=arts["attack"],
+                                  banner_attack=banners["attack"], vol=vol)
+    assert expect > only_init, (expect, only_init)
+
+    out = await send(va, "💀 Архикурган")
+    assert "Сбор братчины: 2200 воинов" in out, out
+    assert "   сила: {}".format(expect) in out, out
+
+    # Дружина дошла и ударила: в отчёте то же число, что стояло на карточке.
+    from game.sweepers import _process_march, _resolve_arch_rally
+    for march in await db.finish_marches_due(int(time.time()) + 10 ** 9):
+        await _process_march(march)
+    async with aiosqlite.connect(db.DB_PATH) as conn:
+        await conn.execute("UPDATE arch_rallies SET arrive_at = ? WHERE clan_id = ?",
+                           (int(time.time()) - 1, clan["id"]))
+        await conn.commit()
+    due = await db.pop_due_arch_rallies(int(time.time()))
+    await _resolve_arch_rally(due[0])
+    joined = " ".join(n["text"] for n in await db.get_notifications(va))
+    assert "Наши силы: {} · орда:".format(expect) in joined, joined
+    print("  сила сбора на карточке совпадает с боем — OK")
+
+
 def test_archkurgan_fall_rewards_top3():
     asyncio.run(_fall_rewards())
 

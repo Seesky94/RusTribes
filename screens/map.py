@@ -380,7 +380,7 @@ async def show_archkurgan_card(message, player):
     # науки, реликвии, знамя и Двор волхвов идут в бой, и карточка без них
     # показывала рать слабее, чем она есть. Рать идёт та, что дома и свободна,
     # поэтому число совпадает со строкой «Наши силы» в отчёте.
-    from game.archkurgan import arch_attack_power
+    from game.archkurgan import arch_attack_power, rally_army
     from game.artefacts import artefact_bonuses
     from game.banners import banner_effects
     from game.buildings import volkhvy_buffs
@@ -425,6 +425,26 @@ async def show_archkurgan_card(message, player):
         tail = " ({} в пути)".format(on_road) if on_road else ""
         lines.append("")
         lines.append("💀 Сбор братчины: {}{}".format(warriors(total + on_road), tail))
+        # Сила дружины — тем же расчётом, каким бьёт сбор: общая рать, науки
+        # всех участников, реликвии/знамя и Двор волхвов инициатора. Иначе
+        # с ордой сравнивались только воины, а не сила.
+        combined = rally_army([c["army"] for c in arch_rally["contributions"]]
+                              + [m["army"] for m in marching])
+        learned_rally = set()
+        for c in arch_rally["contributions"]:
+            learned_rally |= await db.get_sciences(int(c["vk"]))
+        for m in marching:
+            learned_rally |= await db.get_sciences(int(m["vk_id"]))
+        init = int(arch_rally["initiator"])
+        init_arts = artefact_bonuses(await db.get_artefacts(init))
+        init_banners = banner_effects(await db.get_banners(init))
+        init_levels = await db.get_levels(init)
+        init_vol = volkhvy_buffs(init_levels.get("dvor_volkhvov", {}).get("level", 0))
+        rally_power = arch_attack_power(combined, learned_rally,
+                                        artefact_attack=init_arts["attack"],
+                                        banner_attack=init_banners["attack"],
+                                        vol=init_vol)
+        lines.append("   сила: {}".format(rally_power))
         lines.append("   выступление через {}".format(fmt_duration(rally_left)))
 
     kb = Keyboard()
