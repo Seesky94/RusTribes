@@ -300,17 +300,21 @@ def _archkurgan_return_message(state, now: float) -> str:
 def _archkurgan_army_lines(state) -> list:
     """Армия орды столбиком: сколько всего, насколько сильна и кто в ней.
 
+    Сила — боевая, та же, что стоит в отчёте о бое («орда: …»), а не мощь
+    без строя: игрок сравнивает её со своей ратью и должен видеть одно число,
+    а не два об одном войске.
+
     Один и тот же вид в неделю покоя и в бою: игрок готовится по тому же
     составу, который потом встретит. Имена — орды, а не родов игрока: в
     карточке видно, из кого именно состоит толпа.
     """
-    from game.archkurgan import horde_composition, horde_power
+    from game.archkurgan import horde_battle_power, horde_composition
 
     total = sum(n for n in (state.remaining_army or {}).values() if n > 0)
     if not total:
-        return ["👹 Армия орды: неизвестна", "   мощь: {}".format(horde_power(state))]
+        return ["👹 Армия орды: неизвестна"]
     lines = ["👹 Армия орды: {}".format(warriors(total)),
-             "   мощь: {}".format(horde_power(state))]
+             "   сила: {}".format(horde_battle_power(state))]
     lines += ["   • {}: {}".format(name, count)
               for name, count in horde_composition(state.remaining_army)]
     return lines
@@ -372,12 +376,26 @@ async def show_archkurgan_card(message, player):
         if mine > 0:
             lines.append("Твой вклад: {} урона".format(mine))
 
+    # Сила своей рати — тем же расчётом, каким бьётся штурм (`arch_attack_power`):
+    # науки, реликвии, знамя и Двор волхвов идут в бой, и карточка без них
+    # показывала рать слабее, чем она есть. Рать идёт та, что дома и свободна,
+    # поэтому число совпадает со строкой «Наши силы» в отчёте.
+    from game.archkurgan import arch_attack_power
+    from game.artefacts import artefact_bonuses
+    from game.banners import banner_effects
+    from game.buildings import volkhvy_buffs
+
     army = await db.get_army(player["vk_id"])
+    free = {s: c for s, c in army.items() if int(c or 0) > 0}
+    learned = await db.get_sciences(player["vk_id"])
     levels = await db.get_levels(player["vk_id"])
-    from game.estates import attack_power
-    my_power = attack_power(army)
+    arts = artefact_bonuses(await db.get_artefacts(player["vk_id"]))
+    banners = banner_effects(await db.get_banners(player["vk_id"]))
+    vol = volkhvy_buffs(levels.get("dvor_volkhvov", {}).get("level", 0))
+    my_power = arch_attack_power(free, learned, artefact_attack=arts["attack"],
+                                 banner_attack=banners["attack"], vol=vol)
     lines.append("")
-    lines.append("⚔ Твоя сила: {}".format(round(my_power)))
+    lines.append("⚔ Твоя сила: {}".format(my_power))
 
     # Рать в пути к орде: штурм идёт настоящим походом, и путь виден здесь.
     march_left = 0

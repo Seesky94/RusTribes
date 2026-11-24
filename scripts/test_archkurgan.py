@@ -300,6 +300,66 @@ async def _card_roster():
     print("  состав орды виден в карточке и в покое — OK")
 
 
+def test_archkurgan_card_numbers_match_battle():
+    """Карточка и отчёт о бое говорят одни и те же числа.
+
+    Было два расхождения: «мощь» орды без множителя толпы (92979) против
+    «орда» в отчёте (79032), и «Твоя сила» без наук, реликвий и знамён — рать
+    на карточке была слабее той, что реально приходит на штурм. Теперь оба
+    числа боевые, и второе считается тем же `arch_attack_power`.
+    """
+    asyncio.run(_card_numbers())
+
+
+async def _card_numbers():
+    db.DB_PATH = os.path.join(tempfile.mkdtemp(), "test_arch_numbers.db")
+    await db.init_db()
+    vk = 999921
+    await setup_player(vk, {"melee": 800, "ranged": 300})
+    await set_arch_active()
+    # Всё, что идёт в бой и чего карточка раньше не видела.
+    await db.learn_science(vk, "ratnoe")             # атака +10%
+    await db.add_artefact(vk, "mech_askolda", 1)     # атака +3%
+    await db.grant_banner(vk, "pervaya")             # атака +3%
+    async with aiosqlite.connect(db.DB_PATH) as conn:
+        await conn.execute(
+            "UPDATE buildings SET level = 5 WHERE vk_id = ? AND code = 'dvor_volkhvov'",
+            (vk,))
+        await conn.commit()
+
+    from game.archkurgan import (arch_attack_power, horde_battle_power,
+                                 resolve_archkurgan_battle, state_from_raw)
+    from game.artefacts import artefact_bonuses
+    from game.banners import banner_effects
+    from game.buildings import volkhvy_buffs
+    from game.estates import attack_power
+
+    army = await db.get_army(vk)
+    learned = await db.get_sciences(vk)
+    levels = await db.get_levels(vk)
+    arts = artefact_bonuses(await db.get_artefacts(vk))
+    banners = banner_effects(await db.get_banners(vk))
+    vol = volkhvy_buffs(levels.get("dvor_volkhvov", {}).get("level", 0))
+    expect_my = arch_attack_power(army, learned, artefact_attack=arts["attack"],
+                                  banner_attack=banners["attack"], vol=vol)
+    assert expect_my > attack_power(army), (expect_my, attack_power(army))
+
+    out = await send(vk, "💀 Архикурган")
+    state = state_from_raw(await db.get_arch_kurgan_state())
+    assert "сила: {}".format(horde_battle_power(state)) in out, out
+    assert "Твоя сила: {}".format(expect_my) in out, out
+    # «Мощи» без строя в карточке больше нет: два числа об одном войске
+    # заставляли игрока гадать, какое из них настоящее.
+    assert "мощь" not in out, out
+
+    # Те же числа идут в бой: отчёт берёт их теми же функциями.
+    report = resolve_archkurgan_battle(state, dict(army), expect_my)
+    assert report["power_d"] == horde_battle_power(state), \
+        (report["power_d"], horde_battle_power(state))
+    assert report["power_a"] == expect_my, (report["power_a"], expect_my)
+    print("  карточка и отчёт боя называют одни и те же числа — OK")
+
+
 def test_archkurgan_fall_rewards_top3():
     asyncio.run(_fall_rewards())
 

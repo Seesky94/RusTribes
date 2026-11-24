@@ -239,6 +239,16 @@ def horde_power(state: "ArchkurganState") -> int:
     return max(1, int(round(base * share)))
 
 
+def horde_battle_power(state: "ArchkurganState") -> int:
+    """Сила орды в бою: мощь толпы без строя.
+
+    Орда не держит строй, и в сече она слабее своей мощи (HORDE_DISCIPLINE).
+    Одно число на всех: его берёт бой и его же показывает карточка, иначе
+    «мощь» на карте и «орда» в отчёте — два разных числа об одном войске.
+    """
+    return max(1, int(round(horde_power(state) * HORDE_DISCIPLINE)))
+
+
 def horde_composition(remaining_army: Optional[Dict[str, int]]) -> list:
     """Кто именно стоит в орде: [(«Дикари-пехотинцы», 6621), …].
 
@@ -425,7 +435,7 @@ def resolve_archkurgan_battle(state: "ArchkurganState", army: Dict[str, int], my
         horde = arch_army_to_slots(state.remaining_army)
     # Толпа без строя не выжимает и своей мощи: в бою орда бьётся вразнобой
     # (HORDE_DISCIPLINE), а её счётчики, крылья и щиты отключены.
-    def_power = max(1, int(round(horde_power(state) * HORDE_DISCIPLINE)))
+    def_power = horde_battle_power(state)
     atk_combat, atk_support = split_army(army)
     # Жёсткость орды держится на летальности (ARCH_DAMAGE_COEF): в массовой сече
     # рати выбивают друг друга быстрее, чем в поле, — и рать, потерявшая треть
