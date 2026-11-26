@@ -415,36 +415,44 @@ async def show_archkurgan_card(message, player):
     rally_joined = bool(arch_rally) and any(
         int(c["vk"]) == int(player["vk_id"]) for c in arch_rally["contributions"])
     if arch_rally and rally_left > 0:
-        total = sum(sum(c["army"].values()) for c in arch_rally["contributions"])
-        # Часть дружины ещё может идти к орде маршем — иначе в карточке
-        # выходило бы, что в сборе пусто, хотя рати уже в пути.
+        # Кто уже в дружине и кто ещё идёт к орде — в порядке прихода.
         marching = await db.get_rally_marches(clan["id"], "arch_rally")
+        people = [(int(c["vk"]), c["army"], True) for c in arch_rally["contributions"]]
+        people += [(int(m["vk_id"]), m["army"], False) for m in marching]
+        total = sum(sum(army.values()) for _vk, army, _here in people)
         on_road = sum(sum(m["army"].values()) for m in marching)
-        rally_joined = rally_joined or any(
-            int(m["vk_id"]) == int(player["vk_id"]) for m in marching)
+        rally_joined = rally_joined or any(vk == int(player["vk_id"])
+                                           for vk, _army, _here in people)
         tail = " ({} в пути)".format(on_road) if on_road else ""
         lines.append("")
-        lines.append("💀 Сбор братчины: {}{}".format(warriors(total + on_road), tail))
+        lines.append("💀 Сбор братчины: {}{}".format(warriors(total), tail))
         # Сила дружины — тем же расчётом, каким бьёт сбор: общая рать, науки
         # всех участников, реликвии/знамя и Двор волхвов инициатора. Иначе
         # с ордой сравнивались только воины, а не сила.
-        combined = rally_army([c["army"] for c in arch_rally["contributions"]]
-                              + [m["army"] for m in marching])
         learned_rally = set()
-        for c in arch_rally["contributions"]:
-            learned_rally |= await db.get_sciences(int(c["vk"]))
-        for m in marching:
-            learned_rally |= await db.get_sciences(int(m["vk_id"]))
+        for vk, _army, _here in people:
+            learned_rally |= await db.get_sciences(vk)
         init = int(arch_rally["initiator"])
         init_arts = artefact_bonuses(await db.get_artefacts(init))
         init_banners = banner_effects(await db.get_banners(init))
         init_levels = await db.get_levels(init)
         init_vol = volkhvy_buffs(init_levels.get("dvor_volkhvov", {}).get("level", 0))
-        rally_power = arch_attack_power(combined, learned_rally,
-                                        artefact_attack=init_arts["attack"],
-                                        banner_attack=init_banners["attack"],
-                                        vol=init_vol)
+        boosts = dict(artefact_attack=init_arts["attack"],
+                      banner_attack=init_banners["attack"], vol=init_vol)
+        rally_power = arch_attack_power(rally_army([a for _vk, a, _h in people]),
+                                        learned_rally, **boosts)
         lines.append("   сила: {}".format(rally_power))
+        # Вклад каждого — по той же общей прибавке, поэтому числа складываются
+        # в силу дружины и видно, кого ещё звать. Десять строк на всех — предел,
+        # о прочих только счёт, иначе карточка перестанет влезать в сообщение.
+        shown = 10
+        for vk, army, here in people[:shown]:
+            who = (_as_dict(await db.get_player(vk)) or {}).get("name") or "Воин"
+            lines.append("   • {} — сила {}, {}{}".format(
+                who, arch_attack_power(army, learned_rally, **boosts),
+                warriors(sum(army.values())), "" if here else ", в пути"))
+        if len(people) > shown:
+            lines.append("   …и ещё {} в сборе".format(len(people) - shown))
         lines.append("   выступление через {}".format(fmt_duration(rally_left)))
 
     kb = Keyboard()

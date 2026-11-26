@@ -375,8 +375,9 @@ async def _rally_card_power():
     db.DB_PATH = os.path.join(tempfile.mkdtemp(), "test_arch_rally_pow.db")
     await db.init_db()
     va, vb = 999922, 999923
-    for vk, name in ((va, "Глава"), (vb, "Дружинник")):
-        await setup_player(vk, {"melee": 800, "ranged": 300})
+    # Рати разного состава: в перечне видно, чья строка какая.
+    await setup_player(va, {"melee": 800, "ranged": 300})
+    await setup_player(vb, {"melee": 500})
     await send(va, "братчина создать Дружина")
     await send(va, "братчина пригласить {}".format(vb))
     await send(vb, "братчина принять приглашение")
@@ -419,13 +420,26 @@ async def _rally_card_power():
     assert expect > only_init, (expect, only_init)
 
     out = await send(va, "💀 Архикурган")
-    assert "Сбор братчины: 2200 воинов" in out, out
+    assert "Сбор братчины: 1600 воинов" in out, out
     assert "   сила: {}".format(expect) in out, out
+    # Вклад каждого — по общей прибавке дружины: имена, сила и воины видны,
+    # а числа в сумме дают силу сбора (расхождение только от округления).
+    parts = {int(m["vk_id"]): arch_attack_power(
+        m["army"], learned, artefact_attack=arts["attack"],
+        banner_attack=banners["attack"], vol=vol) for m in marching}
+    assert "   • Тест — сила {}, 1100 воинов, в пути".format(parts[va]) in out, out
+    assert "   • Тест — сила {}, 500 воинов, в пути".format(parts[vb]) in out, out
+    assert abs(sum(parts.values()) - expect) <= 2, (parts, expect)
 
     # Дружина дошла и ударила: в отчёте то же число, что стояло на карточке.
     from game.sweepers import _process_march, _resolve_arch_rally
     for march in await db.finish_marches_due(int(time.time()) + 10 ** 9):
         await _process_march(march)
+    # Пришедшие рати в списке уже без пометки «в пути».
+    arrived = await send(va, "💀 Архикурган")
+    assert "в пути" not in arrived, arrived
+    assert "   • Тест — сила {}, 1100 воинов\n".format(parts[va]) in arrived, arrived
+    assert "   • Тест — сила {}, 500 воинов\n".format(parts[vb]) in arrived, arrived
     async with aiosqlite.connect(db.DB_PATH) as conn:
         await conn.execute("UPDATE arch_rallies SET arrive_at = ? WHERE clan_id = ?",
                            (int(time.time()) - 1, clan["id"]))
