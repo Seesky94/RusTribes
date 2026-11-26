@@ -427,8 +427,11 @@ async def _rally_card_power():
     parts = {int(m["vk_id"]): arch_attack_power(
         m["army"], learned, artefact_attack=arts["attack"],
         banner_attack=banners["attack"], vol=vol) for m in marching}
-    assert "   • Тест — сила {}, 1100 воинов, в пути".format(parts[va]) in out, out
+    # Вожак помечен, и видно, чьи прибавки идут всей дружине.
+    assert "   • Тест (вожак) — сила {}, 1100 воинов, в пути".format(parts[va]) in out, out
     assert "   • Тест — сила {}, 500 воинов, в пути".format(parts[vb]) in out, out
+    assert ("   вожак сбора Тест — его знамя, реликвия и Двор волхвов крепят всю дружину"
+            in out), out
     assert abs(sum(parts.values()) - expect) <= 2, (parts, expect)
 
     # Дружина дошла и ударила: в отчёте то же число, что стояло на карточке.
@@ -438,7 +441,7 @@ async def _rally_card_power():
     # Пришедшие рати в списке уже без пометки «в пути».
     arrived = await send(va, "💀 Архикурган")
     assert "в пути" not in arrived, arrived
-    assert "   • Тест — сила {}, 1100 воинов\n".format(parts[va]) in arrived, arrived
+    assert "   • Тест (вожак) — сила {}, 1100 воинов\n".format(parts[va]) in arrived, arrived
     assert "   • Тест — сила {}, 500 воинов\n".format(parts[vb]) in arrived, arrived
     async with aiosqlite.connect(db.DB_PATH) as conn:
         await conn.execute("UPDATE arch_rallies SET arrive_at = ? WHERE clan_id = ?",

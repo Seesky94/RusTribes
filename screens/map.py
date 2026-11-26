@@ -448,11 +448,27 @@ async def show_archkurgan_card(message, player):
         shown = 10
         for vk, army, here in people[:shown]:
             who = (_as_dict(await db.get_player(vk)) or {}).get("name") or "Воин"
-            lines.append("   • {} — сила {}, {}{}".format(
-                who, arch_attack_power(army, learned_rally, **boosts),
+            lead = " (вожак)" if vk == init else ""
+            lines.append("   • {}{} — сила {}, {}{}".format(
+                who, lead, arch_attack_power(army, learned_rally, **boosts),
                 warriors(sum(army.values())), "" if here else ", в пути"))
         if len(people) > shown:
             lines.append("   …и ещё {} в сборе".format(len(people) - shown))
+        # Реликвия, знамя и Двор волхвов считаются с вожака одного, поэтому
+        # без пометки перечень читался как личные прибавки каждого.
+        lead_gifts = []
+        if init_banners["attack"] > 1:
+            lead_gifts.append("знамя")
+        if init_arts["attack"] > 1:
+            lead_gifts.append("реликвия")
+        if init_vol.get("attack", 0) or init_vol.get("health", 0):
+            lead_gifts.append("Двор волхвов")
+        if lead_gifts:
+            gifts = (lead_gifts[0] if len(lead_gifts) == 1
+                     else ", ".join(lead_gifts[:-1]) + " и " + lead_gifts[-1])
+            lead_name = (_as_dict(await db.get_player(init)) or {}).get("name") or "Воин"
+            lines.append("   вожак сбора {} — его {} крепят всю дружину".format(
+                lead_name, gifts))
         lines.append("   выступление через {}".format(fmt_duration(rally_left)))
 
     kb = Keyboard()
