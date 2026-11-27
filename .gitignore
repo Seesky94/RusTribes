@@ -14,3 +14,5 @@ backups/
 *.log
 pyc_structure.txt
 .parts/
+# снимок базы живёт в ветке db-backup
+backup/game.db
