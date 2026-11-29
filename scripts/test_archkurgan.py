@@ -459,8 +459,10 @@ def test_archkurgan_rally_card_counts_down():
 
     Срок продлевается ради опоздавшей рати (`set_arch_rally_arrive_at` с
     `only_extend`): после её вступления карточка должна показывать уже новое
-    время, а не прежнее. И остаток срока — целыми секундами: с дробным `now`
-    там стояло «19.30000000000001 с».
+    время, а не прежнее. Срок встаёт на две минуты позже прихода рати — тот
+    же запас, что и при объявлении сбора: удар не идёт в миг её входа в
+    дружину. И остаток срока — целыми секундами: с дробным `now` там стояло
+    «19.30000000000001 с».
     """
     asyncio.run(_rally_card_countdown())
 
@@ -508,6 +510,9 @@ async def _rally_card_countdown():
     await send(vb, "сбор в бой")
     rally = await db.get_arch_rally(clan["id"])
     assert int(rally["arrive_at"]) > int(first["arrive_at"]), (rally, first)
+    last = max(int(m["ready_at"]) for m in
+                await db.get_rally_marches(clan["id"], "arch_rally"))
+    assert int(rally["arrive_at"]) - last == 120, (rally["arrive_at"], last)
 
     card = await send(va, "💀 Архикурган")
     left_new = countdown(card)

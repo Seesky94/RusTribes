@@ -31,6 +31,12 @@ from game.messaging import notify_clan_members, notify_rally_participants
 from screens.common import fmt_duration, fmt_wait
 from screens.attacks import _city_shield_left, _clan_relation
 
+# Запас после прихода последней рати к орде: сбор выступает не в тот же миг,
+# когда рать входит в дружину, — иначе удар и вход решают разные сторожа, и
+# рать может опоздать к своему же штурму. Тот же запас даётся и при
+# объявлении сбора, и при продлении срока ради опоздавшего.
+ARCH_RALLY_TAIL = 120
+
 # Окно сбора: сколько ждём рати, если срок не задан вручную («сбор X Y 20»).
 RALLY_DEFAULT_MINUTES = 10
 RALLY_MIN_MINUTES = 1
@@ -466,7 +472,7 @@ async def create_arch_rally_cmd(message, player, clan):
     # Окно сбора — приход своей рати плюс запас в две минуты (как и раньше,
     # когда рать вливалась в сбор мгновенно): орда никуда не уйдёт, а своим
     # надо успеть подтянуться.
-    arrive_at = eta + 120
+    arrive_at = eta + ARCH_RALLY_TAIL
     await db.create_arch_rally(clan["id"], player["vk_id"], arrive_at)
     await notify_clan_members(
         clan["id"],                              "💀 Сбор братчины на Архикурган объявлен!\n"
@@ -564,7 +570,10 @@ async def _join_rally_march(message, player, clan, rally, target_kind, x, y, res
         return
     new_at = None
     if target_kind == "arch_rally":
-        new_at = await db.set_arch_rally_arrive_at(clan["id"], eta, only_extend=True)
+        # Тот же запас, что и при объявлении сбора: срок встаёт на две минуты
+        # позже прихода рати, и она успевает войти в дружину до удара.
+        new_at = await db.set_arch_rally_arrive_at(clan["id"], eta + ARCH_RALLY_TAIL,
+                                                   only_extend=True)
         head = "💀 {} выступил к Архикургану: {}."
     elif target_kind == campaign_mod.GATHER_KIND:
         await db.set_campaign_arrive_at(clan["id"], eta, only_extend=True)
