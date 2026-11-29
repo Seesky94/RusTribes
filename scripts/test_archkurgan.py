@@ -621,6 +621,7 @@ async def _loot_home():
                                      "arch_ber": 1500, "arch_sha": 600,
                                      "arch_chf": 300})
     gold_before = (await db.get_player(vk))["gold"]
+    res_before = {r: (await db.get_player(vk))[r] for r in ("grain", "wood", "iron")}
     out = await send(vk, "⚔ Атаковать Архикурган")
     assert "Рать выступила" in out, out
     from game.sweepers import _process_march
@@ -629,6 +630,11 @@ async def _loot_home():
     joined = " ".join(n["text"] for n in await db.get_notifications(vk))
     # В вести — обоз, а не готовый склад.
     assert "Обоз везёт добычу" in joined and "сдаст по возвращении рати" in joined, joined
+    # Орда платит не только золотом: в обозе еда, дерево и железо
+    # (в карточке рода зовутся со строчной — «• еда +1200»).
+    from screens.common import RES_TITLES
+    for res in ("grain", "wood", "iron"):
+        assert "{} +".format(RES_TITLES[res]).lower() in joined.lower(), (res, joined)
     # Орда жива — остаток назван.
     assert "👹 Орды осталось:" in joined, joined
     assert "Добыча сдана на склад" not in joined, joined
@@ -642,6 +648,9 @@ async def _loot_home():
         await _process_march(m)
     gold_after = (await db.get_player(vk))["gold"]
     assert gold_after > gold_before, (gold_before, gold_after)
+    for res, was in res_before.items():
+        now = (await db.get_player(vk))[res]
+        assert now > was, (res, was, now)
     treas_after = (await db.get_clan(clan["id"]))["gold"]
     assert treas_after > treas_before, (treas_before, treas_after)
     home = " ".join(n["text"] for n in await db.get_notifications(vk))
@@ -780,6 +789,7 @@ async def _slain():
     raw = await db.get_arch_kurgan_state()
     raw["pool"] = {"grain": 500, "iron": 300}
     await db.set_arch_kurgan_state(raw)
+    before = dict(await db.get_player(vk))
     out = await send(vk, "⚔ Атаковать Архикурган")
     assert "Рать выступила" in out, out
     from game.sweepers import _process_march
@@ -792,6 +802,19 @@ async def _slain():
     # Что даёт знамя — в его карточке, а не припиской к вести (14.10).
     assert "+10%" not in joined, joined
     assert "Сокровищница орды взята" in joined, joined
+    # Добыча падения и сокровищница едут одним обозом — и складываются,
+    # а не перекрывают друг друга: раньше `update` подменял добычу
+    # сокровищницей, и большая часть обоза терялась молча.
+    # Орда 5 000 силы без эскалации: падение платит золото 3 000 и еды 2 000,
+    # в сокровищнице — еды 500.
+    assert "👹 Орды осталось" not in joined, joined
+    assert "золото +3000" in joined, joined
+    assert "еда +2000" in joined and "еда +500" in joined, joined
+    for m in await db.finish_marches_due(int(time.time()) + 10 ** 9):
+        await _process_march(m)
+    home = await db.get_player(vk)
+    assert home["gold"] - before["gold"] >= 3000, (before["gold"], home["gold"])
+    assert home["grain"] - before["grain"] >= 2500, (before["grain"], home["grain"])
     banners = await db.get_banners(vk)
     assert "ordy" in banners, banners
     raw = await db.get_arch_kurgan_state()
@@ -1203,6 +1226,37 @@ def test_archkurgan_horde_leaves_only_when_spent():
     assert cut < total, "орда не должна гибнуть целиком с одного удара"
     print("  при пятикратной рати орда уходит, только потеряв {:.0f}% — OK".format(
         100.0 * cut / total))
+
+
+def test_archkurgan_pays_more_than_it_bites():
+    """За удар орда платит золотом и тремя ресурсами, за падение — становищем.
+
+    До 29.11 был один золотой ручей в 3 % мощи: за победный удар выходило
+    около 3,7 тыс. золота, и штурм не отбивал и сотой доли павших воинов.
+    Теперь доля золота вшестеро больше, сверх неё идут зерно, дерево
+    и железо, а падение платит втрое–впятеро больше удара — и одинаково
+    одиночной рати и сбору.
+    """
+    from game.archkurgan import (ArchkurganState, archkurgan_fall_loot,
+                                 archkurgan_loot)
+
+    state = ArchkurganState(arch_power=82000, escalation=1.5)
+    base = 82000 * 1.5
+    blow = archkurgan_loot(state)
+    assert set(blow) == {"gold", "grain", "wood", "iron"}, blow
+    # Ставки — из balance: золото 18 %, зерно 20 %, дерево 14 %, железо 12 %.
+    assert blow["gold"] >= 0.15 * base, blow
+    for res in ("grain", "wood", "iron"):
+        assert blow[res] >= 0.10 * base, (res, blow)
+    fall = archkurgan_fall_loot(state)
+    assert fall["silver"] > 0, fall
+    assert fall["gold"] >= 3 * blow["gold"], (fall, blow)
+    assert fall["grain"] > blow["grain"], (fall, blow)
+    # Эскалация поднимает плату: орда растёт — и платит больше.
+    later = ArchkurganState(arch_power=82000, escalation=2.5)
+    assert archkurgan_loot(later)["gold"] > blow["gold"]
+    print("  удар платит золото {} и три ресурса, падение — {}: OK".format(
+        blow["gold"], fall["gold"]))
 
 
 def test_archkurgan_pursuit_cuts_down_the_fleeing():

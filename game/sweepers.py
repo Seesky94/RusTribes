@@ -897,9 +897,9 @@ async def _resolve_arch_rally(rally):
     from dataclasses import asdict
     from game.archkurgan import (
         ARCHKURGAN_X, ARCHKURGAN_Y, apply_horde_losses,
-        arch_attack_power, archkurgan_banner_winner, archkurgan_fall_rewards,
-        archkurgan_loot, mark_fallen, rally_army, resolve_archkurgan_battle,
-        split_pool, split_rally_losses, state_from_raw,
+        arch_attack_power, archkurgan_banner_winner, archkurgan_fall_loot,
+        archkurgan_fall_rewards, archkurgan_loot, mark_fallen, rally_army,
+        resolve_archkurgan_battle, split_pool, split_rally_losses, state_from_raw,
     )
     from game.artefacts import ARTEFACT_BY_CODE, artefact_bonuses
     from game.banners import banner_effects
@@ -999,7 +999,10 @@ async def _resolve_arch_rally(rally):
     loot = {}
     loot_by_owner = {}
     if report["won"]:
-        loot = archkurgan_loot(state)
+        # Падение орды платит становищем целиком — той же выдачей, что и
+        # одиночный штурм (screens/map): раньше сбору доставалась только
+        # обычная доля удара, и добивать орду вместе было невыгодно.
+        loot = archkurgan_fall_loot(state) if slain else archkurgan_loot(state)
         for res, amount in loot.items():
             remaining = amount
             for i, (vk, share) in enumerate(shares):

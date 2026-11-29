@@ -661,7 +661,8 @@ async def resolve_archkurgan_attack(march):
     from game.archkurgan import (
         ARCHKURGAN_X, ARCHKURGAN_Y, mark_fallen, state_from_raw,
         apply_horde_losses, arch_attack_power, archkurgan_banner_winner,
-        archkurgan_fall_rewards, archkurgan_loot, resolve_archkurgan_battle,
+        archkurgan_fall_loot, archkurgan_fall_rewards, archkurgan_loot,
+        resolve_archkurgan_battle,
     )
     from game.artefacts import ARTEFACT_BY_CODE, artefact_bonuses
     from game.banners import banner_effects
@@ -724,15 +725,21 @@ async def resolve_archkurgan_attack(march):
         state.pool = {}
 
     if report["won"]:
-        loot = ({"gold": max(500, int(state.arch_power * 0.12)),
-                 "silver": max(10, int(state.arch_power * 0.012))}
-                if slain else archkurgan_loot(state))
+        # Победа платит обычную долю, падение — становище целиком. Числа
+        # жизут в game.balance, а считает их `archkurgan_fall_loot` — та же
+        # выдача, что и в ратном сборе (game/sweepers).
+        loot = (archkurgan_fall_loot(state) if slain
+                else archkurgan_loot(state))
     else:
         loot = {}
     # Весь захваченный добр едет домой в одном обозе; в вести добыча и
-    # сокровищница названы отдельно, а неуместный ещё раз считать не нужно.
+    # сокровищница названы отдельно. Складывать надо, а не перекрывать: у обоих
+    # словарей одни и те же ключи-ресурсы, и прежний `update` на добивающем
+    # ударе подменял добычу падения маленькой сокровищницей (напр. 1 500 золота
+    # вместо 79 тыс.), а большую часть обоза терял молча.
     carried = dict(loot)
-    carried.update(pool_loot)
+    for res, amount in pool_loot.items():
+        carried[res] = carried.get(res, 0) + amount
 
     # Знамя Орды — не братчине, а воину: его берёт тот, кто нанёс орде
     # наибольший урон за всю её жизнь.
@@ -768,10 +775,13 @@ async def resolve_archkurgan_attack(march):
         # Добыча едет домой на обозе, как из чужого города: на склад она
         # попадёт по возвращении рати, и десятина уйдёт там же (game/sweepers,
         # обратный марш). Здесь ни склада, ни десятины — они ещё впереди.
-        if carried:
+        if loot:
             lines += _bullets("📦 Обоз везёт добычу — сдаст по возвращении рати",
-                              carried, "+")
+                              loot, "+")
         if pool_loot:
+            # Сокровищница едет тем же обозом, поэтому в `carried` она
+            # сложена, а в вести названа своей строкой: иначе цифры обоза
+            # читались бы как двойной счёт одного и того же.
             lines += _bullets("💰 Сокровищница орды взята", pool_loot, "+")
     if slain:
         lines.append("🏴 Архикурган ПАЛ! Орда рассеяна по степям.")

@@ -16,7 +16,7 @@ import time
 from game.balance import (
     ARCHKURGAN_X, ARCHKURGAN_Y, ARCHKURGAN_ATTACK_CD, ARCHKURGAN_REWARD_TOP,
     ARCHKURGAN_GRACE_DAYS, ARCHKURGAN_RESPAWN_MAX_DAYS, ARCHKURGAN_RESPAWN_MIN_DAYS,
-    ARCH_DAMAGE_COEF,
+    ARCH_DAMAGE_COEF, ARCH_LOOT_SHARE, ARCH_FALL_SHARE,
     ARCH_POOL_CAP_PER_RES, ARCH_POOL_PER_HOUR, HORDE_DISCIPLINE,
     HORDE_UNDISCIPLINED,
 )
@@ -354,14 +354,42 @@ def split_rally_losses(contrib_armies: list, losses_a: Dict[str, int]) -> list:
     return out
 
 
-def archkurgan_loot(state: "ArchkurganState") -> Dict[str, int]:
-    """Добыча за удар по орде: золото, растёт с эскалацией.
+def _loot_by_share(state: "ArchkurganState", shares: Dict[str, float]) -> Dict[str, int]:
+    """Добыча по долям мощи орды: одно место на все ставки выдачи.
 
-    Серебра тут нет с 18.09: орда — это не варница, а серебро в мире идёт
-    только с промыслов. За падение Архикургана награда своя (`screens/map`).
+    Доли живут в `game.balance` (`ARCH_LOOT_SHARE`, `ARCH_FALL_SHARE`), здесь
+    только счёт: мощь × эскалация × доля, целыми единицами. Золото не бывает
+    меньше сотни — даже у слабой орды удар должен что-то приносить.
     """
     mult = max(1.0, state.escalation)
-    return {"gold": max(100, int(state.arch_power * 0.03 * mult))}
+    out: Dict[str, int] = {}
+    for res, share in shares.items():
+        amount = int(state.arch_power * mult * share)
+        floor = 100 if res == "gold" else 1
+        out[res] = max(floor, amount)
+    return out
+
+
+def archkurgan_loot(state: "ArchkurganState") -> Dict[str, int]:
+    """Добыча за победный удар по орде: золото, зерно, дерево и железо.
+
+    Серебра тут нет с 18.09: орда — это не варница, а серебро в мире идёт
+    только с промыслов. Доли — `ARCH_LOOT_SHARE`: с 29.11 орда платит
+    вшестеро больше золотом и, сверх того, тремя ресурсами, иначе штурм
+    не отбивал и малой доли погибших воинов.
+    """
+    return _loot_by_share(state, ARCH_LOOT_SHARE)
+
+
+def archkurgan_fall_loot(state: "ArchkurganState") -> Dict[str, int]:
+    """Добыча за падение Архикургана: становище орды целиком.
+
+    Одна выдача на обе дороги — одиночный штурм (`screens/map`) и ратный
+    сбор (`game/sweepers`): раньше сбор получал за падение только обычную
+    долю удара, и братчине было невыгодно добивать орду вместе. Здесь
+    золото, серебро и четыре ресурса по `ARCH_FALL_SHARE`.
+    """
+    return _loot_by_share(state, ARCH_FALL_SHARE)
 
 
 def accrue_pool(state: "ArchkurganState", now: float) -> None:
