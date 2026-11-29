@@ -1032,8 +1032,11 @@ async def _resolve_arch_rally(rally):
     lines = ["💀 Ратный сбор против Архикургана — ({};{})".format(ARCHKURGAN_X, ARCHKURGAN_Y),
              battle_card(report, True, "Архикурган", "орда")]
     if report["won"]:
-        lines.append("  👹 Орды осталось: {}".format(
-            warriors(sum(state.remaining_army.values()))))
+        # У павшей орды «осталось» — это ноль, и строка прямо перед «ПАЛ»
+        # читается нелепо: «Орды осталось: 0 воинов».
+        if not slain:
+            lines.append("  👹 Орды осталось: {}".format(
+                warriors(sum(state.remaining_army.values()))))
         if carried:
             lines.append("  📦 Обоз везёт добычу — сдаст по возвращении рати: {}".format(
                 ", ".join("{} +{}".format(RES_TITLES.get(r, r), v)

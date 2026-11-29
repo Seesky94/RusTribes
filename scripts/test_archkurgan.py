@@ -629,6 +629,8 @@ async def _loot_home():
     joined = " ".join(n["text"] for n in await db.get_notifications(vk))
     # В вести — обоз, а не готовый склад.
     assert "Обоз везёт добычу" in joined and "сдаст по возвращении рати" in joined, joined
+    # Орда жива — остаток назван.
+    assert "👹 Орды осталось:" in joined, joined
     assert "Добыча сдана на склад" not in joined, joined
     assert "Десятина" not in joined, joined
     # Пока рать в дороге, склад и казна братчины не тронуты.
@@ -696,8 +698,10 @@ async def _rally_hits():
     assert raw["player_damage"].get(str(vb), 0) > 0, raw["player_damage"]
     assert raw["player_attack_cd"].get(str(va)), raw["player_attack_cd"]
     assert raw["player_attack_cd"].get(str(vb)), raw["player_attack_cd"]
-    # Орда понесла потери, но не пала.
+    # Орда понесла потери, но не пала — и отчёт называет её остаток.
     assert raw["alive"] is True
+    cards = " ".join(n["text"] for n in await db.get_notifications(va))
+    assert "Орды осталось" in cards, cards
 
 
 def test_archkurgan_rally_slays_and_rewards():
@@ -754,6 +758,11 @@ async def _rally_slays():
         assert any("сокровищница" in n["text"].lower() for n in notes), [n["text"] for n in notes]
     notifs = await db.get_notifications(va)
     assert any("Архикурган ПАЛ" in n["text"] for n in notifs), notifs
+    # У павшей орды остатка нет, и строки «Орды осталось: 0 воинов» перед
+    # вестью о падении быть не должно — она читается нелепо.
+    joined = " ".join(n["text"] for n in notifs)
+    assert "Архикурган ПАЛ" in joined, joined
+    assert "Орды осталось" not in joined, joined
 
 
 def test_archkurgan_slain_grants_ordy_banner():
@@ -778,6 +787,7 @@ async def _slain():
         await _process_march(m)
     joined = " ".join(n["text"] for n in await db.get_notifications(vk))
     assert "ПАЛ" in joined, joined
+    assert "Орды осталось" not in joined, joined
     assert "Знамя Орды" in joined, joined
     # Что даёт знамя — в его карточке, а не припиской к вести (14.10).
     assert "+10%" not in joined, joined

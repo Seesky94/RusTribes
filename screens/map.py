@@ -760,8 +760,11 @@ async def resolve_archkurgan_attack(march):
         ceil(report["power_a"]), ceil(report["power_d"])))
     lines += _archkurgan_loss_lines(report)
     if report["won"]:
-        lines.append("👹 Орды осталось: {}".format(
-            warriors(sum(state.remaining_army.values()))))
+        # У павшей орды «осталось» — это ноль, и строка перед «Архикурган ПАЛ»
+        # читалась нелепо: «Орды осталось: 0 воинов».
+        if not slain:
+            lines.append("👹 Орды осталось: {}".format(
+                warriors(sum(state.remaining_army.values()))))
         # Добыча едет домой на обозе, как из чужого города: на склад она
         # попадёт по возвращении рати, и десятина уйдёт там же (game/sweepers,
         # обратный марш). Здесь ни склада, ни десятины — они ещё впереди.
