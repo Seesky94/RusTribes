@@ -454,6 +454,74 @@ async def _rally_card_power():
     print("  сила сбора на карточке совпадает с боем — OK")
 
 
+def test_archkurgan_rally_card_counts_down():
+    """Карточка называет срок выступления и приход каждой рати в пути.
+
+    Срок продлевается ради опоздавшей рати (`set_arch_rally_arrive_at` с
+    `only_extend`): после её вступления карточка должна показывать уже новое
+    время, а не прежнее. И остаток срока — целыми секундами: с дробным `now`
+    там стояло «19.30000000000001 с».
+    """
+    asyncio.run(_rally_card_countdown())
+
+
+async def _rally_card_countdown():
+    db.DB_PATH = os.path.join(tempfile.mkdtemp(), "test_arch_rally_count.db")
+    await db.init_db()
+    va, vb = 999930, 999931
+    # Вожак у самой орды, дружинник подальше: его рать и продлит сбор.
+    await setup_player(va, {"melee": 300})
+    await setup_player(vb, {"melee": 400})
+    await db.set_coords(va, 97, 97)
+    await db.set_coords(vb, 85, 85)
+    await send(va, "братчина создать Дружина")
+    await send(va, "братчина пригласить {}".format(vb))
+    await send(vb, "братчина принять приглашение")
+    clan = await db.get_member_clan(va)
+    await set_arch_active()
+    await send(va, "сбор архикурган")
+
+    from screens.common import fmt_duration
+
+    def countdown(card):
+        """Строка «⏳ выступление через …» как её видит игрок."""
+        tag = "   ⏳ выступление через "
+        assert tag in card, card
+        return card[card.index(tag) + len(tag):].split("\n", 1)[0]
+
+    def expected(at):
+        """Срок карточки — с запасом в секунду на ход часов между вызовами."""
+        left = int(at) - int(time.time())
+        return (fmt_duration(left), fmt_duration(left + 1))
+
+    first = await db.get_arch_rally(clan["id"])
+    card = await send(va, "💀 Архикурган")
+    left_first = countdown(card)
+    assert left_first in expected(first["arrive_at"]), (left_first, first["arrive_at"])
+    assert "." not in left_first, left_first
+    # Отсчёт стоит выше перечня участников, а не в его хвосте.
+    assert card.index("⏳ выступление через ") < card.index("   • Тест"), card
+    # Рать вожака ещё идёт — у неё свой срок прихода.
+    assert ", в пути, придёт через " in card, card
+
+    # Вступил дальний дружинник: рать идёт дольше, срок сбора продлён.
+    await send(vb, "сбор в бой")
+    rally = await db.get_arch_rally(clan["id"])
+    assert int(rally["arrive_at"]) > int(first["arrive_at"]), (rally, first)
+
+    card = await send(va, "💀 Архикурган")
+    left_new = countdown(card)
+    assert left_new in expected(rally["arrive_at"]), (left_new, rally["arrive_at"])
+    assert left_new != left_first, (left_new, left_first)
+    # Обе рати в пути, и у каждой назван срок прихода.
+    assert card.count(", в пути, придёт через ") == 2, card
+    # О продлении сказано и в вести участникам — с новым временем.
+    news = " ".join(n["text"] for n in await db.get_notifications(va))
+    assert "Сбор ждёт эту рать: выступление через " in news, news
+    assert "выступил к Архикургану" in news, news
+    print("  карточка считает срок выступления и приход ратей — OK")
+
+
 def test_archkurgan_fall_rewards_top3():
     asyncio.run(_fall_rewards())
 

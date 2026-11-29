@@ -562,8 +562,9 @@ async def _join_rally_march(message, player, clan, rally, target_kind, x, y, res
     if started is None:
         await message.answer("Войско уже ушло.")
         return
+    new_at = None
     if target_kind == "arch_rally":
-        await db.set_arch_rally_arrive_at(clan["id"], eta, only_extend=True)
+        new_at = await db.set_arch_rally_arrive_at(clan["id"], eta, only_extend=True)
         head = "💀 {} выступил к Архикургану: {}."
     elif target_kind == campaign_mod.GATHER_KIND:
         await db.set_campaign_arrive_at(clan["id"], eta, only_extend=True)
@@ -571,12 +572,15 @@ async def _join_rally_march(message, player, clan, rally, target_kind, x, y, res
     else:
         await db.set_rally_arrive_at(clan["id"], eta, only_extend=True)
         head = "⚔ {} выступил к точке сбора: {}."
-    await notify_rally_participants(
-        clan["id"],
-        (head + "\nПрибудет через {}.").format(
-            player.get("name") or "Кто-то", warriors(sum(chosen.values())),
-            fmt_duration(max(0, eta - now))),
-        target_kind=target_kind)
+    text = (head + "\nПрибудет через {}.").format(
+        player.get("name") or "Кто-то", warriors(sum(chosen.values())),
+        fmt_duration(max(0, eta - now)))
+    # Срок сбора сдвинулся ради опоздавшей рати — новое время говорят всем,
+    # кто уже в сборе: иначе у них на экране оставалось бы старое.
+    if new_at is not None and int(new_at) > int(rally["arrive_at"]):
+        text += "\nСбор ждёт эту рать: выступление через {}.".format(
+            fmt_duration(max(0, int(new_at) - now)))
+    await notify_rally_participants(clan["id"], text, target_kind=target_kind)
     await send_rally_menu(message, player, clan)
 
 

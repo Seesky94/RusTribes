@@ -411,7 +411,9 @@ async def show_archkurgan_card(message, player):
     arch_rally = await db.get_arch_rally(clan["id"]) if clan else None
     from game.clan_rights import may
     can_rally = bool(clan) and may(clan, "marches")
-    rally_left = int(arch_rally["arrive_at"]) - now if arch_rally else 0
+    # Остаток — целыми секундами: с дробным `now` `fmt_duration` печатал
+    # хвост вида «19.30000000000001 с».
+    rally_left = int(arch_rally["arrive_at"]) - int(now) if arch_rally else 0
     rally_joined = bool(arch_rally) and any(
         int(c["vk"]) == int(player["vk_id"]) for c in arch_rally["contributions"])
     if arch_rally and rally_left > 0:
@@ -419,6 +421,8 @@ async def show_archkurgan_card(message, player):
         marching = await db.get_rally_marches(clan["id"], "arch_rally")
         people = [(int(c["vk"]), c["army"], True) for c in arch_rally["contributions"]]
         people += [(int(m["vk_id"]), m["army"], False) for m in marching]
+        # Срок прихода каждой рати в пути: по нему видно, кого ещё ждёт сбор.
+        on_road_at = {int(m["vk_id"]): int(m["ready_at"]) for m in marching}
         total = sum(sum(army.values()) for _vk, army, _here in people)
         on_road = sum(sum(m["army"].values()) for m in marching)
         rally_joined = rally_joined or any(vk == int(player["vk_id"])
@@ -426,6 +430,11 @@ async def show_archkurgan_card(message, player):
         tail = " ({} в пути)".format(on_road) if on_road else ""
         lines.append("")
         lines.append("💀 Сбор братчины: {}{}".format(warriors(total), tail))
+        # Сколько осталось до выступления — сразу под счётом, а не в хвосте
+        # перечня: десять строк участников отодвигали срок за край экрана.
+        # Число берётся из свежей записи сбора, поэтому после продления
+        # (когда вступил опоздавший) видно уже новое время.
+        lines.append("   ⏳ выступление через {}".format(fmt_duration(rally_left)))
         # Сила дружины — тем же расчётом, каким бьёт сбор: общая рать, науки
         # всех участников, реликвии/знамя и Двор волхвов инициатора. Иначе
         # с ордой сравнивались только воины, а не сила.
@@ -449,9 +458,14 @@ async def show_archkurgan_card(message, player):
         for vk, army, here in people[:shown]:
             who = (_as_dict(await db.get_player(vk)) or {}).get("name") or "Воин"
             lead = " (вожак)" if vk == init else ""
+            # У рати в пути называется и свой срок: по нему видно, успевает ли
+            # она к выступлению и кого сбор ждёт дольше всех.
+            road = "" if here or vk not in on_road_at else ", придёт через {}".format(
+                fmt_duration(max(0, on_road_at[vk] - int(now))))
             lines.append("   • {}{} — сила {}, {}{}".format(
                 who, lead, arch_attack_power(army, learned_rally, **boosts),
-                warriors(sum(army.values())), "" if here else ", в пути"))
+                warriors(sum(army.values())),
+                ("" if here else ", в пути") + road))
         if len(people) > shown:
             lines.append("   …и ещё {} в сборе".format(len(people) - shown))
         # Реликвия, знамя и Двор волхвов считаются с вожака одного, поэтому
@@ -469,7 +483,6 @@ async def show_archkurgan_card(message, player):
             lead_name = (_as_dict(await db.get_player(init)) or {}).get("name") or "Воин"
             lines.append("   вожак сбора {} — его {} крепят всю дружину".format(
                 lead_name, gifts))
-        lines.append("   выступление через {}".format(fmt_duration(rally_left)))
 
     kb = Keyboard()
     # Две кнопки, как у города и лагеря: «Атаковать» отправляет всю свободную
