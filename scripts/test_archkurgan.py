@@ -1152,6 +1152,95 @@ def test_fallen_horde_says_exact_wait():
     print("  поверженная орда называет точный остаток срока — OK")
 
 
+def test_archkurgan_horde_leaves_only_when_spent():
+    """Орда не чует перевеса: с поля уходит, только когда строй иссяк.
+
+    Раньше при пятикратной рати толпа разбегалась на третьем ходу, срезав
+    лишь треть, и остаток — пращники с шаманами — стоял нетронутым. Теперь
+    ею не считается «перелом» (`def_no_lead_rout`), и порог отхода — доля
+    уцелевшего строя: за подход гибнет больше половины орды. Но и целиком
+    она с одного удара не гибнет — иначе Архикурган падал бы первой же ратью.
+    """
+    from game.archkurgan import (
+        ArchkurganState, arch_army_to_slots, generate_army_from_proportions,
+        horde_battle_power, horde_size_for_power, resolve_archkurgan_battle,
+    )
+    from game.battle import engine_losses, split_army, turn_battle
+    from game.balance import ARCH_DAMAGE_COEF, HORDE_UNDISCIPLINED, MAX_ROUNDS
+
+    army = {"melee": 8000, "cavalry": 4000, "ranged": 2000, "flying": 300,
+            "healer": 200, "carrier": 1000}
+    state = ArchkurganState(arch_power=82000, escalation=1.5,
+                            remaining_army=generate_army_from_proportions(
+                                horde_size_for_power(82000)))
+    total = sum(state.remaining_army.values())
+    def_power = horde_battle_power(state)
+    power = def_power * 5
+
+    # Прежний ход боя — для сравнения: без флага орда уходит «переломом» рано.
+    atk, sup = split_army(dict(army))
+    horde = arch_army_to_slots(state.remaining_army)
+    old = turn_battle(atk, horde, power, def_power, MAX_ROUNDS,
+                      damage_coef=ARCH_DAMAGE_COEF, atk_support=sup,
+                      def_undisciplined=HORDE_UNDISCIPLINED)
+    assert old["retreat_why_d"] == "перелом", old["retreat_why_d"]
+    old_cut = sum(engine_losses(old)[1].values())
+    assert 0.25 * total < old_cut < 0.5 * total, (old_cut, total)
+
+    report = resolve_archkurgan_battle(state, dict(army), power)
+    cut = sum(report["losses_d"].values())
+    assert cut >= 0.6 * total, (cut, total)
+    assert cut < total, "орда не должна гибнуть целиком с одного удара"
+    print("  при пятикратной рати орда уходит, только потеряв {:.0f}% — OK".format(
+        100.0 * cut / total))
+
+
+def test_archkurgan_pursuit_cuts_down_the_fleeing():
+    """Погоня рубит бегущих по кратности рати, а не только 8% конницы.
+
+    Конная погоня упиралась в численность конницы: с четырёх тысяч всадников
+    добивала сотню тел, и тыл орды уходил целым. Теперь доля добитых —
+    от перевеса (`PURSUIT_EDGE_SHARE` на каждую кратность, не больше
+    `PURSUIT_EDGE_CAP`), и это списывается с орды, а не только с отчёта.
+    """
+    from game.archkurgan import (
+        ArchkurganState, arch_army_to_slots, generate_army_from_proportions,
+        horde_battle_power, horde_size_for_power, resolve_archkurgan_battle,
+    )
+    from game.battle import split_army, turn_battle
+    from game.balance import ARCH_DAMAGE_COEF, HORDE_UNDISCIPLINED, MAX_ROUNDS
+
+    army = {"melee": 8000, "cavalry": 4000, "ranged": 2000, "flying": 300,
+            "healer": 200, "carrier": 1000}
+    state = ArchkurganState(arch_power=82000, escalation=1.5,
+                            remaining_army=generate_army_from_proportions(
+                                horde_size_for_power(82000)))
+    def_power = horde_battle_power(state)
+    atk, sup = split_army(dict(army))
+
+    def fight(**flags):
+        return turn_battle(atk, arch_army_to_slots(state.remaining_army),
+                           def_power * 5, def_power, MAX_ROUNDS,
+                           damage_coef=ARCH_DAMAGE_COEF, atk_support=sup,
+                           def_undisciplined=HORDE_UNDISCIPLINED, **flags)
+
+    # Без добивания от перевеса: погоня та же, что в поле, — проценты.
+    plain = fight(def_no_lead_rout=True)
+    small = sum((plain.get("pursuit_kills_d") or {}).values())
+    # С добиванием: гибнет около половины уходящих — и это потолок.
+    bite = fight(def_no_lead_rout=True, pursuit_by_edge=True)
+    killed = sum((bite.get("pursuit_kills_d") or {}).values())
+    left = bite["defenders_left"]
+    assert killed >= 0.4 * (killed + left), (killed, left)
+    assert killed <= 0.55 * (killed + left), "больше половины уходящих не догнать"
+    assert small < killed / 5, (small, killed)
+
+    # И эти смерти идут в потери орды: иначе следующий удар встретит убитых.
+    report = resolve_archkurgan_battle(state, dict(army), def_power * 5)
+    assert sum(report["losses_d"].values()) >= killed, (report["losses_d"], killed)
+    print("  погоня добивает {} бегущих вместо {} — OK".format(killed, small))
+
+
 def main():
     """Раннер запускает файл целиком — здесь и прогоняются все проверки."""
     checks = [name for name in sorted(globals()) if name.startswith("test_")]

@@ -40,6 +40,7 @@ from game.balance import (
     WING_SUPERIORITY, WING_BREAK_SUPERIORITY, WING_DAMAGE_BONUS,
     FORMATION_BROKEN_SHARE, FORMATION_THINNED_SHARE,
     PURSUIT_SHARE, PURSUIT_DISORG_MULT, PURSUIT_HP_PER_MAN, FIELD_TIE_CHANCE,
+    PURSUIT_EDGE_SHARE, PURSUIT_EDGE_CAP,
     BATTLE_START_DISTANCE, BATTLE_DISTANCE_STEP,
     PHASE_SHOOTING_MAX, PHASE_CLOSING_MAX,
     CASTER_BONUS_PER_MAN, CASTER_BONUS_HALF_MANA,
@@ -106,6 +107,9 @@ class BattleState:
     frontless_a: int = 0
     frontless_d: int = 0
     pursuit: bool = False
+    # Кого добила погоня: по кодам родов. Счёт отдельный — добивают уже после
+    # последнего хода, и этих смертей нет в строках ходов.
+    pursuit_kills: dict = field(default_factory=dict)
     objective: str = "поход"
     deployment_a: dict = field(default_factory=dict)
     deployment_d: dict = field(default_factory=dict)
@@ -649,6 +653,12 @@ class _BattleCtx:
     d_flags: set = field(default_factory=set)
     atk_undisciplined: bool = False
     def_undisciplined: bool = False
+    # Орда не считает перевес: толпа без воевод уходит только когда её строй
+    # иссяк, а разрыв в доле уцелевших её не гонит с поля (Архикурган).
+    def_no_lead_rout: bool = False
+    # Погоня от перевеса: победившая рать добивает долю бегущих, равную своей
+    # кратности (Архикурган), а не только то, что успела конница.
+    pursuit_by_edge: bool = False
     wall: dict | None = None
     wall_perks: dict = field(default_factory=dict)
     wall_hp_left: float = 0.0
@@ -697,6 +707,8 @@ def _new_battle_ctx(atk: dict, deff: dict, atk_power: float, def_power: float,
                       field: bool = False,
                       atk_undisciplined: bool = False,
                       def_undisciplined: bool = False,
+                      def_no_lead_rout: bool = False,
+                      pursuit_by_edge: bool = False,
                       wall: dict | None = None, plan: str = "") -> _BattleCtx:
     """Собирает контекст боя из составов ратей, флагов и стены."""
 
@@ -804,7 +816,9 @@ def _new_battle_ctx(atk: dict, deff: dict, atk_power: float, def_power: float,
         is_field=field, coef=coef, shield_a=shield_a, shield_d=shield_d,
         disorg_a=disorg_a, disorg_d=disorg_d, a_flags=a_flags, d_flags=d_flags,
         atk_undisciplined=atk_undisciplined,
-        def_undisciplined=def_undisciplined, wall=wall, wall_perks=wall_perks,
+        def_undisciplined=def_undisciplined,
+        def_no_lead_rout=def_no_lead_rout, pursuit_by_edge=pursuit_by_edge,
+        wall=wall, wall_perks=wall_perks,
         wall_hp_left=wall_hp_left, wall_breach_round=wall_breach_round,
         wall_ladder_kills=wall_ladder_kills, wall_sap_rounds=wall_sap_rounds,
         wall_gave_up=wall_gave_up, ram=ram, crew_share=crew_share, state=state,
@@ -1096,8 +1110,11 @@ def _rout_phase(ctx: _BattleCtx) -> tuple[object, object]:
     wall_stands = bool(ctx.wall_intact and ctx.objective in WALL_GATE_KINDS)
     keep_a_now, keep_d_now = _kept_share(ctx.a, ctx.initial_a), _kept_share(ctx.d, ctx.initial_d)
     why_a = _rout_reason(ctx.a, ctx.initial_a, ctx.state.frontless_a, keep_d_now)
-    why_d = None if wall_stands else _rout_reason(ctx.d, ctx.initial_d, ctx.state.frontless_d,
-                                                 keep_a_now)
+    # Орда перевеса не чует (def_no_lead_rout): ей не считается «перелом»,
+    # и с поля она уходит только когда строй иссяк или смят передний ряд.
+    why_d = None if wall_stands else _rout_reason(
+        ctx.d, ctx.initial_d, ctx.state.frontless_d,
+        None if ctx.def_no_lead_rout else keep_a_now)
     return why_a, why_d
 
 
@@ -1112,8 +1129,9 @@ def _finish_engine(ctx: _BattleCtx) -> dict:
     final_a, final_d = _kept_share(ctx.a, ctx.initial_a), _kept_share(ctx.d, ctx.initial_d)
     ctx.retreat_why_a = ctx.retreat_why_a or _rout_reason(ctx.a, ctx.initial_a, ctx.state.frontless_a, final_d)
     if not wall_holds:
-        ctx.retreat_why_d = ctx.retreat_why_d or _rout_reason(ctx.d, ctx.initial_d, ctx.state.frontless_d,
-                                                     final_a)
+        ctx.retreat_why_d = ctx.retreat_why_d or _rout_reason(
+            ctx.d, ctx.initial_d, ctx.state.frontless_d,
+            None if ctx.def_no_lead_rout else final_a)
     retreat_a = bool(ctx.retreat_why_a)
     retreat_d = bool(ctx.retreat_why_d)
     if (ctx.retreat_why_a or ctx.retreat_why_d) and ctx.retreat_round is None and ctx.rows:
@@ -1166,10 +1184,33 @@ def _finish_engine(ctx: _BattleCtx) -> dict:
         # «Таран» Всеслава: погоня выкашивает вдвое больше бегущих.
         pursuit_mult = PURSUIT_DISORG_MULT if "disorg" in (ctx.d_flags if winner_a else ctx.a_flags) else 1
         extra = min(sum(fleeing.values()), max(0, round(cavalry * PURSUIT_SHARE * pursuit_mult)))
+        hp = extra * PURSUIT_HP_PER_MAN
+        fleeing_before = dict(fleeing)
+        if ctx.pursuit_by_edge and winner_a and fleeing:
+            # Орда бежит, но рать, что давила её втрое-пятеро, догоняет
+            # и рубит больше, чем успела бы одна конница: доля уходящих —
+            # по кратности перевеса, не больше половины (PURSUIT_EDGE_CAP).
+            # Гибнут целые воины, поэтому урон считается по среднему здоровью
+            # толпы: так доля бегущих — это доля тел, а не условных единиц.
+            bodies = sum(fleeing.values())
+            edge = ctx.atk_power / max(1.0, ctx.def_power)
+            share = min(PURSUIT_EDGE_CAP, PURSUIT_EDGE_SHARE * edge)
+            extra = min(bodies, max(0, round(bodies * share)))
+            hp = extra * (_hp_pool(fleeing) / max(1, bodies))
         if extra:
-            _kill_by_health(fleeing, extra * PURSUIT_HP_PER_MAN)
+            _kill_by_health(fleeing, hp)
+        # Кого достала погоня: отдельный счёт, потому что добивают уже после
+        # последнего хода, и в строках ходов этих смертей нет. Без него урон
+        # погони виден в карточке, но не списывается с бежавшей рати.
+        killed = {code: count - fleeing.get(code, 0)
+                  for code, count in fleeing_before.items()
+                  if count - fleeing.get(code, 0) > 0}
+        if killed:
+            ctx.state.pursuit_kills = killed
     return {"turns": ctx.rows, "state": ctx.state, "attackers_left": combat_count(ctx.a),
             "defenders_left": combat_count(ctx.d), "retreat_a": retreat_a,
+            "pursuit_kills_a": ctx.state.pursuit_kills if pursuit and not winner_a else {},
+            "pursuit_kills_d": ctx.state.pursuit_kills if pursuit and winner_a else {},
             "retreat_round": ctx.retreat_round,
             "decided_by_score": decided_by_score, "keep_a": keep_a, "keep_d": keep_d,
             "retreat_why_a": ctx.retreat_why_a, "retreat_why_d": ctx.retreat_why_d,
@@ -1195,6 +1236,8 @@ def _battle_engine(atk: dict, deff: dict, atk_power: float, def_power: float,
                    field: bool = False,
                    atk_undisciplined: bool = False,
                    def_undisciplined: bool = False,
+                   def_no_lead_rout: bool = False,
+                   pursuit_by_edge: bool = False,
                    wall: dict | None = None, plan: str = "") -> dict:
     """Движок боя: сборка контекста, цикл фаз, финал — механика та же."""
 
@@ -1212,7 +1255,9 @@ def _battle_engine(atk: dict, deff: dict, atk_power: float, def_power: float,
         atk_support=atk_support, atk_flags=atk_flags, def_flags=def_flags,
         damage_coef=damage_coef, def_support=def_support, field=field,
         atk_undisciplined=atk_undisciplined,
-        def_undisciplined=def_undisciplined, wall=wall, plan=plan)
+        def_undisciplined=def_undisciplined,
+        def_no_lead_rout=def_no_lead_rout, pursuit_by_edge=pursuit_by_edge,
+        wall=wall, plan=plan)
     for round_no in range(1, max(1, min(MAX_ROUNDS, max_rounds)) + 1):
         ctx.round_no = round_no
         ctx.state.round = round_no
@@ -1291,19 +1336,25 @@ def turn_battle(atk: dict, deff: dict, atk_power: float, def_power: float, turns
                 atk_support: dict | None = None,
                 atk_flags: set | None = None, def_flags: set | None = None,
                 atk_undisciplined: bool = False,
-                def_undisciplined: bool = False) -> dict:
+                def_undisciplined: bool = False,
+                def_no_lead_rout: bool = False,
+                pursuit_by_edge: bool = False) -> dict:
     """Бой ратей «за один вызов»: рать против орды и подобные PvE-сечи.
 
     Тыл атакующего (лекари, жрецы, обоз) можно передать отдельно: тогда он
     стоит за строем, лечит и благословляет, но под удар в схватке не лезет.
     undisciplined у стороны — она дерётся толпой: без счётчиков, крыльев,
-    щитов и разгона (дикая орда).
+    щитов и разгона (дикая орда). def_no_lead_rout — оборона не считает
+    перевес и уходит только когда строй иссяк; pursuit_by_edge — победившая
+    рать добивает долю бегущих по своей кратности (оба — для Архикургана).
     """
     return _battle_engine(atk, deff, atk_power, def_power, turns,
                           atk_support=atk_support, atk_flags=atk_flags, def_flags=def_flags,
                           damage_coef=damage_coef,
                           atk_undisciplined=atk_undisciplined,
-                          def_undisciplined=def_undisciplined)
+                          def_undisciplined=def_undisciplined,
+                          def_no_lead_rout=def_no_lead_rout,
+                          pursuit_by_edge=pursuit_by_edge)
 
 
 def engine_losses(tactical: dict) -> tuple[dict, dict]:

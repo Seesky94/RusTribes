@@ -135,6 +135,11 @@ def test_key_shapes_are_sane():
     assert hp == sorted(hp) and hp[0] < hp[-1]
     assert balance.WOUND_SHARE_MIN < balance.WOUND_SHARE_MAX
     assert balance.LOSER_TROOP_SHARE > balance.WINNER_TROOP_SHARE
+    # Погоня от перевеса: доля растёт с кратностью, но половину уходящих
+    # не догоняет никто — иначе отход становится безоговорочным разгромом.
+    assert 0 < balance.PURSUIT_EDGE_SHARE < balance.PURSUIT_EDGE_CAP <= 1
+    assert balance.PURSUIT_EDGE_SHARE > balance.PURSUIT_SHARE, \
+        "перевес должен добивать больше, чем одна конница"
     print("4. порядок величин осмысленный (орда жёстче поля, стены > 0, доли сходятся): OK")
 
 

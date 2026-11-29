@@ -435,8 +435,15 @@ def resolve_archkurgan_battle(state: "ArchkurganState", army: Dict[str, int], my
     Рать ведёт бой по правилам: строй дерётся, а тыл (лекари, жрецы, обоз)
     стоит за строем — целители вытаскивают раненых, волхвы усиливают рать,
     обоз увозит добычу. Орда же бьётся толпой без строя: у неё не работают
-    счётчики родов, крылья и щиты (см. HORDE_UNDISCIPLINED). Возвращает отчёт
-    с потерями обеих сторон и исходом.
+    счётчики родов, крылья и щиты (см. HORDE_UNDISCIPLINED).
+
+    Два правила — только у орды: она не оценивает перевес и уходит с поля,
+    лишь когда строй иссяк (`def_no_lead_rout`), а победившая рать догоняет
+    и рубит долю бегущих по своей кратности (`pursuit_by_edge`). Без первого
+    пятикратная рать срезала лишь треть (толпа разбегалась через три хода),
+    а без второго тыл орды — пращники и шаманы — уходил целёхонек.
+
+    Возвращает отчёт с потерями обеих сторон и исходом.
     """
     from game.battle import MAX_ROUNDS, apply_wounds, split_army, support_losses, turn_battle
 
@@ -453,12 +460,14 @@ def resolve_archkurgan_battle(state: "ArchkurganState", army: Dict[str, int], my
     def_power = horde_battle_power(state)
     atk_combat, atk_support = split_army(army)
     # Жёсткость орды держится на летальности (ARCH_DAMAGE_COEF): в массовой сече
-    # рати выбивают друг друга быстрее, чем в поле, — и рать, потерявшая треть
-    # строя, оставляет поле первой.
+    # рати выбивают друг друга быстрее, чем в поле. Отход орды — свой: она не
+    # считает перевес, а погоня рубит бегущих по кратности рати.
     tactical = turn_battle(atk_combat, horde, max(1, my_power), max(1, def_power), MAX_ROUNDS,
                            damage_coef=ARCH_DAMAGE_COEF,
                            atk_support=atk_support,
-                           def_undisciplined=HORDE_UNDISCIPLINED)
+                           def_undisciplined=HORDE_UNDISCIPLINED,
+                           def_no_lead_rout=True,
+                           pursuit_by_edge=True)
 
     def _sum(key: str) -> Dict[str, int]:
         out: Dict[str, int] = {}
@@ -475,8 +484,11 @@ def resolve_archkurgan_battle(state: "ArchkurganState", army: Dict[str, int], my
         losses_d[code] = losses_d.get(code, 0) + count
     if tactical.get("mercenary_lost_a"):
         losses_a["mercenary"] = losses_a.get("mercenary", 0) + tactical["mercenary_lost_a"]
-    if tactical.get("mercenary_lost_d"):
-        losses_d["mercenary"] = losses_d.get("mercenary", 0) + tactical["mercenary_lost_d"]
+    # Погоня добивает бегущих уже после последнего хода, и в строках ходов этих
+    # смертей нет: без отдельного счёта они были бы в карточке, но не в орде на
+    # карте — следующий удар опять встречал бы уже убитых.
+    for code, count in (tactical.get("pursuit_kills_d") or {}).items():
+        losses_d[code] = losses_d.get(code, 0) + count
 
     won = bool(atk_combat) and not tactical["retreat_a"] and (
         tactical["retreat_d"] or tactical["attackers_left"] >= tactical["defenders_left"]
