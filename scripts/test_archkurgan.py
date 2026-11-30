@@ -1236,27 +1236,43 @@ def test_archkurgan_pays_more_than_it_bites():
     Теперь доля золота вшестеро больше, сверх неё идут зерно, дерево
     и железо, а падение платит втрое–впятеро больше удара — и одинаково
     одиночной рати и сбору.
+
+    С 30.11 ставка платится за целую орду, а удар получает её часть по числу
+    убитых: добивание трёх сотен выживших больше не приносит те же 23,7 тыс.
+    золота, что и разгром шестнадцати тысяч.
     """
     from game.archkurgan import (ArchkurganState, archkurgan_fall_loot,
-                                 archkurgan_loot)
+                                 archkurgan_loot, horde_size_for_power)
 
     state = ArchkurganState(arch_power=82000, escalation=1.5)
     base = 82000 * 1.5
-    blow = archkurgan_loot(state)
+    full = horde_size_for_power(82000)
+    blow = archkurgan_loot(state, full, full)
     assert set(blow) == {"gold", "grain", "wood", "iron"}, blow
     # Ставки — из balance: золото 18 %, зерно 20 %, дерево 14 %, железо 12 %.
     assert blow["gold"] >= 0.15 * base, blow
     for res in ("grain", "wood", "iron"):
         assert blow[res] >= 0.10 * base, (res, blow)
+    # Половина орды — половина платы, три сотни из шестнадцати тысяч — около
+    # двух процентов: за удар платит доля убитых, а не факт победы.
+    half = archkurgan_loot(state, full // 2, full)
+    assert abs(half["gold"] * 2 - blow["gold"]) <= 2, (half, blow)
+    sliver = archkurgan_loot(state, 300, full)
+    assert sliver["gold"] < blow["gold"] / 50, (sliver, blow)
+    for res in ("grain", "wood", "iron"):
+        assert sliver[res] < blow[res] / 50, (res, sliver)
+    assert archkurgan_loot(state, 0, full) == {}
+    assert archkurgan_loot(state, full, 0)["gold"] == blow["gold"], \
+        "без остатка в записи знаменатель — целая орда"
     fall = archkurgan_fall_loot(state)
     assert fall["silver"] > 0, fall
     assert fall["gold"] >= 3 * blow["gold"], (fall, blow)
     assert fall["grain"] > blow["grain"], (fall, blow)
     # Эскалация поднимает плату: орда растёт — и платит больше.
     later = ArchkurganState(arch_power=82000, escalation=2.5)
-    assert archkurgan_loot(later)["gold"] > blow["gold"]
-    print("  удар платит золото {} и три ресурса, падение — {}: OK".format(
-        blow["gold"], fall["gold"]))
+    assert archkurgan_loot(later, full, full)["gold"] > blow["gold"]
+    print("  удар платит золото {} и три ресурса (три сотни из {} — {}), "
+          "падение — {}: OK".format(blow["gold"], full, sliver["gold"], fall["gold"]))
 
 
 def test_archkurgan_pursuit_cuts_down_the_fleeing():

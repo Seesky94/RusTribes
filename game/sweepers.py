@@ -1002,7 +1002,9 @@ async def _resolve_arch_rally(rally):
         # Падение орды платит становищем целиком — той же выдачей, что и
         # одиночный штурм (screens/map): раньше сбору доставалась только
         # обычная доля удара, и добивать орду вместе было невыгодно.
-        loot = archkurgan_fall_loot(state) if slain else archkurgan_loot(state)
+        # Живой орде платит доля убитых за этот удар (dealt из prev_horde).
+        loot = (archkurgan_fall_loot(state) if slain
+                else archkurgan_loot(state, dealt, prev_horde))
         for res, amount in loot.items():
             remaining = amount
             for i, (vk, share) in enumerate(shares):

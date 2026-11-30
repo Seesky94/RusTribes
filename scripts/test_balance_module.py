@@ -140,6 +140,13 @@ def test_key_shapes_are_sane():
     assert 0 < balance.PURSUIT_EDGE_SHARE < balance.PURSUIT_EDGE_CAP <= 1
     assert balance.PURSUIT_EDGE_SHARE > balance.PURSUIT_SHARE, \
         "перевес должен добивать больше, чем одна конница"
+    # Плата за удар — доля мощи за целую орду (её часть считает archkurgan_loot),
+    # падение — больше по каждому общему ресурсу; серебро только в падении.
+    loot, fall = balance.ARCH_LOOT_SHARE, balance.ARCH_FALL_SHARE
+    assert loot and all(0 < v < 1 for v in loot.values()), loot
+    assert "silver" not in loot and fall["silver"] > 0, fall
+    for res, share in loot.items():
+        assert fall[res] > share, (res, share, fall[res])
     print("4. порядок величин осмысленный (орда жёстче поля, стены > 0, доли сходятся): OK")
 
 

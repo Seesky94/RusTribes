@@ -725,11 +725,12 @@ async def resolve_archkurgan_attack(march):
         state.pool = {}
 
     if report["won"]:
-        # Победа платит обычную долю, падение — становище целиком. Числа
-        # жизут в game.balance, а считает их `archkurgan_fall_loot` — та же
-        # выдача, что и в ратном сборе (game/sweepers).
+        # Победа платит долю убитой орды (dealt из prev_horde), падение —
+        # становище целиком. Числа живут в game.balance, а считают их
+        # `archkurgan_loot`/`archkurgan_fall_loot` — та же выдача, что
+        # и в ратном сборе (game/sweepers).
         loot = (archkurgan_fall_loot(state) if slain
-                else archkurgan_loot(state))
+                else archkurgan_loot(state, dealt, prev_horde))
     else:
         loot = {}
     # Весь захваченный добр едет домой в одном обозе; в вести добыча и

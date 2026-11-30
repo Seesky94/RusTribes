@@ -354,31 +354,43 @@ def split_rally_losses(contrib_armies: list, losses_a: Dict[str, int]) -> list:
     return out
 
 
-def _loot_by_share(state: "ArchkurganState", shares: Dict[str, float]) -> Dict[str, int]:
+def _loot_by_share(state: "ArchkurganState", shares: Dict[str, float],
+                   times: float = 1.0) -> Dict[str, int]:
     """Добыча по долям мощи орды: одно место на все ставки выдачи.
 
     Доли живут в `game.balance` (`ARCH_LOOT_SHARE`, `ARCH_FALL_SHARE`), здесь
-    только счёт: мощь × эскалация × доля, целыми единицами. Золото не бывает
-    меньше сотни — даже у слабой орды удар должен что-то приносить.
+    только счёт: мощь × эскалация × доля × times, целыми единицами. Множитель
+    `times` — доля орды, за которую платят: за удар её считает
+    `archkurgan_loot` от числа убитых.
     """
     mult = max(1.0, state.escalation)
     out: Dict[str, int] = {}
     for res, share in shares.items():
-        amount = int(state.arch_power * mult * share)
-        floor = 100 if res == "gold" else 1
-        out[res] = max(floor, amount)
+        amount = int(state.arch_power * mult * share * times)
+        if amount > 0:
+            out[res] = amount
     return out
 
 
-def archkurgan_loot(state: "ArchkurganState") -> Dict[str, int]:
+def archkurgan_loot(state: "ArchkurganState", killed: int, before: int) -> Dict[str, int]:
     """Добыча за победный удар по орде: золото, зерно, дерево и железо.
 
     Серебра тут нет с 18.09: орда — это не варница, а серебро в мире идёт
     только с промыслов. Доли — `ARCH_LOOT_SHARE`: с 29.11 орда платит
     вшестеро больше золотом и, сверх того, тремя ресурсами, иначе штурм
     не отбивал и малой доли погибших воинов.
+
+    Платит не сам факт победы, а доля истреблённой орды: знаменатель —
+    `horde_size_for_power` (целая орда), `killed` — выбитые за удар воины.
+    С 30.11 иначе добивание горстки в три сотни приносило те же 23,7 тыс.
+    золота, что и разгром шестнадцати тысяч, — удар по остатку был денежным
+    краном. Падение платит отдельно (`archkurgan_fall_loot`) и не делится.
     """
-    return _loot_by_share(state, ARCH_LOOT_SHARE)
+    full = max(horde_size_for_power(state.arch_power), int(before or 0))
+    if full <= 0:
+        return {}
+    share = max(0, int(killed or 0)) / full
+    return _loot_by_share(state, ARCH_LOOT_SHARE, times=min(1.0, share))
 
 
 def archkurgan_fall_loot(state: "ArchkurganState") -> Dict[str, int]:
