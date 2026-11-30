@@ -1263,7 +1263,15 @@ def test_archkurgan_pays_more_than_it_bites():
         assert sliver[res] < blow[res] / 50, (res, sliver)
     assert archkurgan_loot(state, 0, full) == {}
     assert archkurgan_loot(state, full, 0)["gold"] == blow["gold"], \
-        "без остатка в записи знаменатель — целая орда"
+        "остатка в записи нет — знаменатель целая орда"
+    # Округление вниз отнимает не больше двух единиц на ресурс: удар по почти
+    # целой орде не теряет сотни из-за целых чисел.
+    almost = archkurgan_loot(state, full - 1, full)
+    for res, amount in blow.items():
+        assert amount - almost[res] <= 2, (res, amount, almost)
+    # Остаток в записи больше расчётной орды (правили вручную): знаменатель —
+    # он, иначе удар по десятой части стоявших платил бы полную ставку.
+    assert archkurgan_loot(state, full, full * 2)["gold"] <= blow["gold"] // 2
     fall = archkurgan_fall_loot(state)
     assert fall["silver"] > 0, fall
     assert fall["gold"] >= 3 * blow["gold"], (fall, blow)

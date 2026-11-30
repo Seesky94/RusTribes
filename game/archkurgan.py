@@ -380,17 +380,17 @@ def archkurgan_loot(state: "ArchkurganState", killed: int, before: int) -> Dict[
     вшестеро больше золотом и, сверх того, тремя ресурсами, иначе штурм
     не отбивал и малой доли погибших воинов.
 
-    Платит не сам факт победы, а доля истреблённой орды: знаменатель —
-    `horde_size_for_power` (целая орда), `killed` — выбитые за удар воины.
-    С 30.11 иначе добивание горстки в три сотни приносило те же 23,7 тыс.
-    золота, что и разгром шестнадцати тысяч, — удар по остатку был денежным
-    краном. Падение платит отдельно (`archkurgan_fall_loot`) и не делится.
+    Платит не сам факт победы, а доля истреблённой орды. `killed` — выбитые
+    за удар воины, знаменатель — целая орда (`horde_size_for_power`), а если
+    в записи стоит орда больше расчётной, то она (`before`): иначе тысяча
+    убитых из восьми тысяч платила бы как за целую орду. С 30.11 без доли
+    убитых добивание горстки в три сотни приносило те же 23,7 тыс. золота,
+    что и разгром шестнадцати тысяч, — удар по остатку был денежным краном.
+    Падение платит отдельно (`archkurgan_fall_loot`) и не делится.
     """
     full = max(horde_size_for_power(state.arch_power), int(before or 0))
-    if full <= 0:
-        return {}
-    share = max(0, int(killed or 0)) / full
-    return _loot_by_share(state, ARCH_LOOT_SHARE, times=min(1.0, share))
+    return _loot_by_share(state, ARCH_LOOT_SHARE,
+                          times=min(1.0, max(0, int(killed or 0)) / full))
 
 
 def archkurgan_fall_loot(state: "ArchkurganState") -> Dict[str, int]:
