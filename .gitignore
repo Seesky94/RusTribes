@@ -17,3 +17,4 @@ pyc_structure.txt
 tmp/
 # локальные копии секретов и баз: в открытый репозиторий им нельзя
 backup/
+data/reference/ml_wiki/
