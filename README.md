@@ -4,16 +4,18 @@ MMORTS-бот ВК на Python и SQLite. Игра ведётся только �
 
 ## Запуск
 
-Для локального запуска нужен Python из `requirements.lock` и файл `.env` (шаблон — `.env.example`):
+Нужен Python 3.14: точные версии зависимостей из `requirements.lock` собраны под 3.14.7, на более старых версиях часть пакетов может не встать. Секреты берутся из `.env` (шаблон — `.env.example`):
 
 ```bash
 python -m pip install -r requirements.lock
-set VK_TOKEN=...
-set VK_GROUP_ID=...
+cp .env.example .env      # на Windows: copy .env.example .env
+# вписать в .env VK_TOKEN, VK_GROUP_ID и MY_RPG_OWNER
 python main.py
 ```
 
-На домашнем ПК бот живёт под сторожем: `scripts/watchdog.py`. Подробности расписания, окон и перезагрузок — `docs/UPTIME.md`.
+База создаётся сама при первом запуске — `data/game.db` (схема в `db_schema.py`), лог пишется в `logs/bot.log`. В группе нужен только токен с правами на сообщения, ключ доступа к Callback API не требуется: бот опрашивает ВК через LongPoll.
+
+Чтобы бот работал круглосуточно, его держит сторож: `scripts/watchdog.py`. Подробности расписания, окон и перезагрузок — `docs/UPTIME.md`.
 
 ## Перезапуск после правки
 
@@ -56,3 +58,7 @@ python scripts/backup_project.py
 - `docs/ROADMAP.md` — этапы и статусы.
 - `docs/CHANGELOG.md` — что меняли и зачем.
 - `docs/UPTIME.md` — живой бот, сторож, задания и окна работы.
+
+## Лицензия
+
+MIT, см. `LICENSE`. Код можно брать, менять и продолжать разработку — в том числе сделать свою версию игры; достаточно сохранить текст лицензии и упоминание авторства.
