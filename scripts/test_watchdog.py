@@ -443,11 +443,11 @@ def check_task_takeover():
     снять, потом поставить, — и что без снятия установка честно отказывается.
     """
     import install_tasks as T
-    assert T.same_user("MSI\\kompek", "kompek"), "домен в сравнении не мешает"
+    assert T.same_user("MSI\\user", "user"), "домен в сравнении не мешает"
     assert T.same_user("СИСТЕМА", "система"), "регистр не должен решать"
-    assert T.same_user("kompek", "MSI\\kompek")
-    assert not T.same_user("СИСТЕМА", "kompek"), "разные хозяева — не один и тот же"
-    assert not T.same_user("", "kompek"), "пустое имя — не «то же самое»"
+    assert T.same_user("user", "MSI\\user")
+    assert not T.same_user("СИСТЕМА", "user"), "разные хозяева — не один и тот же"
+    assert not T.same_user("", "user"), "пустое имя — не «то же самое»"
     # Хозяина читаем у системы, а не угадываем: у своего же процесса спросить можно.
     assert T.same_user(T.process_owner(os.getpid()), T.current_user()), \
         "у своего процесса хозяина спросить должно быть можно"
@@ -485,7 +485,7 @@ def check_task_takeover():
     T.is_elevated = lambda: True
     try:
         with contextlib.redirect_stdout(io.StringIO()):
-            code = T.install(T.parse_args(["--install", "--user", "MSI\\kompek",
+            code = T.install(T.parse_args(["--install", "--user", "MSI\\user",
                                            "--password", "секрет"]))
         assert code == 0, "переезд на свою учётку должен сложиться"
         def named(call, verb, name):
@@ -507,16 +507,16 @@ def check_task_takeover():
                 assert "/rp" not in call and "/ru" not in call, call
                 assert call[call.index("/sc") + 1] == "onlogon", call
                 continue
-            assert call[call.index("/ru") + 1] == "MSI\\kompek", call
+            assert call[call.index("/ru") + 1] == "MSI\\user", call
             assert call[call.index("/rp") + 1] == "секрет", call
-        assert owners[T.TASK_BOOT] == "MSI\\kompek", owners
+        assert owners[T.TASK_BOOT] == "MSI\\user", owners
         # Снять чужое не вышло (нет прав) — своё не ставим: два хозяина хуже, чем один
         # чужой, потому что оба считают свою копию игры единственной.
         calls = []
         owners[T.TASK_BOOT] = owners[T.TASK_TICK] = "СИСТЕМА"
         T.run_tool = lambda args: fake_tool(args, fail=True)
         with contextlib.redirect_stdout(io.StringIO()):
-            code = T.install(T.parse_args(["--install", "--user", "MSI\\kompek",
+            code = T.install(T.parse_args(["--install", "--user", "MSI\\user",
                                            "--password", "секрет"]))
         assert code == 2, "без снятия чужого задания переезд невозможен"
         assert not [call for call in calls if call[:2] == ["schtasks", "/create"]], calls
@@ -527,7 +527,7 @@ def check_task_takeover():
         T.run_tool = fake_tool
         T.is_elevated = lambda: False
         with contextlib.redirect_stdout(io.StringIO()):
-            code = T.install(T.parse_args(["--install", "--user", "MSI\\kompek",
+            code = T.install(T.parse_args(["--install", "--user", "MSI\\user",
                                            "--password", "секрет"]))
         assert code == 2, "без прав установка должна останавливаться"
         assert not calls, "без прав ничего не трогаем"

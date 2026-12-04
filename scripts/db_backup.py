@@ -1,11 +1,15 @@
-"""Ежедневный снимок data/game.db в отдельную ветку db-backup.
+"""Ежедневный снимок data/game.db в отдельное хранилище.
 
-Снимок живёт в ветке db-backup, которая каждый раз перезаписывается одним
-коммитом без родителей: master не растёт от ежедневных копий базы.
+В репозиторий самой игры снимок не уходит: он открытый, а в базе переписка и
+VK ID живых игроков. Внешнее хранилище задаётся в .env строкой
+MY_RPG_BACKUP_REPO=<url приватного репозитория>; тогда снимок живёт в ветке
+db-backup там, одним коммитом без родителей. Пока хранилище не задано, снимок
+просто ложится в backups/db/game_ГГГГММДД.db.
+
 Снимок снимается через SQLite backup API, поэтому копия консистентна даже
 при работающем боте.
 
-Если база не изменилась с прошлого запуска, ветка не перезаписывается.
+Если база не изменилась с прошлого запуска, снимок не обновляется.
 """
 
 import datetime
@@ -23,7 +27,8 @@ SRC = os.path.join(ROOT, "data", "game.db")
 LOG = os.path.join(ROOT, "logs", "db_backup.log")
 STATE = os.path.join(ROOT, "logs", "db_backup_state.json")
 BRANCH = "db-backup"
-REMOTE = "origin"
+REPO_ENV = "MY_RPG_BACKUP_REPO"
+LOCAL_DIR = os.path.join(ROOT, "backups", "db")
 
 
 def log(message):
@@ -63,9 +68,10 @@ def identity():
 
 
 def remote_url():
-    url = (git_root("remote", "get-url", REMOTE).stdout or "").strip()
+    """Адрес хранилища для снимков: только явно заданный, не origin игры."""
+    url = (os.environ.get(REPO_ENV) or "").strip()
     if not url:
-        raise RuntimeError(f"у репозитория нет remote {REMOTE}")
+        raise RuntimeError(f"не задан {REPO_ENV}")
     return url
 
 
@@ -101,6 +107,14 @@ def previous_digest():
             return json.load(handle).get("sha256")
     except (OSError, ValueError):
         return None
+
+
+def save_local(snapshot, day):
+    """Кладёт снимок в backups/db, когда внешнего хранилища нет."""
+    os.makedirs(LOCAL_DIR, exist_ok=True)
+    target = os.path.join(LOCAL_DIR, f"game_{day:%Y%m%d}.db")
+    shutil.copy2(snapshot, target)
+    return target
 
 
 def save_state(digest, commit):
@@ -152,6 +166,16 @@ def main():
             return 0
 
         message = f"Снимок базы за {datetime.date.today():%d.%m.%Y}"
+        if not (os.environ.get(REPO_ENV) or "").strip():
+            try:
+                path = save_local(snapshot, datetime.date.today())
+            except Exception as error:
+                log(f"ОШИБКА локальной копии: {error}")
+                return 1
+            save_state(digest, "")
+            log(f"хранилище не задано ({REPO_ENV}) — снимок лёг локально: {path}")
+            log("--- готово ---")
+            return 0
         try:
             commit = push_snapshot(snapshot, message)
         except Exception as error:

@@ -120,9 +120,10 @@ RES_LOG_PER_PAGE = 8
 RES_LOG_TICK_MERGE_SEC = 3600
 
 # Владелец игры: только ему доступен чужой журнал ресурсов и возврат по записи.
-# Задаётся в .env строкой «MY_RPG_OWNER=123,456». Число в коде ниже — аварийный
-# fallback на случай потери .env, чтобы разбор пропажи не умер вместе с файлом.
-OWNER_IDS = {int(v) for v in os.environ.get("MY_RPG_OWNER", "195147040")
+# Задаётся в .env строкой «MY_RPG_OWNER=123,456». Числа в коде нет нарочно:
+# репозиторий открытый, а это личный VK ID. Пока .env на месте, права владельца
+# работают как раньше; шаблон — .env.example.
+OWNER_IDS = {int(v) for v in os.environ.get("MY_RPG_OWNER", "")
              .replace(";", ",").split(",") if v.strip().isdigit()}
 
 # --- Отчёт о бое ---

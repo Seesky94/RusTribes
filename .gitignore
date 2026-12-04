@@ -14,5 +14,6 @@ backups/
 *.log
 pyc_structure.txt
 .parts/
-# снимок базы живёт в ветке db-backup
-backup/game.db
+tmp/
+# локальные копии секретов и баз: в открытый репозиторий им нельзя
+backup/

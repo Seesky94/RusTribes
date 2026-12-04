@@ -68,7 +68,7 @@ def current_user() -> str:
     domain = os.environ.get("USERDOMAIN") or ""
     name = os.environ.get("USERNAME") or ""
     # Для Winlogon домен — это **имя машины**, а не домен учётной записи: у локальной
-    # учётки «MSI\kompek» в DefaultDomainName должно стоять «MSI».
+    # учётки «PC\user» в DefaultDomainName должно стоять «MSI».
     return name or domain
 
 

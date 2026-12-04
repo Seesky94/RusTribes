@@ -6,6 +6,7 @@
 озёрами и тонкими реками. Спокойная палитра, никаких линий-штрихов.
 """
 import math
+import os
 import random
 import sqlite3
 import sys
@@ -654,7 +655,7 @@ def main():
     conn = sqlite3.connect("file:" + str(DB) + "?mode=ro", uri=True)
     conn.row_factory = sqlite3.Row
     cur = conn.cursor()
-    me = 195147040
+    me = int((os.environ.get("MY_RPG_OWNER") or "0").split(",")[0] or 0)
     cities = [(r["vk_id"], (r["city_name"] or r["name"] or "Город"), r["map_x"], r["map_y"])
               for r in cur.execute("SELECT vk_id, name, city_name, map_x, map_y FROM players "
                                    "WHERE map_x IS NOT NULL")]
